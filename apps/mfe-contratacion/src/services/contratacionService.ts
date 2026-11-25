@@ -179,6 +179,8 @@ import {
   ProblemaDePuestos,
   Puesto,
   PuestosDelProceso,
+  AlCorregir,
+  CambioDeCorreccion,
   EscalonConfigurado,
   PapelEscalon,
   RondaDeAprobacion,
@@ -2333,11 +2335,14 @@ export const contratacionService = {
       { method: 'POST', body: JSON.stringify({ observaciones, firma }) },
     ),
 
-  /** Numeral 3.4: devuelve al gestor con observaciones (obligatorias). */
-  devolver: (procesoId: string, observaciones: string) =>
-    pedir<{ estado: string; decision: string; revisadoPor: string }>(
+  /**
+   * Numeral 3.4: devuelve al gestor con observaciones (obligatorias), o a un
+   * escalón anterior de la cadena con `devolverA` (149).
+   */
+  devolver: (procesoId: string, observaciones: string, devolverA?: number | null) =>
+    pedir<{ estado: string; decision: string; revisadoPor: string; devueltoA?: number | null }>(
       `/procesos/${procesoId}/estudio-previo/devolver`,
-      { method: 'POST', body: JSON.stringify({ observaciones }) },
+      { method: 'POST', body: JSON.stringify({ observaciones, devolverA: devolverA ?? undefined }) },
     ),
 
   /**
@@ -3484,6 +3489,7 @@ export const contratacionService = {
       descripcion?: string;
       escalones: EscalonConfigurado[];
       permiteMismoAprobador: boolean;
+      alCorregir?: AlCorregir;
     },
   ) =>
     pedir<{ id: string }>(`/configuracion/cadenas-aprobacion${id ? `/${id}` : ''}`, {
@@ -3556,11 +3562,25 @@ export const contratacionService = {
       { method: 'POST', body: conArchivo({}, archivo) },
     ),
 
-  devolverActividad: (procesoId: string, numeral: string, observaciones: string) =>
+  /**
+   * Sin `devolverA` vuelve a quien la envió; con él, al escalón de la cadena
+   * con ese orden (149), y la revisión sigue.
+   */
+  devolverActividad: (procesoId: string, numeral: string, observaciones: string, devolverA?: number | null) =>
     pedir(`/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/devolver`, {
       method: 'POST',
-      body: JSON.stringify({ observaciones }),
+      body: JSON.stringify({ observaciones, devolverA: devolverA ?? undefined }),
     }),
+
+  /**
+   * Quien revisa empieza a corregir lo enviado (149): la nota le llega a quien
+   * envió, y los cambios que siguen quedan anotados en ella. También para la 3.1.
+   */
+  abrirCorreccion: (procesoId: string, numeral: string, nota: string) =>
+    pedir<{ id: string; nota: string; cambios: CambioDeCorreccion[] }>(
+      `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/correccion`,
+      { method: 'POST', body: JSON.stringify({ nota }) },
+    ),
 
   /** Solo en un escalón configurado para negar: termina el proceso (migración 101). */
   negarActividad: (procesoId: string, numeral: string, observaciones: string) =>

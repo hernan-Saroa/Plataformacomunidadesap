@@ -4381,6 +4381,41 @@ export interface EscalonConfigurado {
   puestos?: string[];
   reglaDecision: ReglaDecision;
   acciones: AccionEscalon[];
+  /** Qué puede corregir mientras revisa (149). Sin dato: nada. */
+  edicion?: EdicionEscalon;
+  /** Si puede devolver a quien envió (149). Sin dato: sí. */
+  devuelveAlArea?: boolean;
+  /** A qué escalones anteriores puede devolver, por orden (149). */
+  devuelveAEscalones?: number[];
+}
+
+/**
+ * Qué corrige un escalón mientras revisa (149). Los datos son los campos del
+ * formulario, que hoy solo tiene el estudio previo.
+ */
+export type EdicionEscalon = 'NO' | 'DOCUMENTOS' | 'DOCUMENTOS_Y_DATOS';
+
+/** Tras corregir lo devuelto dentro de la cadena (149). */
+export type AlCorregir = 'DIRECTO' | 'EN_ORDEN';
+
+/** Un cambio anotado en una corrección hecha en la revisión (149). */
+export interface CambioDeCorreccion {
+  accion: 'CARGAR' | 'ANULAR' | 'RETIRAR' | 'REEMPLAZAR' | 'DATOS';
+  documento?: string | null;
+  archivo?: string | null;
+  at: string;
+}
+
+/** Una corrección hecha por un escalón mientras revisaba (149). */
+export interface CorreccionDeLaRonda {
+  id: string;
+  escalon: number;
+  escalonNombre: string;
+  nota: string;
+  abiertaPor: string | null;
+  fecha: string;
+  cambios: CambioDeCorreccion[];
+  cerrada: boolean;
 }
 
 /** Una plantilla de cadena, como la lista Configuración. */
@@ -4389,6 +4424,8 @@ export interface CadenaDeAprobacion {
   nombre: string;
   descripcion: string | null;
   permiteMismoAprobador: boolean;
+  /** Tras corregir lo devuelto dentro de la cadena (149). */
+  alCorregir?: AlCorregir;
   escalones: (EscalonConfigurado & {
     nombresRoles: string[];
     nombresPersonas: string[];
@@ -4414,7 +4451,19 @@ export interface EscalonDeRonda {
   responsables: string[];
   activadoAt: string | null;
   resueltoAt: string | null;
-  decisiones: { decision: 'APROBADO' | 'DEVUELTO' | 'NEGADO'; revisadoPor: string; fecha: string }[];
+  /** Qué corrige mientras revisa (149). */
+  edicion?: EdicionEscalon;
+  /** Cuántas veces le ha tocado en la ronda: más de una si se lo devolvieron (149). */
+  vuelta?: number;
+  decisiones: {
+    decision: 'APROBADO' | 'DEVUELTO' | 'NEGADO';
+    revisadoPor: string;
+    fecha: string;
+    /** A qué escalón se devolvió dentro de la cadena (149); null: a quien envió. */
+    devueltoA?: number | null;
+    /** Si sigue valiendo, o una devolución interna la dejó atrás (149). */
+    vigente?: boolean;
+  }[];
 }
 
 /** La ronda en curso de una actividad, o la última si ya se cerró. */
@@ -4432,6 +4481,22 @@ export interface RondaDeAprobacion {
   /** Por qué no puede aprobar, cuando es responsable pero algo se lo impide. */
   motivo: string | null;
   escalones: EscalonDeRonda[];
+  alCorregir?: AlCorregir;
+  /** A dónde puede devolver quien mira (149); `escalon: null` es quien envió. */
+  destinos?: { escalon: number | null; nombre: string }[];
+  /**
+   * Quién decide si el escalón que espera aprueba (149): tras una devolución
+   * interna es quien la devolvió, no el siguiente por número. Null: aprobar
+   * ahí es la aprobación definitiva.
+   */
+  siguiente?: { orden: number; nombre: string } | null;
+  /** Qué puede corregir quien mira mientras revisa (149). */
+  corregir?: { documentos: boolean; datos: boolean };
+  /** La corrección que quien mira tiene abierta, si la tiene (149). */
+  correccionAbierta?: { id: string; nota: string; cambios: CambioDeCorreccion[] } | null;
+  /** Si al escalón que espera se la devolvió otro de la cadena (149). */
+  devueltaPor?: { escalon: number; revisadoPor: string; observaciones: string | null; fecha: string } | null;
+  correcciones?: CorreccionDeLaRonda[];
 }
 
 /**
