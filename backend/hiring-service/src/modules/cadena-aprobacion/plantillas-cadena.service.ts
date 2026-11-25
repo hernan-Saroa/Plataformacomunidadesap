@@ -3,7 +3,7 @@ import { DataSource } from 'typeorm';
 
 import { HiringAccess } from '../../auth/hiring-access';
 import { CadenaAprobacion } from '../../entities/cadena-aprobacion.entity';
-import { validarEscalones } from './cadena';
+import { leerAlCorregir, validarEscalones } from './cadena';
 import { CadenaAprobacionService, NOMBRE_PAPEL } from './cadena-aprobacion.service';
 import { GuardarCadenaDto } from './dto/cadena.dto';
 
@@ -70,8 +70,13 @@ export class PlantillasCadenaService {
       nombre: p.nombre,
       descripcion: p.descripcion,
       permiteMismoAprobador: p.permiteMismoAprobador,
+      alCorregir: leerAlCorregir(p.alCorregir),
       escalones: p.escalones.map((e) => ({
         ...e,
+        // Las guardadas antes de la 149 no lo traen: no corrigen y devuelven al área.
+        edicion: e.edicion ?? 'NO',
+        devuelveAlArea: e.devuelveAlArea !== false,
+        devuelveAEscalones: e.devuelveAEscalones ?? [],
         // Lo que la pantalla muestra; lo que guarda siguen siendo los códigos.
         nombresRoles: e.roles.map((r) => roles.get(r) ?? r),
         nombresPersonas: e.personas.map((id) => personas.get(id) ?? id),
@@ -134,10 +139,17 @@ export class PlantillasCadenaService {
 
       // Por orden: el escalón N de la ronda es el N de la plantilla. Los que
       // ya decidieron no cambian, y si la plantilla perdió escalones los que
-      // sobran se quedan con lo que tenían.
+      // sobran se quedan con lo que tenían. Desde la 149 también les llega si
+      // corrigen y a quién devuelven: es parte de lo que el escalón puede hacer.
       await em.query(
         `UPDATE hiring.aprobacion_escalones e
-            SET acciones = ARRAY(SELECT jsonb_array_elements_text(c.escalones -> (e.orden - 1) -> 'acciones'))
+            SET acciones = ARRAY(SELECT jsonb_array_elements_text(c.escalones -> (e.orden - 1) -> 'acciones')),
+                edicion = COALESCE(c.escalones -> (e.orden - 1) ->> 'edicion', 'NO'),
+                devuelve_al_area = COALESCE((c.escalones -> (e.orden - 1) ->> 'devuelveAlArea')::boolean, true),
+                devuelve_a_escalones = COALESCE(
+                  ARRAY(SELECT jsonb_array_elements_text(c.escalones -> (e.orden - 1) -> 'devuelveAEscalones')::int),
+                  '{}'
+                )
            FROM hiring.aprobaciones r, hiring.cadenas_aprobacion c
           WHERE e.aprobacion_id = r.id
             AND r.cadena_id = c.id
@@ -146,6 +158,10 @@ export class PlantillasCadenaService {
             AND e.estado IN ('PENDIENTE', 'BLOQUEADO')
             AND e.orden <= jsonb_array_length(c.escalones)`,
         [id],
+      );
+      await em.query(
+        `UPDATE hiring.aprobaciones SET al_corregir = $2 WHERE cadena_id = $1 AND estado = 'EN_CURSO'`,
+        [id, plantilla.alCorregir],
       );
       return { id };
     });
@@ -194,6 +210,7 @@ export class PlantillasCadenaService {
       descripcion: dto.descripcion?.trim() || null,
       escalones,
       permiteMismoAprobador: dto.permiteMismoAprobador === true,
+      alCorregir: leerAlCorregir(dto.alCorregir),
     };
   }
 }

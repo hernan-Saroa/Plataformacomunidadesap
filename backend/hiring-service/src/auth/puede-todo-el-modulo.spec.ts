@@ -48,6 +48,7 @@ const SIN_DECORADOR: Record<string, string> = {
   // concretas: un guard por alcance dejaría fuera a quien la regla nombra.
   'AprobacionController.aprobar': 'la regla EXIGE_APROBACION del punto',
   'AprobacionController.devolver': 'la regla EXIGE_APROBACION del punto',
+  'AprobacionController.abrirCorreccion': 'el escalón de la cadena que está revisando, si puede corregir (149)',
   // Negar lo decide el escalón de la cadena que tenga esa acción (101).
   'AprobacionController.negar': 'la regla EXIGE_APROBACION del punto',
   // La consulta del estudio previo y del proceso filtra por participación en

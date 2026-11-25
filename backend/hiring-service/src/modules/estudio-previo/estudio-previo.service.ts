@@ -849,15 +849,28 @@ export class EstudioPrevioService implements OnModuleInit {
     };
   }
 
-  /** Guarda sin validar obligatorios: el usuario puede dejarlo a medias. */
+  /**
+   * Guarda sin validar obligatorios: el usuario puede dejarlo a medias.
+   *
+   * En revisión solo lo cambia el escalón que lo está revisando, si su cadena
+   * le deja corregir los datos y abrió la corrección con su nota (149). Sigue
+   * en revisión: corregir no es devolver.
+   */
   async guardarBorrador(procesoId: string, dto: GuardarBorradorDto, acceso: HiringAccess) {
-    await this.exigirQueSeaSuyo(procesoId, acceso);
+    const correccion = await this.cadenas.correccionEnCurso(
+      this.dataSource.manager,
+      procesoId,
+      NUMERAL_ESTUDIO_PREVIO,
+      acceso,
+      'DATOS',
+    );
+    if (!correccion) await this.exigirQueSeaSuyo(procesoId, acceso);
 
     return this.dataSource.transaction(async (em) => {
       await this.validarEtapa(em, procesoId);
 
       const actividad = await this.obtenerActividad(em, procesoId, true);
-      if (actividad.estado === 'EN_REVISION') {
+      if (actividad.estado === 'EN_REVISION' && !correccion) {
         throw new ConflictException('El estudio previo está en revisión y no admite cambios');
       }
       if (actividad.estado === 'APROBADO') {
@@ -886,7 +899,14 @@ export class EstudioPrevioService implements OnModuleInit {
 
       await this.traza(em, procesoId, 'estudio_previo', actividad.id, 'GUARDAR', acceso, {
         version: actividad.version,
+        ...(correccion ? { correccion: correccion.id } : {}),
       });
+      if (correccion) {
+        await this.cadenas.anotarCambio(em, correccion, {
+          accion: 'DATOS',
+          documento: `Datos del estudio previo (versión ${actividad.version})`,
+        });
+      }
 
       return { estado: actividad.estado, version: actividad.version, datos: actividad.datos };
     });
@@ -1295,13 +1315,18 @@ export class EstudioPrevioService implements OnModuleInit {
     await this.cadenas.cancelarRonda(em, actividad.id, 'CANCELADA');
   }
 
-  async devolver(procesoId: string, observaciones: string, acceso: HiringAccess) {
+  /**
+   * Devuelve el estudio previo: al área, o a un escalón anterior de la cadena
+   * si el que devuelve lo tiene configurado (149). En el segundo caso sigue en
+   * revisión: lo corrige ese escalón y la ronda continúa.
+   */
+  async devolver(procesoId: string, observaciones: string, acceso: HiringAccess, devolverA: number | null = null) {
     if (!observaciones?.trim()) {
       throw new BadRequestException(
         'Las observaciones son obligatorias al devolver un estudio previo',
       );
     }
-    return this.decidirRevision(procesoId, 'DEVUELTO', observaciones, acceso);
+    return this.decidirRevision(procesoId, 'DEVUELTO', observaciones, acceso, undefined, devolverA);
   }
 
   /**
@@ -1335,10 +1360,11 @@ export class EstudioPrevioService implements OnModuleInit {
     observaciones: string | undefined,
     acceso: HiringAccess,
     firma?: FirmaOtpDto,
+    devolverA: number | null = null,
   ) {
     // Decide el escalón que espera (109). Un envío de antes sin ronda recibe
     // la suya al preparar la decisión, con la aprobación que rige hoy.
-    return this.decidirEnCadena(procesoId, decision, observaciones, acceso, firma);
+    return this.decidirEnCadena(procesoId, decision, observaciones, acceso, firma, devolverA);
   }
 
   /**
@@ -1347,8 +1373,9 @@ export class EstudioPrevioService implements OnModuleInit {
    * Los efectos del estudio previo —cerrar la 3.4, radicar el CDP si se cerró
    * la etapa, terminar el proceso al negar— solo ocurren cuando la ronda se
    * cierra: una aprobación intermedia pasa el estudio al siguiente escalón y
-   * no ratifica nada. Devolver, en cualquier escalón, lo regresa al área, que
-   * es la única que lo corrige, y al reenviarlo la cadena empieza otra vez.
+   * no ratifica nada. Devolver lo regresa al área, y al reenviarlo la cadena
+   * empieza otra vez; o, si el escalón lo tiene configurado, a un escalón
+   * anterior (149), y entonces sigue en revisión y la 3.4 no cambia.
    */
   private async decidirEnCadena(
     procesoId: string,
@@ -1356,6 +1383,7 @@ export class EstudioPrevioService implements OnModuleInit {
     observaciones: string | undefined,
     acceso: HiringAccess,
     firma?: FirmaOtpDto,
+    devolverA: number | null = null,
   ) {
     const accion: AccionEscalon =
       decision === 'APROBADO' ? 'APROBAR' : decision === 'NEGADO' ? 'NEGAR' : 'DEVOLVER';
@@ -1370,6 +1398,7 @@ export class EstudioPrevioService implements OnModuleInit {
         proceso?.modalidad ?? null,
         accion,
         acceso,
+        devolverA,
       );
       const { tras } = preparada;
 
@@ -1414,11 +1443,14 @@ export class EstudioPrevioService implements OnModuleInit {
           // Para los avisos: una intermedia no es «se aprobó».
           definitiva: tras.aprobacionDefinitiva,
           activado: tras.activado,
+          // Devuelto dentro de la cadena (149): a qué escalón, para el aviso.
+          devueltoA: tras.devueltoA,
         },
       );
 
       return {
         estado: actividad.estado,
+        devueltoA: tras.devueltoA,
         decision,
         revisadoPor: actividad.revisadoPor,
         revisadoAt: actividad.revisadoAt,
