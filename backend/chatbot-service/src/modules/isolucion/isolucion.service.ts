@@ -13,6 +13,7 @@ export const ISOLUCION_SQL = Symbol('ISOLUCION_SQL');
 type TimedRequestConstructor = new (pool: Sql.ConnectionPool, overrides: { requestTimeout: number }) => Sql.Request;
 export interface DocumentSource {
   id: string; titulo: string; extracto: string; version?: string; url?: string;
+  verifiedUrl?: string;
   codigo?: string; proceso?: string; contenidoDisponible?: boolean;
 }
 

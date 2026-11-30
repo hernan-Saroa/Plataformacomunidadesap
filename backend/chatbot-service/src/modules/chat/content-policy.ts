@@ -10,7 +10,7 @@ const scope = /\b(?:esap|isolucion|pta|rund|mipg|meci|sgsst|pqrs\w*|viatic\w*|co
 const social = /^(?:(?:hola|gracias|muchas gracias|buenos dias|buenas tardes|buenas noches|buen dia|buenas|ok|listo|adios|hasta luego)[,.!¿?\s]*)+$/;
 const followup = /^(?:y\s+)?(?:(?:cuales? son|que son|que|cuales?|como consultar)\s+)?(?:(?:los|las|el|la|sus)\s+)?(?:requisitos|soportes|plazos|pasos|objetivo|alcance|version|codigo|fuentes?|enlaces?|eso|esa|ese)(?:\s+(?:de eso|de ese documento|del anterior|vigente|actual))?[?.!\s]*$/;
 const phaseFollowup = /^(?:y )?(?:en|para) (?:la )?(?:fase|etapa) (?:(?:de|del|la|el) ){0,3}[a-z]{4,40}[?.!\s]*$/;
-const hasPlatformTopic = (text: string) => scope.test(text)
+const hasPlatformTopic = (text: string) => scope.test(text) || /\bcetil\b/.test(text)
   || /\b(?:sigl|trd|tvd|efds|infraestructura|mantenimient\w*|dependenci\w*|sedes?|territorial\w*|reportes?|hallazgos?|licitaci\w*|personas)\b|dashboard ejecutivo|carpeta digital|estructura organizacional|firma electronica|control interno|ajustes generales|centro de ayuda/.test(text)
   || /\b(?:aulas?|horarios?|politicas?|protocolos?|discriminacion|violencia|convivencia|vacaciones|licencias|incapacidades|cesantias|pensiones|transparencia|planeacion|indicadores|capacitacion|biblioteca|inscripciones|becas|evaluacion|sgc|sst)\b/.test(text);
 export function isContextFollowup(question: string): boolean {

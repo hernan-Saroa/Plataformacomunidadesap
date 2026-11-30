@@ -31,6 +31,7 @@ export function oneEditAway(word: string, candidate: string): boolean {
 }
 
 const paraphrases: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bcertificados?\s+de\s+laborales?\b/g, 'certificado laboral'],
   [/\b(?:certificados?|constancias?)\s+(?:lab|labor)\b\.?/g, 'certificado laboral'],
   [/\b(?:constancias?|certificados?|certificaciones?|cartas?)\s+(?:de\s+(?:mi\s+)?(?:trabajo|empleo)|laborales?)\b/g, 'certificado laboral'],
   [/\b(?:rendir cuentas|justificar (?:lo que gaste|los gastos))\s+(?:de(?:l)?|por|en)\s+(?:un\s+)?viaje (?:oficial|de trabajo)\b/g, 'legalizacion de viaticos'],

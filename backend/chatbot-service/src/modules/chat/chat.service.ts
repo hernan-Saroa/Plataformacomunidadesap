@@ -14,6 +14,7 @@ import { briefDocumentAnswer } from '../knowledge/fast-knowledge';
 import { relevantSources } from '../knowledge/evidence-policy';
 import { platformGuidance } from './platform-guidance';
 import { evidenceTerms } from '../isolucion/document-query';
+import { DocumentReaderService } from '../knowledge/document-reader.service';
 
 export type ConversacionVisible = Omit<Conversacion, 'propietarioUsuarioId'> & { puedeEscribir: boolean };
 
@@ -26,6 +27,7 @@ export class ChatService {
     private readonly mensajeRepo: Repository<Mensaje>,
     private readonly isolucion: IsolucionService,
     @Optional() private readonly knowledge?: KnowledgeAnswerService,
+    @Optional() private readonly reader?: DocumentReaderService,
   ) {}
 
   async crearConversacion(dto: CreateConversacionDto, actor: ChatbotAuthContext): Promise<ConversacionVisible> {
@@ -177,7 +179,18 @@ export class ChatService {
         contenido: 'No encontré documentos habilitados de Isolución que coincidan con tu consulta. Puedes indicar el nombre del procedimiento o palabras más específicas. No tengo una respuesta documental verificada para esa pregunta.',
         metadatos: { motor: 'isolucion-documentos', fuentes: [], estado_fuente: 'sin_coincidencias' },
       };
-      return briefDocumentAnswer(pregunta, sources);
+      const reader = this.reader;
+      if (!reader) return briefDocumentAnswer(pregunta, sources);
+      const checked = sources.map((source) => reader.cached(source));
+      const answer = briefDocumentAnswer(pregunta, checked);
+      const [citation] = answer.metadatos.fuentes as typeof sources;
+      const citedIndex = checked.findIndex((source) => citation && source.id === citation.id
+        && source.titulo === citation.titulo && source.codigo === citation.codigo
+        && source.version === citation.version && source.extracto === citation.extracto);
+      const cited = sources[citedIndex];
+      return cited && reader.needsEnrichment(cited)
+        ? briefDocumentAnswer(pregunta, [await reader.enrich(cited, 1600)])
+        : answer;
     } catch {
       // La falta de red nunca se presenta como ausencia de documentos ni expone errores SQL.
       return policy ?? {

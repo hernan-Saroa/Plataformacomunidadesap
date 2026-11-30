@@ -8,6 +8,7 @@ import { contextQuestion } from '../chat/content-policy';
 import { interpretQuery } from '../chat/query-language';
 import { documentTokens, evidenceTerms, namedPhase, termMatches } from '../isolucion/document-query';
 import type { PolicyAnswer } from '../chat/content-policy';
+import { citedSource, sourceCitation, sourceTitle } from './source-citation';
 
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 type SearchResult = { sources: DocumentSource[]; status: 'consultada' | 'no_disponible' | 'ocupada' | 'tiempo_agotado' };
@@ -57,14 +58,14 @@ export function briefDocumentAnswer(query: string, sources: DocumentSource[], qu
     }
   }
   if (best) {
-    return { contenido: `Según **${best.source.titulo}**:\n\n${best.text}${best.source.url ? `\n\nFuente: ${best.source.url}` : ''}`,
-      metadatos: { motor: 'isolucion-lectura-rapida', fuentes: [best.source], estado_fuente: 'consultada' } };
+    return { contenido: `Según **${sourceTitle(best.source)}** [1]:\n\n${best.text}\n\n${sourceCitation(best.source, 1)}`,
+      metadatos: { motor: 'isolucion-lectura-rapida', fuentes: [citedSource(best.source)], estado_fuente: 'consultada' } };
   }
   const source = sources[0];
   return { contenido: source
-    ? `Encontré **${source.titulo}**${source.codigo ? ` (${source.codigo})` : ''}, pero no tengo un pasaje verificado que responda esa pregunta. Puedes revisar el documento${source.url ? `: ${source.url}` : ' en Isolución'}.\n\nSi buscas una opción de la plataforma, indícame el módulo o el trámite concreto.`
+    ? `Encontré esta ficha, pero no tengo un pasaje verificado que responda esa pregunta.\n\n${sourceCitation(source, 1)}`
     : 'No encontré información verificada para esa consulta. ¿Sobre qué módulo o trámite de ESAP necesitas ayuda?',
-    metadatos: { motor: 'isolucion-catalogo', fuentes: source ? [source] : [], estado_fuente: source ? 'solo_metadatos' : 'sin_coincidencias' } };
+    metadatos: { motor: 'isolucion-catalogo', fuentes: source ? [citedSource(source)] : [], estado_fuente: source ? 'solo_metadatos' : 'sin_coincidencias' } };
 }
 
 // El camino HTTP tiene un presupuesto total de 1,6 s. La descarga y Qwen se
@@ -111,25 +112,26 @@ export class FastKnowledge {
     };
     const sources = relevantSources(query, search.sources, Boolean(clarification));
     if (!sources.length && clarification) return clarification;
-    const ready = relevantSources(query, sources.map((source) => this.reader.cached(source)), Boolean(clarification)).filter((source) => source.contenidoDisponible);
-    let result = ready;
-    if (!result.length && sources.length) {
+    const checked = sources.map((source) => this.reader.cached(source));
+    const ready = relevantSources(query, checked, Boolean(clarification)).filter((source) => source.contenidoDisponible);
+    let result = checked;
+    if (sources.some((source) => this.reader.needsEnrichment(source))) {
       // Una sola preparación de documentos/modelo a la vez para proteger recursos.
       if (!this.preparing) {
         this.preparing = true;
         const task = (async () => {
           const collected: DocumentSource[] = [];
           for (const source of sources) { if (this.closed) break; collected.push(await this.reader.enrich(source)); }
-          return relevantSources(query, collected, Boolean(clarification)).filter((source) => source.contenidoDisponible);
+          return relevantSources(query, collected, Boolean(clarification));
         })();
-        result = await this.until(task, 1600 - (Date.now() - started), []);
+        result = await this.until(task, 1600 - (Date.now() - started), checked);
         void task.then((readable) => this.prepareCached(key, question, audience, history, readable))
           .catch(() => undefined);
         void task.finally(() => { this.preparing = false; }).catch(() => undefined);
       }
     }
     if (ready.length) void this.prepareCached(key, question, audience, history, ready);
-    return briefDocumentAnswer(query, result.length ? result : sources.map((source) => ({ ...source, extracto: '' })), question);
+    return briefDocumentAnswer(query, result, question);
   }
 
   private async prepareCached(key: string, question: string, audience: 'private' | 'public', history: ChatTurn[], readable: DocumentSource[]) {

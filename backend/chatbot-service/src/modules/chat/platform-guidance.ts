@@ -5,11 +5,18 @@ import { documentCode, interpretQuery } from './query-language';
 // Orientación de uso: no consulta expedientes ni ejecuta trámites.
 export function platformGuidance(question: string): string | undefined {
   const text = interpretQuery(question);
+  const laborCertificate = /\b(?:certific\w*|constancias?)\b/.test(text) && /\blaboral(?:es)?\b/.test(text);
+  const laborVerification = laborCertificate && /\b(?:valid\w*|verific\w*|autenticidad|qr)\b/.test(text);
+  const pensionCertificate = /\b(?:cetil|pensional\w*|pensiones?|tiempo laborado)\b/.test(text);
   const navigation = /\b(?:donde|como|abrir|ingresar|acceder|necesito|quiero|solicito|busco|pedir|sacar|obtener|bajar|solicitar|descargar)\b|^¿?(?:consultar\b|(?:certificados? laboral(?:es)?|(?:verificacion|certificacion|certificados?) de (?:titulos?(?: academicos?)?|grados?|graduad[oa]s?))[?.!\s]*$)/.test(text);
   const documentation = /\b(?:objetivos?|alcance|normativa|normas?|requisitos?|soportes?|plazos?|contenido|manual(?:es)?|reglamentos?|instructivos?|politicas?|procedimientos?|documentacion|formatos?|guias?|protocolos?|fases?|etapas?)\b|segun\s+isolucion/;
   const workflow = /\b(?:quien(?:es)?\s+(?:aprueb\w*|valida\w*|firma\w*)|como\s+se\s+(?:aprueb\w*|valida\w*|firma\w*|verifica\w*)|responsables?|criterios?|aprobaciones?)\b/;
-  if (!navigation || documentation.test(text) || workflow.test(text) || documentCode.test(text)) return undefined;
-  if (/\bcertific\w*\b|\bconstancia\b/.test(text) && /\blabor\w*\b/.test(text)) {
+  if (documentation.test(text) || documentCode.test(text) || pensionCertificate) return undefined;
+  if (laborVerification && !/\b(?:autenticar|validar identidad|codigo de validacion|correo)\b/.test(text)) {
+    return 'Sí. Para verificar un certificado laboral emitido por la ESAP, escanea el **código QR del certificado**. El código abre la página de verificación del documento. Si te refieres a la validación de identidad durante la solicitud, sigue las instrucciones que muestra el formulario de **Certificados Laborales**.';
+  }
+  if (!navigation || workflow.test(text)) return undefined;
+  if (laborCertificate) {
     return `Puedes solicitarlo desde la portada, en **Servicios → ${services.labor.name}**. También puedes abrir directamente [Solicitar certificado laboral](${services.labor.path}).\n\nEn ese formulario valida tu identidad por correo y sigue los pasos para generar tu certificado. No necesitas escribir tus datos personales en este chat.`;
   }
   if (/\b(grados?|graduad[oa]s?|titulos?|diplomas?)\b/.test(text) && /certific|verific|valid/.test(text)) {

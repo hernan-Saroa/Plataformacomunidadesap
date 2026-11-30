@@ -12,9 +12,11 @@ export function searchTerms(question: string): string[] {
   const normalized = interpretQuery(question);
   const code = normalized.match(documentCode)?.[0];
   if (code) return [code];
+  if (/\bcetil\b/.test(normalized)) return ['cetil'];
   const phase = namedPhase(normalized);
   const withPhase = (concepts: string[]) => phase ? [...new Set([...concepts, phase])] : concepts;
-  if (/\b(?:certific\w*|constancias?)\b/.test(normalized) && /\blabor\w*\b/.test(normalized)) return withPhase(['certific', 'labor']);
+  if (/\b(?:certific\w*|constancias?)\b/.test(normalized) && /\blaboral(?:es)?\b/.test(normalized)
+    && !/\b(?:pensional\w*|pensiones?|tiempo laborado)\b/.test(normalized)) return withPhase(['certific', 'labor']);
   if (/\bretencion documental\b/.test(normalized)) return withPhase(['retencion documental']);
   if (/\bprogramacion academica\b/.test(normalized)) return withPhase(['programacion academica']);
   if (/\b(?:pta|plan de trabajo academico)\b/.test(normalized)) return withPhase(['pta']);

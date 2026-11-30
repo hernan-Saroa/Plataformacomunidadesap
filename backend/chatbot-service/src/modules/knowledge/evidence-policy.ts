@@ -7,10 +7,12 @@ export function relevantSources(question: string, sources: DocumentSource[], req
   const terms = evidenceTerms(question);
   const code = terms.find((word) => documentCode.test(word));
   const travel = terms.length === 2 && terms.includes('viatic') && terms.includes('comision');
+  const laborCertificate = terms.includes('certific') && terms.includes('labor');
   return sources.filter((source) => {
     if (unsafeAssistantText(source.titulo + '\n' + source.extracto)) return false;
     if (code) return normalizePolicyText(source.codigo || source.id) === code;
     if (!terms.length) return false;
+    if (laborCertificate && /\b(?:cetil|pensional\w*|pensiones?|tiempo laborado)\b/.test(normalizePolicyText(source.titulo))) return false;
     const tokens = documentTokens([source.titulo, source.proceso, source.codigo].filter(Boolean).join(' '));
     const words = ` ${tokens.join(' ')} `;
     const matches = terms.filter((term) => termMatches(term, tokens, words)).length;
@@ -27,7 +29,8 @@ export function relevantSources(question: string, sources: DocumentSource[], req
 
 export function cleanEvidenceExcerpt(value: string): string {
   // Los destinos navegables los añade el servidor desde la fuente, nunca el texto.
-  return value.replace(/https?:\/\/[^\s<>\])]+/gi, '[enlace en el documento]');
+  return value.replace(/\[([^\]\n]+)\]\([^\s)]+\)/g, '$1')
+    .replace(/https?:\/\/[^\s<>\]]+/gi, '[enlace en el documento]');
 }
 
 export function safeGeneratedAnswer(answer: string, sources: DocumentSource[], cited: string[]): boolean {
