@@ -41,6 +41,7 @@ export interface RoleFilters {
   is_active?: boolean;
   requires_2fa?: boolean;
   sistema_destino?: 'Backoffice' | 'Portal' | 'Ambos';
+  permissionPrefix?: string;
   page?: number;
   limit?: number;
 }
@@ -144,6 +145,39 @@ export class RolesService {
 
     if (filters.sistema_destino) {
       query.andWhere('role.sistema_destino = :sistema_destino', { sistema_destino: filters.sistema_destino });
+    }
+
+    if (filters.permissionPrefix?.trim()) {
+      const prefix = filters.permissionPrefix.trim();
+      const isLegalPrefix = prefix.toLowerCase().startsWith('gestion-legal');
+      query.andWhere("UPPER(COALESCE(role.code, '')) <> 'SUPER_ADMIN'");
+      query.andWhere(
+        isLegalPrefix
+          ? `(
+              EXISTS (
+                SELECT 1
+                FROM auth.role_permissions rp
+                INNER JOIN auth.permission p ON p.id_permission = rp.id_permission
+                WHERE rp.id_rol = role.id
+                  AND COALESCE(rp.is_active, true) = true
+                  AND p.is_active = true
+                  AND p.code LIKE :permissionPrefix
+              )
+              OR UPPER(COALESCE(role.code, '')) LIKE '%GESTION_LEGAL%'
+              OR LOWER(role.name) LIKE '%gestión legal%'
+              OR LOWER(role.name) LIKE '%gestion legal%'
+            )`
+          : `EXISTS (
+              SELECT 1
+              FROM auth.role_permissions rp
+              INNER JOIN auth.permission p ON p.id_permission = rp.id_permission
+              WHERE rp.id_rol = role.id
+                AND COALESCE(rp.is_active, true) = true
+                AND p.is_active = true
+                AND p.code LIKE :permissionPrefix
+            )`,
+        { permissionPrefix: `${prefix}%` },
+      );
     }
 
     // Agregar subqueries para conteos

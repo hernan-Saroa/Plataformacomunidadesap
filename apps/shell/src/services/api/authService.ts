@@ -371,6 +371,23 @@ class AuthService {
     return Array.isArray(response) ? response : (response?.data ?? []);
   }
 
+  /**
+   * Usuarios activos filtrados en backend por claves de rol (code o id UUID).
+   * Evita el truncamiento por paginación cuando existen muchos usuarios en plataforma.
+   */
+  async getUsuariosCrudosPorRoles(clavesRoles: string[]): Promise<any[]> {
+    const limpias = Array.from(
+      new Set((clavesRoles || []).map((c) => String(c ?? '').trim()).filter(Boolean)),
+    );
+    if (limpias.length === 0) return [];
+
+    const response = await apiClient.get<{ data: any[]; meta?: any } | any[]>(
+      '/auth/api/v1/users/by-roles',
+      { roles: limpias.join(',') },
+    );
+    return Array.isArray(response) ? response : (response?.data ?? []);
+  }
+
   async getAbogadosRolResuelve(): Promise<AbogadoResuelve[]> {
     const response = await apiClient.get<{ data: any[]; meta: any } | any[]>(
       '/auth/api/v1/users',

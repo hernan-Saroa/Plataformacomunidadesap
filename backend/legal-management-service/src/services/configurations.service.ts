@@ -3,10 +3,17 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { SystemConfiguration } from '../entities/system-configuration.entity';
 import { PlanMejoramiento } from '../entities/planes-mejoramiento.entity';
+import {
+    detectarEntesEliminados,
+    validarEstructuraEntesControlPM,
+} from '../utils/entes-control-pm.util';
+import { validarRolesResponsablesIndicador } from '../utils/roles-responsables-indicador.util';
 
 // Entes de control de Planes de Mejoramiento (Configuraciones SIGL). Cada plan guarda el id
 // del ente en `origen`.
 export const CLAVE_ENTES_CONTROL_PM = 'sigl-entes-control-pm';
+// Roles de Gestión Legal autorizados como Responsable del Indicador en Plan de Acción.
+export const CLAVE_ROLES_RESPONSABLES_INDICADOR = 'sigl-roles-responsables-indicador';
 
 @Injectable()
 export class ConfigurationsService {
@@ -24,24 +31,13 @@ export class ConfigurationsService {
      * estructura mínima y que no se elimine un ente que ya tiene planes asociados (activos o
      * archivados); en ese caso solo puede inactivarse.
      */
-    private async validarEntesControlPM(anterior: any, nuevo: any): Promise<void> {
-        if (!Array.isArray(nuevo)) {
-            throw new BadRequestException('La lista de entes de control es inválida.');
-        }
-        const ids = new Set<string>();
-        for (const ente of nuevo) {
-            const id = typeof ente?.id === 'string' ? ente.id.trim() : '';
-            if (!id || typeof ente?.nombre !== 'string' || !ente.nombre.trim() || typeof ente?.activo !== 'boolean') {
-                throw new BadRequestException('Cada ente de control debe tener id, nombre y estado Activo/Inactivo.');
-            }
-            if (ids.has(id)) {
-                throw new BadRequestException(`El ente de control "${id}" está repetido.`);
-            }
-            ids.add(id);
+    private async validarEntesControlPM(anterior: unknown, nuevo: unknown): Promise<void> {
+        const resultado = validarEstructuraEntesControlPM(nuevo);
+        if (!resultado.valido) {
+            throw new BadRequestException(resultado.error);
         }
 
-        const previos: any[] = Array.isArray(anterior) ? anterior : [];
-        const eliminados = previos.filter((e) => e?.id && !ids.has(e.id));
+        const eliminados = detectarEntesEliminados(anterior, resultado.ids);
         if (eliminados.length === 0) return;
 
         const planes = await this.configRepository.manager.find(PlanMejoramiento, {
@@ -69,6 +65,14 @@ export class ConfigurationsService {
         if (key === CLAVE_ENTES_CONTROL_PM) {
             await this.validarEntesControlPM(config?.value, data?.value);
         }
+        let valueToSave = data?.value;
+        if (key === CLAVE_ROLES_RESPONSABLES_INDICADOR) {
+            const validacion = validarRolesResponsablesIndicador(data?.value);
+            if (!validacion.valido) {
+                throw new BadRequestException(validacion.error);
+            }
+            valueToSave = validacion.roles;
+        }
         // El gateway audita el PUT con el cuerpo de la respuesta: devolver el valor
         // anterior junto al nuevo deja en Auditoría el antes y el después.
         const previousValue = config ? config.value : null;
@@ -76,12 +80,12 @@ export class ConfigurationsService {
         if (!config) {
             config = this.configRepository.create({
                 key,
-                module: data.module || 'general',
-                value: data.value,
+                module: data.module || (key === CLAVE_ROLES_RESPONSABLES_INDICADOR ? 'plan-accion' : 'general'),
+                value: valueToSave,
                 description: data.description
             });
         } else {
-            config.value = data.value;
+            config.value = valueToSave;
             if (data.description) config.description = data.description;
         }
 

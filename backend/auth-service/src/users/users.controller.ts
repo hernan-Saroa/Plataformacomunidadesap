@@ -156,6 +156,28 @@ export class UsersController {
     };
   }
 
+  @Get('by-roles')
+  @InternalServiceAccess()
+  async findByRoles(
+    @Req() req: AuthRequest,
+    @Query('roles') roles: string | string[],
+  ) {
+    const exposeInternalIds = this.isInternalServiceRequest(req);
+    const rawList = Array.isArray(roles) ? roles : [roles ?? ''];
+    const roleKeys = rawList
+      .flatMap((entry) => String(entry ?? '').split(','))
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+
+    const users = await this.usersService.findUsersByRoleKeys(roleKeys);
+
+    return {
+      data: users.map((user) =>
+        this.toPersonResponseDto(user, exposeInternalIds),
+      ),
+    };
+  }
+
   @Get(':id')
   @InternalServiceAccess()
   async findOne(@Req() req: AuthRequest, @Param('id') id: string) {

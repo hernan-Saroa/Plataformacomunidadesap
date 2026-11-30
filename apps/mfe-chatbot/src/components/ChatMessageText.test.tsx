@@ -34,3 +34,16 @@ it('abre el servicio laboral con un enlace relativo válido en cualquier ambient
   expect(container.querySelector('a')?.getAttribute('href')).toBe('/solicitar-certificado-laboral');
   expect(container.textContent).toBe('Solicitar certificado laboral');
 });
+
+it('muestra el código y la versión aunque Isolución no ofrezca un enlace comprobado', () => {
+  const citation = '[1] **Procedimiento ficticio**\nCódigo GF-PT-008 · Versión 2\n';
+  const { container, rerender } = render(<ChatMessageText text={citation + 'No pude verificar el enlace. Busca el documento en Isolución por su código.'} />);
+  expect(container.textContent).toContain('Código GF-PT-008 · Versión 2');
+  expect(container.querySelector('a')).toBeNull();
+  const path = 'https://docs.example.invalid/IsolucionEsap/documento.asp';
+  rerender(<ChatMessageText text={citation + `[Abrir documento en Isolución](${path})`} />);
+  const link = container.querySelector('a');
+  expect(link?.textContent).toBe('Abrir documento en Isolución');
+  expect(link?.getAttribute('href')).toBe(path);
+  expect(link?.getAttribute('target')).toBe('_blank');
+});

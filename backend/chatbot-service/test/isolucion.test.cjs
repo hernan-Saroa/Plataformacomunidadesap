@@ -44,6 +44,7 @@ function fixture(overrides = {}, options = {}) {
         'Codigo', 'Titulo', 'Contenido', 'Enlace', 'Version', 'Publicacion',
       ]).map((columna) => ({ columna, tipo: 'nvarchar', admite_nulos: true })) };
       if (query.includes('TOP (0)')) return { recordset: [] };
+      if (query.includes('TOP (12)') && options.approximateRows) return { recordset: options.approximateRows };
       return { recordset: options.rows ?? [
         { id: 'PROC-01', titulo: 'Procedimiento de prueba', extracto: 'Contenido autorizado', version: '2', url: 'https://example.invalid/documento' },
       ] };
@@ -187,9 +188,46 @@ test('certificados laborales requieren ambos conceptos en la búsqueda SQL', asy
   const f = fixture();
   assert.deepEqual(searchTerms('donde puedo solicitar un certificado laboral?'), ['certific', 'labor']);
   assert.deepEqual(searchTerms('Que dice GF-PT-008?'), ['gf-pt-008']);
-  await f.service.search('certificado laboral');
+  await f.service.search('Necesito información del procedimiento de un cert. lab.');
   const last = f.calls.at(-1);
   assert.equal(last.params.term0, '%certific%'); assert.equal(last.params.term1, '%labor%');
-  assert(/@term0\) AND \(/.test(last.query));
+  assert.equal(last.params.term0Alias1, '%constancia%');
+  assert.equal(last.params.term1Alias1, '%de trabajo%');
+  const [certificate, employment] = last.query.split(') AND (');
+  assert(certificate.includes('LIKE @term0Alias1'));
+  assert(employment.includes('LIKE @term1Alias1'));
   await f.service.onModuleDestroy();
+});
+
+test('la búsqueda tolera errores y frases de relleno y conserva el código exacto si se indica', () => {
+  assert.deepEqual(searchTerms('Necesito que me ayudes a ahcer una consulta sobre retencion documental'), ['retencion documental']);
+  assert.deepEqual(searchTerms('Dime porfa cómo ahcer el procedimieto de mntenimiento'), ['procedimiento', 'mantenimiento']);
+  assert.deepEqual(searchTerms('Requisitos de viatcos en una comision de servcios'), ['viatic', 'comision']);
+  assert.deepEqual(searchTerms('Cómo funciona el procedimiento de asignación de aulas?'), ['programacion academica']);
+  assert.deepEqual(searchTerms('Necesito el instructivo del Plan de Trabajo Académico'), ['pta']);
+  assert.deepEqual(searchTerms('Quiero consultar el documnto consignado como BS-FO-046'), ['bs-fo-046']);
+});
+
+test('busca términos nuevos con errores contra los títulos autorizados y verifica los resultados aproximados', async () => {
+  const { service, calls } = fixture({ PUBLIC_ENABLED: 'true', PUBLIC_ALLOWED_COLUMN: 'Publicacion', PUBLIC_ALLOWED_VALUE: 'Publicado' }, {
+    rows: [],
+    approximateRows: [
+      { id: '1', titulo: 'Lineamientos de interoperabilidad', extracto: 'El procedimiento describe la interoperabilidad.' },
+      { id: '2', titulo: 'Lineamientos de vulnerabilidad', extracto: 'El documento trata vulnerabilidades.' },
+    ],
+  });
+  const result = await service.search('¿Dónde reviso la interoperablidad?', 'public');
+  assert.deepEqual(result.map((source) => source.id), ['1']);
+  const [literal, approximate] = calls.slice(-2);
+  assert.equal(literal.params.term0, '%interoperablidad%');
+  assert(approximate.query.includes('TOP (12)'));
+  assert(approximate.query.includes('= @allowed'));
+  assert(approximate.query.includes('= @publicAllowed'));
+  assert.equal(approximate.params.publicAllowed, 'Publicado');
+  assert.equal(approximate.params.term0, '%inte%');
+  assert(!approximate.query.includes('interoperablidad'));
+  await service.search('GF-PT-008', 'public');
+  assert.equal(calls.at(-1).params.term0, '%gf-pt-008%');
+  assert(calls.at(-1).query.includes('TOP (3)'));
+  await service.onModuleDestroy();
 });
