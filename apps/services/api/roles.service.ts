@@ -62,6 +62,7 @@ export interface RoleFilters {
   type?: 'todos' | 'sistema' | 'personalizado';
   status?: 'todos' | 'activo' | 'inactivo';
   requires_2fa?: 'todos' | 'con2fa' | 'sin2fa';
+  permissionPrefix?: string;
   page?: number;
   limit?: number;
 }
@@ -90,6 +91,7 @@ export const rolesService = {
     if (filters.requires_2fa && filters.requires_2fa !== 'todos') {
       backendFilters.requires_2fa = filters.requires_2fa === 'con2fa';
     }
+    if (filters.permissionPrefix) backendFilters.permissionPrefix = filters.permissionPrefix;
     if (filters.page) backendFilters.page = filters.page;
     if (filters.limit) backendFilters.limit = filters.limit;
 
