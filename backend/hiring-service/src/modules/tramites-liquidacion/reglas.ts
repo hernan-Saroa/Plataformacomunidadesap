@@ -16,6 +16,8 @@ import type {
   FaseCadenaLiquidacion,
   PapelLiquidacion,
 } from '../../entities/tramite-liquidacion.entity';
+import type { AlcanceContratoPasado } from '../../entities/documento-requerido.entity';
+import { seLePide } from '../tramites-modificacion/contrato-pasado';
 
 export const ACCIONES_LIQUIDACION: AccionLiquidacion[] = ['APROBAR', 'DEVOLVER'];
 export const PAPELES_LIQUIDACION: PapelLiquidacion[] = ['ABOGADO', 'LIDER'];
@@ -27,7 +29,7 @@ export const TRAMITE_DE_LA_CLASE: Record<ClaseTramiteLiquidacion, 'LIQ' | 'CIE'>
 };
 
 /** Estados en que el trámite ya no se mueve. */
-export const ESTADOS_FINALES: EstadoTramiteLiquidacion[] = ['PUBLICADA', 'CERRADA', 'DESISTIDA'];
+export const ESTADOS_FINALES: EstadoTramiteLiquidacion[] = ['RECIBIDA', 'NO_VALIDA', 'PUBLICADA', 'CERRADA', 'DESISTIDA'];
 
 /** Hasta dónde llega el área: con el acta firmada ya no se desiste. */
 export const SE_PUEDE_DESISTIR: EstadoTramiteLiquidacion[] = [
@@ -41,6 +43,8 @@ export const SE_PUEDE_DESISTIR: EstadoTramiteLiquidacion[] = [
 
 export const NOMBRE_ESTADO: Record<EstadoTramiteLiquidacion, string> = {
   RADICADA: 'Radicada, por asignar',
+  RECIBIDA: 'Recibida por Contratación',
+  NO_VALIDA: 'Proceso no válido',
   EN_REVISION: 'En revisión',
   DEVUELTA: 'Devuelta al área',
   ACTA: 'Ajustando el acta',
@@ -117,6 +121,38 @@ export function faltanDeLaEtapa9(pasos: PasoDeLaEtapa9[], modificacionEnCurso: b
 }
 
 /**
+ * El día en que vence el plazo de ejecución: inicio más el plazo en días, o la
+ * fecha cierta pactada. `null` si no se puede saber.
+ */
+export function finDelPlazo(
+  fechaInicio: string | null,
+  plazoDias: number | null,
+  plazoFechaFin: string | null,
+): string | null {
+  if (fechaInicio && plazoDias !== null) {
+    const fin = new Date(`${fechaInicio}T00:00:00Z`);
+    fin.setUTCDate(fin.getUTCDate() + plazoDias);
+    return fin.toISOString().slice(0, 10);
+  }
+  return plazoFechaFin;
+}
+
+/**
+ * Por qué el contrato sigue vigente y todavía no se liquida ni se cierra, o
+ * `null` (AJUSTE-005 de QA, 30/11).
+ *
+ * La liquidación la radica el área cuando termina el plazo de ejecución, no
+ * mientras el contrato corre. Uno terminado anticipadamente ya no corre, así
+ * que se puede radicar de una vez. Sin fecha de fin conocida no se traba: la
+ * etapa 9 cerrada ya dice que la ejecución terminó.
+ */
+export function porQueSigueVigente(estado: string, fin: string | null, hoy: string): string | null {
+  if (estado !== 'EJECUCION' || !fin || hoy >= fin) return null;
+  const [a, m, d] = fin.split('-');
+  return `el contrato sigue en ejecución hasta el ${d}/${m}/${a}: se radica cuando termine el plazo`;
+}
+
+/**
  * Si la etapa 10 está abierta.
  *
  * Se abre al radicar. Los procesos que ya la estaban trabajando antes de que
@@ -146,12 +182,25 @@ export interface RequisitoDeLiquidacion {
   informativo: boolean;
   activo: boolean;
   tramiteLiquidacion: ClaseTramiteLiquidacion | null;
+  /** A qué contratos se pide (156); sin él, a todos. */
+  contratoPasado?: AlcanceContratoPasado | null;
 }
 
-/** Los documentos de la 10.2 que se piden para esta clase: los suyos y los de las dos. */
-export function requisitosPara<T extends RequisitoDeLiquidacion>(requisitos: T[], clase: ClaseTramiteLiquidacion): T[] {
+/**
+ * Los documentos de la 10.2 que se piden para esta clase —los suyos y los de
+ * las dos—, y según el contrato sea de la plataforma o pasado (156).
+ */
+export function requisitosPara<T extends RequisitoDeLiquidacion>(
+  requisitos: T[],
+  clase: ClaseTramiteLiquidacion,
+  pasado = false,
+): T[] {
   return requisitos.filter(
-    (r) => r.activo && !r.informativo && (r.tramiteLiquidacion === null || r.tramiteLiquidacion === clase),
+    (r) =>
+      r.activo &&
+      !r.informativo &&
+      (r.tramiteLiquidacion === null || r.tramiteLiquidacion === clase) &&
+      seLePide(r.contratoPasado, pasado),
   );
 }
 

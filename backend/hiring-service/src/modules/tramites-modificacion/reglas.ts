@@ -19,6 +19,9 @@ import type {
 } from '../../entities/tramite-modificacion.entity';
 import { porQueNoAdmiteTipo, SituacionDelContrato } from '../modificaciones/reglas-por-tipo';
 
+import type { AlcanceContratoPasado } from '../../entities/documento-requerido.entity';
+import { seLePide } from './contrato-pasado';
+
 export const ACCIONES_MODIFICACION: AccionModificacion[] = ['APROBAR', 'DEVOLVER', 'NEGAR'];
 export const PAPELES_MODIFICACION: PapelModificacion[] = ['ABOGADO', 'REVISOR'];
 export const EFECTOS: TipoModificacion[] = [
@@ -33,11 +36,12 @@ export const EFECTOS: TipoModificacion[] = [
 ];
 
 /** Estados en que el trámite ya no se mueve. */
-export const ESTADOS_FINALES: EstadoTramiteModificacion[] = ['RECIBIDA', 'PUBLICADA', 'DESISTIDA', 'NEGADA'];
+export const ESTADOS_FINALES: EstadoTramiteModificacion[] = ['RECIBIDA', 'NO_VALIDA', 'PUBLICADA', 'DESISTIDA', 'NEGADA'];
 
 export const NOMBRE_ESTADO: Record<EstadoTramiteModificacion, string> = {
   RADICADA: 'Radicada',
   RECIBIDA: 'Recibida por Contratación',
+  NO_VALIDA: 'Proceso no válido',
   EN_REVISION: 'En revisión',
   DEVUELTA: 'Devuelta al área',
   MINUTA: 'Elaborando la minuta',
@@ -101,6 +105,24 @@ export function porQueNoAdmiteEfecto(situacion: SituacionDelContrato, efecto: Ti
   return porQueNoAdmiteTipo(situacion, efecto);
 }
 
+/**
+ * Por qué no se puede radicar otra solicitud sobre el mismo contrato, o `null`
+ * (AJUSTE-004 de QA, 30/11).
+ *
+ * Una sola en trámite a la vez: los cambios que se quieran hacer juntos van en
+ * la misma solicitud —prórroga y adición en una minuta—, y dos solicitudes
+ * abiertas sobre el mismo contrato se pisarían el valor o el plazo. Perfeccionada
+ * ya no estorba: el cambio está hecho y solo falta publicarlo.
+ */
+export function porQueNoAdmiteOtraSolicitud(
+  abiertas: { radicado: string; estado: EstadoTramiteModificacion }[],
+): string | null {
+  const activa = abiertas.find((t) => !ESTADOS_FINALES.includes(t.estado) && t.estado !== 'PERFECCIONADA');
+  return activa
+    ? `El contrato ya tiene una solicitud de modificación en trámite (${activa.radicado}, ${NOMBRE_ESTADO[activa.estado].toLowerCase()}). Incluye los cambios en esa solicitud, o espera a que termine, se niegue o se desista.`
+    : null;
+}
+
 // ---------------------------------------------------------- documentos --
 
 export interface RequisitoDeModificacion {
@@ -110,14 +132,17 @@ export interface RequisitoDeModificacion {
   informativo: boolean;
   activo: boolean;
   tiposModificacion: string[];
+  /** A qué contratos se pide (156); sin él, a todos. */
+  contratoPasado?: AlcanceContratoPasado | null;
 }
 
 /** Los documentos de la 9.5 que se piden para estos tipos: los generales y los de cada uno. */
-export function requisitosPara<T extends RequisitoDeModificacion>(requisitos: T[], tipos: string[]): T[] {
+export function requisitosPara<T extends RequisitoDeModificacion>(requisitos: T[], tipos: string[], pasado = false): T[] {
   return requisitos.filter(
     (r) =>
       r.activo &&
       !r.informativo &&
+      seLePide(r.contratoPasado, pasado) &&
       (r.tiposModificacion.length === 0 || r.tiposModificacion.some((t) => tipos.includes(t))),
   );
 }

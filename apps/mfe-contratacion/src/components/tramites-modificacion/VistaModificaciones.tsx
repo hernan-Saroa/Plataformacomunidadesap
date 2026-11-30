@@ -11,7 +11,7 @@ import { COLOR_ESTADO, DetalleModificacion } from './DetalleModificacion';
 import { RadicarModificacion } from './RadicarModificacion';
 
 type Filtro = 'mias' | 'abiertas' | 'todas';
-const CERRADAS = ['RECIBIDA', 'PUBLICADA', 'DESISTIDA', 'NEGADA'];
+const CERRADAS = ['RECIBIDA', 'NO_VALIDA', 'PUBLICADA', 'DESISTIDA', 'NEGADA'];
 
 /**
  * Módulo de Modificaciones (150): se radican aquí, fuera del proceso.
@@ -63,7 +63,7 @@ export function VistaModificaciones({ onVerProceso }: { onVerProceso?: (procesoI
     <div className="space-y-3 md:space-y-4">
       <ModuleHeader
         title="Modificaciones"
-        subtitle="Adiciones, prórrogas, cesiones y demás cambios a los contratos, también los que no están en la plataforma"
+        subtitle="Adiciones, prórrogas, cesiones y demás cambios a los contratos, también a los contratos pasados"
         icon={<FilePen className="w-5 h-5" />}
         color="#0F766E"
         buttons={

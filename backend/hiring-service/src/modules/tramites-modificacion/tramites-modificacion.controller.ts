@@ -32,6 +32,7 @@ import {
   CerrarModificacionDto,
   DecidirModificacionDto,
   GuardarCadenaModificacionDto,
+  GuardarCampoContratoPasadoDto,
   GuardarTipoModificacionDto,
   PerfeccionarModificacionDto,
   PublicarModificacionTramiteDto,
@@ -175,6 +176,13 @@ export class TramitesModificacionController {
     return this.service.recibir(id, dto, getHiringAccess(req));
   }
 
+  @Post(':id/no-valida')
+  @Puede('decidir', 'MOD')
+  @ApiOperation({ summary: 'Rechazar la notificación de un contrato pasado: proceso no válido, con el motivo' })
+  rechazar(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CerrarModificacionDto, @Req() req: any) {
+    return this.service.rechazar(id, dto, getHiringAccess(req));
+  }
+
   @Post(':id/asignar')
   @Puede('decidir', 'MOD')
   @ApiOperation({ summary: 'Asignar abogado y revisor; abre la revisión' })
@@ -272,6 +280,21 @@ export class ConfiguracionModificacionesController {
   @ApiOperation({ summary: 'Retirar un tipo de modificación', description: 'Se desactiva, no se borra.' })
   retirarTipo(@Param('codigo') codigo: string) {
     return this.service.retirarTipo(codigo);
+  }
+
+  @Get('campos-contrato-pasado')
+  @Puede('ver', undefined, { oPermiso: 'contratacion.config.manage' })
+  @ApiOperation({ summary: 'Datos que se piden de un contrato pasado, incluidos los retirados' })
+  camposContratoPasado() {
+    return this.service.camposContratoPasado();
+  }
+
+  @Post('campos-contrato-pasado')
+  @UseGuards(PermisosGuard)
+  @Permisos('contratacion.config.manage')
+  @ApiOperation({ summary: 'Crear o ajustar un dato de los contratos pasados', description: 'Se retira con activo=false; no se borra.' })
+  guardarCampoContratoPasado(@Body() dto: GuardarCampoContratoPasadoDto) {
+    return this.service.guardarCampoContratoPasado(dto);
   }
 
   @Get('cadenas-modificacion')

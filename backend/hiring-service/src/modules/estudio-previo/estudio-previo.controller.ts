@@ -91,7 +91,7 @@ export class EstudioPrevioController {
   }
 
   @Put(':id/estudio-previo')
-  @Puede('editar', '3.1')
+  @Puede('editar', '3.1', { oQuienCorrige: 'DATOS' })
   @ApiOperation({ summary: 'Guardar borrador (no valida campos obligatorios)' })
   guardar(
     @Param('id', ParseUUIDPipe) id: string,
@@ -189,7 +189,7 @@ export class EstudioPrevioController {
     @Body() dto: RevisarDto,
     @Req() req: any,
   ) {
-    return this.service.devolver(id, dto.observaciones ?? '', getHiringAccess(req));
+    return this.service.devolver(id, dto.observaciones ?? '', getHiringAccess(req), dto.devolverA ?? null);
   }
 
   @Post(':id/estudio-previo/devolver-desde-la-radicacion')

@@ -96,6 +96,8 @@ export class DocumentosRequeridosService {
         modalidades: f.modalidades,
         tipologias: f.tipologias,
         tiposModificacion: f.tiposModificacion ?? [],
+        tramiteLiquidacion: f.tramiteLiquidacion ?? null,
+        contratoPasado: f.contratoPasado ?? 'AMBOS',
         orden: f.orden,
         activo: f.activo,
         confirmado: f.confirmado,
@@ -140,6 +142,8 @@ export class DocumentosRequeridosService {
         modalidades: dto.modalidades ?? [],
         tipologias: dto.tipologias ?? [],
         tiposModificacion: dto.tiposModificacion ?? [],
+        tramiteLiquidacion: dto.tramiteLiquidacion ?? null,
+        contratoPasado: dto.contratoPasado ?? 'AMBOS',
         // Al final de la lista si no se dice otra cosa.
         orden: dto.orden ?? Math.max(0, ...existentes.map((e) => e.orden)) + 10,
         activo: true,
@@ -171,6 +175,8 @@ export class DocumentosRequeridosService {
       if (dto.modalidades !== undefined) fila.modalidades = dto.modalidades;
       if (dto.tipologias !== undefined) fila.tipologias = dto.tipologias;
       if (dto.tiposModificacion !== undefined) fila.tiposModificacion = dto.tiposModificacion;
+      if (dto.tramiteLiquidacion !== undefined) fila.tramiteLiquidacion = dto.tramiteLiquidacion;
+      if (dto.contratoPasado !== undefined) fila.contratoPasado = dto.contratoPasado;
       if (dto.orden !== undefined) fila.orden = dto.orden;
       if (dto.activo !== undefined) fila.activo = dto.activo;
 
@@ -218,6 +224,8 @@ export class DocumentosRequeridosService {
           modalidades: origen.modalidades,
           tipologias: origen.tipologias,
           tiposModificacion: origen.tiposModificacion,
+          tramiteLiquidacion: origen.tramiteLiquidacion,
+          contratoPasado: origen.contratoPasado,
           orden: Math.max(0, ...existentes.map((e) => e.orden)) + 10,
           activo: true,
           confirmado: true,

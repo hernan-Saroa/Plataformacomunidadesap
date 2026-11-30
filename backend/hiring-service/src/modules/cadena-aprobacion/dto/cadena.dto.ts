@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 
 /**
  * Una plantilla de cadena tal como llega de Configuración.
@@ -22,7 +22,7 @@ export class GuardarCadenaDto {
 
   @ApiProperty({
     description:
-      'Los escalones en orden: { nombre, roles, personas (id_person), papeles, reglaDecision: UNO|TODOS, acciones: APROBAR|DEVOLVER|NEGAR }',
+      'Los escalones en orden: { nombre, roles, personas (id_person), papeles, puestos, reglaDecision: UNO|TODOS, acciones: APROBAR|DEVOLVER|NEGAR, edicion: NO|DOCUMENTOS|DOCUMENTOS_Y_DATOS, devuelveAlArea, devuelveAEscalones: [orden] }',
     example: [
       { nombre: 'Revisión jurídica', roles: ['ABOGADO_REVISOR'], acciones: ['APROBAR', 'DEVOLVER'] },
       { nombre: 'Directora', roles: ['DIRECTORA_DE_CONTRATACION'], acciones: ['APROBAR', 'DEVOLVER', 'NEGAR'] },
@@ -37,4 +37,13 @@ export class GuardarCadenaDto {
   @IsOptional()
   @IsBoolean()
   permiteMismoAprobador?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Cuando un escalón aprueba lo que otro le devolvió dentro de la cadena: DIRECTO vuelve a quien lo devolvió; EN_ORDEN pasa otra vez por los de en medio. Por defecto DIRECTO.',
+    enum: ['DIRECTO', 'EN_ORDEN'],
+  })
+  @IsOptional()
+  @IsIn(['DIRECTO', 'EN_ORDEN'])
+  alCorregir?: 'DIRECTO' | 'EN_ORDEN';
 }

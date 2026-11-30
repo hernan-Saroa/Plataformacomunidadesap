@@ -6,6 +6,7 @@ import { useFirma } from './useFirma';
 import { HistorialRevisiones } from './HistorialRevisiones';
 import { ElegirSoportes } from './ElegirSoportes';
 import { EscalonesDeLaRonda } from './EscalonesDeLaRonda';
+import { Destino, DestinoDeDevolucion, destinoInicial } from './DestinoDeDevolucion';
 
 interface Props {
   procesoId: string;
@@ -117,6 +118,8 @@ export function AprobacionDeLaActividad({
   const [comentario, setComentario] = useState('');
   /** Las correcciones marcadas que acompañan la devolución (migraciones 091 y 093). */
   const [soportes, setSoportes] = useState<File[]>([]);
+  /** A quién se devuelve (149): quien envió, o un escalón de la cadena. */
+  const [destino, setDestino] = useState<Destino>(null);
 
   /**
    * La firma es de quien aprueba, no de quien envió: cada quien firma su
@@ -131,7 +134,16 @@ export function AprobacionDeLaActividad({
    */
   const escalones = a.ronda?.escalones ?? [];
   const actual = escalones.find((e) => e.estado === 'PENDIENTE');
-  const siguiente = actual ? escalones.find((e) => e.orden > actual.orden) : undefined;
+  // Tras una devolución dentro de la cadena (149) sigue quien la devolvió, no
+  // el siguiente por número: el servidor lo calcula.
+  const siguiente =
+    a.ronda?.siguiente !== undefined
+      ? (a.ronda.siguiente ?? undefined)
+      : actual
+        ? escalones.find((e) => e.orden > actual.orden)
+        : undefined;
+  const destinos = a.ronda?.destinos ?? [];
+  const soloAQuienEnvio = destinos.length <= 1 && (destinos[0]?.escalon ?? null) === null;
   const puede = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR') => a.acciones.includes(accion);
 
   /**
@@ -390,12 +402,13 @@ export function AprobacionDeLaActividad({
                   aria-label="Observaciones de la devolución"
                   className={campo}
                 />
+                <DestinoDeDevolucion ronda={a.ronda} valor={destino} onCambio={setDestino} />
                 <ElegirSoportes archivos={soportes} onCambio={setSoportes} />
                 <div className="flex flex-col gap-1.5">
                   <button
                     type="button"
                     className={`${secundario} justify-center w-full`}
-                    onClick={() => a.devolver(motivo, soportes)}
+                    onClick={() => a.devolver(motivo, soportes, destino)}
                     disabled={a.guardando || !motivo.trim()}
                   >
                     <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -436,11 +449,14 @@ export function AprobacionDeLaActividad({
                   <button
                     type="button"
                     className={`${secundario} justify-center w-full`}
-                    onClick={() => setDevolviendo(true)}
+                    onClick={() => {
+                      setDestino(destinoInicial(a.ronda));
+                      setDevolviendo(true);
+                    }}
                     disabled={a.guardando}
                   >
                     <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    Devolver a quien la envió
+                    {soloAQuienEnvio ? 'Devolver a quien la envió' : 'Devolver'}
                   </button>
                 ) : null}
                 {puede('NEGAR') ? (

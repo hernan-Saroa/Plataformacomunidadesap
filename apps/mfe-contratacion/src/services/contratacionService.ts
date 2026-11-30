@@ -106,6 +106,8 @@ import {
   DatosCitacion,
   DatosAudienciaCelebrada,
   DatosNotificacion,
+  CampoContratoPasadoConfig,
+  ParaRadicarLiquidacionPasado,
   EstadoRegistroPresupuestal,
   DatosExpedicionRp,
   EstadoPublicacionContrato,
@@ -179,6 +181,8 @@ import {
   ProblemaDePuestos,
   Puesto,
   PuestosDelProceso,
+  AlCorregir,
+  CambioDeCorreccion,
   EscalonConfigurado,
   PapelEscalon,
   RondaDeAprobacion,
@@ -1105,6 +1109,13 @@ export const contratacionService = {
     pedir<EstadoSegundaSesion>(`/procesos/${procesoId}/segunda-sesion-comite/sesiones`, {
       method: 'POST',
       body: conArchivo({ ...datos, firma: datos.firma ? JSON.stringify(datos.firma) : undefined }, acta),
+    }),
+
+  /** Da por atendidos los ajustes a los que el Comité sujetó su recomendación (155). */
+  atenderAjustesComite: (procesoId: string, nota?: string) =>
+    pedir<EstadoComiteContratacion>(`/procesos/${procesoId}/comite-contratacion/ajustes-atendidos`, {
+      method: 'POST',
+      body: JSON.stringify({ nota }),
     }),
 
   /** Deja constancia de que el proceso no pasó por comité, por cuantía. */
@@ -2391,11 +2402,14 @@ export const contratacionService = {
       { method: 'POST', body: JSON.stringify({ observaciones, firma }) },
     ),
 
-  /** Numeral 3.4: devuelve al gestor con observaciones (obligatorias). */
-  devolver: (procesoId: string, observaciones: string) =>
-    pedir<{ estado: string; decision: string; revisadoPor: string }>(
+  /**
+   * Numeral 3.4: devuelve al gestor con observaciones (obligatorias), o a un
+   * escalón anterior de la cadena con `devolverA` (149).
+   */
+  devolver: (procesoId: string, observaciones: string, devolverA?: number | null) =>
+    pedir<{ estado: string; decision: string; revisadoPor: string; devueltoA?: number | null }>(
       `/procesos/${procesoId}/estudio-previo/devolver`,
-      { method: 'POST', body: JSON.stringify({ observaciones }) },
+      { method: 'POST', body: JSON.stringify({ observaciones, devolverA: devolverA ?? undefined }) },
     ),
 
   /**
@@ -2515,6 +2529,13 @@ export const contratacionService = {
       body: JSON.stringify({ nota }),
     }),
 
+  /** Rechaza la notificación de un contrato pasado: proceso no válido (156). */
+  rechazarNotificacionModificacion: (id: string, motivo: string) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/no-valida`, {
+      method: 'POST',
+      body: JSON.stringify({ motivo }),
+    }),
+
   asignarModificacion: (id: string, abogadoId: string, revisorId: string) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/asignar`, {
       method: 'POST',
@@ -2580,6 +2601,46 @@ export const contratacionService = {
   },
 
   bandejaLiquidaciones: () => pedir<TramiteLiquidacionResumen[]>('/tramites-liquidacion'),
+
+  /** Datos y documentos que se piden para la liquidación o el cierre de un contrato pasado (156). */
+  paraRadicarLiquidacionPasado: (clase: 'LIQUIDACION' | 'CIERRE') =>
+    pedir<ParaRadicarLiquidacionPasado>(`/tramites-liquidacion/contrato-pasado?clase=${clase}`),
+
+  radicarLiquidacionPasado: (
+    datos: {
+      clase: 'LIQUIDACION' | 'CIERRE';
+      contratoNumero: string;
+      observaciones?: string;
+      datosContrato: Record<string, string | number>;
+    },
+    documentos: Record<string, File>,
+  ) => {
+    const cuerpo = new FormData();
+    cuerpo.append('datos', JSON.stringify(datos));
+    for (const [requisitoId, archivo] of Object.entries(documentos)) cuerpo.append(requisitoId, archivo);
+    return pedir<TramiteLiquidacionDetalle>('/tramites-liquidacion/contrato-pasado', { method: 'POST', body: cuerpo });
+  },
+
+  recibirLiquidacionPasado: (id: string, nota?: string) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/recibir`, {
+      method: 'POST',
+      body: JSON.stringify({ nota }),
+    }),
+
+  rechazarLiquidacionPasado: (id: string, motivo: string) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/no-valida`, {
+      method: 'POST',
+      body: JSON.stringify({ motivo }),
+    }),
+
+  /** Configuración › Contratos pasados: los datos que se piden (156). */
+  camposContratoPasado: () => pedir<CampoContratoPasadoConfig[]>('/configuracion/campos-contrato-pasado'),
+
+  guardarCampoContratoPasado: (datos: Partial<CampoContratoPasadoConfig> & { etiqueta: string; tipo: string }) =>
+    pedir<CampoContratoPasadoConfig>('/configuracion/campos-contrato-pasado', {
+      method: 'POST',
+      body: JSON.stringify(datos),
+    }),
 
   tramiteLiquidacion: (id: string) => pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}`),
 
@@ -3744,6 +3805,7 @@ export const contratacionService = {
       descripcion?: string;
       escalones: EscalonConfigurado[];
       permiteMismoAprobador: boolean;
+      alCorregir?: AlCorregir;
     },
   ) =>
     pedir<{ id: string }>(`/configuracion/cadenas-aprobacion${id ? `/${id}` : ''}`, {
@@ -3816,11 +3878,25 @@ export const contratacionService = {
       { method: 'POST', body: conArchivo({}, archivo) },
     ),
 
-  devolverActividad: (procesoId: string, numeral: string, observaciones: string) =>
+  /**
+   * Sin `devolverA` vuelve a quien la envió; con él, al escalón de la cadena
+   * con ese orden (149), y la revisión sigue.
+   */
+  devolverActividad: (procesoId: string, numeral: string, observaciones: string, devolverA?: number | null) =>
     pedir(`/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/devolver`, {
       method: 'POST',
-      body: JSON.stringify({ observaciones }),
+      body: JSON.stringify({ observaciones, devolverA: devolverA ?? undefined }),
     }),
+
+  /**
+   * Quien revisa empieza a corregir lo enviado (149): la nota le llega a quien
+   * envió, y los cambios que siguen quedan anotados en ella. También para la 3.1.
+   */
+  abrirCorreccion: (procesoId: string, numeral: string, nota: string) =>
+    pedir<{ id: string; nota: string; cambios: CambioDeCorreccion[] }>(
+      `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/correccion`,
+      { method: 'POST', body: JSON.stringify({ nota }) },
+    ),
 
   /** Solo en un escalón configurado para negar: termina el proceso (migración 101). */
   negarActividad: (procesoId: string, numeral: string, observaciones: string) =>

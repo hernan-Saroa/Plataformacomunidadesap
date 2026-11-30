@@ -44,6 +44,7 @@ export class TipoDeModificacion {
 export type EstadoTramiteModificacion =
   | 'RADICADA'
   | 'RECIBIDA'
+  | 'NO_VALIDA'
   | 'EN_REVISION'
   | 'DEVUELTA'
   | 'MINUTA'
@@ -54,14 +55,50 @@ export type EstadoTramiteModificacion =
   | 'DESISTIDA'
   | 'NEGADA';
 
-/** Lo que el área cuenta de un contrato que no está en la plataforma. Nada se valida. */
-export interface DatosContratoAntiguo {
-  contratista?: string;
-  objeto?: string;
-  valor?: number;
-  plazo?: string;
-  supervisor?: string;
-  secopUrl?: string;
+/**
+ * Lo que el área cuenta de un contrato pasado, por código de campo
+ * (Configuración › Contratos pasados, 156).
+ */
+export type DatosContratoAntiguo = Record<string, string | number>;
+
+export type TipoCampoContratoPasado = 'TEXTO' | 'PARRAFO' | 'NUMERO' | 'MONEDA' | 'FECHA' | 'ENLACE';
+
+/**
+ * Un dato que se pide de un contrato anterior a la plataforma al radicar su
+ * modificación o su liquidación (156).
+ */
+@Entity('campos_contrato_pasado', { schema: 'hiring' })
+export class CampoContratoPasado {
+  /** Clave del valor en `datos_contrato`; no cambia, porque lo radicado la nombra. */
+  @PrimaryColumn({ length: 60 })
+  codigo: string;
+
+  @Column({ length: 200 })
+  etiqueta: string;
+
+  @Column({ type: 'text', nullable: true })
+  ayuda: string | null;
+
+  @Column({ length: 12, default: 'TEXTO' })
+  tipo: TipoCampoContratoPasado;
+
+  @Column({ default: false })
+  obligatorio: boolean;
+
+  @Column({ name: 'en_modificacion', default: true })
+  enModificacion: boolean;
+
+  @Column({ name: 'en_liquidacion', default: true })
+  enLiquidacion: boolean;
+
+  @Column({ default: true })
+  activo: boolean;
+
+  @Column({ default: 100 })
+  orden: number;
+
+  @Column({ default: false })
+  confirmado: boolean;
 }
 
 @Entity('tramites_modificacion', { schema: 'hiring' })
@@ -329,6 +366,7 @@ export class EventoTramiteModificacion {
 
 export const ENTIDADES_TRAMITE_MODIFICACION = [
   TipoDeModificacion,
+  CampoContratoPasado,
   TramiteModificacion,
   DocumentoTramiteModificacion,
   CadenaModificacion,

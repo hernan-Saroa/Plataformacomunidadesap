@@ -12,6 +12,8 @@ export type ClaseTramiteLiquidacion = 'LIQUIDACION' | 'CIERRE';
 
 export type EstadoTramiteLiquidacion =
   | 'RADICADA'
+  | 'RECIBIDA'
+  | 'NO_VALIDA'
   | 'EN_REVISION'
   | 'DEVUELTA'
   | 'ACTA'
@@ -33,11 +35,20 @@ export class TramiteLiquidacion {
   @Column({ length: 12 })
   clase: ClaseTramiteLiquidacion;
 
-  @Column({ name: 'proceso_id', type: 'uuid' })
-  procesoId: string;
+  /** NULL en un contrato pasado (156): no tiene proceso en la plataforma. */
+  @Column({ name: 'proceso_id', type: 'uuid', nullable: true })
+  procesoId: string | null;
 
-  @Column({ name: 'contrato_id', type: 'uuid' })
-  contratoId: string;
+  @Column({ name: 'contrato_id', type: 'uuid', nullable: true })
+  contratoId: string | null;
+
+  /** Solo en un contrato pasado: el número que dio el área. */
+  @Column({ name: 'contrato_numero', type: 'varchar', length: 60, nullable: true })
+  contratoNumero: string | null;
+
+  /** Solo en un contrato pasado: los datos de Configuración › Contratos pasados. */
+  @Column({ name: 'datos_contrato', type: 'jsonb', default: () => "'{}'::jsonb" })
+  datosContrato: Record<string, string | number>;
 
   @Column({ length: 20, default: 'RADICADA' })
   estado: EstadoTramiteLiquidacion;
@@ -93,6 +104,15 @@ export class TramiteLiquidacion {
 
   @Column({ name: 'publicada_at', type: 'timestamptz', nullable: true })
   publicadaAt: Date | null;
+
+  @Column({ name: 'nota_recibido', type: 'text', nullable: true })
+  notaRecibido: string | null;
+
+  @Column({ name: 'recibida_por', type: 'varchar', length: 200, nullable: true })
+  recibidaPor: string | null;
+
+  @Column({ name: 'recibida_at', type: 'timestamptz', nullable: true })
+  recibidaAt: Date | null;
 
   @Column({ name: 'motivo_cierre', type: 'text', nullable: true })
   motivoCierre: string | null;

@@ -14,6 +14,8 @@ import {
 } from '@nestjs/common';
 import { AnyFilesInterceptor, FileFieldsInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { unlink } from 'fs/promises';
 import { join } from 'path';
 
@@ -26,6 +28,8 @@ import {
   DevolverAlAreaDto,
   EvidenciaSecopDto,
   PerfeccionarLiquidacionDto,
+  RadicarLiquidacionPasadoDto,
+  RecibirLiquidacionPasadoDto,
   ReenviarLiquidacionDto,
 } from './dto/tramites-liquidacion.dto';
 import { ArchivoSubido, TramitesLiquidacionService } from './tramites-liquidacion.service';
@@ -110,6 +114,39 @@ export class TramitesLiquidacionController {
     return this.service.bandeja(getHiringAccess(req));
   }
 
+  @Get('tramites-liquidacion/contrato-pasado')
+  @ApiOperation({ summary: 'Datos y documentos que se piden para la liquidación o el cierre de un contrato pasado' })
+  paraRadicarPasado(@Query('clase') clase: string) {
+    if (clase !== 'LIQUIDACION' && clase !== 'CIERRE') throw new BadRequestException('La clase es LIQUIDACION o CIERRE');
+    return this.service.paraRadicarPasado(clase);
+  }
+
+  @Post('tramites-liquidacion/contrato-pasado')
+  @UseInterceptors(AnyFilesInterceptor(CARGA))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Radicar la liquidación o el cierre de un contrato anterior a la plataforma',
+    description:
+      'El campo `datos` lleva el JSON de RadicarLiquidacionPasadoDto; cada documento va en un campo cuyo nombre es el id del requisito.',
+  })
+  radicarPasado(@Body('datos') datos: string, @UploadedFiles() files: any[] = [], @Req() req: any) {
+    return conArchivos(files, async (archivos) => {
+      let bruto: unknown;
+      try {
+        bruto = JSON.parse(datos ?? '');
+      } catch {
+        throw new BadRequestException('Los datos del trámite no llegaron bien');
+      }
+      const dto = plainToInstance(RadicarLiquidacionPasadoDto, bruto);
+      const errores = await validate(dto, { whitelist: true });
+      if (errores.length) {
+        const mensajes = errores.flatMap((e) => Object.values(e.constraints ?? { otro: `${e.property} no es válido` }));
+        throw new BadRequestException(mensajes.join('. '));
+      }
+      return this.service.radicarPasado(dto, archivos, getHiringAccess(req));
+    });
+  }
+
   @Get('tramites-liquidacion/candidatos')
   @ApiOperation({ summary: 'Quiénes pueden ser abogado de una liquidación o de un cierre' })
   candidatos(@Query('clase') clase: string) {
@@ -135,6 +172,18 @@ export class TramitesLiquidacionController {
   ) {
     exigirArchivo(file, 'el documento');
     return conArchivos([file], ([archivo]) => this.service.subirDocumento(id, requisitoId, archivo, getHiringAccess(req)));
+  }
+
+  @Post('tramites-liquidacion/:id/recibir')
+  @ApiOperation({ summary: 'Dar por recibida la liquidación o el cierre de un contrato pasado' })
+  recibirPasado(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RecibirLiquidacionPasadoDto, @Req() req: any) {
+    return this.service.recibirPasado(id, dto, getHiringAccess(req));
+  }
+
+  @Post('tramites-liquidacion/:id/no-valida')
+  @ApiOperation({ summary: 'Rechazar la de un contrato pasado: proceso no válido, con el motivo' })
+  rechazarPasado(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DesistirLiquidacionDto, @Req() req: any) {
+    return this.service.rechazarPasado(id, dto, getHiringAccess(req));
   }
 
   @Post('tramites-liquidacion/:id/asignar')

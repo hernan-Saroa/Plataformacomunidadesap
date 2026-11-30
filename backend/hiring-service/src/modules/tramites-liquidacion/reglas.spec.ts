@@ -3,6 +3,8 @@ import {
   CAUSAL_PSPAG,
   claseDelContrato,
   esResponsable,
+  finDelPlazo,
+  porQueSigueVigente,
   etapa10Abierta,
   faltanDeLaEtapa9,
   motivoParaNoDecidir,
@@ -163,5 +165,23 @@ describe('radicadoDe', () => {
   it('distingue la clase en el prefijo', () => {
     expect(radicadoDe('LIQUIDACION', 2026, 7)).toBe('LIQ-2026-0007');
     expect(radicadoDe('CIERRE', 2026, 12)).toBe('CIE-2026-0012');
+  });
+});
+
+describe('la liquidación se radica cuando termina el plazo de ejecución (AJUSTE-005 de QA)', () => {
+  it('el plazo vence al sumar los días al inicio, o en la fecha cierta pactada', () => {
+    expect(finDelPlazo('2026-01-01', 30, null)).toBe('2026-01-31');
+    expect(finDelPlazo(null, null, '2026-06-30')).toBe('2026-06-30');
+    expect(finDelPlazo(null, null, null)).toBeNull();
+  });
+
+  it('no se radica mientras el contrato en ejecución siga en plazo', () => {
+    expect(porQueSigueVigente('EJECUCION', '2026-12-31', '2026-11-30')).toMatch(/31\/12\/2026/);
+  });
+
+  it('se radica cuando el plazo terminó, si se terminó anticipadamente o si no se conoce el fin', () => {
+    expect(porQueSigueVigente('EJECUCION', '2026-11-30', '2026-11-30')).toBeNull();
+    expect(porQueSigueVigente('TERMINADO', '2026-12-31', '2026-11-30')).toBeNull();
+    expect(porQueSigueVigente('EJECUCION', null, '2026-11-30')).toBeNull();
   });
 });

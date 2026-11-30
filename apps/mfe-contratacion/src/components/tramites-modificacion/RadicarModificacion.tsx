@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Search, Send } from 'lucide-react';
+import { ArrowLeft, Archive, Building2, Search, Send } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -11,6 +11,7 @@ import {
 } from '../../types';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { hoyEnBogota } from '../shared/fechas';
+import { CamposContratoPasado, camposQueFaltan, datosParaEnviar, seLePide } from './ContratoPasado';
 
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
@@ -23,9 +24,11 @@ const Etiqueta = ({ htmlFor, children, obligatorio }: { htmlFor: string; childre
 /**
  * Radicar una modificación (150).
  *
- * Primero el número del contrato: si está en la plataforma la modificación se
- * vincula —solo ahora, nunca después— y lleva el flujo completo; si no, es una
- * notificación de un contrato antiguo, y basta con los tipos y los documentos.
+ * Primero se elige el contrato. Uno de la plataforma se busca por número y la
+ * modificación se vincula —solo ahora, nunca después— y lleva el flujo
+ * completo. Uno pasado, firmado antes de la plataforma (156), se radica como
+ * notificación con los datos y documentos que pide Configuración › Contratos
+ * pasados; Contratación la recibe o la rechaza como proceso no válido.
  */
 export function RadicarModificacion({
   onVolver,
@@ -41,7 +44,8 @@ export function RadicarModificacion({
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [cambios, setCambios] = useState<Record<string, CambioARadicar>>({});
   const [justificacion, setJustificacion] = useState('');
-  const [datosContrato, setDatosContrato] = useState({ contratista: '', objeto: '', valor: '', plazo: '', supervisor: '', secopUrl: '' });
+  const [origen, setOrigen] = useState<'PLATAFORMA' | 'PASADO'>('PLATAFORMA');
+  const [valoresPasado, setValoresPasado] = useState<Record<string, string>>({});
   const [archivos, setArchivos] = useState<Record<string, File | null>>({});
   const [enviando, setEnviando] = useState(false);
 
@@ -52,7 +56,18 @@ export function RadicarModificacion({
       .catch((err: any) => toast.error('No se pudieron leer los tipos de modificación', { description: err.message }));
   }, []);
 
-  const vinculado = buscado?.encontrado ? buscado : null;
+  const pasado = origen === 'PASADO';
+  const vinculado = !pasado && buscado?.encontrado ? buscado : null;
+  /** Ya se sabe cuál es el contrato: se puede seguir con el resto. */
+  const contratoListo = pasado ? numero.trim().length > 0 : !!vinculado;
+  const camposPasado = catalogo?.campos ?? [];
+  const faltanDatos = pasado ? camposQueFaltan(camposPasado, valoresPasado) : [];
+
+  const elegirOrigen = (o: 'PLATAFORMA' | 'PASADO') => {
+    setOrigen(o);
+    setBuscado(null);
+    setElegidos([]);
+  };
 
   const buscar = async () => {
     if (!numero.trim()) return;
@@ -86,30 +101,29 @@ export function RadicarModificacion({
   const requisitos = useMemo(
     () =>
       (catalogo?.requisitos ?? []).filter(
-        (r) => r.tiposModificacion.length === 0 || r.tiposModificacion.some((t) => elegidos.includes(t)),
+        (r) =>
+          seLePide(r.contratoPasado, pasado) &&
+          (r.tiposModificacion.length === 0 || r.tiposModificacion.some((t) => elegidos.includes(t))),
       ),
-    [catalogo, elegidos],
+    [catalogo, elegidos, pasado],
   );
 
   const faltan = requisitos.filter((r) => r.obligatorio && !archivos[r.id]).map((r) => r.nombre);
-  const listo = !!buscado && elegidos.length > 0 && justificacion.trim().length >= 10 && faltan.length === 0;
+  const listo =
+    contratoListo && faltanDatos.length === 0 && elegidos.length > 0 && justificacion.trim().length >= 10 && faltan.length === 0;
 
   const radicar = async () => {
-    if (!buscado || !listo) return;
+    if (!listo) return;
     setEnviando(true);
     try {
-      const datos = Object.fromEntries(
-        Object.entries(datosContrato)
-          .filter(([, v]) => v.trim())
-          .map(([k, v]) => [k, k === 'valor' ? Number(v) : v.trim()]),
-      );
       const tramite = await contratacionService.radicarModificacion(
         {
           contratoNumero: vinculado ? vinculado.contrato.numero : numero.trim(),
           contratoId: vinculado?.contrato.id,
+          contratoPasado: pasado,
           cambios: elegidos.map((c) => (vinculado ? cambio(c) : { tipo: c })),
           justificacion: justificacion.trim(),
-          ...(vinculado ? {} : { datosContrato: datos }),
+          ...(pasado ? { datosContrato: datosParaEnviar(camposPasado, valoresPasado) } : {}),
         },
         Object.fromEntries(Object.entries(archivos).filter(([id, f]) => f && requisitos.some((r) => r.id === id))) as Record<string, File>,
       );
@@ -250,6 +264,29 @@ export function RadicarModificacion({
 
       <section className="bg-white border border-gray-200 rounded-xl px-4 py-4 space-y-3">
         <h2 className="text-[13px] font-extrabold text-slate-800 m-0">1. Contrato que se modifica</h2>
+        <div role="radiogroup" aria-label="De dónde es el contrato" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {([
+            ['PLATAFORMA', <Building2 key="p" className="w-4 h-4" />, 'Contrato de la plataforma', 'Se busca por número y la modificación lleva el flujo completo.'],
+            ['PASADO', <Archive key="a" className="w-4 h-4" />, 'Contrato pasado', 'Firmado antes de la plataforma: se radica como notificación a Contratación.'],
+          ] as const).map(([valor, icono, titulo, ayuda]) => (
+            <button
+              key={valor}
+              type="button"
+              role="radio"
+              aria-checked={origen === valor}
+              onClick={() => elegirOrigen(valor)}
+              className={`text-left rounded-lg border px-3 py-2.5 transition-colors ${
+                origen === valor ? 'border-[#003DA5] bg-blue-50 ring-2 ring-[#003DA5]/20' : 'border-gray-200 bg-white hover:bg-slate-50'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 text-[12.5px] font-extrabold text-slate-800">
+                {icono} {titulo}
+              </span>
+              <span className="block text-[11px] text-slate-500 mt-0.5">{ayuda}</span>
+            </button>
+          ))}
+        </div>
+
         <div className="flex gap-2 items-end flex-wrap">
           <div className="flex-1" style={{ minWidth: 220 }}>
             <Etiqueta htmlFor="mod-numero" obligatorio>Número del contrato</Etiqueta>
@@ -261,12 +298,14 @@ export function RadicarModificacion({
                 setNumero(e.target.value);
                 setBuscado(null);
               }}
-              onKeyDown={(e) => e.key === 'Enter' && buscar()}
+              onKeyDown={(e) => !pasado && e.key === 'Enter' && buscar()}
             />
           </div>
-          <BotonSecundario icono={<Search className="w-3.5 h-3.5" />} onClick={buscar} disabled={buscando || !numero.trim()}>
-            Buscar
-          </BotonSecundario>
+          {!pasado && (
+            <BotonSecundario icono={<Search className="w-3.5 h-3.5" />} onClick={buscar} disabled={buscando || !numero.trim()}>
+              Buscar
+            </BotonSecundario>
+          )}
         </div>
 
         {vinculado && (
@@ -276,38 +315,28 @@ export function RadicarModificacion({
             no se puede hacer después.
           </Aviso>
         )}
-        {buscado && !buscado.encontrado && (
+        {!pasado && buscado && !buscado.encontrado && (
+          <Aviso tono="error" titulo={`No hay un contrato ${buscado.numero} en la plataforma`}>
+            Revisa el número. Si el contrato se firmó antes de la plataforma, elige «Contrato pasado».
+          </Aviso>
+        )}
+        {pasado && (
           <>
-            <Aviso tono="aviso" titulo="Contrato que no está en la plataforma: se radica como notificación">
-              Le llega a la Dirección de Contratación con los documentos, y el trámite se hace por fuera. Puedes contar
-              lo que sepas del contrato; nada de esto es obligatorio.
+            <Aviso tono="aviso" titulo="Se radica como notificación">
+              Le llega a la Dirección de Contratación con los datos y los documentos, y el trámite se hace por fuera.
+              Contratación la da por recibida o la rechaza como proceso no válido.
             </Aviso>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {([
-                ['contratista', 'Contratista'],
-                ['objeto', 'Objeto'],
-                ['valor', 'Valor inicial'],
-                ['plazo', 'Plazo'],
-                ['supervisor', 'Supervisor'],
-                ['secopUrl', 'Enlace en SECOP'],
-              ] as const).map(([clave, etiqueta]) => (
-                <div key={clave}>
-                  <Etiqueta htmlFor={`mod-ant-${clave}`}>{etiqueta}</Etiqueta>
-                  <input
-                    id={`mod-ant-${clave}`}
-                    type={clave === 'valor' ? 'number' : 'text'}
-                    className={campo}
-                    value={datosContrato[clave]}
-                    onChange={(e) => setDatosContrato((d) => ({ ...d, [clave]: e.target.value }))}
-                  />
-                </div>
-              ))}
-            </div>
+            <CamposContratoPasado
+              prefijo="mod-pasado"
+              campos={camposPasado}
+              valores={valoresPasado}
+              onCambiar={(codigo, valor) => setValoresPasado((v) => ({ ...v, [codigo]: valor }))}
+            />
           </>
         )}
       </section>
 
-      {buscado && (
+      {contratoListo && (
         <section className="bg-white border border-gray-200 rounded-xl px-4 py-4 space-y-3">
           <h2 className="text-[13px] font-extrabold text-slate-800 m-0">2. Qué se modifica</h2>
           <p className="text-[11.5px] text-slate-500 m-0">
@@ -356,7 +385,7 @@ export function RadicarModificacion({
         </section>
       )}
 
-      {buscado && elegidos.length > 0 && (
+      {contratoListo && elegidos.length > 0 && (
         <section className="bg-white border border-gray-200 rounded-xl px-4 py-4 space-y-3">
           <h2 className="text-[13px] font-extrabold text-slate-800 m-0">3. Documentos</h2>
           {requisitos.length === 0 && (
@@ -376,14 +405,16 @@ export function RadicarModificacion({
         </section>
       )}
 
-      {buscado && (
+      {contratoListo && (
         <div className="flex items-center gap-3 flex-wrap">
           <Boton icono={<Send className="w-3.5 h-3.5" />} onClick={radicar} disabled={!listo || enviando}>
             {enviando ? 'Radicando…' : vinculado ? 'Radicar la modificación' : 'Radicar la notificación'}
           </Boton>
           {!listo && (
             <p className="text-[11px] text-slate-500 m-0">
-              {elegidos.length === 0
+              {faltanDatos.length
+                ? `Faltan datos del contrato: ${faltanDatos.join(', ')}.`
+                : elegidos.length === 0
                 ? 'Elige al menos un tipo de modificación.'
                 : justificacion.trim().length < 10
                   ? 'Escribe la justificación.'

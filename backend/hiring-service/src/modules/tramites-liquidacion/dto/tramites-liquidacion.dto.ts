@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsDateString, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsDateString, IsIn, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 
 import type { TipoLiquidacion } from '../../../entities/acta-liquidacion.entity';
 import { ACCIONES_LIQUIDACION } from '../reglas';
@@ -98,4 +98,39 @@ export class DesistirLiquidacionDto {
   @IsNotEmpty({ message: 'Di por qué se desiste' })
   @MaxLength(2000)
   motivo: string;
+}
+
+/**
+ * La liquidación o el cierre de un contrato pasado (156). Llega como JSON en
+ * el campo `datos` del formulario, con un archivo por documento requerido.
+ */
+export class RadicarLiquidacionPasadoDto {
+  @ApiProperty({ enum: ['LIQUIDACION', 'CIERRE'], description: 'CIERRE es el de los PSPAG; los demás se liquidan.' })
+  @IsIn(['LIQUIDACION', 'CIERRE'])
+  clase: 'LIQUIDACION' | 'CIERRE';
+
+  @ApiProperty({ example: 'CD-2024-0456' })
+  @IsString()
+  @IsNotEmpty({ message: 'Escribe el número del contrato' })
+  @MaxLength(60)
+  contratoNumero: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  observaciones?: string;
+
+  @ApiPropertyOptional({ description: 'Los datos de Configuración › Contratos pasados, por código.' })
+  @IsOptional()
+  @IsObject()
+  datosContrato?: Record<string, unknown>;
+}
+
+export class RecibirLiquidacionPasadoDto {
+  @ApiPropertyOptional({ example: 'Se tramita por fuera con la abogada asignada.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  nota?: string;
 }

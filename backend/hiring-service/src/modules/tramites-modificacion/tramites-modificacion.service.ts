@@ -25,6 +25,7 @@ import { RegistroPresupuestal } from '../../entities/registro-presupuestal.entit
 import { SupervisionContrato } from '../../entities/supervision-contrato.entity';
 import {
   CadenaModificacion,
+  CampoContratoPasado,
   ClaseDocumentoTramite,
   DocumentoTramiteModificacion,
   EventoTramiteModificacion,
@@ -35,6 +36,7 @@ import {
 } from '../../entities/tramite-modificacion.entity';
 import { ModificacionesService } from '../modificaciones/modificaciones.service';
 import { Campana } from '../notificaciones/campana';
+import { camposPara, validarDatosPasado } from './contrato-pasado';
 import {
   CambioDto,
   CerrarModificacionDto,
@@ -53,6 +55,7 @@ import {
   motivoParaNoDecidir,
   NOMBRE_ESTADO,
   porQueNoAdmiteEfecto,
+  porQueNoAdmiteOtraSolicitud,
   porQueNoSeCombinan,
   radicadoDe,
   requisitosPara,
@@ -109,7 +112,15 @@ export class TramitesModificacionService {
       order: { orden: 'ASC', nombre: 'ASC' },
     });
     const requisitos = await this.requisitos();
+    const campos = camposPara(await this.camposPasado(), 'MODIFICACION');
     return {
+      campos: campos.map((c) => ({
+        codigo: c.codigo,
+        etiqueta: c.etiqueta,
+        ayuda: c.ayuda,
+        tipo: c.tipo,
+        obligatorio: c.obligatorio,
+      })),
       tipos: tipos.map((t) => ({
         codigo: t.codigo,
         nombre: t.nombre,
@@ -124,6 +135,7 @@ export class TramitesModificacionService {
         obligatorio: r.obligatorio,
         plantillaCodigo: r.plantillaCodigo,
         tiposModificacion: r.tiposModificacion ?? [],
+        contratoPasado: r.contratoPasado ?? 'AMBOS',
       })),
     };
   }
@@ -247,7 +259,8 @@ export class TramitesModificacionService {
       where: { tramiteId: id },
       order: { createdAt: 'ASC' },
     });
-    const requisitos = requisitosPara(await this.requisitos(), tramite.tipos);
+    const requisitos = requisitosPara(await this.requisitos(), tramite.tipos, !tramite.contratoId);
+    const campos = tramite.contratoId ? [] : await this.camposPasado();
     const rondas = await em.getRepository(RondaModificacion).find({
       where: { tramiteId: id },
       order: { iniciadaAt: 'ASC' },
@@ -265,6 +278,9 @@ export class TramitesModificacionService {
       ...this.resumen(tramite, nombres),
       justificacion: tramite.justificacion,
       datosContrato: tramite.datosContrato,
+      // Las etiquetas de lo que se contó del contrato pasado, también de los
+      // campos que después se retiraron.
+      camposContrato: campos.map((c) => ({ codigo: c.codigo, etiqueta: c.etiqueta, tipo: c.tipo })),
       contrato: contrato
         ? {
             id: contrato.id,
@@ -342,6 +358,14 @@ export class TramitesModificacionService {
   // ------------------------------------------------------------ radicar --
 
   async radicar(dto: RadicarModificacionDto, archivos: ArchivoSubido[], acceso: HiringAccess) {
+    // Contrato pasado (156): lo dice quien radica; sin decirlo, como antes.
+    const pasado = dto.contratoPasado ?? !dto.contratoId;
+    if (pasado && dto.contratoId) {
+      throw new BadRequestException('Un contrato pasado no se vincula a uno de la plataforma');
+    }
+    if (!pasado && !dto.contratoId) {
+      throw new BadRequestException('Busca el contrato de la plataforma, o radícalo como contrato pasado');
+    }
     if (!esSuperAdmin(acceso) && !(await this.puede(acceso, 'editar'))) {
       // Quien creó el proceso también radica, aunque no sea del área radicadora.
       const creador = dto.contratoId ? await this.creadorDelProceso(dto.contratoId) : null;
@@ -355,7 +379,28 @@ export class TramitesModificacionService {
       const combinacion = porQueNoSeCombinan(tipos);
       if (combinacion) throw new BadRequestException(combinacion);
 
-      const requisitos = requisitosPara(await this.requisitos(em), tipos.map((t) => t.codigo));
+      const requisitos = requisitosPara(await this.requisitos(em), tipos.map((t) => t.codigo), pasado);
+
+      let datosPasado: Record<string, string | number> = {};
+      if (pasado) {
+        const enPlataforma = await em
+          .getRepository(Contrato)
+          .createQueryBuilder('c')
+          .where('upper(trim(c.numero)) = upper(:numero)', { numero: dto.contratoNumero.trim() })
+          .andWhere("c.estado <> 'RECHAZADO'")
+          .getOne();
+        if (enPlataforma) {
+          throw new ConflictException(
+            `El contrato ${enPlataforma.numero} está en la plataforma: radica la modificación como contrato de la plataforma`,
+          );
+        }
+        const { datos, problemas } = validarDatosPasado(
+          camposPara(await this.camposPasado(em), 'MODIFICACION'),
+          dto.datosContrato,
+        );
+        if (problemas.length) throw new BadRequestException(problemas.join('. '));
+        datosPasado = datos;
+      }
       const faltan = requisitosQueFaltan(
         requisitos,
         archivos.map((a) => a.fieldname),
@@ -382,6 +427,22 @@ export class TramitesModificacionService {
         }
       }
 
+      // Una sola solicitud en trámite por contrato (AJUSTE-004 de QA): la del
+      // contrato vinculado o, en un contrato antiguo, la del mismo número.
+      const otras = await em
+        .getRepository(TramiteModificacion)
+        .createQueryBuilder('t')
+        .select(['t.radicado', 't.estado'])
+        .where(
+          contrato
+            ? 't.contrato_id = :id'
+            : 't.contrato_id IS NULL AND upper(btrim(t.contrato_numero)) = :numero',
+          contrato ? { id: contrato.id } : { numero: dto.contratoNumero.trim().toUpperCase() },
+        )
+        .getMany();
+      const yaHayOtra = porQueNoAdmiteOtraSolicitud(otras);
+      if (yaHayOtra) throw new ConflictException(yaHayOtra);
+
       const [{ n }] = await em.query(`SELECT nextval('hiring.seq_radicado_modificacion')::int AS n`);
       const anio = Number(this.hoy().slice(0, 4));
 
@@ -393,7 +454,7 @@ export class TramitesModificacionService {
           procesoId: contrato?.procesoId ?? null,
           tipos: tipos.map((t) => t.codigo),
           justificacion: dto.justificacion.trim(),
-          datosContrato: contrato ? {} : (dto.datosContrato ?? {}),
+          datosContrato: contrato ? {} : datosPasado,
           estado: 'RADICADA',
           radicadaPor: acceso.userName,
           radicadaPorId: acceso.userId || null,
@@ -534,7 +595,9 @@ export class TramitesModificacionService {
           'Los documentos se corrigen antes de la asignación o cuando la modificación vuelve al área',
         );
       }
-      const requisito = requisitosPara(await this.requisitos(em), tramite.tipos).find((r) => r.id === requisitoId);
+      const requisito = requisitosPara(await this.requisitos(em), tramite.tipos, !tramite.contratoId).find(
+        (r) => r.id === requisitoId,
+      );
       if (!requisito) throw new NotFoundException('Ese documento no se pide para esta modificación');
 
       await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
@@ -567,6 +630,38 @@ export class TramitesModificacionService {
       [tramite.radicadaPorId],
       'Notificación recibida',
       `${tramite.radicado}: Contratación recibió la modificación del contrato ${tramite.contratoNumero}.`,
+      tramite,
+    );
+    return this.detalle(id, acceso);
+  }
+
+  /**
+   * Rechazar la notificación de un contrato pasado: «proceso no válido» (156).
+   * El contrato no existe, el número no corresponde o no es de Contratación;
+   * el motivo le llega al área.
+   */
+  async rechazar(id: string, dto: CerrarModificacionDto, acceso: HiringAccess) {
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirTramite(em, id, true);
+      await this.exigirAccion(acceso, 'decidir', 'Rechaza una notificación quien asigna las modificaciones');
+      if (tramite.contratoId) {
+        throw new ConflictException('Esta modificación es de un contrato de la plataforma: se niega en su revisión');
+      }
+      if (tramite.estado !== 'RADICADA') throw new ConflictException('La notificación ya no está pendiente');
+
+      tramite.estado = 'NO_VALIDA';
+      tramite.motivoCierre = dto.motivo.trim();
+      tramite.cerradaPor = acceso.userName;
+      tramite.cerradaAt = new Date();
+      await this.guardar(em, tramite);
+      await this.evento(em, tramite.id, 'NO_VALIDA', acceso, tramite.motivoCierre);
+    });
+
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    await this.avisarA(
+      [tramite.radicadaPorId],
+      'Proceso no válido',
+      `${tramite.radicado}: Contratación rechazó la modificación del contrato ${tramite.contratoNumero}: ${tramite.motivoCierre}`,
       tramite,
     );
     return this.detalle(id, acceso);
@@ -683,7 +778,7 @@ export class TramitesModificacionService {
       if (tramite.estado !== 'DEVUELTA') throw new ConflictException('La modificación no está devuelta al área');
 
       const faltan = requisitosQueFaltan(
-        requisitosPara(await this.requisitos(em), tramite.tipos),
+        requisitosPara(await this.requisitos(em), tramite.tipos, !tramite.contratoId),
         (await this.documentosVigentes(em, id, 'REQUISITO')).map((d) => d.requisitoId ?? ''),
       );
       if (faltan.length) throw new BadRequestException(`Faltan documentos: ${faltan.join(', ')}`);
@@ -951,6 +1046,7 @@ export class TramitesModificacionService {
 
     return {
       recibir: asigna && !tramite.contratoId && tramite.estado === 'RADICADA',
+      rechazar: asigna && !tramite.contratoId && tramite.estado === 'RADICADA',
       asignar: asigna && !!tramite.contratoId && tramite.estado === 'RADICADA',
       decidir: decide ? escalon!.acciones : [],
       escalonPendiente: escalon ? { nombre: escalon.nombre, fase: viva!.fase } : null,
@@ -1142,6 +1238,12 @@ export class TramitesModificacionService {
     return (em ?? this.dataSource.manager).getRepository(DocumentoRequerido).find({
       where: { numeral: NUMERAL_MODIFICACIONES, activo: true },
       order: { orden: 'ASC', nombre: 'ASC' },
+    });
+  }
+
+  private camposPasado(em?: EntityManager) {
+    return (em ?? this.dataSource.manager).getRepository(CampoContratoPasado).find({
+      order: { orden: 'ASC', etiqueta: 'ASC' },
     });
   }
 

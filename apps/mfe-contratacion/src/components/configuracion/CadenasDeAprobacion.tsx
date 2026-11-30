@@ -16,7 +16,9 @@ import { toast } from 'sonner';
 import { contratacionService } from '../../services/contratacionService';
 import {
   AccionEscalon,
+  AlCorregir,
   CadenaDeAprobacion,
+  EdicionEscalon,
   EscalonConfigurado,
   PapelEscalon,
 } from '../../types';
@@ -25,10 +27,16 @@ import { useAlcance } from '../../auth/alcance';
 import { useDialogo } from '../shared/useDialogo';
 import { campo } from '../shared/PiezasPanel';
 
-/** Un escalón mientras se edita: los nombres van aparte de los ids que se guardan. */
-interface EscalonEnEdicion extends EscalonConfigurado {
+/**
+ * Un escalón mientras se edita: los nombres van aparte de los ids que se
+ * guardan. A quién devuelve se recuerda por la clave del otro escalón y no por
+ * su número (149): así subir o bajar escalones no cambia a quién devuelve cada
+ * uno; el número se calcula al guardar.
+ */
+interface EscalonEnEdicion extends Omit<EscalonConfigurado, 'devuelveAEscalones'> {
   clave: number;
   nombres: Record<string, string>;
+  devuelveA: number[];
 }
 
 interface Borrador {
@@ -36,6 +44,7 @@ interface Borrador {
   nombre: string;
   descripcion: string;
   permiteMismoAprobador: boolean;
+  alCorregir: AlCorregir;
   escalones: EscalonEnEdicion[];
 }
 
@@ -50,18 +59,35 @@ const escalonVacio = (): EscalonEnEdicion => ({
   puestos: [],
   reglaDecision: 'UNO',
   acciones: ['APROBAR', 'DEVOLVER'],
+  edicion: 'NO',
+  devuelveAlArea: true,
+  devuelveA: [],
   nombres: {},
 });
 
-const borradorDe = (c: CadenaDeAprobacion | null): Borrador =>
-  c
-    ? {
+const borradorDe = (c: CadenaDeAprobacion | null): Borrador => {
+  if (!c) {
+    return {
+      id: null,
+      nombre: '',
+      descripcion: '',
+      permiteMismoAprobador: false,
+      alCorregir: 'DIRECTO',
+      escalones: [escalonVacio()],
+    };
+  }
+  const claves = c.escalones.map(() => siguienteClave++);
+  return {
         id: c.id,
         nombre: c.nombre,
         descripcion: c.descripcion ?? '',
         permiteMismoAprobador: c.permiteMismoAprobador,
-        escalones: c.escalones.map((e) => ({
-          clave: siguienteClave++,
+        alCorregir: c.alCorregir ?? 'DIRECTO',
+        escalones: c.escalones.map((e, i) => ({
+          clave: claves[i],
+          edicion: e.edicion ?? 'NO',
+          devuelveAlArea: e.devuelveAlArea !== false,
+          devuelveA: (e.devuelveAEscalones ?? []).map((o) => claves[o - 1]).filter((x) => x !== undefined),
           nombre: e.nombre,
           roles: e.roles,
           personas: e.personas,
@@ -76,14 +102,39 @@ const borradorDe = (c: CadenaDeAprobacion | null): Borrador =>
             ...(e.puestos ?? []).map((p, i) => [p, e.nombresPuestos?.[i] ?? p]),
           ]),
         })),
-      }
-    : { id: null, nombre: '', descripcion: '', permiteMismoAprobador: false, escalones: [escalonVacio()] };
+  };
+};
 
 const ACCIONES: { accion: AccionEscalon; etiqueta: string; ayuda: string }[] = [
   { accion: 'APROBAR', etiqueta: 'Aprobar', ayuda: 'Siempre: sin eso la cadena no tiene salida' },
-  { accion: 'DEVOLVER', etiqueta: 'Devolver', ayuda: 'Regresa a quien la envió, que la corrige' },
+  { accion: 'DEVOLVER', etiqueta: 'Devolver', ayuda: 'Al área que la envió o a un escalón anterior, según se elija abajo' },
   { accion: 'NEGAR', etiqueta: 'Negar', ayuda: 'No procede: el proceso termina' },
 ];
+
+/** Qué puede corregir un escalón mientras revisa (149). */
+const EDICIONES: { valor: EdicionEscalon; etiqueta: string }[] = [
+  { valor: 'NO', etiqueta: 'No corrige: si hay que cambiar algo, lo devuelve' },
+  { valor: 'DOCUMENTOS', etiqueta: 'Solo los documentos' },
+  { valor: 'DOCUMENTOS_Y_DATOS', etiqueta: 'Documentos y datos (los datos, solo en el estudio previo)' },
+];
+
+/** Cómo se lee en la lista lo que corrige y a quién devuelve un escalón. */
+function resumenDeCorreccion(
+  e: CadenaDeAprobacion['escalones'][number],
+  todos: CadenaDeAprobacion['escalones'],
+): string[] {
+  const partes: string[] = [];
+  if (e.edicion === 'DOCUMENTOS') partes.push('corrige los documentos');
+  if (e.edicion === 'DOCUMENTOS_Y_DATOS') partes.push('corrige documentos y datos');
+  if (e.acciones.includes('DEVOLVER')) {
+    const a = [
+      ...(e.devuelveAlArea !== false ? ['al área'] : []),
+      ...(e.devuelveAEscalones ?? []).map((o) => `a ${o}. ${todos[o - 1]?.nombre ?? ''}`.trim()),
+    ];
+    if (a.length) partes.push(`devuelve ${a.join(' o ')}`);
+  }
+  return partes;
+}
 
 const boton =
   'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md border border-gray-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50';
@@ -174,9 +225,10 @@ export function CadenasDeAprobacion() {
             <h3 className="text-sm font-black text-slate-800 m-0">Cadenas de aprobación</h3>
             <p className="text-[12px] text-slate-600 m-0 mt-0.5 leading-relaxed">
               Revisiones en orden: cuando un escalón aprueba, pasa al siguiente; la actividad queda
-              aprobada solo cuando decide el último. Si alguno la devuelve, regresa a quien la envió y,
-              al reenviarla, la revisión empieza otra vez desde el primero. Se eligen en la pestaña de
-              Aprobación de cada actividad.
+              aprobada solo cuando decide el último. Si alguno la devuelve al área, al reenviarla la
+              revisión empieza otra vez desde el primero; si la devuelve a un escalón anterior, la
+              revisión sigue. Cada escalón puede, además, corregir lo enviado mientras revisa. Se eligen
+              en la pestaña de Aprobación de cada actividad.
             </p>
           </div>
           {puedeEditar ? (
@@ -232,6 +284,9 @@ export function CadenasDeAprobacion() {
                       {[...(e.nombresPuestos ?? []), ...e.nombresRoles, ...e.nombresPersonas, ...e.nombresPapeles].join(' o ')}
                       {e.reglaDecision === 'TODOS' ? ' · deben aprobar todos' : ''}
                     </p>
+                    {resumenDeCorreccion(e, c.escalones).length ? (
+                      <p className="text-[11px] text-slate-500 m-0">{resumenDeCorreccion(e, c.escalones).join(' · ')}</p>
+                    ) : null}
                   </div>
                   <span className="text-[11px] text-slate-500 flex-shrink-0">
                     {ACCIONES.filter((a) => e.acciones.includes(a.accion))
@@ -265,6 +320,10 @@ export function CadenasDeAprobacion() {
                 ? `La usan: ${c.usadaEn.map((u) => `${u.numeral} ${u.nombre}`).join('; ')}`
                 : 'Ninguna actividad la usa todavía.'}
               {c.permiteMismoAprobador ? ' · Una persona puede aprobar varios escalones.' : ''}
+              {c.alCorregir === 'EN_ORDEN' &&
+              c.escalones.some((e) => (e.devuelveAEscalones ?? []).length)
+                ? ' · Lo devuelto dentro de la cadena pasa otra vez por los escalones de en medio.'
+                : ''}
             </p>
           </div>
         ))
@@ -310,10 +369,21 @@ function EditorCadena({
         nombre: b.nombre,
         descripcion: b.descripcion || undefined,
         permiteMismoAprobador: b.permiteMismoAprobador,
-        escalones: b.escalones.map(({ clave: _c, nombres: _n, ...e }) => e),
+        alCorregir: b.alCorregir,
+        // A quién devuelve, del escalón recordado a su número de hoy; solo los
+        // que quedaron antes de él (los demás no se pueden elegir).
+        escalones: b.escalones.map(({ clave: _c, nombres: _n, devuelveA, ...e }, i) => ({
+          ...e,
+          devuelveAEscalones: devuelveA
+            .map((k) => b.escalones.findIndex((x) => x.clave === k) + 1)
+            .filter((o) => o >= 1 && o <= i)
+            .sort((x, y) => x - y),
+        })),
       });
       toast.success(b.id ? 'Cadena actualizada' : 'Cadena creada', {
-        description: b.id ? 'Aplica a los envíos desde ahora. En lo que está en revisión solo cambian las acciones de los escalones que aún no deciden.' : undefined,
+        description: b.id
+          ? 'Aplica a los envíos desde ahora. En lo que está en revisión cambian las acciones, lo que corrige y a quién devuelve cada escalón que aún no decide.'
+          : undefined,
       });
       onGuardada();
     } catch (e: any) {
@@ -370,6 +440,34 @@ function EditorCadena({
           </span>
         </span>
       </label>
+
+      {b.escalones.some((e, i) => e.acciones.includes('DEVOLVER') && e.devuelveA.some((k) => b.escalones.findIndex((x) => x.clave === k) < i)) ? (
+        <fieldset className="m-0 p-0 border-0 space-y-1">
+          <legend className="text-xs font-bold text-slate-700 p-0">
+            Cuando alguien corrige lo que le devolvieron dentro de la cadena y lo aprueba
+          </legend>
+          {(
+            [
+              ['DIRECTO', 'Vuelve directo a quien se lo devolvió', 'Los escalones de en medio ya habían aprobado y su aprobación se conserva.'],
+              ['EN_ORDEN', 'Pasa otra vez por los escalones de en medio', 'Cada uno vuelve a decidir, en orden, antes de llegar a quien lo devolvió.'],
+            ] as const
+          ).map(([valor, etiqueta, ayuda]) => (
+            <label key={valor} className="flex items-start gap-2 text-xs text-slate-700">
+              <input
+                type="radio"
+                name="al-corregir"
+                checked={b.alCorregir === valor}
+                onChange={() => setB({ ...b, alCorregir: valor })}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-bold">{etiqueta}</span>
+                <span className="block text-[11px] text-slate-500">{ayuda}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
 
       <ol className="m-0 p-0 list-none space-y-2.5">
         {b.escalones.map((e, i) => (
@@ -444,7 +542,62 @@ function EditorCadena({
                   ))}
                 </div>
               </div>
+              <div className="space-y-1">
+                <p className="text-[11px] font-bold text-slate-600 m-0">Puede corregir mientras revisa</p>
+                <select
+                  className={campo}
+                  value={e.edicion ?? 'NO'}
+                  onChange={(ev) => cambiarEscalon(e.clave, { edicion: ev.target.value as EdicionEscalon })}
+                  aria-label={`Qué corrige el escalón ${i + 1} mientras revisa`}
+                >
+                  {EDICIONES.map((x) => (
+                    <option key={x.valor} value={x.valor}>
+                      {x.etiqueta}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
+
+            {e.acciones.includes('DEVOLVER') ? (
+              <div className="space-y-1">
+                <p className="text-[11px] font-bold text-slate-600 m-0">Puede devolver a</p>
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                  <label className="flex items-center gap-1.5 text-xs text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={e.devuelveAlArea !== false}
+                      onChange={(ev) => cambiarEscalon(e.clave, { devuelveAlArea: ev.target.checked })}
+                    />
+                    Quien la envió (el área)
+                  </label>
+                  {b.escalones.slice(0, i).map((otro, j) => (
+                    <label key={otro.clave} className="flex items-center gap-1.5 text-xs text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={e.devuelveA.includes(otro.clave)}
+                        onChange={(ev) =>
+                          cambiarEscalon(e.clave, {
+                            devuelveA: ev.target.checked
+                              ? [...e.devuelveA, otro.clave]
+                              : e.devuelveA.filter((k) => k !== otro.clave),
+                          })
+                        }
+                      />
+                      {j + 1}. {otro.nombre || `Escalón ${j + 1}`}
+                    </label>
+                  ))}
+                </div>
+                {i === 0 ? (
+                  <p className="text-[11px] text-slate-500 m-0">El primer escalón solo puede devolver al área.</p>
+                ) : (
+                  <p className="text-[11px] text-slate-500 m-0">
+                    Devolverlo a un escalón de la cadena no lo saca de la revisión: ese escalón lo corrige o
+                    decide otra vez, y si hace falta lo devuelve al área.
+                  </p>
+                )}
+              </div>
+            ) : null}
           </li>
         ))}
       </ol>
