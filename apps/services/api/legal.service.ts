@@ -239,8 +239,14 @@ export class LegalService {
         return authService.getAbogadosRolResuelve();
     }
 
-    /** Usuarios activos (sin filtrar por rol); el selector de Responsable del Indicador filtra por proceso legal. */
-    async getUsuariosResponsablesIndicador(): Promise<any[]> {
+    /**
+     * Usuarios activos habilitados como Responsable del Indicador (Plan de Acción),
+     * filtrados por los roles parametrizados en Configuración → Plan de Acción.
+     */
+    async getUsuariosResponsablesIndicador(clavesRoles?: string[]): Promise<any[]> {
+        if (Array.isArray(clavesRoles)) {
+            return authService.getUsuariosCrudosPorRoles(clavesRoles);
+        }
         return authService.getUsuariosActivosCrudos();
     }
 
