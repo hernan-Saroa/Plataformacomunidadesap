@@ -7,10 +7,13 @@ import {
     detectarEntesEliminados,
     validarEstructuraEntesControlPM,
 } from '../utils/entes-control-pm.util';
+import { validarRolesResponsablesIndicador } from '../utils/roles-responsables-indicador.util';
 
 // Entes de control de Planes de Mejoramiento (Configuraciones SIGL). Cada plan guarda el id
 // del ente en `origen`.
 export const CLAVE_ENTES_CONTROL_PM = 'sigl-entes-control-pm';
+// Roles de Gestión Legal autorizados como Responsable del Indicador en Plan de Acción.
+export const CLAVE_ROLES_RESPONSABLES_INDICADOR = 'sigl-roles-responsables-indicador';
 
 @Injectable()
 export class ConfigurationsService {
@@ -62,6 +65,14 @@ export class ConfigurationsService {
         if (key === CLAVE_ENTES_CONTROL_PM) {
             await this.validarEntesControlPM(config?.value, data?.value);
         }
+        let valueToSave = data?.value;
+        if (key === CLAVE_ROLES_RESPONSABLES_INDICADOR) {
+            const validacion = validarRolesResponsablesIndicador(data?.value);
+            if (!validacion.valido) {
+                throw new BadRequestException(validacion.error);
+            }
+            valueToSave = validacion.roles;
+        }
         // El gateway audita el PUT con el cuerpo de la respuesta: devolver el valor
         // anterior junto al nuevo deja en Auditoría el antes y el después.
         const previousValue = config ? config.value : null;
@@ -69,12 +80,12 @@ export class ConfigurationsService {
         if (!config) {
             config = this.configRepository.create({
                 key,
-                module: data.module || 'general',
-                value: data.value,
+                module: data.module || (key === CLAVE_ROLES_RESPONSABLES_INDICADOR ? 'plan-accion' : 'general'),
+                value: valueToSave,
                 description: data.description
             });
         } else {
-            config.value = data.value;
+            config.value = valueToSave;
             if (data.description) config.description = data.description;
         }
 

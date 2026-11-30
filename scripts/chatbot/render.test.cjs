@@ -19,6 +19,8 @@ for (const environment of ['dev', 'qa', 'pre', 'prod', 'backend']) {
     const ca = path.join(directory, 'ca.pem'); fs.writeFileSync(ca, 'SYNTHETIC PUBLIC CA');
     const sqlPassword = 'fake-$literal-dollar';
     const webPassword = 'fake-web-$literal-dollar';
+    const documentOrigin = 'https://isolucion.fixture.invalid';
+    const documentPath = '/IsolucionEsap/BancoConocimientoIsolucionEsap/';
     fs.writeFileSync(global, 'DB_PASSWORD=synthetic-db\nJWT_SECRET=synthetic-jwt\n');
     fs.writeFileSync(profile, [
       '  # Perfil con formato habitual de Windows y comentarios',
@@ -27,6 +29,10 @@ for (const environment of ['dev', 'qa', 'pre', 'prod', 'backend']) {
       'CHATBOT_OLLAMA_URL=' + (mode === 'remote' ? 'https://ai.fixture.invalid' : 'http://chatbot-ollama:11434'),
       'CHATBOT_AI_NETWORK=fixture-chatbot-ai_default',
       'CHATBOT_AI_OCR_NETWORK=fixture-existing-ocr-network',
+      'CHATBOT_ISOLUCION_PUBLIC_ENABLED=true',
+      'CHATBOT_ISOLUCION_FETCH_DOCUMENTS=true',
+      `CHATBOT_ISOLUCION_DOCUMENT_BASE_URL=${documentOrigin}`,
+      `CHATBOT_ISOLUCION_DOCUMENT_PATHS=${documentPath}`,
       `CHATBOT_ISOLUCION_PASSWORD='${sqlPassword}'`, `CHATBOT_ISOLUCION_WEB_PASSWORD='${webPassword}'`,
       `CHATBOT_CA_CERT_FILE='${ca.replaceAll('\\', '/')}'`, '',
     ].join('\r\n'));
@@ -54,6 +60,10 @@ for (const environment of ['dev', 'qa', 'pre', 'prod', 'backend']) {
     }
     const chatbot = after.services['chatbot-service'];
     assert.equal(chatbot.environment.CHATBOT_AI_ENABLED, 'true');
+    assert.equal(chatbot.environment.CHATBOT_ISOLUCION_PUBLIC_ENABLED, 'true');
+    assert.equal(chatbot.environment.CHATBOT_ISOLUCION_FETCH_DOCUMENTS, 'true');
+    assert.equal(chatbot.environment.CHATBOT_ISOLUCION_DOCUMENT_BASE_URL, documentOrigin);
+    assert.equal(chatbot.environment.CHATBOT_ISOLUCION_DOCUMENT_PATHS, documentPath);
     assert.equal(literal(chatbot.environment.CHATBOT_ISOLUCION_PASSWORD), sqlPassword);
     assert.equal(literal(chatbot.environment.CHATBOT_ISOLUCION_WEB_PASSWORD), webPassword);
     const fromManager = render(args, { ...env, CHATBOT_ISOLUCION_PASSWORD: 'synthetic-manager-$literal' });

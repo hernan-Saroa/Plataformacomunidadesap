@@ -186,6 +186,20 @@ it('ampliar conserva un borrador escrito y respeta la edición antes del envío'
   await screen.findByText(draft);
 });
 
+it('conserva el trámite y la última fase al preguntar por varios aspectos', async () => {
+  render(component());
+  const topic = '¿Quién aprueba la fase de cierre de interventoría de convenios?';
+  const phase = '¿Y en la fase de liquidación?';
+  for (const [index, question] of [topic, 'Requisitos', phase, 'Soportes', 'Plazos'].entries()) {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ respuesta: `Detalle del turno ${index}` }) });
+    send(question);
+    await screen.findByText(`Detalle del turno ${index}`);
+    const sent = JSON.parse(fetchMock.mock.calls[index][1].body);
+    if (index === 2) expect(sent.historial.map((turn: { pregunta: string }) => turn.pregunta)).toEqual([topic]);
+    if (index > 2) expect(sent.historial.map((turn: { pregunta: string }) => turn.pregunta)).toEqual([topic, phase]);
+  }
+});
+
 it('conserva el proceso seleccionado al abrir la otra vista y lo limpia con una nueva conversación', () => {
   const view = render(component({isWidget:true}));
   fireEvent.click(screen.getByRole('button', { name: 'Transformación Digital' }));

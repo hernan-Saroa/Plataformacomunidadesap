@@ -50,8 +50,8 @@ export function ModalEditarIndicador({ isOpen, onClose, indicador, onGuardar }: 
   const ejesActivos = getEjesEstrategicosActivos();
   const tiposIndicadorActivos = getTiposIndicadoresActivos();
 
-  // Usuarios activos del proceso Gestión Legal
-  const { responsables, error: errorResponsables } = useResponsablesProcesoLegal(isOpen);
+  // Usuarios activos con los roles habilitados en Configuración → Plan de Acción
+  const { responsables, error: errorResponsables, sinRolesConfigurados } = useResponsablesProcesoLegal(isOpen);
 
   const [formData, setFormData] = useState({
     codigo: '',
@@ -365,6 +365,7 @@ export function ModalEditarIndicador({ isOpen, onClose, indicador, onGuardar }: 
                   id="responsable"
                   opciones={responsables}
                   error={errorResponsables}
+                  sinRolesConfigurados={sinRolesConfigurados}
                   valor={formData.responsableId}
                   nombreActual={indicador.responsable}
                   onChange={(r) => setFormData(prev => ({ ...prev, responsableId: r.id, responsable: r.nombreCompleto }))}

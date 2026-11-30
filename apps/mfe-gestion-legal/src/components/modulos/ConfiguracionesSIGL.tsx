@@ -61,6 +61,8 @@ import {
 import { PlantillasDocumentos } from '../configuracion/PlantillasDocumentos';
 import { ConfiguracionTasasReferencia } from '../configuracion/ConfiguracionTasasReferencia';
 import { ConfiguracionCategoriasDocumentos } from '../configuracion/ConfiguracionCategoriasDocumentos';
+import { SelectorRolesResponsableIndicador } from './SelectorRolesResponsableIndicador';
+import { RolGestionLegalOpcion, filtrarRolesGestionLegal } from './responsablesIndicador';
 
 const CAMPOS_POR_PASO = [
   {
@@ -286,6 +288,8 @@ export function ConfiguracionesSIGL() {
     actualizarTiposFuenteNormativa,
     rolesResponsablesTermino,
     actualizarRolesResponsablesTermino,
+    rolesResponsablesIndicador,
+    actualizarRolesResponsablesIndicador,
     guardarConfiguraciones,
     restablecerDefecto,
     savingStatus
@@ -496,17 +500,29 @@ export function ConfiguracionesSIGL() {
   const [showModalEliminarCausal, setShowModalEliminarCausal] = useState(false);
   const [causalAEliminar, setCausalAEliminar] = useState<CausalEspecifica | null>(null);
   const [roles, setRoles] = useState<any[]>([]);
+  const [rolesGestionLegal, setRolesGestionLegal] = useState<RolGestionLegalOpcion[]>([]);
+  const [cargandoRolesGestionLegal, setCargandoRolesGestionLegal] = useState(true);
   const [usuarios, setUsuarios] = useState<any[]>([]);
 
   useEffect(() => {
     const fetchRoles = async () => {
       try {
-        const response = await rolesService.getRoles({ limit: 1000 });
-        if (response && response.roles) {
-          setRoles(response.roles);
+        const [responseTodos, responseLegales] = await Promise.all([
+          rolesService.getRoles({ limit: 1000 }),
+          rolesService.getRoles({ limit: 1000, status: 'activo', permissionPrefix: 'gestion-legal.' }).catch(() => null),
+        ]);
+        const todos = responseTodos?.roles ?? [];
+        if (todos.length > 0) {
+          setRoles(todos);
         }
+        const legales = responseLegales?.roles?.length
+          ? [...responseLegales.roles].sort((a, b) => a.name.localeCompare(b.name, 'es'))
+          : filtrarRolesGestionLegal(todos);
+        setRolesGestionLegal(legales);
       } catch (error) {
         console.error('Error fetching roles in ConfiguracionesSIGL:', error);
+      } finally {
+        setCargandoRolesGestionLegal(false);
       }
     };
     fetchRoles();
@@ -1791,6 +1807,30 @@ export function ConfiguracionesSIGL() {
                       </div>
                     ))}
                   </div>
+                </div>
+              </div>
+
+              {/* Roles que pueden ser Responsable del Indicador */}
+              <div className="bg-white rounded-lg shadow-sm border border-gray-200">
+                <div className="p-3 sm:p-4 lg:p-6">
+                  <div className="mb-4 sm:mb-5">
+                    <h2 className="text-base sm:text-lg font-bold text-gray-900 flex items-center gap-2">
+                      <div className="p-1.5 bg-blue-100 rounded-md shrink-0">
+                        <UserCheck className="w-4 h-4 sm:w-5 sm:h-5 text-blue-700" />
+                      </div>
+                      Puede ser Responsable del Indicador
+                    </h2>
+                    <p className="text-xs sm:text-sm text-gray-600 mt-1">
+                      Selecciona uno o más roles de Gestión Legal. En el campo «Responsable del Indicador» (al crear o editar un indicador) solo aparecerán usuarios activos que tengan alguno de los roles seleccionados aquí.
+                    </p>
+                  </div>
+
+                  <SelectorRolesResponsableIndicador
+                    roles={rolesGestionLegal}
+                    seleccionados={rolesResponsablesIndicador}
+                    cargando={cargandoRolesGestionLegal}
+                    onChange={actualizarRolesResponsablesIndicador}
+                  />
                 </div>
               </div>
 
