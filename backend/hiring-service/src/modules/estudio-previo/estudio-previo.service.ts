@@ -56,6 +56,7 @@ import { cargarResponde, respondeEn, secuenciaEn } from '../participacion/quien-
 import { CdpService } from '../cdp/cdp.service';
 import { RegistrarCdpExistenteDto } from '../cdp/dto/cdp.dto';
 import { PaaAplicacion } from '../../entities/paa.entity';
+import { ajustesDelComitePendientes } from '../comite-contratacion/ajustes';
 import { CAMPOS_CONTROLADOS } from '../paa/estructura-paa';
 import { esLineaOcupada, lineaParaCrear, type OrigenPaa } from '../paa/linea-para-crear';
 import {
@@ -805,7 +806,19 @@ export class EstudioPrevioService implements OnModuleInit {
        * instante en que ofrece decidir a quien no puede.
        */
       revision: acceso ? await this.quienRevisa(procesoId, acceso) : null,
+      /**
+       * Los ajustes a los que el Comité sujetó su recomendación, si siguen
+       * pendientes (155): mientras tanto, los documentos aprobados se pueden
+       * sustituir sin devolver el proceso.
+       */
+      ajustesDelComite: await this.ajustesDelComite(procesoId, actividad.estado),
     };
+  }
+
+  private async ajustesDelComite(procesoId: string, estado: string) {
+    if (estado !== 'APROBADO') return null;
+    const sesion = await ajustesDelComitePendientes(this.dataSource.manager, procesoId);
+    return sesion ? { fecha: sesion.fecha, condiciones: sesion.condiciones } : null;
   }
 
   /** Si una revisión del PAA pendiente detiene el proceso (migración 097). */
@@ -1121,7 +1134,7 @@ export class EstudioPrevioService implements OnModuleInit {
   onModuleInit() {
     this.documentos.registrarGuardia(NUMERAL_ESTUDIO_PREVIO, {
       antesDeCambiar: (em, procesoId, _cambio, acceso) =>
-        this.exigirPaqueteEditable(em, procesoId, acceso),
+        this.exigirPaqueteEditable(em, procesoId, acceso, { documentos: true }),
     });
   }
 
@@ -1179,8 +1192,18 @@ export class EstudioPrevioService implements OnModuleInit {
    * DEVUELTO y BORRADOR sí: devolver existe justamente para que el área
    * corrija, y lo que le devuelven puede ser un documento mal remitido.
    * Cambiarlos mientras el abogado revisa le movería el suelo bajo los pies.
+   *
+   * Aprobado, los documentos —solo ellos, con `documentos`— se pueden ajustar
+   * mientras el Comité tenga ajustes pendientes (155): recomendó contratar
+   * sujeto a ellos, y el proceso sigue sin retroceder. Los ajusta el área o el
+   * equipo jurídico del proceso.
    */
-  private async exigirPaqueteEditable(em: EntityManager, procesoId: string, acceso: HiringAccess) {
+  private async exigirPaqueteEditable(
+    em: EntityManager,
+    procesoId: string,
+    acceso: HiringAccess,
+    opciones: { documentos?: boolean } = {},
+  ) {
     await this.exigirQueSeaSuyo(procesoId, acceso);
 
     const actividad = await em.getRepository(ProcesoActividad).findOne({
@@ -1192,6 +1215,13 @@ export class EstudioPrevioService implements OnModuleInit {
       throw new ConflictException(
         'El estudio previo está en revisión: sus documentos no se pueden cambiar mientras lo miran',
       );
+    }
+    if (
+      actividad.estado === 'APROBADO' &&
+      opciones.documentos &&
+      (await ajustesDelComitePendientes(em, procesoId))
+    ) {
+      return;
     }
     if (actividad.estado === 'APROBADO') {
       throw new ConflictException('El estudio previo ya fue aprobado y no admite cambios');

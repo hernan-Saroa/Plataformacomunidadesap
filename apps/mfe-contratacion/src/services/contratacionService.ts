@@ -1109,6 +1109,13 @@ export const contratacionService = {
       body: conArchivo({ ...datos, firma: datos.firma ? JSON.stringify(datos.firma) : undefined }, acta),
     }),
 
+  /** Da por atendidos los ajustes a los que el Comité sujetó su recomendación (155). */
+  atenderAjustesComite: (procesoId: string, nota?: string) =>
+    pedir<EstadoComiteContratacion>(`/procesos/${procesoId}/comite-contratacion/ajustes-atendidos`, {
+      method: 'POST',
+      body: JSON.stringify({ nota }),
+    }),
+
   /** Deja constancia de que el proceso no pasó por comité, por cuantía. */
   comiteNoVa: (procesoId: string) =>
     pedir<EstadoComiteContratacion>(`/procesos/${procesoId}/comite-contratacion/no-va`, {

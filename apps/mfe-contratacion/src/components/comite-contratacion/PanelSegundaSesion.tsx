@@ -32,10 +32,12 @@ interface Props {
 const NUMERAL = '5.6.1';
 
 const ROTULO: Record<DecisionComite, string> = {
-  APROBADO: 'Se recomienda la contratación.',
-  APROBADO_CON_CONDICIONES: 'Se recomienda la contratación, sujeto a los ajustes solicitados.',
-  OBSERVADO: 'No se recomienda, se devuelve para ajuste.',
-  RECHAZADO: 'No se recomienda la contratación.',
+  // Terminología de la Dirección (AJUSTE-003 de QA, 30/11): el Comité es
+  // asesor, recomienda o no; no aprueba.
+  APROBADO: 'Se recomienda la contratación',
+  APROBADO_CON_CONDICIONES: 'Se recomienda la contratación sujeto a los ajustes solicitados',
+  OBSERVADO: 'No se recomienda / Se devuelven los documentos para ajuste',
+  RECHAZADO: 'No se recomienda la contratación',
 };
 
 /** En qué va la revisión del pliego definitivo, dicho para quien lo trabaja. */
@@ -385,7 +387,7 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
               </Aviso>
             )}
             {decision === 'RECHAZADO' && (
-              <Aviso tono="aviso" titulo="El rechazo termina el proceso">
+              <Aviso tono="aviso" titulo="No recomendar la contratación termina el proceso">
                 La actividad queda negada y el proceso también.
               </Aviso>
             )}
@@ -394,9 +396,9 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
               <>
                 <label htmlFor="segunda-texto" className="block text-xs font-bold text-gray-600">
                   {decision === 'APROBADO_CON_CONDICIONES'
-                    ? 'A qué queda condicionada la aprobación'
+                    ? 'Qué ajustes solicitó el Comité'
                     : decision === 'RECHAZADO'
-                      ? 'Por qué se rechaza el proceso'
+                      ? 'Por qué no se recomienda la contratación'
                       : 'Qué observó el comité'}{' '}
                   <span className="text-red-600">*</span>
                 </label>
@@ -446,7 +448,7 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
                       decision === 'OBSERVADO'
                         ? 'Registrado: el pliego definitivo vuelve a revisión'
                         : decision === 'RECHAZADO'
-                          ? 'Registrado: el comité rechazó el proceso'
+                          ? 'Registrado: el Comité no recomendó la contratación'
                           : 'Registrado: ya se puede abrir el proceso',
                     ),
                   )

@@ -605,6 +605,10 @@ export interface SesionComite {
   tieneActa: boolean;
   registradoPor: string | null;
   createdAt: string;
+  /** Cuándo y quién dio por atendidos los ajustes del Comité (155). */
+  ajustesAtendidosAt?: string | null;
+  ajustesAtendidosPor?: string | null;
+  ajustesNota?: string | null;
 }
 
 export interface EstadoComiteContratacion {
@@ -642,6 +646,13 @@ export interface EstadoComiteContratacion {
   responsable: { nombre: string; usuarioNombre: string | null } | null;
   /** El puesto que lo hace, si es de un puesto. */
   puesto: string | null;
+  /**
+   * La última sesión recomendó contratar sujeto a ajustes que siguen
+   * pendientes (155): los documentos de la 3.1 se pueden ajustar.
+   */
+  ajustesPendientes?: boolean;
+  /** Y quien mira puede darlos por atendidos. */
+  puedeAtenderAjustes?: boolean;
 }
 
 /** Un documento de la 5.1 visto desde el pliego definitivo (5.6.1, 113). */
@@ -780,6 +791,11 @@ export interface EstudioPrevio {
    * deja un instante en que ofrece decidir a quien no puede.
    */
   revision?: RevisionDelProceso | null;
+  /**
+   * Los ajustes a los que el Comité sujetó su recomendación, si siguen
+   * pendientes (155): mientras tanto los documentos se pueden sustituir.
+   */
+  ajustesDelComite?: { fecha: string; condiciones: string | null } | null;
 }
 
 /** Campo obligatorio sin diligenciar (criterio 2 del HU). */
