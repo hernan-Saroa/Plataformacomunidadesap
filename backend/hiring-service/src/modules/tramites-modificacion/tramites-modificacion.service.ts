@@ -53,6 +53,7 @@ import {
   motivoParaNoDecidir,
   NOMBRE_ESTADO,
   porQueNoAdmiteEfecto,
+  porQueNoAdmiteOtraSolicitud,
   porQueNoSeCombinan,
   radicadoDe,
   requisitosPara,
@@ -381,6 +382,22 @@ export class TramitesModificacionService {
           throw new BadRequestException('El número no coincide con el del contrato que se vincula');
         }
       }
+
+      // Una sola solicitud en trámite por contrato (AJUSTE-004 de QA): la del
+      // contrato vinculado o, en un contrato antiguo, la del mismo número.
+      const otras = await em
+        .getRepository(TramiteModificacion)
+        .createQueryBuilder('t')
+        .select(['t.radicado', 't.estado'])
+        .where(
+          contrato
+            ? 't.contrato_id = :id'
+            : 't.contrato_id IS NULL AND upper(btrim(t.contrato_numero)) = :numero',
+          contrato ? { id: contrato.id } : { numero: dto.contratoNumero.trim().toUpperCase() },
+        )
+        .getMany();
+      const yaHayOtra = porQueNoAdmiteOtraSolicitud(otras);
+      if (yaHayOtra) throw new ConflictException(yaHayOtra);
 
       const [{ n }] = await em.query(`SELECT nextval('hiring.seq_radicado_modificacion')::int AS n`);
       const anio = Number(this.hoy().slice(0, 4));

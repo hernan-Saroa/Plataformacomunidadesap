@@ -101,6 +101,24 @@ export function porQueNoAdmiteEfecto(situacion: SituacionDelContrato, efecto: Ti
   return porQueNoAdmiteTipo(situacion, efecto);
 }
 
+/**
+ * Por qué no se puede radicar otra solicitud sobre el mismo contrato, o `null`
+ * (AJUSTE-004 de QA, 30/11).
+ *
+ * Una sola en trámite a la vez: los cambios que se quieran hacer juntos van en
+ * la misma solicitud —prórroga y adición en una minuta—, y dos solicitudes
+ * abiertas sobre el mismo contrato se pisarían el valor o el plazo. Perfeccionada
+ * ya no estorba: el cambio está hecho y solo falta publicarlo.
+ */
+export function porQueNoAdmiteOtraSolicitud(
+  abiertas: { radicado: string; estado: EstadoTramiteModificacion }[],
+): string | null {
+  const activa = abiertas.find((t) => !ESTADOS_FINALES.includes(t.estado) && t.estado !== 'PERFECCIONADA');
+  return activa
+    ? `El contrato ya tiene una solicitud de modificación en trámite (${activa.radicado}, ${NOMBRE_ESTADO[activa.estado].toLowerCase()}). Incluye los cambios en esa solicitud, o espera a que termine, se niegue o se desista.`
+    : null;
+}
+
 // ---------------------------------------------------------- documentos --
 
 export interface RequisitoDeModificacion {

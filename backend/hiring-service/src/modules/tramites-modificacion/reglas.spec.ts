@@ -4,6 +4,7 @@ import {
   esResponsable,
   motivoParaNoDecidir,
   porQueNoAdmiteEfecto,
+  porQueNoAdmiteOtraSolicitud,
   porQueNoSeCombinan,
   radicadoDe,
   requisitosPara,
@@ -139,4 +140,26 @@ describe('cadenas', () => {
 
 it('el radicado lleva el año y cuatro cifras', () => {
   expect(radicadoDe(2026, 7)).toBe('MOD-2026-0007');
+});
+
+describe('una sola solicitud en trámite por contrato (AJUSTE-004 de QA)', () => {
+  it('no admite otra mientras haya una en curso', () => {
+    expect(porQueNoAdmiteOtraSolicitud([{ radicado: 'MOD-2026-0001', estado: 'EN_REVISION' }])).toMatch(
+      /MOD-2026-0001/,
+    );
+    expect(porQueNoAdmiteOtraSolicitud([{ radicado: 'MOD-2026-0002', estado: 'DEVUELTA' }])).not.toBeNull();
+  });
+
+  it('admite otra cuando las anteriores terminaron, se negaron, se desistieron o ya se perfeccionaron', () => {
+    expect(
+      porQueNoAdmiteOtraSolicitud([
+        { radicado: 'A', estado: 'PUBLICADA' },
+        { radicado: 'B', estado: 'NEGADA' },
+        { radicado: 'C', estado: 'DESISTIDA' },
+        { radicado: 'D', estado: 'PERFECCIONADA' },
+        { radicado: 'E', estado: 'RECIBIDA' },
+      ]),
+    ).toBeNull();
+    expect(porQueNoAdmiteOtraSolicitud([])).toBeNull();
+  });
 });
