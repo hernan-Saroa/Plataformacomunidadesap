@@ -1054,8 +1054,15 @@ describe('Trámite de liquidación y cierre (151)', () => {
     });
 
     it('un número de la plataforma se liquida desde su proceso', async () => {
-      const [contrato] = await dataSource.query(`SELECT numero FROM hiring.contratos WHERE estado <> 'RECHAZADO' LIMIT 1`);
+      const [contrato] = await dataSource.query(
+        `SELECT numero, proceso_id FROM hiring.contratos WHERE estado <> 'RECHAZADO' LIMIT 1`,
+      );
       if (!contrato) return;
+
+      // Desde la bandeja se busca por número, sin importar mayúsculas ni espacios.
+      const buscado = await tramites.buscarContrato(`  ${contrato.numero.toLowerCase()} `);
+      expect(buscado).toMatchObject({ encontrado: true, contrato: { procesoId: contrato.proceso_id } });
+      expect(await tramites.buscarContrato(numero('no-existe'))).toMatchObject({ encontrado: false });
       const { campos } = await tramites.paraRadicarPasado('LIQUIDACION');
       await expect(
         tramites.radicarPasado(

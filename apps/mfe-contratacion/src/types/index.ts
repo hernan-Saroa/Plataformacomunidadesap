@@ -4841,6 +4841,24 @@ export interface CampoContratoPasadoConfig extends CampoContratoPasado {
   confirmado: boolean;
 }
 
+/** Un contrato de la plataforma buscado por número para liquidarlo o cerrarlo desde la bandeja. */
+export type ContratoBuscadoLiquidacion =
+  | { encontrado: false; numero: string }
+  | {
+      encontrado: true;
+      numero: string;
+      contrato: {
+        id: string;
+        numero: string;
+        objeto: string;
+        estado: string;
+        valor: number;
+        contratistaNombre: string;
+        procesoId: string;
+        radicadoProceso: string | null;
+      };
+    };
+
 export interface ParaRadicarLiquidacionPasado {
   clase: ClaseTramiteLiquidacion;
   campos: CampoContratoPasado[];
