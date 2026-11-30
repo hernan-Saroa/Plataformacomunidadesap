@@ -34,6 +34,8 @@ import {
 import { CierreDefinitivoService } from '../cierre-definitivo/cierre-definitivo.service';
 import { admiteLiquidacion, LiquidacionService } from '../liquidacion/liquidacion.service';
 import { Campana } from '../notificaciones/campana';
+import { CampoContratoPasado } from '../../entities/tramite-modificacion.entity';
+import { camposPara, validarDatosPasado } from '../tramites-modificacion/contrato-pasado';
 import {
   AsignarLiquidacionDto,
   DecidirLiquidacionDto,
@@ -41,6 +43,8 @@ import {
   DevolverAlAreaDto,
   EvidenciaSecopDto,
   PerfeccionarLiquidacionDto,
+  RadicarLiquidacionPasadoDto,
+  RecibirLiquidacionPasadoDto,
   ReenviarLiquidacionDto,
 } from './dto/tramites-liquidacion.dto';
 import { etapa10AbiertaEn, situacionDeLaEtapa9 } from './etapa-10';
@@ -214,20 +218,25 @@ export class TramitesLiquidacionService {
 
     const tramites = await consulta.getMany();
     const pendientes = await this.pendientesDe(tramites, acceso);
-    const procesos = tramites.length
-      ? await this.dataSource.getRepository(Proceso).find({ where: { id: In([...new Set(tramites.map((t) => t.procesoId))]) } })
+    const idsProceso = [...new Set(tramites.map((t) => t.procesoId).filter((x): x is string => !!x))];
+    const idsContrato = [...new Set(tramites.map((t) => t.contratoId).filter((x): x is string => !!x))];
+    const procesos = idsProceso.length
+      ? await this.dataSource.getRepository(Proceso).find({ where: { id: In(idsProceso) } })
       : [];
-    const contratos = tramites.length
-      ? await this.dataSource.getRepository(Contrato).find({ where: { id: In([...new Set(tramites.map((t) => t.contratoId))]) } })
+    const contratos = idsContrato.length
+      ? await this.dataSource.getRepository(Contrato).find({ where: { id: In(idsContrato) } })
       : [];
 
-    return tramites.map((t) => ({
-      ...this.resumen(t),
-      radicadoProceso: procesos.find((p) => p.id === t.procesoId)?.radicado ?? null,
-      contratoNumero: contratos.find((c) => c.id === t.contratoId)?.numero ?? null,
-      contratistaNombre: contratos.find((c) => c.id === t.contratoId)?.contratistaNombre ?? null,
-      meToca: pendientes.has(t.id),
-    }));
+    return tramites.map((t) => {
+      const contrato = contratos.find((c) => c.id === t.contratoId);
+      return {
+        ...this.resumen(t),
+        radicadoProceso: procesos.find((p) => p.id === t.procesoId)?.radicado ?? null,
+        contratoNumero: contrato?.numero ?? t.contratoNumero ?? null,
+        contratistaNombre: contrato?.contratistaNombre ?? (t.datosContrato?.contratista as string | undefined) ?? null,
+        meToca: pendientes.has(t.id),
+      };
+    });
   }
 
   async detalle(id: string, acceso: HiringAccess) {
@@ -235,13 +244,19 @@ export class TramitesLiquidacionService {
     const tramite = await this.exigirTramite(em, id);
     await this.exigirVer(tramite, acceso);
 
-    const contrato = await em.getRepository(Contrato).findOne({ where: { id: tramite.contratoId } });
-    const proceso = await em.getRepository(Proceso).findOne({ where: { id: tramite.procesoId } });
+    const pasado = !tramite.contratoId;
+    const contrato = tramite.contratoId
+      ? await em.getRepository(Contrato).findOne({ where: { id: tramite.contratoId } })
+      : null;
+    const proceso = tramite.procesoId ? await em.getRepository(Proceso).findOne({ where: { id: tramite.procesoId } }) : null;
+    const campos = pasado
+      ? await em.getRepository(CampoContratoPasado).find({ order: { orden: 'ASC', etiqueta: 'ASC' } })
+      : [];
     const documentos = await em.getRepository(DocumentoTramiteLiquidacion).find({
       where: { tramiteId: id },
       order: { createdAt: 'ASC' },
     });
-    const requisitos = requisitosPara(await this.requisitos(em), tramite.clase);
+    const requisitos = requisitosPara(await this.requisitos(em), tramite.clase, pasado);
     const rondas = await em.getRepository(RondaLiquidacion).find({ where: { tramiteId: id }, order: { iniciadaAt: 'ASC' } });
     const eventos = await em.getRepository(EventoTramiteLiquidacion).find({ where: { tramiteId: id }, order: { at: 'ASC' } });
     const vigentes = documentos.filter((d) => d.vigente);
@@ -251,6 +266,8 @@ export class TramitesLiquidacionService {
       observaciones: tramite.observaciones,
       tipoActa: tramite.tipoActa,
       fechaActa: tramite.fechaActa,
+      datosContrato: tramite.datosContrato ?? {},
+      camposContrato: campos.map((c) => ({ codigo: c.codigo, etiqueta: c.etiqueta, tipo: c.tipo })),
       proceso: proceso ? { id: proceso.id, radicado: proceso.radicado, objeto: proceso.objeto } : null,
       contrato: contrato
         ? {
@@ -381,6 +398,182 @@ export class TramitesLiquidacionService {
     return this.detalle(id, acceso);
   }
 
+  // ------------------------------------------------ contratos pasados (156) --
+
+  /** Lo que se pide para radicar la liquidación o el cierre de un contrato pasado. */
+  async paraRadicarPasado(clase: ClaseTramiteLiquidacion) {
+    const em = this.dataSource.manager;
+    const campos = camposPara(
+      await em.getRepository(CampoContratoPasado).find({ order: { orden: 'ASC', etiqueta: 'ASC' } }),
+      'LIQUIDACION',
+    );
+    const requisitos = requisitosPara(await this.requisitos(em), clase, true);
+    return {
+      clase,
+      campos: campos.map((c) => ({
+        codigo: c.codigo,
+        etiqueta: c.etiqueta,
+        ayuda: c.ayuda,
+        tipo: c.tipo,
+        obligatorio: c.obligatorio,
+      })),
+      requisitos: requisitos.map((r) => ({
+        id: r.id,
+        nombre: r.nombre,
+        descripcion: r.descripcion ?? null,
+        obligatorio: r.obligatorio,
+        plantillaCodigo: r.plantillaCodigo,
+      })),
+    };
+  }
+
+  /**
+   * La liquidación o el cierre de un contrato anterior a la plataforma.
+   *
+   * La liquidación es una notificación: Contratación la recibe y tramita por
+   * fuera, o la rechaza como proceso no válido. El cierre lleva su flujo
+   * completo —asignar, devolver, cerrar en SECOP II—, porque no toca nada del
+   * contrato en la plataforma; también se puede rechazar antes de asignarlo.
+   */
+  async radicarPasado(dto: RadicarLiquidacionPasadoDto, archivos: ArchivoSubido[], acceso: HiringAccess) {
+    const clase = dto.clase;
+    if (!esSuperAdmin(acceso) && !(await this.puede(acceso, 'editar', clase))) {
+      throw new ForbiddenException(`Radica la ${NOMBRE_CLASE[clase].toLowerCase()} de un contrato pasado el área radicadora`);
+    }
+    const numero = dto.contratoNumero.trim();
+
+    const id = await this.dataSource.transaction(async (em) => {
+      const enPlataforma = await em
+        .getRepository(Contrato)
+        .createQueryBuilder('c')
+        .where('upper(trim(c.numero)) = upper(:numero)', { numero })
+        .andWhere("c.estado <> 'RECHAZADO'")
+        .getOne();
+      if (enPlataforma) {
+        throw new ConflictException(
+          `El contrato ${enPlataforma.numero} está en la plataforma: la ${NOMBRE_CLASE[clase].toLowerCase()} se radica desde su proceso, en la etapa 10`,
+        );
+      }
+
+      const otro = await em
+        .getRepository(TramiteLiquidacion)
+        .createQueryBuilder('t')
+        .where('t.contrato_id IS NULL AND upper(btrim(t.contrato_numero)) = upper(:numero)', { numero })
+        .andWhere("t.estado NOT IN ('DESISTIDA', 'NO_VALIDA')")
+        .getOne();
+      if (otro) {
+        throw new ConflictException(
+          `El contrato ${numero} ya tiene la ${NOMBRE_CLASE[otro.clase].toLowerCase()} ${otro.radicado} (${NOMBRE_ESTADO[otro.estado].toLowerCase()})`,
+        );
+      }
+
+      const campos = camposPara(await em.getRepository(CampoContratoPasado).find(), 'LIQUIDACION');
+      const { datos, problemas } = validarDatosPasado(campos, dto.datosContrato);
+      if (problemas.length) throw new BadRequestException(problemas.join('. '));
+
+      const requisitos = requisitosPara(await this.requisitos(em), clase, true);
+      const faltanDocs = requisitosQueFaltan(requisitos, archivos.map((a) => a.fieldname));
+      if (faltanDocs.length) throw new BadRequestException(`Faltan documentos: ${faltanDocs.join(', ')}`);
+      const sobran = archivos.filter((a) => !requisitos.some((r) => r.id === a.fieldname));
+      if (sobran.length) {
+        throw new BadRequestException(
+          `Hay archivos que no corresponden a ningún documento del trámite: ${sobran.map((a) => a.originalname).join(', ')}`,
+        );
+      }
+
+      const [{ n }] = await em.query(`SELECT nextval('hiring.seq_radicado_liquidacion')::int AS n`);
+      const tramite = await em.save(
+        em.create(TramiteLiquidacion, {
+          radicado: radicadoDe(clase, Number(this.hoy().slice(0, 4)), n),
+          clase,
+          procesoId: null,
+          contratoId: null,
+          contratoNumero: numero,
+          datosContrato: datos,
+          estado: 'RADICADA',
+          observaciones: dto.observaciones?.trim() || null,
+          radicadaPor: acceso.userName,
+          radicadaPorId: acceso.userId || null,
+        } as Partial<TramiteLiquidacion>),
+      );
+      for (const archivo of archivos) {
+        const requisito = requisitos.find((r) => r.id === archivo.fieldname)!;
+        await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
+      }
+      await this.evento(em, tramite.id, 'RADICAR', acceso, tramite.observaciones, { clase, contratoPasado: true });
+      return tramite.id;
+    });
+
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    await this.avisarA(
+      await this.cuentasConAccion('decidir', clase),
+      clase === 'CIERRE' ? 'Cierre de un contrato pasado por asignar' : 'Liquidación de un contrato pasado',
+      `${tramite.radicado}: ${acceso.userName} radicó la ${NOMBRE_CLASE[clase].toLowerCase()} del contrato ${numero}, anterior a la plataforma.`,
+      tramite,
+    );
+    return this.detalle(id, acceso);
+  }
+
+  /** Contratación da por recibida la notificación de un contrato pasado y la tramita por fuera. */
+  async recibirPasado(id: string, dto: RecibirLiquidacionPasadoDto, acceso: HiringAccess) {
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirPasadoPendiente(em, id, acceso);
+      if (tramite.clase === 'CIERRE') {
+        throw new ConflictException('El cierre de un contrato pasado no se recibe: se asigna al abogado, se devuelve o se rechaza');
+      }
+      tramite.estado = 'RECIBIDA';
+      tramite.notaRecibido = dto.nota?.trim() || null;
+      tramite.recibidaPor = acceso.userName;
+      tramite.recibidaAt = new Date();
+      await this.guardar(em, tramite);
+      await this.evento(em, tramite.id, 'RECIBIR', acceso, tramite.notaRecibido);
+    });
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    await this.avisarA(
+      [tramite.radicadaPorId],
+      `${NOMBRE_CLASE[tramite.clase]} recibida`,
+      `${tramite.radicado}: Contratación recibió la ${NOMBRE_CLASE[tramite.clase].toLowerCase()} del contrato ${tramite.contratoNumero}.`,
+      tramite,
+    );
+    return this.detalle(id, acceso);
+  }
+
+  /** Rechazar la notificación de un contrato pasado: proceso no válido, con el motivo. */
+  async rechazarPasado(id: string, dto: DesistirLiquidacionDto, acceso: HiringAccess) {
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirPasadoPendiente(em, id, acceso);
+      tramite.estado = 'NO_VALIDA';
+      tramite.motivoCierre = dto.motivo.trim();
+      tramite.cerradaPor = acceso.userName;
+      tramite.cerradaAt = new Date();
+      await this.guardar(em, tramite);
+      await this.evento(em, tramite.id, 'NO_VALIDA', acceso, tramite.motivoCierre);
+    });
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    await this.avisarA(
+      [tramite.radicadaPorId],
+      'Proceso no válido',
+      `${tramite.radicado}: Contratación rechazó la ${NOMBRE_CLASE[tramite.clase].toLowerCase()} del contrato ${tramite.contratoNumero}: ${tramite.motivoCierre}`,
+      tramite,
+    );
+    return this.detalle(id, acceso);
+  }
+
+  private async exigirPasadoPendiente(em: EntityManager, id: string, acceso: HiringAccess) {
+    const tramite = await this.exigirTramite(em, id, true);
+    await this.exigirAccion(
+      acceso,
+      'decidir',
+      tramite.clase,
+      `Recibe o rechaza la ${NOMBRE_CLASE[tramite.clase].toLowerCase()} de un contrato pasado quien la asigna`,
+    );
+    if (tramite.contratoId) {
+      throw new ConflictException('Este trámite es de un contrato de la plataforma: se asigna o se devuelve');
+    }
+    if (tramite.estado !== 'RADICADA') throw new ConflictException('El trámite ya no está pendiente');
+    return tramite;
+  }
+
   /** Reemplaza o agrega el documento de un requisito mientras el área puede corregir. */
   async subirDocumento(id: string, requisitoId: string, archivo: ArchivoSubido, acceso: HiringAccess) {
     await this.dataSource.transaction(async (em) => {
@@ -389,7 +582,9 @@ export class TramitesLiquidacionService {
       if (!['RADICADA', 'DEVUELTA'].includes(tramite.estado)) {
         throw new ConflictException('Los documentos se corrigen antes de la asignación o cuando el trámite vuelve al área');
       }
-      const requisito = requisitosPara(await this.requisitos(em), tramite.clase).find((r) => r.id === requisitoId);
+      const requisito = requisitosPara(await this.requisitos(em), tramite.clase, !tramite.contratoId).find(
+        (r) => r.id === requisitoId,
+      );
       if (!requisito) throw new NotFoundException('Ese documento no se pide en este trámite');
 
       await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
@@ -409,6 +604,9 @@ export class TramitesLiquidacionService {
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       await this.exigirAccion(acceso, 'decidir', tramite.clase, `Asigna la ${NOMBRE_CLASE[tramite.clase].toLowerCase()} el asignador líder`);
+      if (!tramite.contratoId && tramite.clase === 'LIQUIDACION') {
+        throw new ConflictException('La liquidación de un contrato pasado no se asigna: se recibe o se rechaza');
+      }
       if (tramite.estado !== 'RADICADA') throw new ConflictException('El trámite ya fue asignado');
       if (dto.abogadoId === acceso.userId && tramite.clase === 'LIQUIDACION') {
         throw new BadRequestException('En la liquidación el abogado y la líder que asigna tienen que ser personas distintas');
@@ -444,6 +642,9 @@ export class TramitesLiquidacionService {
   async devolverAlArea(id: string, dto: DevolverAlAreaDto, acceso: HiringAccess) {
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
+      if (!tramite.contratoId && tramite.clase === 'LIQUIDACION') {
+        throw new ConflictException('La liquidación de un contrato pasado no se devuelve: se recibe o se rechaza');
+      }
       if (tramite.estado === 'RADICADA') {
         await this.exigirAccion(acceso, 'decidir', tramite.clase, 'Antes de asignar, devuelve el asignador líder');
         if (tramite.clase !== 'CIERRE') {
@@ -538,7 +739,7 @@ export class TramitesLiquidacionService {
       if (tramite.estado !== 'DEVUELTA') throw new ConflictException('El trámite no está devuelto al área');
 
       const faltan = requisitosQueFaltan(
-        requisitosPara(await this.requisitos(em), tramite.clase),
+        requisitosPara(await this.requisitos(em), tramite.clase, !tramite.contratoId),
         (await this.documentosVigentes(em, id, 'REQUISITO')).map((d) => d.requisitoId ?? ''),
       );
       if (faltan.length) throw new BadRequestException(`Faltan documentos: ${faltan.join(', ')}`);
@@ -721,19 +922,23 @@ export class TramitesLiquidacionService {
       this.validarFecha(dto.fecha, null, '');
 
       await this.guardarArchivo(em, tramite.id, 'EVIDENCIA_SECOP', 'Evidencia del cierre en SECOP II', archivo, acceso);
-      const registro = await this.cierre.registrarCierre(
-        em,
-        tramite.procesoId,
-        { fechaCierre: dto.fecha, observaciones: dto.observaciones?.trim() || `Cerrado en SECOP II por el trámite ${tramite.radicado}` },
-        archivo,
-        archivo.hash,
-        acceso,
-        { exigeLiquidacion: false },
-      );
+      // Un contrato pasado (156) no tiene proceso ni contrato que cerrar aquí:
+      // queda la evidencia en el trámite.
+      const registro = tramite.procesoId
+        ? await this.cierre.registrarCierre(
+            em,
+            tramite.procesoId,
+            { fechaCierre: dto.fecha, observaciones: dto.observaciones?.trim() || `Cerrado en SECOP II por el trámite ${tramite.radicado}` },
+            archivo,
+            archivo.hash,
+            acceso,
+            { exigeLiquidacion: false },
+          )
+        : null;
 
       this.anotarSecop(tramite, dto, acceso);
       tramite.estado = 'CERRADA';
-      tramite.cierreContratoId = registro.id;
+      tramite.cierreContratoId = registro?.id ?? null;
       await this.guardar(em, tramite);
       await this.evento(em, tramite.id, 'CERRAR_EN_SECOP', acceso, dto.observaciones?.trim() || null, {
         fecha: dto.fecha,
@@ -748,8 +953,11 @@ export class TramitesLiquidacionService {
       `${tramite.radicado}: el contrato quedó cerrado en SECOP II.`,
       tramite,
     );
-    const correo = await this.correoAlSupervisor(tramite, 'cierre');
-    await this.evento(this.dataSource.manager, tramite.id, 'CORREO_SUPERVISOR', acceso, null, correo);
+    // Un contrato pasado no tiene supervisión registrada en la plataforma.
+    if (tramite.contratoId) {
+      const correo = await this.correoAlSupervisor(tramite, 'cierre');
+      await this.evento(this.dataSource.manager, tramite.id, 'CORREO_SUPERVISOR', acceso, null, correo);
+    }
     return this.detalle(id, acceso);
   }
 
@@ -770,7 +978,7 @@ export class TramitesLiquidacionService {
       await this.guardar(em, tramite);
       // El «no aplica» de la 10.2 lo puso la radicación del cierre: se quita, y
       // con él la etapa 10 vuelve a esperar un trámite.
-      if (tramite.clase === 'CIERRE') {
+      if (tramite.clase === 'CIERRE' && tramite.procesoId) {
         await em.query(
           `DELETE FROM hiring.proceso_actividades WHERE proceso_id = $1 AND numeral = $2 AND estado = 'NO_APLICA'`,
           [tramite.procesoId, NUMERAL_LIQUIDACION],
@@ -835,7 +1043,29 @@ export class TramitesLiquidacionService {
     const esAbogado = tramite.abogadoId === acceso.userId || esSuperAdmin(acceso);
     const cierre = tramite.clase === 'CIERRE';
 
+    if (!tramite.contratoId && !cierre) {
+      const pendiente = tramite.estado === 'RADICADA';
+      return {
+        recibir: asigna && pendiente,
+        rechazar: asigna && pendiente,
+        asignar: false,
+        devolverAlArea: false,
+        decidir: [],
+        escalonPendiente: null,
+        corregirDocumentos: esArea && pendiente,
+        reenviar: false,
+        enviarActa: false,
+        perfeccionar: false,
+        publicar: false,
+        cerrarEnSecop: false,
+        desistir: esArea && pendiente,
+      };
+    }
+
     return {
+      recibir: false,
+      // El cierre de un contrato pasado también se rechaza antes de asignarlo.
+      rechazar: !tramite.contratoId && asigna && tramite.estado === 'RADICADA',
       asignar: asigna && tramite.estado === 'RADICADA',
       devolverAlArea:
         (cierre && asigna && tramite.estado === 'RADICADA') || (cierre && esAbogado && tramite.estado === 'EN_REVISION'),
@@ -890,6 +1120,7 @@ export class TramitesLiquidacionService {
     if (esSuperAdmin(acceso)) return true;
     if (tramite.radicadaPorId && tramite.radicadaPorId === acceso.userId) return true;
     if (await this.puede(acceso, 'editar', tramite.clase)) return true;
+    if (!tramite.procesoId) return false;
     const proceso = await this.dataSource.getRepository(Proceso).findOne({ where: { id: tramite.procesoId } });
     return proceso?.createdBy === acceso.userName;
   }
@@ -1089,6 +1320,9 @@ export class TramitesLiquidacionService {
       claseNombre: NOMBRE_CLASE[t.clase],
       procesoId: t.procesoId,
       contratoId: t.contratoId,
+      contratoPasado: !t.contratoId,
+      contratoNumero: t.contratoNumero,
+      notaRecibido: t.notaRecibido,
       estado: t.estado,
       estadoNombre: NOMBRE_ESTADO[t.estado],
       abogadoNombre: t.abogadoNombre,

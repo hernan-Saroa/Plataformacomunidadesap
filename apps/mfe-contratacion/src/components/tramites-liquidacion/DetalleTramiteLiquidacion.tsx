@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ExternalLink, Lock, RotateCcw, Send, Stamp, Upload, UserCheck, X } from 'lucide-react';
+import { Ban, Check, ExternalLink, Inbox, Lock, RotateCcw, Send, Stamp, Upload, UserCheck, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -8,9 +8,12 @@ import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared
 import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
+import { DatosContratoPasado } from '../tramites-modificacion/ContratoPasado';
 
 export const COLOR_ESTADO_LIQUIDACION: Record<string, string> = {
   RADICADA: 'bg-blue-50 text-blue-800 border-blue-200',
+  RECIBIDA: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  NO_VALIDA: 'bg-red-50 text-red-800 border-red-200',
   EN_REVISION: 'bg-amber-50 text-amber-800 border-amber-200',
   DEVUELTA: 'bg-red-50 text-red-800 border-red-200',
   ACTA: 'bg-amber-50 text-amber-800 border-amber-200',
@@ -24,6 +27,8 @@ export const COLOR_ESTADO_LIQUIDACION: Record<string, string> = {
 
 const NOMBRE_ACCION: Record<string, string> = {
   RADICAR: 'Radicó',
+  RECIBIR: 'Dio por recibida',
+  NO_VALIDA: 'Rechazó: proceso no válido',
   ASIGNAR: 'Asignó al abogado',
   APROBAR: 'Aprobó',
   DEVOLVER: 'Devolvió al área',
@@ -167,13 +172,39 @@ export function DetalleTramiteLiquidacion({
   const desistir = async () => {
     const motivo = await dialogo.pedirMotivo({
       titulo: `Desistir de la ${t.claseNombre.toLowerCase()}`,
-      descripcion: 'El trámite se cierra sin efectos y la etapa 10 vuelve a esperar uno nuevo.',
+      descripcion: t.contratoPasado
+        ? 'El trámite se cierra sin tramitarse.'
+        : 'El trámite se cierra sin efectos y la etapa 10 vuelve a esperar uno nuevo.',
       etiqueta: 'Por qué se desiste',
       confirmar: 'Desistir',
       tono: 'peligro',
     });
     if (!motivo) return;
     await hacer(() => contratacionService.desistirLiquidacion(t.id, motivo), 'Trámite desistido');
+  };
+
+  const recibir = async () => {
+    const nota = await dialogo.pedirMotivo({
+      titulo: 'Dar por recibida',
+      descripcion: 'El trámite sigue por fuera de la plataforma; aquí queda el registro.',
+      etiqueta: 'Nota para el área',
+      confirmar: 'Dar por recibida',
+      opcional: true,
+    });
+    if (nota === null) return;
+    await hacer(() => contratacionService.recibirLiquidacionPasado(t.id, nota || undefined), 'Recibida');
+  };
+
+  const rechazar = async () => {
+    const motivo = await dialogo.pedirMotivo({
+      titulo: 'Proceso no válido',
+      descripcion: 'El trámite se cierra sin tramitarse. El motivo le llega a quien lo radicó.',
+      etiqueta: 'Por qué no es válido',
+      confirmar: 'Rechazar',
+      tono: 'peligro',
+    });
+    if (!motivo) return;
+    await hacer(() => contratacionService.rechazarLiquidacionPasado(t.id, motivo), 'Rechazada: proceso no válido');
   };
 
   const evidencia = () => ({
@@ -184,7 +215,10 @@ export function DetalleTramiteLiquidacion({
 
   const otrosDocumentos = t.documentos.filter((d) => d.clase !== 'REQUISITO');
   const viva = t.rondas.find((r) => r.estado === 'EN_CURSO');
+  const pasado = !!t.contratoPasado;
   const algoMeToca =
+    !!a.recibir ||
+    !!a.rechazar ||
     a.asignar || a.devolverAlArea || a.decidir.length > 0 || a.reenviar || a.enviarActa || a.perfeccionar || a.publicar || a.cerrarEnSecop;
 
   const camposSecop = (prefijo: string) => (
@@ -214,7 +248,13 @@ export function DetalleTramiteLiquidacion({
             {t.claseNombre} · {t.radicado}
           </h3>
           <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${COLOR_ESTADO_LIQUIDACION[t.estado] ?? ''}`}>{t.estadoNombre}</span>
+          {pasado && <span className="text-[10.5px] font-bold text-slate-500">Notificación · contrato pasado</span>}
         </div>
+        {pasado && (
+          <p className="text-[12px] text-slate-700 m-0">
+            Contrato <strong>{t.contratoNumero}</strong>, anterior a la plataforma
+          </p>
+        )}
         {t.contrato && (
           <p className="text-[12px] text-slate-700 m-0">
             Contrato <strong>{t.contrato.numero}</strong> · {t.contrato.contratistaNombre}
@@ -232,6 +272,7 @@ export function DetalleTramiteLiquidacion({
         </p>
         {t.observaciones && <p className="text-[12px] text-slate-700 m-0 whitespace-pre-line">{t.observaciones}</p>}
         {t.motivoCierre && <Aviso tono="error" titulo={t.estadoNombre}>{t.motivoCierre}</Aviso>}
+        {t.notaRecibido && <Aviso tono="ok" titulo="Nota de Contratación">{t.notaRecibido}</Aviso>}
         {(t.estado === 'PUBLICADA' || t.estado === 'CERRADA') && (
           <Aviso tono="ok" titulo={`${t.estado === 'CERRADA' ? 'Cerrado' : 'Publicada'} en SECOP II el ${fechaLarga(t.fechaPublicacion!)}`}>
             {t.estado === 'CERRADA' ? 'El contrato quedó cerrado sin liquidarse (PSPAG).' : 'El contrato quedó liquidado.'}
@@ -249,6 +290,28 @@ export function DetalleTramiteLiquidacion({
       {algoMeToca && (
         <section className="bg-white border-2 border-[#003DA5] rounded-xl px-4 py-4 space-y-3">
           <h3 className="text-[13px] font-extrabold text-[#003DA5] m-0">Te toca</h3>
+
+          {(a.recibir || a.rechazar) && (
+            <div className="space-y-2">
+              <p className="text-[11.5px] text-slate-600 m-0">
+                {a.recibir
+                  ? 'Es de un contrato anterior a la plataforma: se tramita por fuera. Dala por recibida, o recházala si el proceso no es válido.'
+                  : 'Es de un contrato anterior a la plataforma. Si el proceso no es válido, recházalo; si lo es, asígnalo abajo.'}
+              </p>
+              <div className="flex items-center gap-2 flex-wrap">
+                {a.recibir && (
+                  <Boton icono={<Inbox className="w-3.5 h-3.5" />} disabled={ocupado} onClick={recibir}>
+                    Dar por recibida
+                  </Boton>
+                )}
+                {a.rechazar && (
+                  <BotonSecundario icono={<Ban className="w-3.5 h-3.5" />} disabled={ocupado} onClick={rechazar}>
+                    Proceso no válido
+                  </BotonSecundario>
+                )}
+              </div>
+            </div>
+          )}
 
           {a.asignar && (
             <div className="space-y-2">
@@ -396,6 +459,12 @@ export function DetalleTramiteLiquidacion({
             </div>
           )}
         </section>
+      )}
+
+      {pasado && (
+        <Tarjeta titulo="Datos del contrato pasado">
+          <DatosContratoPasado datos={t.datosContrato} campos={t.camposContrato} />
+        </Tarjeta>
       )}
 
       <Tarjeta titulo="Documentos">

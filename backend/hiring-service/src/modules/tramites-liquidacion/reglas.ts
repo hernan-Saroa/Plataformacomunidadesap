@@ -16,6 +16,8 @@ import type {
   FaseCadenaLiquidacion,
   PapelLiquidacion,
 } from '../../entities/tramite-liquidacion.entity';
+import type { AlcanceContratoPasado } from '../../entities/documento-requerido.entity';
+import { seLePide } from '../tramites-modificacion/contrato-pasado';
 
 export const ACCIONES_LIQUIDACION: AccionLiquidacion[] = ['APROBAR', 'DEVOLVER'];
 export const PAPELES_LIQUIDACION: PapelLiquidacion[] = ['ABOGADO', 'LIDER'];
@@ -27,7 +29,7 @@ export const TRAMITE_DE_LA_CLASE: Record<ClaseTramiteLiquidacion, 'LIQ' | 'CIE'>
 };
 
 /** Estados en que el trámite ya no se mueve. */
-export const ESTADOS_FINALES: EstadoTramiteLiquidacion[] = ['PUBLICADA', 'CERRADA', 'DESISTIDA'];
+export const ESTADOS_FINALES: EstadoTramiteLiquidacion[] = ['RECIBIDA', 'NO_VALIDA', 'PUBLICADA', 'CERRADA', 'DESISTIDA'];
 
 /** Hasta dónde llega el área: con el acta firmada ya no se desiste. */
 export const SE_PUEDE_DESISTIR: EstadoTramiteLiquidacion[] = [
@@ -41,6 +43,8 @@ export const SE_PUEDE_DESISTIR: EstadoTramiteLiquidacion[] = [
 
 export const NOMBRE_ESTADO: Record<EstadoTramiteLiquidacion, string> = {
   RADICADA: 'Radicada, por asignar',
+  RECIBIDA: 'Recibida por Contratación',
+  NO_VALIDA: 'Proceso no válido',
   EN_REVISION: 'En revisión',
   DEVUELTA: 'Devuelta al área',
   ACTA: 'Ajustando el acta',
@@ -178,12 +182,25 @@ export interface RequisitoDeLiquidacion {
   informativo: boolean;
   activo: boolean;
   tramiteLiquidacion: ClaseTramiteLiquidacion | null;
+  /** A qué contratos se pide (156); sin él, a todos. */
+  contratoPasado?: AlcanceContratoPasado | null;
 }
 
-/** Los documentos de la 10.2 que se piden para esta clase: los suyos y los de las dos. */
-export function requisitosPara<T extends RequisitoDeLiquidacion>(requisitos: T[], clase: ClaseTramiteLiquidacion): T[] {
+/**
+ * Los documentos de la 10.2 que se piden para esta clase —los suyos y los de
+ * las dos—, y según el contrato sea de la plataforma o pasado (156).
+ */
+export function requisitosPara<T extends RequisitoDeLiquidacion>(
+  requisitos: T[],
+  clase: ClaseTramiteLiquidacion,
+  pasado = false,
+): T[] {
   return requisitos.filter(
-    (r) => r.activo && !r.informativo && (r.tramiteLiquidacion === null || r.tramiteLiquidacion === clase),
+    (r) =>
+      r.activo &&
+      !r.informativo &&
+      (r.tramiteLiquidacion === null || r.tramiteLiquidacion === clase) &&
+      seLePide(r.contratoPasado, pasado),
   );
 }
 

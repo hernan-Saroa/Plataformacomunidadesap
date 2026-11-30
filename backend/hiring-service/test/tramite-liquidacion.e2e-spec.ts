@@ -981,4 +981,93 @@ describe('Trámite de liquidación y cierre (151)', () => {
       expect(despues.anteriores).toHaveLength(1);
     });
   });
+
+  describe('contrato pasado (156)', () => {
+    const numero = (sufijo: string) => `PASADO-E2E-${CORRIDA}-${sufijo}`;
+
+    afterAll(async () => {
+      await dataSource.query(`DELETE FROM hiring.tramites_liquidacion WHERE contrato_numero LIKE $1`, [`PASADO-E2E-${CORRIDA}-%`]);
+    });
+
+    const radicarPasado = async (clase: 'LIQUIDACION' | 'CIERRE', sufijo: string) => {
+      const { campos, requisitos } = await tramites.paraRadicarPasado(clase);
+      const datos = Object.fromEntries(
+        campos.filter((c) => c.obligatorio).map((c) => [c.codigo, c.tipo === 'MONEDA' || c.tipo === 'NUMERO' ? 5000000 : 'E2E']),
+      );
+      return tramites.radicarPasado(
+        { clase, contratoNumero: numero(sufijo), datosContrato: datos },
+        requisitos.filter((r) => r.obligatorio).map((r) => subido(r.id, `${r.nombre}.pdf`)),
+        area,
+      );
+    };
+
+    it('se radica desde la bandeja y Contratación la da por recibida, sin flujo', async () => {
+      const { requisitos } = await tramites.paraRadicarPasado('LIQUIDACION');
+      // Lo de la 10.2 del proceso no se le pide a un contrato pasado.
+      expect(requisitos.map((r) => r.nombre)).toContain('Copia del contrato firmado');
+      expect(requisitos.map((r) => r.nombre)).not.toContain('Proyecto de acta de liquidación (BS-FO-060)');
+
+      const radicada = await radicarPasado('LIQUIDACION', 'a');
+      expect(radicada).toMatchObject({ estado: 'RADICADA', contratoPasado: true, procesoId: null, contratoId: null });
+      expect(radicada.radicado).toMatch(/^LIQ-/);
+
+      await expect(tramites.asignar(radicada.id, { abogadoId: 'x' }, sa(asignador))).rejects.toThrow(/no se asigna/);
+      await expect(radicarPasado('LIQUIDACION', 'a')).rejects.toThrow(/ya tiene la liquidación/);
+
+      const recibida = await tramites.recibirPasado(radicada.id, { nota: 'Por fuera' }, asignador);
+      expect(recibida).toMatchObject({ estado: 'RECIBIDA', notaRecibido: 'Por fuera' });
+    });
+
+    it('se rechaza como proceso no válido, y el número queda libre', async () => {
+      const radicada = await radicarPasado('CIERRE', 'b');
+      const rechazada = await tramites.rechazarPasado(radicada.id, { motivo: 'No existe ese contrato' }, asignador);
+      expect(rechazada).toMatchObject({ estado: 'NO_VALIDA', motivoCierre: 'No existe ese contrato' });
+      expect((await radicarPasado('CIERRE', 'b')).estado).toBe('RADICADA');
+    });
+
+    it('el cierre lleva el flujo completo: devoluciones, abogado y evidencia en SECOP II', async () => {
+      const { requisitos } = await tramites.paraRadicarPasado('CIERRE');
+      expect(requisitos.map((r) => r.nombre).join(' ')).toMatch(/Memorando de solicitud de cierre/);
+      const abogado = await unAbogado('CIERRE');
+
+      const radicada = await radicarPasado('CIERRE', 'c');
+      expect(radicada.radicado).toMatch(/^CIE-/);
+      const vista = await tramites.detalle(radicada.id, asignador);
+      expect(vista.acciones).toMatchObject({ recibir: false, rechazar: true, asignar: true, devolverAlArea: true });
+      await expect(tramites.recibirPasado(radicada.id, {}, asignador)).rejects.toThrow(/no se recibe/);
+
+      let t = await tramites.devolverAlArea(radicada.id, { observaciones: 'Falta la firma del memorando' }, asignador);
+      expect(t.estado).toBe('DEVUELTA');
+      t = await tramites.reenviar(radicada.id, {}, area);
+      expect(t.estado).toBe('RADICADA');
+
+      await tramites.asignar(radicada.id, { abogadoId: abogado.userId }, asignador);
+      t = await tramites.devolverAlArea(radicada.id, { observaciones: 'Adjunta el último informe' }, abogado);
+      expect(t.estado).toBe('DEVUELTA');
+      t = await tramites.reenviar(radicada.id, {}, area);
+      expect(t).toMatchObject({ estado: 'EN_REVISION', abogadoNombre: abogado.userName });
+      expect(t.acciones.rechazar).toBe(false);
+
+      t = await tramites.cerrarEnSecop(radicada.id, evidencia(), subido('file', 'cierre-secop.pdf'), abogado);
+      expect(t).toMatchObject({ estado: 'CERRADA', contratoPasado: true });
+      expect(t.documentos.some((d: any) => d.clase === 'EVIDENCIA_SECOP')).toBe(true);
+    });
+
+    it('un número de la plataforma se liquida desde su proceso', async () => {
+      const [contrato] = await dataSource.query(`SELECT numero FROM hiring.contratos WHERE estado <> 'RECHAZADO' LIMIT 1`);
+      if (!contrato) return;
+      const { campos } = await tramites.paraRadicarPasado('LIQUIDACION');
+      await expect(
+        tramites.radicarPasado(
+          {
+            clase: 'LIQUIDACION',
+            contratoNumero: contrato.numero,
+            datosContrato: Object.fromEntries(campos.map((c) => [c.codigo, c.tipo === 'MONEDA' ? 1 : 'x'])),
+          },
+          [],
+          area,
+        ),
+      ).rejects.toThrow(/está en la plataforma/);
+    });
+  });
 });
