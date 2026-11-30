@@ -9,6 +9,8 @@ const followupAspects = ['Requisitos', 'Soportes', 'Plazos'];
 // El endpoint devuelve este texto cuando no puede resolver el contexto.
 const clarificationAnswer = 'Puedo orientarte sobre la plataforma y los documentos de ESAP. Indícame el módulo, el trámite o el código del documento que necesitas consultar.';
 const isGuidedFollowup = (question: string) => followupAspects.some(aspect => aspect.toLowerCase() === question.toLowerCase());
+const isPhaseFollowup = (question: string) => /^[¿¡]?(?:y )?(?:en|para) (?:la )?(?:fase|etapa) (?:(?:de|del|la|el) ){0,3}[a-z]{4,40}[?.!\s]*$/
+  .test(question.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim());
 
 // Memoria del documento actual, compartida entre vistas. Una recarga la destruye.
 class TransientChat {
@@ -35,10 +37,12 @@ class TransientChat {
 
   private historyFor(question: string): Exchange[] {
     const { messages } = this.state;
-    if (!isGuidedFollowup(question)) return messages.slice(-2);
-    // Cada aspecto se consulta sobre el último tema, aunque ya haya varios seguimientos.
+    if (!isGuidedFollowup(question) && !isPhaseFollowup(question)) return messages.slice(-2);
+    let phase: Exchange | undefined;
     for (let index = messages.length - 1; index >= 0; index--) {
-      if (!isGuidedFollowup(messages[index].question)) return [messages[index]];
+      const message = messages[index];
+      if (isPhaseFollowup(message.question)) phase ??= message;
+      else if (!isGuidedFollowup(message.question)) return phase ? [message, phase] : [message];
     }
     return messages.slice(-2);
   }

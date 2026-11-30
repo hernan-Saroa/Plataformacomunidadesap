@@ -9,9 +9,11 @@ import { institutionalGuidance } from './institutional-guidance';
 import type { ChatbotAuthContext } from '../../auth/chatbot-auth.guard';
 import { IsolucionService, searchTerms } from '../isolucion/isolucion.service';
 import { KnowledgeAnswerService } from '../knowledge/knowledge-answer.service';
-import { contentPolicy } from './content-policy';
+import { contentPolicy, isContextFollowup, isScopeClarification } from './content-policy';
 import { briefDocumentAnswer } from '../knowledge/fast-knowledge';
 import { relevantSources } from '../knowledge/evidence-policy';
+import { platformGuidance } from './platform-guidance';
+import { evidenceTerms } from '../isolucion/document-query';
 
 export type ConversacionVisible = Omit<Conversacion, 'propietarioUsuarioId'> & { puedeEscribir: boolean };
 
@@ -157,24 +159,28 @@ export class ChatService {
 
   private async generarRespuesta(pregunta: string, contexto: string) {
     const policy = contentPolicy(pregunta);
-    if (policy) return policy;
+    if (policy && !isScopeClarification(policy)) return policy;
     if (this.knowledge?.isEnabled()) return this.knowledge.answer(pregunta, 'private');
-    if (!this.isolucion.isSearchEnabled() || !searchTerms(pregunta).length) {
+    const searchEnabled = this.isolucion.isSearchEnabled();
+    if (policy && (!searchEnabled || isContextFollowup(pregunta) || !evidenceTerms(pregunta).length)) return policy;
+    const guide = !policy && platformGuidance(pregunta);
+    if (guide) return { contenido: guide, metadatos: { motor: 'plataforma-verificada', fuentes: [] } };
+    if (!searchEnabled || !searchTerms(pregunta).length) {
       return {
         contenido: institutionalGuidance(pregunta, contexto),
         metadatos: { motor: 'esap-knowledge-base' },
       };
     }
     try {
-      const sources = relevantSources(pregunta, await this.isolucion.search(pregunta));
-      if (!sources.length) return {
+      const sources = relevantSources(pregunta, await this.isolucion.search(pregunta), Boolean(policy));
+      if (!sources.length) return policy ?? {
         contenido: 'No encontré documentos habilitados de Isolución que coincidan con tu consulta. Puedes indicar el nombre del procedimiento o palabras más específicas. No tengo una respuesta documental verificada para esa pregunta.',
         metadatos: { motor: 'isolucion-documentos', fuentes: [], estado_fuente: 'sin_coincidencias' },
       };
       return briefDocumentAnswer(pregunta, sources);
     } catch {
       // La falta de red nunca se presenta como ausencia de documentos ni expone errores SQL.
-      return {
+      return policy ?? {
         contenido: 'No pude consultar la fuente documental de Isolución en este momento. No puedo verificar una respuesta con sus documentos. Intenta nuevamente más tarde.',
         metadatos: { motor: 'isolucion-documentos', fuentes: [], estado_fuente: 'no_disponible' },
       };

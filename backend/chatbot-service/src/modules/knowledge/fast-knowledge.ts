@@ -5,6 +5,9 @@ import type { DocumentReaderService } from './document-reader.service';
 import type { ChatTurn, KnowledgeAnswer } from './knowledge-answer.service';
 import { cleanEvidenceExcerpt, relevantSources } from './evidence-policy';
 import { contextQuestion } from '../chat/content-policy';
+import { interpretQuery } from '../chat/query-language';
+import { documentTokens, evidenceTerms, namedPhase, termMatches } from '../isolucion/document-query';
+import type { PolicyAnswer } from '../chat/content-policy';
 
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 type SearchResult = { sources: DocumentSource[]; status: 'consultada' | 'no_disponible' | 'ocupada' | 'tiempo_agotado' };
@@ -17,33 +20,38 @@ export function substantiveText(value: string): string {
     .join('\n').replace(/([^\n.!?:;])\n(?=[a-záéíóú])/g, '$1 ');
 }
 
-export function briefDocumentAnswer(question: string, sources: DocumentSource[]): KnowledgeAnswer {
-  sources = relevantSources(question, sources);
-  const words = searchTerms(question);
-  const normalizedQuestion = normalize(question);
-  const intent: string[] = Array.from(normalize(question).match(/objetiv\w*|alcanc\w*|requisit\w*|soport\w*|plaz\w*|legaliz\w*/g) || []);
+export function briefDocumentAnswer(query: string, sources: DocumentSource[], question = query): KnowledgeAnswer {
+  sources = relevantSources(query, sources);
+  const words = evidenceTerms(query);
+  const normalizedQuestion = interpretQuery(question);
+  const phase = namedPhase(interpretQuery(query));
+  const intent: string[] = normalizedQuestion.match(/objetiv\w*|alcanc\w*|requisit\w*|soport\w*|plaz\w*|legaliz\w*/g) ?? [];
   const required = /\bobjetiv\w*\b/.test(normalizedQuestion) ? /\bobjetiv\w*\b/
     : /\balcance\b/.test(normalizedQuestion) ? /\balcance\b/
     : /plazo|cuanto tiempo|cuantos dias|fecha limite/.test(normalizedQuestion) ? /\b(?:plaz\w*|dias?|horas?|meses?|fecha|termino)\b/
-    : /requisit|soport|documentos necesarios/.test(normalizedQuestion) ? /\b(?:requisit\w*|soport\w*|adjunt\w*|present\w*|diligenc\w*|documentacion|necesari\w*)\b/
+    : /requisit|soport|documentos necesarios/.test(normalizedQuestion) ? /\b(?:requisit\w*|soport\w*|adjunt\w*|present\w*|diligenc\w*|documentacion|necesari\w*|entreg\w*|acredit\w*)\b/
+    : /\b(?:quien|quienes|responsables?|aprueb\w*|valida\w*|firma\w*)\b/.test(normalizedQuestion) ? /\b(?:responsabl\w*|encarg\w*|aprueb\w*|aprob\w*|valida\w*|firma\w*)\b/
     : /cuanto (?:cuesta|debo pagar)|tarifa|costo/.test(normalizedQuestion) ? /\b(?:valor|cost\w*|tarifa|cop|pesos)\b|\$/ : undefined;
   let best: { text: string; score: number; source: DocumentSource } | undefined;
   for (const source of sources) {
     const clean = substantiveText(cleanEvidenceExcerpt(source.extracto));
     if (!clean) continue;
     const objective = /objetivo\s*[:.\s]+([\s\S]+?)(?=\n\s*(?:\d+[.)]?\s*)?(?:alcance|definiciones|responsab)|$)/i.exec(clean);
-    if (intent.some((word) => word.startsWith('objetiv')) && objective) {
+    if (!phase && intent.some((word) => word.startsWith('objetiv')) && objective) {
       best = { text: objective[1].trim().slice(0, 650), score: 1000, source }; break;
     }
     const scope = /alcance\s*[:.\s]+([\s\S]+?)(?=\n\s*(?:\d+[.)]?\s*)?(?:objetivo|definiciones|responsab|desarrollo)|$)/i.exec(clean);
-    if (intent.some((word) => word.startsWith('alcanc')) && scope) {
+    if (!phase && intent.some((word) => word.startsWith('alcanc')) && scope) {
       best = { text: scope[1].trim().slice(0, 650), score: 1000, source }; break;
     }
     const paragraphs = clean.split(/\n|(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚ])/).filter((part) => part.length >= 55 && part.length <= 1500);
     for (const paragraph of paragraphs) {
       const value = normalize(paragraph);
       if (required && !required.test(value)) continue;
-      const score = words.reduce((total, word) => total + (value.includes(word) ? 1 : 0), 0)
+      const tokens = documentTokens(paragraph);
+      const phrase = ` ${tokens.join(' ')} `;
+      if (phase && !termMatches(phase, tokens, phrase, true)) continue;
+      const score = words.reduce((total, word) => total + Number(termMatches(word, tokens, phrase, true)), 0)
         + intent.reduce((total, word) => total + (value.includes(word) ? 5 : 0), 0);
       if (score > 0 && (!best || score > best.score)) best = { text: paragraph.slice(0, 650), score, source };
     }
@@ -90,19 +98,20 @@ export class FastKnowledge {
     this.pending.set(key, task); return task;
   }
 
-  async answer(question: string, audience: 'private' | 'public', history: ChatTurn[]): Promise<KnowledgeAnswer> {
+  async answer(question: string, audience: 'private' | 'public', history: ChatTurn[], clarification?: PolicyAnswer): Promise<KnowledgeAnswer> {
     const started = Date.now();
     const key = this.key(JSON.stringify([question, history.slice(-2)]), audience);
     const cached = this.answers.get(key);
     if (cached && cached.expires > Date.now()) return cached.value;
     const query = contextQuestion(question, history);
     const search = await this.until<SearchResult>(this.search(query, audience), 650, { sources: [], status: 'tiempo_agotado' });
-    if (search.status !== 'consultada') return {
+    if (search.status !== 'consultada') return clarification ?? {
       contenido: 'No pude verificar la información de Isolución en este momento. Intenta nuevamente o indica el módulo para ayudarte a ubicar su servicio. No puedo confirmar pasos o requisitos sin consultar la fuente.',
       metadatos: { motor: 'isolucion-documentos', fuentes: [], estado_fuente: search.status },
     };
-    const sources = relevantSources(query, search.sources);
-    const ready = relevantSources(query, sources.map((source) => this.reader.cached(source))).filter((source) => source.contenidoDisponible);
+    const sources = relevantSources(query, search.sources, Boolean(clarification));
+    if (!sources.length && clarification) return clarification;
+    const ready = relevantSources(query, sources.map((source) => this.reader.cached(source)), Boolean(clarification)).filter((source) => source.contenidoDisponible);
     let result = ready;
     if (!result.length && sources.length) {
       // Una sola preparación de documentos/modelo a la vez para proteger recursos.
@@ -111,7 +120,7 @@ export class FastKnowledge {
         const task = (async () => {
           const collected: DocumentSource[] = [];
           for (const source of sources) { if (this.closed) break; collected.push(await this.reader.enrich(source)); }
-          return relevantSources(query, collected).filter((source) => source.contenidoDisponible);
+          return relevantSources(query, collected, Boolean(clarification)).filter((source) => source.contenidoDisponible);
         })();
         result = await this.until(task, 1600 - (Date.now() - started), []);
         void task.then((readable) => this.prepareCached(key, question, audience, history, readable))
@@ -120,7 +129,7 @@ export class FastKnowledge {
       }
     }
     if (ready.length) void this.prepareCached(key, question, audience, history, ready);
-    return briefDocumentAnswer(query, result.length ? result : sources.map((source) => ({ ...source, extracto: '' })));
+    return briefDocumentAnswer(query, result.length ? result : sources.map((source) => ({ ...source, extracto: '' })), question);
   }
 
   private async prepareCached(key: string, question: string, audience: 'private' | 'public', history: ChatTurn[], readable: DocumentSource[]) {

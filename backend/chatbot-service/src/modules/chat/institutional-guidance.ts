@@ -1,13 +1,14 @@
 import { platformGuidance } from './platform-guidance';
 import services = require('./platform-services.json');
 import { contentPolicy } from './content-policy';
+import { interpretQuery } from './query-language';
 
 export function institutionalGuidance(pregunta: string, contexto: string): string {
     const policy = contentPolicy(pregunta);
     if (policy) return policy.contenido;
     const navigation = platformGuidance(pregunta);
     if (navigation) return navigation;
-    const p = pregunta.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const p = interpretQuery(pregunta);
 
     if (/\bviaticos?\b|\bgastos de viaje\b|\bcomision(?:es)?\b/.test(p)) {
       return 'Para solicitar o legalizar viáticos, ingresa al módulo de **Viáticos** con tu cuenta. Sigue los campos, soportes y validaciones que indique el formulario disponible para tu rol.';

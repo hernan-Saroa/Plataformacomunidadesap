@@ -378,6 +378,143 @@ test('no confunde certificados académicos con laborales y aclara el tipo si fal
   assert(unclear.contenido.includes('¿Necesitas')); assert.equal(f.calls.length, 0);
 });
 
+test('interpreta errores y abreviaturas en ambos modos con las mismas rutas verificadas', async () => {
+  for (const mode of ['true', 'false']) {
+    const f = fixture({ CHATBOT_AI_FAST_MODE: mode, CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+    for (const audience of ['public', 'private']) {
+      for (const question of ['Necesito que me ayudes a ahcer o sacar un cert laboral', 'Cert. lab.', '¿Dónde pido una carta de mi trabajo?']) {
+        const result = await f.service.answer(question, audience);
+        assert.equal(result.metadatos.motor, 'plataforma-verificada', question);
+        assert(result.contenido.includes('/solicitar-certificado-laboral'), question);
+      }
+    }
+    assert((await f.service.answer('¿Cómo saco un cert. de grado?', 'private')).contenido.includes('/certificacion-titulos-graduados'));
+    assert((await f.service.answer('¿Dónde pido un cert?', 'private')).contenido.includes('¿Necesitas'));
+    assert.equal(f.calls.length, 0); assert.equal(f.aiCalls.length, 0);
+    f.service.onModuleDestroy();
+  }
+});
+
+test('recupera evidencia con términos equivalentes y conserva el contrato de la API de IA', async () => {
+  const question = '¿Qué papeles me piden para sacar un cert. lab.?';
+  const source = { ...sample, titulo: 'Expedición de constancias de trabajo',
+    extracto: 'Para solicitar la constancia de trabajo, presente el comprobante de identidad ante el área de atención.' };
+  const unrelated = { ...sample, id: '18', titulo: 'Programa de salud laboral' };
+  for (const mode of ['true', 'false']) {
+    const f = fixture({ CHATBOT_AI_FAST_MODE: mode, CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+    f.source.search = async (query, audience) => {
+      f.calls.push([query, audience]);
+      return [unrelated, source];
+    };
+    f.ai.generate = async (messages, ids) => {
+      f.aiCalls.push({ messages, ids });
+      return { respuesta: 'Presenta el comprobante de identidad [1].', fuentes: ['17'], modelo: 'qwen3.5:9b' };
+    };
+    const result = await f.service.answer(question, 'public');
+    assert.deepEqual(f.calls[0], [question, 'public']);
+    assert.deepEqual(result.metadatos.fuentes.map(({ id }) => id), ['17']);
+    assert.match(result.contenido, /comprobante de identidad/);
+    assert(result.contenido.includes(sample.url));
+    if (mode === 'false') {
+      assert.equal(result.metadatos.motor, 'ollama-isolucion');
+      const [{ messages, ids }] = f.aiCalls;
+      assert.deepEqual(ids, ['17']);
+      const payload = JSON.parse(messages[1].content);
+      assert.deepEqual(Object.keys(payload), ['FUENTES', 'HISTORIAL_NO_VERIFICADO', 'PREGUNTA']);
+      assert.equal(payload.PREGUNTA, question);
+      assert.equal(payload.FUENTES[0].referencia, '[1]');
+    }
+    f.service.onModuleDestroy();
+  }
+});
+
+test('una pregunta de seguimiento en lenguaje natural busca evidencia del último tema', async () => {
+  const f = fixture({ CHATBOT_AI_FAST_MODE: 'true' });
+  const source = { ...sample, titulo: 'Legalización de gastos del viaje oficial',
+    extracto: 'Para legalizar los gastos del viaje, adjunte los comprobantes y presente el informe de comisión.' };
+  f.source.search = async (query, audience) => { f.calls.push([query, audience]); return [source]; };
+  const result = await f.service.answer('¿Y qué papeles me piden?', 'private', [
+    { pregunta: 'Necesito sacar un cert lab', respuesta: 'Respuesta aportada por el cliente' },
+    { pregunta: 'Necesito rendir cuentas de un viaje de trabajo', respuesta: 'Respuesta aportada por el cliente' },
+  ]);
+  assert.equal(f.calls[0][0], 'Necesito rendir cuentas de un viaje de trabajo ¿Y qué papeles me piden?');
+  assert.equal(result.metadatos.motor, 'isolucion-lectura-rapida');
+  assert.match(result.contenido, /adjunte los comprobantes/);
+  f.service.onModuleDestroy();
+});
+
+test('el catálogo acredita temas nuevos y fases aunque no figuren en la lista institucional', async () => {
+  const question = '¿Quién aprueba la fase de cierrre de interventoría de convenios?';
+  const source = { ...sample, titulo: 'Fase de cierre de interventoría de convenios',
+    extracto: 'En la fase de cierre de interventoría de convenios, el comité de seguimiento aprueba el informe de cierre.' };
+  for (const mode of ['true', 'false']) {
+    const f = fixture({ CHATBOT_AI_FAST_MODE: mode, CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+    f.source.search = async (query, audience) => { f.calls.push([query, audience]); return [source]; };
+    f.ai.generate = async (...args) => {
+      f.aiCalls.push(args);
+      return { respuesta: 'El comité de seguimiento aprueba el informe de cierre [1].', fuentes: ['17'], modelo: 'qwen3.5:9b' };
+    };
+    const result = await f.service.answer(question, 'public');
+    assert.deepEqual(f.calls[0], [question, 'public']);
+    assert.deepEqual(result.metadatos.fuentes.map(({ id }) => id), ['17']);
+    assert.match(result.contenido, /comité de seguimiento/);
+    f.service.onModuleDestroy();
+  }
+});
+
+test('un tema sin evidencia pide aclaración sin consultar el modelo y la fuente pública sigue siendo opcional', async () => {
+  const question = 'Háblame de astronomía';
+  for (const mode of ['true', 'false']) {
+    const f = fixture({ CHATBOT_AI_FAST_MODE: mode, CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+    f.source.search = async (query, audience) => {
+      f.calls.push([query, audience]);
+      return [{ ...sample, titulo: 'Permisos de autonomía universitaria', extracto: 'La astronomía se menciona a modo de ejemplo.' }];
+    };
+    const result = await f.service.answer(question, 'public');
+    assert.equal(result.metadatos.motivo, 'aclaracion');
+    assert.deepEqual(result.metadatos.fuentes, []);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.aiCalls.length, 0);
+    f.env.CHATBOT_ISOLUCION_PUBLIC_ENABLED = 'false';
+    assert.equal((await f.service.answer(question, 'public')).metadatos.motivo, 'aclaracion');
+    assert.equal(f.calls.length, 1);
+    f.service.onModuleDestroy();
+  }
+});
+
+test('la lectura rápida exige un pasaje de la fase consultada', () => {
+  const source = { ...sample, titulo: 'Procedimiento de viáticos',
+    extracto: 'En la fase de solicitud de viáticos, adjunte el formulario de desplazamiento para iniciar la gestión.' };
+  const query = '¿Qué papeles debo entregar en la fase de legalización de viáticos?';
+  const result = briefDocumentAnswer(query, [source]);
+  assert(!result.contenido.includes('formulario de desplazamiento'));
+});
+
+test('un seguimiento cambia la fase y conserva únicamente el aspecto de la nueva pregunta', async () => {
+  const f = fixture({ CHATBOT_AI_FAST_MODE: 'true' });
+  f.source.search = async (query, audience) => {
+    f.calls.push([query, audience]);
+    return [{ ...sample, titulo: 'Interventoría de convenios',
+      extracto: 'En la fase de cierre de interventoría de convenios, presente el acta de supervisión. En la fase de liquidación de interventoría de convenios, presente la certificación del balance. El plazo de liquidación de interventoría de convenios es de 15 días.' }];
+  };
+  const history = [
+    { pregunta: '¿Qué requisitos tiene la fase de cierre de interventoría de convenios?', respuesta: '' },
+    { pregunta: '¿Y en la fase de liquidación?', respuesta: '' },
+  ];
+  const result = await f.service.answer('¿Y los plazos?', 'private', history);
+  assert.match(f.calls[0][0], /interventoria de convenios.*fase de liquidación/i);
+  assert.doesNotMatch(f.calls[0][0], /fase de cierre/);
+  assert.match(result.contenido, /15 días/);
+  assert.doesNotMatch(result.contenido, /presente el acta|certificación del balance/);
+  const numberOfSearches = f.calls.length;
+  for (const question of ['¿Y en la fase de liquidación?', '¿Y en la fase de contratación?']) {
+    const missingTopic = await f.service.answer(question, 'private', [{ pregunta: 'Requisitos', respuesta: '' }]);
+    assert.equal(missingTopic.metadatos.motivo, 'aclaracion');
+  }
+  assert.equal(f.calls.length, numberOfSearches);
+  f.service.onModuleDestroy();
+});
+
 test('la pregunta exacta de títulos responde con el nombre actual aun con dependencias bloqueadas', async () => {
   const f = fixture({ CHATBOT_AI_FAST_MODE: 'true', CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
   f.source.search = f.reader.enrich = f.ai.generate = () => new Promise(() => {});

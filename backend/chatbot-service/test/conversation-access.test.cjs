@@ -447,12 +447,26 @@ test('las consultas temporales funcionan sin JWT configurado y sin crear convers
   const before = structuredClone([...conversations]);
   try {
     delete process.env.JWT_SECRET;
-    for (const [contenido, expected] of [['Solicitar viáticos', 'Viáticos'], ['Mi Plan de Trabajo Académico', 'PTA'], ['Programación de aulas', 'Programación Académica']]) {
+    for (const [contenido, expected] of [
+      ['Solicitar viáticos', 'Viáticos'], ['Mi Plan de Trabajo Académico', 'PTA'], ['Programación de aulas', 'Programación Académica'],
+      ['Necesito que me ayudes a ahcer o sacar un cert laboral', '/solicitar-certificado-laboral'],
+      ['Donde consigo una constansia de mi trabajo?', '/solicitar-certificado-laboral'],
+    ]) {
       const response = await request('/public/consultas', { method: 'POST', headers: { Authorization: 'Bearer invalid' }, body: { contenido } });
       assert.equal(response.status, 200);assert(response.data.respuesta.includes(expected));
     }
     assert.deepEqual([...conversations], before);assert.equal(messages.length, 0);assert.equal(documentSearchCalls, 0);
   } finally { process.env.JWT_SECRET = secret; }
+});
+
+test('la consulta privada interpreta la abreviatura y conserva el texto original persistido', async () => {
+  documentSearchEnabled = true;
+  const contenido = 'Necesito que me ayudes a ahcer o sacar un cert laboral';
+  const result = await request(`/chat/conversaciones/${ownId}/mensajes`, { actor: alice, method: 'POST', body: { contenido } });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.userMessage.contenido, contenido);
+  assert(result.data.botMessage.contenido.includes('/solicitar-certificado-laboral'));
+  assert.equal(documentSearchCalls, 0);
 });
 
 test('el gateway abre exclusivamente los dos métodos públicos del chatbot', async () => {
@@ -489,6 +503,19 @@ test('el flujo público invoca el motor documental con historial validado sin es
     assert.equal((await request('/public/consultas', { method: 'POST', body: { contenido: 'Prueba', historial: invalid } })).status, 400);
   }
   assert.equal(knowledgeCalls.length, 1);
+});
+
+test('la ruta pública delega un tema nuevo para verificarlo solo cuando el motor documental está habilitado', async () => {
+  const body = { contenido: '¿Dónde reviso la interoperablidad?' };
+  const unavailable = await request('/public/consultas', { method: 'POST', body });
+  assert.equal(unavailable.status, 200);
+  assert.match(unavailable.data.respuesta, /Indícame el módulo/);
+  assert.equal(knowledgeCalls.length, 0);
+  knowledgeEnabled = true;
+  const result = await request('/public/consultas', { method: 'POST', body });
+  assert.equal(result.status, 200);
+  assert.deepEqual(knowledgeCalls[0], [body.contenido, 'public', []]);
+  assert.equal(messages.length, 0);
 });
 
 test('el motor privado conserva propiedad y persistencia al activarse la IA', async () => {
