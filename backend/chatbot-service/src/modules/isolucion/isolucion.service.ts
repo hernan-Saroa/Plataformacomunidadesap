@@ -2,27 +2,19 @@ import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type * as Sql from 'mssql';
 import { identifier, isolucionConfig, IsolucionConfig, IsolucionError } from './isolucion.config';
+import { searchTermVariants } from '../chat/query-language';
+import { catalogProbes, evidenceTerms, searchTerms } from './document-query';
+import { relevantSources } from '../knowledge/evidence-policy';
+
+export { searchTerms } from './document-query';
 
 export const ISOLUCION_SQL = Symbol('ISOLUCION_SQL');
 // mssql 12.7 admite timeout por petición; @types/mssql aún declara un solo argumento.
 type TimedRequestConstructor = new (pool: Sql.ConnectionPool, overrides: { requestTimeout: number }) => Sql.Request;
 export interface DocumentSource {
   id: string; titulo: string; extracto: string; version?: string; url?: string;
+  verifiedUrl?: string;
   codigo?: string; proceso?: string; contenidoDisponible?: boolean;
-}
-
-const STOP_WORDS = new Set('para como donde cual cuales sobre quiero necesito puedes favor documento documentos informacion consultar buscar saber esta este esto una unos unas los las del que por con sin desde hasta tiene son uso usar ayuda hola gracias'.split(' '));
-
-export function searchTerms(question: string): string[] {
-  const normalized = question.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const code = normalized.match(/\b[a-z]{2,5}-[a-z]{1,5}-\d{2,5}\b/)?.[0];
-  if (code) return [code];
-  if (/certific|constancia/.test(normalized) && /labor/.test(normalized)) return ['certific', 'labor'];
-  const ignored = new Set('solicito solicitar legalizo legalizar puedo puedes debo hacer pasos requisitos necesito obtener funciona funcionan modulo modulos plataforma persona personas servicio servicios realizar favor tramite tramites'.split(' '));
-  const terms = [...new Set(normalized.match(/[\p{L}\p{N}]{3,40}/gu) || [])]
-    .filter((word) => !STOP_WORDS.has(word) && !ignored.has(word));
-  if (terms.some((word) => /^viatic|^comision/.test(word))) return ['viatic', 'comision'];
-  return terms.slice(0, 6);
 }
 
 export function safeDocumentUrl(value: unknown, base?: string, pathPrefix = ''): string | undefined {
@@ -172,18 +164,25 @@ export class IsolucionService implements OnModuleDestroy {
       this.validateMapping(config, metadata.columnas);
       const c = config.columns;
       const asText = (column: string, length: number | 'max') => `CONVERT(nvarchar(${length}), ${identifier(column)})`;
-      const request = this.request(pool, deadline)
-        .input('allowed', this.sql.NVarChar(512), config.allowedValue);
-      if (audience === 'public') request.input('publicAllowed', this.sql.NVarChar(512), config.publicValue);
       const textColumns = [...new Set([c.text, ...config.extraTextColumns])];
       const body = textColumns.map((column) => `COALESCE(${asText(column, 'max')}, N'')`).join(" + NCHAR(10) + ");
       const searchColumns = [...new Set([c.title, c.code, c.process, ...textColumns].filter(Boolean))];
-      const conditions = terms.map((term, index) => {
-        request.input(`term${index}`, this.sql.NVarChar(100), `%${term}%`);
-        return '(' + searchColumns.map((column) => `${asText(column, 'max')} COLLATE Latin1_General_CI_AI LIKE @term${index}`).join(' OR ') + ')';
-      });
-      const rank = conditions.map((condition, index) => `(CASE WHEN ${condition} THEN ${terms.length - index} ELSE 0 END)`).join(' + ');
-      const result = await request.query(`SELECT TOP (3)
+      const lookup = async (groups: readonly (readonly string[])[], approximate = false) => {
+        const request = this.request(pool, deadline).input('allowed', this.sql.NVarChar(512), config.allowedValue);
+        if (audience === 'public') request.input('publicAllowed', this.sql.NVarChar(512), config.publicValue);
+        const columns = approximate ? [c.title] : searchColumns;
+        const conditions = groups.map((variants, index) => {
+          const parameters = variants.map((variant, offset) => {
+            const parameter = offset === 0 ? `term${index}` : `term${index}Alias${offset}`;
+            request.input(parameter, this.sql.NVarChar(100), `%${variant}%`);
+            return parameter;
+          });
+          return '(' + columns.flatMap((column) =>
+            parameters.map((parameter) => `${asText(column, 'max')} COLLATE Latin1_General_CI_AI LIKE @${parameter}`)).join(' OR ') + ')';
+        });
+        const rank = conditions.map((condition, index) => `(CASE WHEN ${condition} THEN ${groups.length - index} ELSE 0 END)`).join(' + ');
+        const requireBoth = !approximate && terms[0] === 'certific' && terms[1] === 'labor';
+        const result = await request.query(`SELECT TOP (${approximate ? 12 : 3})
         ${asText(c.id, 200)} AS id, ${asText(c.title, 500)} AS titulo,
         LEFT(${body}, 16000) AS extracto,
         ${c.url ? asText(c.url, 2000) : 'NULL'} AS url,
@@ -191,17 +190,29 @@ export class IsolucionService implements OnModuleDestroy {
         ${c.code ? asText(c.code, 100) : 'NULL'} AS codigo,
         ${c.process ? asText(c.process, 200) : 'NULL'} AS proceso
         FROM ${metadata.qualifiedView}
-        WHERE ${asText(c.allowed, 'max')} = @allowed AND (${conditions.join(terms[0] === 'certific' && terms[1] === 'labor' ? ' AND ' : ' OR ')})
+        WHERE ${asText(c.allowed, 'max')} = @allowed AND (${conditions.join(requireBoth ? ' AND ' : ' OR ')})
         ${audience === 'public' ? `AND ${asText(config.publicColumn, 'max')} = @publicAllowed` : ''}
         ORDER BY (${rank}) DESC, ${asText(c.title, 500)}, ${asText(c.id, 200)}`);
-      return result.recordset.map((row) => ({
-        id: String(row.id ?? '').slice(0, 200), titulo: String(row.titulo ?? '').slice(0, 500),
-        extracto: String(row.extracto ?? '').slice(0, 2000),
-        ...(row.version ? { version: String(row.version).slice(0, 100) } : {}),
-        ...(row.codigo ? { codigo: String(row.codigo).slice(0, 100) } : {}),
-        ...(row.proceso ? { proceso: String(row.proceso).slice(0, 200) } : {}),
-        ...(safeDocumentUrl(row.url, config.documentBaseUrl, config.documentPathPrefix) ? { url: safeDocumentUrl(row.url, config.documentBaseUrl, config.documentPathPrefix) } : {}),
-      })).filter((row) => row.id && row.titulo);
+        return result.recordset.map((row) => ({
+          id: String(row.id ?? '').slice(0, 200), titulo: String(row.titulo ?? '').slice(0, 500),
+          extracto: String(row.extracto ?? '').slice(0, 2000),
+          ...(row.version ? { version: String(row.version).slice(0, 100) } : {}),
+          ...(row.codigo ? { codigo: String(row.codigo).slice(0, 100) } : {}),
+          ...(row.proceso ? { proceso: String(row.proceso).slice(0, 200) } : {}),
+          ...(safeDocumentUrl(row.url, config.documentBaseUrl, config.documentPathPrefix) ? { url: safeDocumentUrl(row.url, config.documentBaseUrl, config.documentPathPrefix) } : {}),
+        })).filter((row) => row.id && row.titulo);
+      };
+      const sources = await lookup(terms.map(searchTermVariants));
+      const probes = catalogProbes(evidenceTerms(question));
+      if (!probes.length || relevantSources(question, sources, true).length) return sources;
+      try {
+        const candidates = await lookup(probes, true);
+        const matches = relevantSources(question, candidates, true).slice(0, 3);
+        return matches.length ? matches : sources;
+      } catch (error) {
+        if (sources.length) return sources;
+        throw error;
+      }
     } catch (error) { throw this.safeError(error); }
   }
 

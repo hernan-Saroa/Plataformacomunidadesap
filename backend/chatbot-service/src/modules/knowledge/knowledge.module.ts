@@ -6,5 +6,5 @@ import { KnowledgeAnswerService } from './knowledge-answer.service';
 import { IsolucionWebSessionService } from './isolucion-web-session.service';
 
 @Module({ imports: [IsolucionModule], providers: [DocumentReaderService, OllamaService, KnowledgeAnswerService, IsolucionWebSessionService],
-  exports: [KnowledgeAnswerService, OllamaService] })
+  exports: [KnowledgeAnswerService, OllamaService, DocumentReaderService] })
 export class KnowledgeModule {}

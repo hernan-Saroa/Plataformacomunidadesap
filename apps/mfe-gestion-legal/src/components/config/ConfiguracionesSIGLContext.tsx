@@ -161,6 +161,10 @@ export interface TipoFuenteNormativa {
 // usuarios a propósito: cualquier usuario activo que reciba uno de estos roles aparece solo.
 export type ClaveRolResponsableTermino = string;
 
+// Roles de Gestión Legal cuyos usuarios activos pueden ser "Responsable del Indicador"
+// en Plan de Acción (Configuración → Plan de Acción).
+export type ClaveRolResponsableIndicador = string;
+
 // Entes de control dedicados para Planes de Mejoramiento
 export interface EnteControlPM {
   id: string;
@@ -699,6 +703,10 @@ const categoriasDocumentosIniciales: CategoriaDocumento[] = [
 // "Resuelve Gestión Legal"). A partir de ahí el administrador decide en Configuración.
 
 const rolesResponsablesTerminoIniciales: ClaveRolResponsableTermino[] = ['RESUELVE_GESTION_LEGAL'];
+const rolesResponsablesIndicadorIniciales: ClaveRolResponsableIndicador[] = [
+  'JEFE_GESTION_LEGAL',
+  'RESUELVE_GESTION_LEGAL',
+];
 
 // ============ CONTEXT TYPE ============
 
@@ -714,6 +722,7 @@ interface ConfiguracionesSIGLContextType {
   entesSolicitantesInforme: EnteSolicitanteInforme[];
   tiposFuenteNormativa: TipoFuenteNormativa[];
   rolesResponsablesTermino: ClaveRolResponsableTermino[];
+  rolesResponsablesIndicador: ClaveRolResponsableIndicador[];
   cambiosPendientes: boolean;
   getConfiguracionModulo: (moduloId: string) => ConfiguracionModulo | undefined;
   getEstadosActivos: (moduloId: string) => EstadoKanban[];
@@ -734,6 +743,7 @@ interface ConfiguracionesSIGLContextType {
   getEntesSolicitantesInformeActivos: () => EnteSolicitanteInforme[];
   getTiposFuenteNormativaActivos: () => TipoFuenteNormativa[];
   getRolesResponsablesTermino: () => ClaveRolResponsableTermino[];
+  getRolesResponsablesIndicador: () => ClaveRolResponsableIndicador[];
   actualizarConfiguraciones: (nuevasConfigs: ConfiguracionModulo[]) => void;
   actualizarEjesEstrategicos: (nuevosEjes: EjeEstrategico[]) => void;
   actualizarTiposIndicadores: (nuevosTipos: TipoIndicador[]) => void;
@@ -745,6 +755,7 @@ interface ConfiguracionesSIGLContextType {
   actualizarEntesSolicitantesInforme: (nuevosEntes: EnteSolicitanteInforme[]) => void;
   actualizarTiposFuenteNormativa: (nuevosTipos: TipoFuenteNormativa[]) => void;
   actualizarRolesResponsablesTermino: (nuevosRoles: ClaveRolResponsableTermino[]) => void;
+  actualizarRolesResponsablesIndicador: (nuevosRoles: ClaveRolResponsableIndicador[]) => void;
   guardarConfiguraciones: (silencioso?: boolean) => Promise<void>;
   restablecerDefecto: () => void;
   setCambiosPendientes: (value: boolean) => void;
@@ -777,6 +788,8 @@ const CLAVE_EJES_ESTRATEGICOS = 'sigl-ejes-estrategicos';
 // la misma clave se usa como caché local. El backend rechaza eliminar un ente que ya
 // tiene planes asociados.
 const CLAVE_ENTES_CONTROL_PM = 'sigl-entes-control-pm';
+// Roles de Gestión Legal habilitados como Responsable del Indicador en Plan de Acción.
+export const CLAVE_ROLES_RESPONSABLES_INDICADOR = 'sigl-roles-responsables-indicador';
 
 // Lee una lista de caché local. Devuelve null si no existe o está corrupta.
 function leerListaLocal<T>(clave: string): T[] | null {
@@ -820,6 +833,7 @@ interface EstadoConfiguraciones {
   entesSolicitantesInforme: EnteSolicitanteInforme[];
   tiposFuenteNormativa: TipoFuenteNormativa[];
   rolesResponsablesTermino: ClaveRolResponsableTermino[];
+  rolesResponsablesIndicador: ClaveRolResponsableIndicador[];
 }
 
 const REINTENTOS_LECTURA_LISTA = 2;
@@ -866,6 +880,7 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
   const [entesSolicitantesInforme, setEntesSolicitantesInforme] = useState<EnteSolicitanteInforme[]>(entesSolicitantesInformeIniciales);
   const [tiposFuenteNormativa, setTiposFuenteNormativa] = useState<TipoFuenteNormativa[]>(tiposFuenteNormativaIniciales);
   const [rolesResponsablesTermino, setRolesResponsablesTermino] = useState<ClaveRolResponsableTermino[]>(rolesResponsablesTerminoIniciales);
+  const [rolesResponsablesIndicador, setRolesResponsablesIndicador] = useState<ClaveRolResponsableIndicador[]>(rolesResponsablesIndicadorIniciales);
   const [cambiosPendientes, setCambiosPendientes] = useState(false);
   const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   // true en cuanto el usuario toca cualquier configuración. La carga inicial del
@@ -1046,6 +1061,9 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
     const rolesResponsablesLocales = leerListaLocal<ClaveRolResponsableTermino>(CLAVES_LISTAS_TERMINOS_INFORMES.rolesResponsablesTermino);
     if (rolesResponsablesLocales) setRolesResponsablesTermino(rolesResponsablesLocales);
 
+    const rolesResponsablesIndicadorLocales = leerListaLocal<ClaveRolResponsableIndicador>(CLAVE_ROLES_RESPONSABLES_INDICADOR);
+    if (rolesResponsablesIndicadorLocales) setRolesResponsablesIndicador(rolesResponsablesIndicadorLocales);
+
     // Resuelve una lista contra las tres fuentes posibles, en orden de autoridad.
     //
     // La clave está en distinguir "nunca se configuró" de "se configuró y quedó vacía":
@@ -1087,11 +1105,20 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
     };
 
     const loadListasTerminosInformes = async () => {
-      const [lecturaDestinatarios, lecturaEntes, lecturaFuentes, lecturaRolesResponsables, lecturaEjes, lecturaEntesPM] = await Promise.all([
+      const [
+        lecturaDestinatarios,
+        lecturaEntes,
+        lecturaFuentes,
+        lecturaRolesResponsables,
+        lecturaRolesIndicador,
+        lecturaEjes,
+        lecturaEntesPM,
+      ] = await Promise.all([
         leerListaBackend<DestinatarioInforme>(CLAVES_LISTAS_TERMINOS_INFORMES.destinatariosInforme),
         leerListaBackend<EnteSolicitanteInforme>(CLAVES_LISTAS_TERMINOS_INFORMES.entesSolicitantesInforme),
         leerListaBackend<TipoFuenteNormativa>(CLAVES_LISTAS_TERMINOS_INFORMES.tiposFuenteNormativa),
         leerListaBackend<ClaveRolResponsableTermino>(CLAVES_LISTAS_TERMINOS_INFORMES.rolesResponsablesTermino),
+        leerListaBackend<ClaveRolResponsableIndicador>(CLAVE_ROLES_RESPONSABLES_INDICADOR),
         leerListaBackend<EjeEstrategico>(CLAVE_EJES_ESTRATEGICOS),
         leerListaBackend<EnteControlPM>(CLAVE_ENTES_CONTROL_PM),
       ]);
@@ -1103,6 +1130,7 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
         [lecturaEntes, CLAVES_LISTAS_TERMINOS_INFORMES.entesSolicitantesInforme],
         [lecturaFuentes, CLAVES_LISTAS_TERMINOS_INFORMES.tiposFuenteNormativa],
         [lecturaRolesResponsables, CLAVES_LISTAS_TERMINOS_INFORMES.rolesResponsablesTermino],
+        [lecturaRolesIndicador, CLAVE_ROLES_RESPONSABLES_INDICADOR],
         [lecturaEjes, CLAVE_EJES_ESTRATEGICOS],
         [lecturaEntesPM, CLAVE_ENTES_CONTROL_PM],
       ] as const;
@@ -1122,6 +1150,8 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
         CLAVES_LISTAS_TERMINOS_INFORMES.tiposFuenteNormativa, setTiposFuenteNormativa);
       resolverLista(lecturaRolesResponsables, rolesResponsablesLocales, rolesResponsablesTerminoIniciales,
         CLAVES_LISTAS_TERMINOS_INFORMES.rolesResponsablesTermino, setRolesResponsablesTermino);
+      resolverLista(lecturaRolesIndicador, rolesResponsablesIndicadorLocales, rolesResponsablesIndicadorIniciales,
+        CLAVE_ROLES_RESPONSABLES_INDICADOR, setRolesResponsablesIndicador);
       resolverLista(lecturaEjes, ejesLocales, ejesEstrategicosIniciales,
         CLAVE_EJES_ESTRATEGICOS, setEjesEstrategicos);
       resolverLista(lecturaEntesPM, entesPMLocales, entesControlPMIniciales,
@@ -1229,6 +1259,7 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
   };
 
   const getRolesResponsablesTermino = (): ClaveRolResponsableTermino[] => rolesResponsablesTermino;
+  const getRolesResponsablesIndicador = (): ClaveRolResponsableIndicador[] => rolesResponsablesIndicador;
 
   // Foto del estado ya guardado (o cargado) justo antes de la primera edición pendiente.
   // "Restablecer" vuelve a ella. Se descarta al guardar bien y se conserva si el guardado
@@ -1239,6 +1270,7 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
       configuraciones, ejesEstrategicos, tiposIndicadores, tiposRequerimientos,
       organismosControl, entesControlPM, categoriasDocumentos, destinatariosInforme,
       entesSolicitantesInforme, tiposFuenteNormativa, rolesResponsablesTermino,
+      rolesResponsablesIndicador,
     };
   };
 
@@ -1320,6 +1352,11 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
     marcarEdicion('__all__');
   };
 
+  const actualizarRolesResponsablesIndicador = (nuevosRoles: ClaveRolResponsableIndicador[]) => {
+    setRolesResponsablesIndicador(nuevosRoles);
+    marcarEdicion(CLAVE_ROLES_RESPONSABLES_INDICADOR);
+  };
+
   // Guardar configuraciones
   const guardarConfiguraciones = async (silencioso: boolean = false): Promise<void> => {
     if (autosaveTimerRef.current) {
@@ -1367,6 +1404,7 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
       [CLAVES_LISTAS_TERMINOS_INFORMES.entesSolicitantesInforme, entesSolicitantesInforme],
       [CLAVES_LISTAS_TERMINOS_INFORMES.tiposFuenteNormativa, tiposFuenteNormativa],
       [CLAVES_LISTAS_TERMINOS_INFORMES.rolesResponsablesTermino, rolesResponsablesTermino],
+      [CLAVE_ROLES_RESPONSABLES_INDICADOR, rolesResponsablesIndicador],
       [CLAVE_EJES_ESTRATEGICOS, ejesEstrategicos],
       [CLAVE_ENTES_CONTROL_PM, entesControlPM],
     ];
@@ -1584,6 +1622,7 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
     setEntesSolicitantesInforme(guardado.entesSolicitantesInforme);
     setTiposFuenteNormativa(guardado.tiposFuenteNormativa);
     setRolesResponsablesTermino(guardado.rolesResponsablesTermino);
+    setRolesResponsablesIndicador(guardado.rolesResponsablesIndicador);
 
     // Una escritura fallida deja la edición en la caché local (se guarda antes de llamar
     // al backend): hay que devolverla al estado restaurado o reaparecería al recargar.
@@ -1599,6 +1638,7 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
       localStorage.setItem(CLAVES_LISTAS_TERMINOS_INFORMES.entesSolicitantesInforme, JSON.stringify(guardado.entesSolicitantesInforme));
       localStorage.setItem(CLAVES_LISTAS_TERMINOS_INFORMES.tiposFuenteNormativa, JSON.stringify(guardado.tiposFuenteNormativa));
       localStorage.setItem(CLAVES_LISTAS_TERMINOS_INFORMES.rolesResponsablesTermino, JSON.stringify(guardado.rolesResponsablesTermino));
+      localStorage.setItem(CLAVE_ROLES_RESPONSABLES_INDICADOR, JSON.stringify(guardado.rolesResponsablesIndicador));
     } catch (error) {
       console.warn('⚠️ No se pudo actualizar la caché local de configuraciones:', error);
     }
@@ -1631,6 +1671,7 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
     entesSolicitantesInforme,
     tiposFuenteNormativa,
     rolesResponsablesTermino,
+    rolesResponsablesIndicador,
     cambiosPendientes,
     getConfiguracionModulo,
     getEstadosActivos,
@@ -1651,6 +1692,7 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
     getEntesSolicitantesInformeActivos,
     getTiposFuenteNormativaActivos,
     getRolesResponsablesTermino,
+    getRolesResponsablesIndicador,
     actualizarConfiguraciones,
     actualizarEjesEstrategicos,
     actualizarTiposIndicadores,
@@ -1662,6 +1704,7 @@ export function ConfiguracionesSIGLProvider({ children }: { children: ReactNode 
     actualizarEntesSolicitantesInforme,
     actualizarTiposFuenteNormativa,
     actualizarRolesResponsablesTermino,
+    actualizarRolesResponsablesIndicador,
     guardarConfiguraciones,
     restablecerDefecto,
     setCambiosPendientes: marcarCambiosPendientes,
