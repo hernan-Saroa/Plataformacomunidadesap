@@ -33,11 +33,16 @@ async function main() {
     if (process.argv.includes('--verify-document')) {
       const code = String(app.get(ConfigService).get('CHATBOT_DEPLOY_DOCUMENT_CODE') || 'GF-PT-008');
       let readable = false;
+      let linkVerified = false;
       try {
         const sources = relevantSources(code, await app.get(IsolucionService).search(code, 'public'));
-        if (sources.length) readable = (await app.get(DocumentReaderService).enrich(sources[0])).contenidoDisponible === true;
+        if (sources.length) {
+          const document = await app.get(DocumentReaderService).enrich(sources[0]);
+          readable = document.contenidoDisponible === true;
+          linkVerified = Boolean(document.verifiedUrl);
+        }
       } catch { /* Solo se informa el resultado, nunca errores con secretos. */ }
-      console.log(JSON.stringify({ document: { code, readable } }));
+      console.log(JSON.stringify({ document: { code, readable, linkVerified } }));
       if (!readable) process.exitCode = 1;
     }
     const question = process.argv.find((item) => item.startsWith('--question='))?.slice('--question='.length);

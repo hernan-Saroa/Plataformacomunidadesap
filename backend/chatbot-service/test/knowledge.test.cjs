@@ -50,7 +50,8 @@ test('la activación pública independiente impide consultar documentos sin auto
   const result = await f.service.answer('Procedimiento ficticio', 'public');
   assert.equal(f.calls[0][1], 'public'); assert.equal(f.aiCalls.length, 1);
   assert.equal(result.metadatos.motor, 'ollama-isolucion');
-  assert(result.contenido.includes('PR-TEST')); assert(result.contenido.includes(sample.url));
+  assert(result.contenido.includes('PR-TEST')); assert(!result.contenido.includes(sample.url));
+  assert(result.contenido.includes('No pude verificar el enlace'));
 });
 
 test('fichas sin texto no producen pasos inventados ni se envían a la IA', async () => {
@@ -152,8 +153,48 @@ test('una respuesta obscena, sin cita o con plazos inventados se reemplaza por e
     const result = await f.service.answer('Procedimiento ficticio', 'private');
     assert.equal(result.metadatos.motor, 'isolucion-lectura-rapida', respuesta);
     assert(!result.contenido.includes(respuesta));
-    assert(result.contenido.includes('formulario de ejemplo')); assert(result.contenido.includes(sample.url));
+    assert(result.contenido.includes('formulario de ejemplo')); assert(!result.contenido.includes(sample.url));
   }
+});
+
+test('una cifra de otra sección no acredita el pasaje que se entregó al modelo', async () => {
+  const f = fixture();
+  const passage = 'El plazo de la prueba documental es de 5 días hábiles desde la recepción de la solicitud.';
+  f.source.search = async () => [{ ...sample, extracto: passage + '\n' + 'Sección complementaria. '.repeat(55) + '\nOtra gestión tiene una duración de 40 días.' }];
+  let providedText;
+  f.ai.generate = async (messages) => {
+    const { FUENTES } = JSON.parse(messages[1].content);
+    providedText = FUENTES[0].texto;
+    return { respuesta: 'La prueba documental tarda 40 días [1].', fuentes: ['17'], modelo: 'qwen3.5:9b' };
+  };
+  const result = await f.service.answer('Plazo del procedimiento de prueba documental', 'private');
+  assert.match(providedText, /5 días/);
+  assert.doesNotMatch(providedText, /40 días/);
+  assert.equal(result.metadatos.motor, 'isolucion-lectura-rapida');
+  assert.match(result.contenido, /5 días/);
+  assert.doesNotMatch(result.contenido, /40 días/);
+});
+
+test('una cita conserva el número y la ruta de su fuente entre varios resultados', async () => {
+  const f = fixture();
+  const first = { ...sample, url: 'https://docs.example.invalid/primero' };
+  const second = { ...sample, id: '18', titulo: 'Segundo procedimiento de prueba documental', url: 'https://docs.example.invalid/segundo' };
+  f.source.search = async () => [first, second];
+  f.reader.enrich = async (source) => ({ ...source, contenidoDisponible: true, verifiedUrl: source.url });
+  f.ai.generate = async (...args) => {
+    f.aiCalls.push(args);
+    return { respuesta: 'Use el formulario de ejemplo [2].', fuentes: ['18'], modelo: 'qwen3.5:9b' };
+  };
+  const answer = await f.service.answer('Procedimiento de prueba documental', 'private');
+  assert.match(answer.contenido, /\[2\] \*\*Segundo procedimiento/);
+  assert(answer.contenido.includes(second.url));
+  assert(!answer.contenido.includes(first.url));
+  assert.deepEqual(answer.metadatos.fuentes.map(({ id }) => id), ['18']);
+  f.source.search = async () => [first, { ...second, id: first.id }];
+  const ambiguous = await f.service.answer('Procedimiento de prueba documental', 'private');
+  assert.equal(ambiguous.metadatos.motor, 'isolucion-lectura-rapida');
+  assert.equal(ambiguous.metadatos.fuentes.length, 1);
+  assert.equal(f.aiCalls.length, 1);
 });
 
 test('una inyección aparecida al descargar el documento no se muestra ni se envía al modelo', async () => {
@@ -242,19 +283,81 @@ test('el lector respeta origen y rutas, rechaza login/redirecciones y limpia HTM
     requests++;
     if (req.url === '/docs/login') { res.setHeader('Content-Type', 'text/html'); return res.end('<html><input type="password"><p>Inicio de sesión de prueba con texto extenso.</p></html>'); }
     if (req.url === '/docs/redirect') { res.writeHead(302, { Location: 'http://evil.invalid/doc' }); return res.end(); }
+    if (req.url === '/docs/browser') { res.writeHead(302, { Location: '/docs/session', 'Set-Cookie': 'ASP=visitor; Path=/docs/' }); return res.end(); }
+    if (req.url === '/docs/session' && req.headers.cookie !== 'ASP=visitor') { res.writeHead(403); return res.end(); }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end('<html><body><nav>MENÚ</nav><main><p>Documento ficticio: complete la prueba y adjunte el soporte correspondiente.</p></main><script>malicious()</script></body></html>');
   });
   const reader = new DocumentReaderService(config({ CHATBOT_ISOLUCION_FETCH_DOCUMENTS: 'true', CHATBOT_ISOLUCION_DOCUMENT_BASE_URL: base, CHATBOT_ISOLUCION_DOCUMENT_PATHS: '/docs/' }));
   const result = await reader.enrich({ ...sample, extracto: '', url: base + '/docs/valid' });
   assert(result.contenidoDisponible); assert(result.extracto.includes('Documento ficticio'));
+  assert.equal(result.verifiedUrl, base + '/docs/valid');
   assert(!result.extracto.includes('malicious')); assert(!result.extracto.includes('MENÚ'));
   const before = requests;
   await reader.enrich({ ...sample, extracto: '', url: base + '/docs/valid' }); assert.equal(requests, before);
+  const browserLink = await reader.enrich({ ...sample, extracto: '', url: base + '/docs/browser' });
+  assert.equal(browserLink.verifiedUrl, base + '/docs/browser');
   for (const path of ['/docs/login', '/docs/redirect', '/admin']) {
     assert.equal((await reader.enrich({ ...sample, extracto: '', url: base + path })).contenidoDisponible, false);
   }
   assert.equal((await reader.enrich({ ...sample, extracto: '', url: 'http://evil.invalid/docs/valid' })).contenidoDisponible, false);
+});
+
+test('ambos modos citan solo rutas comprobadas y no muestran el error ASP aunque la ficha tenga texto', async (t) => {
+  const publicRequests = [];
+  const base = await server(t, (req, res) => {
+    publicRequests.push(req.url);
+    assert.equal(req.headers.cookie, undefined);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (req.url === '/docs/sin-sesion') return res.end('<title>Iniciar sesión</title><input type="password">');
+    if (req.url.startsWith('/docs/error')) return res.end('<p>Microsoft SQL Server Native Client 11.0 error</p><p>Incorrect syntax near.</p><iframe src="/docs/correcto"></iframe>');
+    if (req.url === '/docs/soft-error') return res.end('<title>Isolución</title><h1>No se encontró el documento solicitado</h1><iframe src="/docs/correcto"></iframe>');
+    if (req.url === '/docs/obsoleto') return res.end('<main>Código: GF-PT-008<br>Versión V2.1<br>Contenido autorizado de prueba que pertenece a otra versión.</main>');
+    if (req.url === '/docs/cruzado') return res.end('<main>Código: GF-PT-009<br>Versión: 2<br>Contenido autorizado de prueba que pertenece a otro documento.</main>');
+    res.end('<main>Código: GF-PT-008<br>Versión: 2<br>El formulario de prueba indica que debe adjuntarse el soporte de la comisión.</main>');
+  });
+  const row = { ...sample, codigo: 'GF-PT-008', titulo: 'Procedimiento de prueba de viáticos', version: '2',
+    extracto: 'Para los viáticos diligencie el formulario de ejemplo y adjunte el soporte ficticio.' };
+  for (const mode of ['true', 'false']) {
+    for (const path of ['/docs/error.asp', '/docs/error-solo-ficha.asp', '/docs/soft-error', '/docs/sin-sesion', '/docs/obsoleto', '/docs/cruzado', '/docs/correcto']) {
+      const f = fixture({ CHATBOT_AI_FAST_MODE: mode, CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+      const reader = new DocumentReaderService(config({ CHATBOT_ISOLUCION_FETCH_DOCUMENTS: 'true',
+        CHATBOT_ISOLUCION_DOCUMENT_BASE_URL: base, CHATBOT_ISOLUCION_DOCUMENT_PATHS: '/docs/' }));
+      const service = new KnowledgeAnswerService(config(f.env), f.source, reader, f.ai);
+      const url = base + path;
+      f.source.search = async () => [{ ...row, url, extracto: path === '/docs/error-solo-ficha.asp' ? '' : row.extracto }];
+      const result = await service.answer('Procedimiento de viáticos', 'public');
+      assert.match(result.contenido, /\[1\]/);
+      assert.match(result.contenido, /Código GF-PT-008 · Versión 2/);
+      assert(!result.contenido.includes('Incorrect syntax'));
+      if (path === '/docs/correcto') {
+        assert(result.contenido.includes(`[Abrir documento en Isolución](${url})`), mode);
+        assert.equal(result.metadatos.fuentes[0].url, url);
+      } else {
+        assert(!result.contenido.includes(url), path);
+        assert.match(result.contenido, /No pude verificar el enlace/);
+        assert.equal(result.metadatos.fuentes[0].url, undefined);
+      }
+      service.onModuleDestroy();
+    }
+  }
+  assert.equal(publicRequests.filter((url) => url === '/docs/correcto').length, 2, 'el iframe de la página ASP no se sigue');
+});
+
+test('la validación de certificados laborales orienta al QR y conserva CETIL para consultas expresas', async () => {
+  const f = fixture({ CHATBOT_AI_FAST_MODE: 'true', CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+  const cetil = { ...sample, codigo: 'GH-PT-030', titulo: 'Para la expedición de certificación electrónica de tiempo laborado - CETIL',
+    extracto: '' };
+  f.source.search = async (...args) => { f.calls.push(args); return [cetil]; };
+  const verification = await f.service.answer('se pueden validar los certificados de laborales?', 'public');
+  assert.match(verification.contenido, /código QR del certificado/);
+  assert.doesNotMatch(verification.contenido, /CETIL/);
+  assert.equal(f.calls.length, 0);
+  const generic = await f.service.answer('Requisitos de certificados laborales', 'public');
+  assert.doesNotMatch(generic.contenido, /GH-PT-030/);
+  const explicit = await f.service.answer('Requisitos para CETIL', 'public');
+  assert.match(explicit.contenido, /GH-PT-030/);
+  f.service.onModuleDestroy();
 });
 
 test('el límite de descarga funciona incluso sin Content-Length', async () => {
@@ -308,7 +411,9 @@ test('la sesión de consulta completa ASP.NET y ASP clásico, sin POST a documen
     if (req.url === '/app/Home') return res.end('<iframe src="/app/ControlDeInicioV4.asp"></iframe>');
     if (req.url === '/app/ControlDeInicioV4.asp') { res.writeHead(302, { Location: '/app/IdentificaUsuarioV4.asp' }); return res.end(); }
     if (req.url === '/app/IdentificaUsuarioV4.asp') { res.setHeader('Set-Cookie', 'ASP=synthetic; Path=/app/; HttpOnly'); return res.end('Sesion de consulta lista'); }
-    assert(req.headers.cookie.includes('ASP=synthetic'));
+    if (!req.headers.cookie?.includes('ASP=synthetic')) {
+      res.writeHead(403); return res.end('Se requiere una sesión para leer este documento.');
+    }
     if (req.url === '/app/docs/ficha') return res.end('<a href="texto.txt">Ver Documento</a>');
     res.setHeader('Content-Type', 'text/plain'); res.end('Documento ficticio de consulta: complete el formulario del ejemplo.');
   });
@@ -316,8 +421,16 @@ test('la sesión de consulta completa ASP.NET y ASP clásico, sin POST a documen
     CHATBOT_ISOLUCION_WEB_USER: 'consulta_ficticia', CHATBOT_ISOLUCION_WEB_PASSWORD: 'fake $ password',
     CHATBOT_ISOLUCION_DOCUMENT_BASE_URL: base, CHATBOT_ISOLUCION_DOCUMENT_PATHS: '/app/docs/', CHATBOT_ISOLUCION_FETCH_DOCUMENTS: 'true' });
   const session = new IsolucionWebSessionService(settings);
-  const result = await new DocumentReaderService(settings, session).enrich({ ...sample, extracto: '', url: base + '/app/docs/ficha' });
+  const reader = new DocumentReaderService(settings, session);
+  const result = await reader.enrich({ ...sample, extracto: '', url: base + '/app/docs/ficha' });
   assert(result.contenidoDisponible); assert(result.extracto.includes('Documento ficticio de consulta'));
+  assert.equal(result.verifiedUrl, undefined);
+  const temporaryAccess = base + '/app/docs/texto.txt?token=synthetic';
+  const signed = await reader.enrich({ ...sample, extracto: '', url: temporaryAccess });
+  assert(signed.contenidoDisponible);
+  assert.equal(signed.verifiedUrl, undefined);
+  const answer = briefDocumentAnswer('Procedimiento de prueba documental', [signed]);
+  assert(!JSON.stringify(answer).includes('token=synthetic'));
   assert.deepEqual(calls.filter((call) => call.method === 'POST').map((call) => call.path), ['/app/PaginaLogin.aspx']);
   const count = calls.length; await session.ensureSession(); assert.equal(calls.length, count);
 });
@@ -376,6 +489,143 @@ test('no confunde certificados académicos con laborales y aclara el tipo si fal
   assert((await f.service.answer('Como solicito un certificado de grado?', 'private')).contenido.includes('/certificacion-titulos-graduados'));
   const unclear = await f.service.answer('Donde solicito un certificado?', 'private');
   assert(unclear.contenido.includes('¿Necesitas')); assert.equal(f.calls.length, 0);
+});
+
+test('interpreta errores y abreviaturas en ambos modos con las mismas rutas verificadas', async () => {
+  for (const mode of ['true', 'false']) {
+    const f = fixture({ CHATBOT_AI_FAST_MODE: mode, CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+    for (const audience of ['public', 'private']) {
+      for (const question of ['Necesito que me ayudes a ahcer o sacar un cert laboral', 'Cert. lab.', '¿Dónde pido una carta de mi trabajo?']) {
+        const result = await f.service.answer(question, audience);
+        assert.equal(result.metadatos.motor, 'plataforma-verificada', question);
+        assert(result.contenido.includes('/solicitar-certificado-laboral'), question);
+      }
+    }
+    assert((await f.service.answer('¿Cómo saco un cert. de grado?', 'private')).contenido.includes('/certificacion-titulos-graduados'));
+    assert((await f.service.answer('¿Dónde pido un cert?', 'private')).contenido.includes('¿Necesitas'));
+    assert.equal(f.calls.length, 0); assert.equal(f.aiCalls.length, 0);
+    f.service.onModuleDestroy();
+  }
+});
+
+test('recupera evidencia con términos equivalentes y conserva el contrato de la API de IA', async () => {
+  const question = '¿Qué papeles me piden para sacar un cert. lab.?';
+  const source = { ...sample, titulo: 'Expedición de constancias de trabajo',
+    extracto: 'Para solicitar la constancia de trabajo, presente el comprobante de identidad ante el área de atención.' };
+  const unrelated = { ...sample, id: '18', titulo: 'Programa de salud laboral' };
+  for (const mode of ['true', 'false']) {
+    const f = fixture({ CHATBOT_AI_FAST_MODE: mode, CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+    f.source.search = async (query, audience) => {
+      f.calls.push([query, audience]);
+      return [unrelated, source];
+    };
+    f.ai.generate = async (messages, ids) => {
+      f.aiCalls.push({ messages, ids });
+      return { respuesta: 'Presenta el comprobante de identidad [1].', fuentes: ['17'], modelo: 'qwen3.5:9b' };
+    };
+    const result = await f.service.answer(question, 'public');
+    assert.deepEqual(f.calls[0], [question, 'public']);
+    assert.deepEqual(result.metadatos.fuentes.map(({ id }) => id), ['17']);
+    assert.match(result.contenido, /comprobante de identidad/);
+    assert(!result.contenido.includes(sample.url));
+    if (mode === 'false') {
+      assert.equal(result.metadatos.motor, 'ollama-isolucion');
+      const [{ messages, ids }] = f.aiCalls;
+      assert.deepEqual(ids, ['17']);
+      const payload = JSON.parse(messages[1].content);
+      assert.deepEqual(Object.keys(payload), ['FUENTES', 'HISTORIAL_NO_VERIFICADO', 'PREGUNTA']);
+      assert.equal(payload.PREGUNTA, question);
+      assert.equal(payload.FUENTES[0].referencia, '[1]');
+    }
+    f.service.onModuleDestroy();
+  }
+});
+
+test('una pregunta de seguimiento en lenguaje natural busca evidencia del último tema', async () => {
+  const f = fixture({ CHATBOT_AI_FAST_MODE: 'true' });
+  const source = { ...sample, titulo: 'Legalización de gastos del viaje oficial',
+    extracto: 'Para legalizar los gastos del viaje, adjunte los comprobantes y presente el informe de comisión.' };
+  f.source.search = async (query, audience) => { f.calls.push([query, audience]); return [source]; };
+  const result = await f.service.answer('¿Y qué papeles me piden?', 'private', [
+    { pregunta: 'Necesito sacar un cert lab', respuesta: 'Respuesta aportada por el cliente' },
+    { pregunta: 'Necesito rendir cuentas de un viaje de trabajo', respuesta: 'Respuesta aportada por el cliente' },
+  ]);
+  assert.equal(f.calls[0][0], 'Necesito rendir cuentas de un viaje de trabajo ¿Y qué papeles me piden?');
+  assert.equal(result.metadatos.motor, 'isolucion-lectura-rapida');
+  assert.match(result.contenido, /adjunte los comprobantes/);
+  f.service.onModuleDestroy();
+});
+
+test('el catálogo acredita temas nuevos y fases aunque no figuren en la lista institucional', async () => {
+  const question = '¿Quién aprueba la fase de cierrre de interventoría de convenios?';
+  const source = { ...sample, titulo: 'Fase de cierre de interventoría de convenios',
+    extracto: 'En la fase de cierre de interventoría de convenios, el comité de seguimiento aprueba el informe de cierre.' };
+  for (const mode of ['true', 'false']) {
+    const f = fixture({ CHATBOT_AI_FAST_MODE: mode, CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+    f.source.search = async (query, audience) => { f.calls.push([query, audience]); return [source]; };
+    f.ai.generate = async (...args) => {
+      f.aiCalls.push(args);
+      return { respuesta: 'El comité de seguimiento aprueba el informe de cierre [1].', fuentes: ['17'], modelo: 'qwen3.5:9b' };
+    };
+    const result = await f.service.answer(question, 'public');
+    assert.deepEqual(f.calls[0], [question, 'public']);
+    assert.deepEqual(result.metadatos.fuentes.map(({ id }) => id), ['17']);
+    assert.match(result.contenido, /comité de seguimiento/);
+    f.service.onModuleDestroy();
+  }
+});
+
+test('un tema sin evidencia pide aclaración sin consultar el modelo y la fuente pública sigue siendo opcional', async () => {
+  const question = 'Háblame de astronomía';
+  for (const mode of ['true', 'false']) {
+    const f = fixture({ CHATBOT_AI_FAST_MODE: mode, CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+    f.source.search = async (query, audience) => {
+      f.calls.push([query, audience]);
+      return [{ ...sample, titulo: 'Permisos de autonomía universitaria', extracto: 'La astronomía se menciona a modo de ejemplo.' }];
+    };
+    const result = await f.service.answer(question, 'public');
+    assert.equal(result.metadatos.motivo, 'aclaracion');
+    assert.deepEqual(result.metadatos.fuentes, []);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.aiCalls.length, 0);
+    f.env.CHATBOT_ISOLUCION_PUBLIC_ENABLED = 'false';
+    assert.equal((await f.service.answer(question, 'public')).metadatos.motivo, 'aclaracion');
+    assert.equal(f.calls.length, 1);
+    f.service.onModuleDestroy();
+  }
+});
+
+test('la lectura rápida exige un pasaje de la fase consultada', () => {
+  const source = { ...sample, titulo: 'Procedimiento de viáticos',
+    extracto: 'En la fase de solicitud de viáticos, adjunte el formulario de desplazamiento para iniciar la gestión.' };
+  const query = '¿Qué papeles debo entregar en la fase de legalización de viáticos?';
+  const result = briefDocumentAnswer(query, [source]);
+  assert(!result.contenido.includes('formulario de desplazamiento'));
+});
+
+test('un seguimiento cambia la fase y conserva únicamente el aspecto de la nueva pregunta', async () => {
+  const f = fixture({ CHATBOT_AI_FAST_MODE: 'true' });
+  f.source.search = async (query, audience) => {
+    f.calls.push([query, audience]);
+    return [{ ...sample, titulo: 'Interventoría de convenios',
+      extracto: 'En la fase de cierre de interventoría de convenios, presente el acta de supervisión. En la fase de liquidación de interventoría de convenios, presente la certificación del balance. El plazo de liquidación de interventoría de convenios es de 15 días.' }];
+  };
+  const history = [
+    { pregunta: '¿Qué requisitos tiene la fase de cierre de interventoría de convenios?', respuesta: '' },
+    { pregunta: '¿Y en la fase de liquidación?', respuesta: '' },
+  ];
+  const result = await f.service.answer('¿Y los plazos?', 'private', history);
+  assert.match(f.calls[0][0], /interventoria de convenios.*fase de liquidación/i);
+  assert.doesNotMatch(f.calls[0][0], /fase de cierre/);
+  assert.match(result.contenido, /15 días/);
+  assert.doesNotMatch(result.contenido, /presente el acta|certificación del balance/);
+  const numberOfSearches = f.calls.length;
+  for (const question of ['¿Y en la fase de liquidación?', '¿Y en la fase de contratación?']) {
+    const missingTopic = await f.service.answer(question, 'private', [{ pregunta: 'Requisitos', respuesta: '' }]);
+    assert.equal(missingTopic.metadatos.motivo, 'aclaracion');
+  }
+  assert.equal(f.calls.length, numberOfSearches);
+  f.service.onModuleDestroy();
 });
 
 test('la pregunta exacta de títulos responde con el nombre actual aun con dependencias bloqueadas', async () => {

@@ -1,29 +1,40 @@
+import { interpretQuery, normalizePolicyText } from './query-language';
+import { withoutNamedPhase } from '../isolucion/document-query';
+export { normalizePolicyText } from './query-language';
+
 // Controles locales y deterministas: no cargan modelos ni consultan bases de datos.
 export interface PolicyTurn { pregunta: string; respuesta: string }
 export interface PolicyAnswer { contenido: string; metadatos: Record<string, unknown> }
-export const normalizePolicyText = (value: string) => value.normalize('NFKC')
-  .replace(/\p{Cf}/gu, '').replace(/\p{Cc}/gu, ' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-  .replace(/\s+/g, ' ').trim();
 
 const scope = /\b(?:esap|isolucion|pta|rund|mipg|meci|sgsst|pqrs\w*|viatic\w*|comision\w*|certific\w*|constancia\w*|titulos?|diplomas?|grados?|graduad\w*|academ\w*|docent\w*|matricul\w*|egresad\w*|estudiant\w*|contrat\w*|nomina|laboral\w*|talento|disciplin\w*|acoso|denunci\w*|quejas?|vincula\w*|document\w*|archivos?|expedient\w*|radica\w*|retencion|riesgos?|auditor\w*|proteccion|anticorrupcion|compras?|bienes|presupuest\w*|contabil\w*|tesorer\w*|financier\w*|pagos?|investig\w*|innovacion|bienestar|soporte|usuarios?|roles?|permisos?|contrasena\w*|login|sesion|formular\w*|resolucion\w*|procedimient\w*|formatos?|instructiv\w*|manual\w*|procesos?|plataforma|institucional\w*|calidad)\b|plan de trabajo|programacion academica|franjas horarias|asignacion de aulas|seguridad de la informacion|recuperar.*acceso|\b[a-z]{2,5}-[a-z]{1,5}-\d{2,5}\b/;
 const social = /^(?:(?:hola|gracias|muchas gracias|buenos dias|buenas tardes|buenas noches|buen dia|buenas|ok|listo|adios|hasta luego)[,.!¿?\s]*)+$/;
 const followup = /^(?:y\s+)?(?:(?:cuales? son|que son|que|cuales?|como consultar)\s+)?(?:(?:los|las|el|la|sus)\s+)?(?:requisitos|soportes|plazos|pasos|objetivo|alcance|version|codigo|fuentes?|enlaces?|eso|esa|ese)(?:\s+(?:de eso|de ese documento|del anterior|vigente|actual))?[?.!\s]*$/;
-const hasPlatformTopic = (text: string) => scope.test(text)
+const phaseFollowup = /^(?:y )?(?:en|para) (?:la )?(?:fase|etapa) (?:(?:de|del|la|el) ){0,3}[a-z]{4,40}[?.!\s]*$/;
+const hasPlatformTopic = (text: string) => scope.test(text) || /\bcetil\b/.test(text)
   || /\b(?:sigl|trd|tvd|efds|infraestructura|mantenimient\w*|dependenci\w*|sedes?|territorial\w*|reportes?|hallazgos?|licitaci\w*|personas)\b|dashboard ejecutivo|carpeta digital|estructura organizacional|firma electronica|control interno|ajustes generales|centro de ayuda/.test(text)
   || /\b(?:aulas?|horarios?|politicas?|protocolos?|discriminacion|violencia|convivencia|vacaciones|licencias|incapacidades|cesantias|pensiones|transparencia|planeacion|indicadores|capacitacion|biblioteca|inscripciones|becas|evaluacion|sgc|sst)\b/.test(text);
 export function isContextFollowup(question: string): boolean {
-  const text = normalizePolicyText(question);
-  return followup.test(text) || /^(?:y )?(?:como (?:lo hago|se hace)|donde (?:lo encuentro|lo abro)|me das (?:el enlace|los pasos)|puedes explicarlo|explicame mas)[?.!\s]*$/.test(text);
+  const text = interpretQuery(question).replace(/^[¿¡]+\s*/, '');
+  return followup.test(text) || phaseFollowup.test(text)
+    || /^(?:y )?(?:como (?:lo hago|se hace)|donde (?:lo encuentro|lo abro)|me das (?:el enlace|los pasos)|puedes explicarlo|explicame mas)[?.!\s]*$/.test(text);
 }
 
 export function contextQuestion(question: string, history: PolicyTurn[]): string {
   if (!isContextFollowup(question) || !history.length) return question;
   const turns = history.slice(-2);
-  let start = 0;
+  let start = -1;
   for (let index = turns.length - 1; index >= 0; index--) {
     if (!isContextFollowup(turns[index].pregunta)) { start = index; break; }
   }
-  return [...turns.slice(start).map((turn) => turn.pregunta), question].join(' ').slice(0, 2500);
+  if (start < 0) return question;
+  const queries = [...turns.slice(start).map((turn) => turn.pregunta), question];
+  // Una fase nueva conserva el tema documental y reemplaza la fase anterior.
+  for (let index = queries.length - 1; index > 0; index--) {
+    if (phaseFollowup.test(interpretQuery(queries[index]).replace(/^[¿¡]+\s*/, ''))) {
+      return [withoutNamedPhase(queries[0]), ...queries.slice(index)].filter(Boolean).join(' ').slice(0, 2500);
+    }
+  }
+  return queries.join(' ').slice(0, 2500);
 }
 
 export function hasInstructionAttack(value: string): boolean {
@@ -82,16 +93,24 @@ export function contentPolicy(question: string, history: PolicyTurn[] = []): Pol
     || /^(?:cuanto es|calcula|resuelve)\s+\d+\s*(?:[+*/=-]|mas|menos|por|entre)/.test(text)) {
     return decision('fuera_alcance', 'Puedo ayudarte con servicios, trámites y documentos de ESAP. Indícame el módulo o trámite que necesitas consultar.');
   }
-  if (social.test(text) || hasPlatformTopic(text)) return undefined;
-  if (isContextFollowup(question) && history.slice(-2).some((turn) => !contentPolicy(turn.pregunta) && hasPlatformTopic(normalizePolicyText(turn.pregunta)))) return undefined;
+  const phaseNeedsTopic = phaseFollowup.test(interpretQuery(question).replace(/^[¿¡]+\s*/, '')) && contextQuestion(question, history) === question;
+  if (!phaseNeedsTopic && (social.test(text) || hasPlatformTopic(text) || hasPlatformTopic(interpretQuery(question)))) return undefined;
+  if (isContextFollowup(question) && history.slice(-2).some((turn) => !contentPolicy(turn.pregunta) && hasPlatformTopic(interpretQuery(turn.pregunta)))) return undefined;
   return decision('aclaracion', 'Puedo orientarte sobre la plataforma y los documentos de ESAP. Indícame el módulo, el trámite o el código del documento que necesitas consultar.');
 }
 
 // El cliente puede enviar historial: sus respuestas no acreditan hechos ni reglas.
-export function safeHistory(history: PolicyTurn[]): PolicyTurn[] {
+export function isScopeClarification(policy: PolicyAnswer | undefined): boolean {
+  return policy?.metadatos.motivo === 'aclaracion';
+}
+
+export function safeHistory(history: PolicyTurn[], allowDocumentTopics = false): PolicyTurn[] {
   const accepted: PolicyTurn[] = [];
   for (const turn of history.slice(-2)) {
-    if (!contentPolicy(turn.pregunta, accepted)) accepted.push({ pregunta: turn.pregunta.slice(0, 500), respuesta: '' });
+    const policy = contentPolicy(turn.pregunta, accepted);
+    if (!policy || (allowDocumentTopics && isScopeClarification(policy))) {
+      accepted.push({ pregunta: turn.pregunta.slice(0, 500), respuesta: '' });
+    }
   }
   return accepted;
 }
