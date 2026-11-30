@@ -422,6 +422,25 @@ const DOCUMENTOS_CRONOLOGICOS: Documento[] = [
 
 // ============ COMPONENTE PRINCIPAL ============
 
+export const getFechaHoyYYYYMMDD = (fechaBase: Date = new Date()): string => {
+  const yyyy = fechaBase.getFullYear();
+  const mm = String(fechaBase.getMonth() + 1).padStart(2, '0');
+  const dd = String(fechaBase.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+};
+
+export const cumpleFiltroPeriodo = (
+  fechaExpediente?: string | null,
+  fechaInicioFuid?: string,
+  fechaFinFuid?: string
+): boolean => {
+  if (!fechaExpediente) return true;
+  const f = fechaExpediente.split('T')[0];
+  if (fechaInicioFuid && f < fechaInicioFuid) return false;
+  if (fechaFinFuid && f > fechaFinFuid) return false;
+  return true;
+};
+
 interface ExpedientesElectronicosProps {
   initialExpedienteId?: string;
   initialRadicado?: string;
@@ -484,8 +503,8 @@ export function ExpedientesElectronicosWorldClass({
   // ✅ NUEVO: Estados para Selección múltiple y Filtros FUID (EI-FO-003)
   const [expedientesSeleccionados, setExpedientesSeleccionados] = useState<Set<string>>(new Set());
   const [filtroEstadoFuid, setFiltroEstadoFuid] = useState<'todos' | 'finalizados'>('todos');
-  const [fechaInicioFuid, setFechaInicioFuid] = useState<string>('2026-08-01');
-  const [fechaFinFuid, setFechaFinFuid] = useState<string>('2026-10-14');
+  const [fechaInicioFuid, setFechaInicioFuid] = useState<string>('');
+  const [fechaFinFuid, setFechaFinFuid] = useState<string>(getFechaHoyYYYYMMDD);
   const [exportandoFuid, setExportandoFuid] = useState<boolean>(false);
   const [documentoParaEliminar, setDocumentoParaEliminar] = useState<Documento | null>(null);
   const [eliminandoDocumento, setEliminandoDocumento] = useState(false);
@@ -824,12 +843,7 @@ export function ExpedientesElectronicosWorldClass({
     let todos = 0;
     let finalizados = 0;
     expedientes.forEach(exp => {
-      let cumplePeriodo = true;
-      if (exp.fechaInicio) {
-        const f = exp.fechaInicio.split('T')[0];
-        if (fechaInicioFuid && f < fechaInicioFuid) cumplePeriodo = false;
-        if (fechaFinFuid && f > fechaFinFuid) cumplePeriodo = false;
-      }
+      const cumplePeriodo = cumpleFiltroPeriodo(exp.fechaInicio, fechaInicioFuid, fechaFinFuid);
       if (cumplePeriodo) {
         todos++;
         if (exp.estado === 'finalizado') {
@@ -853,12 +867,7 @@ export function ExpedientesElectronicosWorldClass({
       const expediente = expedientes.find(e => e.id === doc.expedienteId);
       
       const cumpleEstadoFuid = filtroEstadoFuid === 'todos' || expediente?.estado === 'finalizado';
-      let cumplePeriodo = true;
-      if (expediente?.fechaInicio) {
-        const f = expediente.fechaInicio.split('T')[0];
-        if (fechaInicioFuid && f < fechaInicioFuid) cumplePeriodo = false;
-        if (fechaFinFuid && f > fechaFinFuid) cumplePeriodo = false;
-      }
+      const cumplePeriodo = cumpleFiltroPeriodo(expediente?.fechaInicio, fechaInicioFuid, fechaFinFuid);
 
       return cumpleBusqueda && cumpleTipoDoc && cumpleEstadoFuid && cumplePeriodo;
     });
@@ -902,12 +911,7 @@ export function ExpedientesElectronicosWorldClass({
     expedientes.forEach(exp => {
       if (grupos[exp.id]) return; // ya está incluido
       const cumpleEstadoFuid = filtroEstadoFuid === 'todos' || exp.estado === 'finalizado';
-      let cumplePeriodo = true;
-      if (exp.fechaInicio) {
-        const f = exp.fechaInicio.split('T')[0];
-        if (fechaInicioFuid && f < fechaInicioFuid) cumplePeriodo = false;
-        if (fechaFinFuid && f > fechaFinFuid) cumplePeriodo = false;
-      }
+      const cumplePeriodo = cumpleFiltroPeriodo(exp.fechaInicio, fechaInicioFuid, fechaFinFuid);
       const cumpleBusqueda = busqueda === '' ||
         exp.radicado?.toLowerCase().includes(busqueda.toLowerCase()) ||
         exp.nombreDisciplinado?.toLowerCase().includes(busqueda.toLowerCase());
@@ -2048,6 +2052,19 @@ export function ExpedientesElectronicosWorldClass({
                             className="border border-gray-300 rounded-md px-2.5 py-1 text-xs text-gray-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
                           />
                         </div>
+                        {(fechaInicioFuid !== '' || fechaFinFuid !== getFechaHoyYYYYMMDD()) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFechaInicioFuid('');
+                              setFechaFinFuid(getFechaHoyYYYYMMDD());
+                            }}
+                            className="text-xs text-blue-600 hover:text-blue-800 font-medium underline transition ml-1 cursor-pointer"
+                            title="Restablecer periodo a la fecha actual"
+                          >
+                            Restablecer
+                          </button>
+                        )}
                       </div>
                     </div>
 
