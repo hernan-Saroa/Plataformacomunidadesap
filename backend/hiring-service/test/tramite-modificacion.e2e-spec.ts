@@ -767,16 +767,26 @@ describe('Trámite de modificaciones (150)', () => {
     return { abogado: como(a), revisor: como(r) };
   };
 
-  /** Un archivo por cada documento obligatorio que piden estos tipos. */
-  const documentosPara = async (tipos: string[]) => {
+  /** Un archivo por cada documento obligatorio que piden estos tipos, al contrato de la plataforma o a uno pasado. */
+  const documentosPara = async (tipos: string[], pasado = false) => {
     const { requisitos } = await tramites.paraRadicar();
+    const alcances = pasado ? ['AMBOS', 'PASADO'] : ['AMBOS', 'PLATAFORMA'];
     return requisitos
       .filter(
         (r) =>
           r.obligatorio &&
+          alcances.includes(r.contratoPasado) &&
           (r.tiposModificacion.length === 0 || r.tiposModificacion.some((t) => tipos.includes(t))),
       )
       .map((r) => subido(r.id, `${r.nombre}.pdf`));
+  };
+
+  /** Los datos obligatorios de un contrato pasado (156), con un valor de su tipo. */
+  const datosPasado = async () => {
+    const { campos } = await tramites.paraRadicar();
+    const valor = (tipo: string) =>
+      tipo === 'MONEDA' || tipo === 'NUMERO' ? 1000000 : tipo === 'FECHA' ? '2024-01-15' : tipo === 'ENLACE' ? 'https://x.co' : 'E2E';
+    return Object.fromEntries(campos.filter((c) => c.obligatorio).map((c) => [c.codigo, valor(c.tipo)]));
   };
 
   const datosDelContrato = async (procesoId: string) => {
@@ -792,14 +802,19 @@ describe('Trámite de modificaciones (150)', () => {
       const radicada = await tramites.radicar(
         {
           contratoNumero: `ANTIGUO-${CORRIDA}`,
+          contratoPasado: true,
           cambios: [{ tipo: 'PRORROGA' }],
           justificacion: 'E2E-150 notificación de un contrato que no está en la plataforma',
-          datosContrato: { contratista: 'Contratista antiguo' },
+          datosContrato: { ...(await datosPasado()), contratista: 'Contratista antiguo', otro: 'no se pide' },
         } as any,
-        await documentosPara(['PRORROGA']),
+        await documentosPara(['PRORROGA'], true),
         area,
       );
       expect(radicada).toMatchObject({ vinculada: false, estado: 'RADICADA' });
+      // Se guarda solo lo que Configuración pide.
+      expect(radicada.datosContrato).toMatchObject({ contratista: 'Contratista antiguo' });
+      expect(radicada.datosContrato).not.toHaveProperty('otro');
+      expect(radicada.acciones).toMatchObject({ recibir: false, rechazar: false });
       expect(radicada.radicado).toMatch(/^MOD-\d{4}-\d{4}$/);
       expect(radicada.cambios).toEqual([]);
       expect(radicada.acciones.asignar).toBe(false);
@@ -817,13 +832,64 @@ describe('Trámite de modificaciones (150)', () => {
         tramites.radicar(
           {
             contratoNumero: `ANTIGUO-${CORRIDA}-2`,
+            contratoPasado: true,
             cambios: [{ tipo: 'ACLARATORIO' }],
             justificacion: 'E2E-150 sin documentos',
+            datosContrato: await datosPasado(),
           } as any,
           [],
           area,
         ),
       ).rejects.toThrow(/Faltan documentos/);
+    });
+
+    it('pide los datos obligatorios que dice Configuración (156)', async () => {
+      await expect(
+        tramites.radicar(
+          {
+            contratoNumero: `ANTIGUO-${CORRIDA}-3`,
+            contratoPasado: true,
+            cambios: [{ tipo: 'ACLARATORIO' }],
+            justificacion: 'E2E-156 sin datos del contrato',
+          } as any,
+          await documentosPara(['ACLARATORIO'], true),
+          area,
+        ),
+      ).rejects.toThrow(/Falta /);
+    });
+
+    it('Contratación la rechaza como proceso no válido, con el motivo (156)', async () => {
+      const radicada = await tramites.radicar(
+        {
+          contratoNumero: `ANTIGUO-${CORRIDA}-4`,
+          contratoPasado: true,
+          cambios: [{ tipo: 'ACLARATORIO' }],
+          justificacion: 'E2E-156 notificación que no corresponde',
+          datosContrato: await datosPasado(),
+        } as any,
+        await documentosPara(['ACLARATORIO'], true),
+        area,
+      );
+      const detalle = await tramites.detalle(radicada.id, asignador);
+      expect(detalle.acciones).toMatchObject({ recibir: true, rechazar: true });
+
+      const rechazada = await tramites.rechazar(radicada.id, { motivo: 'El contrato no es de la ESAP' }, asignador);
+      expect(rechazada).toMatchObject({ estado: 'NO_VALIDA', motivoCierre: 'El contrato no es de la ESAP' });
+      await expect(tramites.recibir(radicada.id, {}, asignador)).rejects.toThrow(/ya no está pendiente/);
+
+      // Lo rechazado no estorba para radicar otra del mismo número.
+      const otra = await tramites.radicar(
+        {
+          contratoNumero: `ANTIGUO-${CORRIDA}-4`,
+          contratoPasado: true,
+          cambios: [{ tipo: 'ACLARATORIO' }],
+          justificacion: 'E2E-156 la misma, bien radicada',
+          datosContrato: await datosPasado(),
+        } as any,
+        await documentosPara(['ACLARATORIO'], true),
+        area,
+      );
+      expect(otra.estado).toBe('RADICADA');
     });
   });
 

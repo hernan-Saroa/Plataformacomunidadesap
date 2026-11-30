@@ -3,10 +3,16 @@ import { DataSource } from 'typeorm';
 
 import {
   CadenaModificacion,
+  CampoContratoPasado,
   FaseCadenaModificacion,
   TipoDeModificacion,
 } from '../../entities/tramite-modificacion.entity';
-import { GuardarCadenaModificacionDto, GuardarTipoModificacionDto } from './dto/tramites-modificacion.dto';
+import { codigoDeCampo } from './contrato-pasado';
+import {
+  GuardarCadenaModificacionDto,
+  GuardarCampoContratoPasadoDto,
+  GuardarTipoModificacionDto,
+} from './dto/tramites-modificacion.dto';
 import { validarCadena } from './reglas';
 
 const FASES: FaseCadenaModificacion[] = ['REVISION', 'VISTO_BUENO'];
@@ -101,5 +107,55 @@ export class ConfiguracionModificacionesService {
     cadena.updatedAt = new Date();
     // Las rondas abiertas conservan la copia con la que empezaron.
     return repo.save(cadena);
+  }
+
+  // ------------------------------------------------ contratos pasados (156) --
+
+  /** Los datos que se piden de un contrato pasado, incluidos los retirados. */
+  camposContratoPasado() {
+    return this.dataSource.getRepository(CampoContratoPasado).find({ order: { orden: 'ASC', etiqueta: 'ASC' } });
+  }
+
+  /**
+   * Crea o ajusta un dato. El código no cambia nunca: los trámites ya
+   * radicados guardan sus valores con él. Tampoco se borra: se retira.
+   */
+  async guardarCampoContratoPasado(dto: GuardarCampoContratoPasadoDto) {
+    const repo = this.dataSource.getRepository(CampoContratoPasado);
+    const existente = dto.codigo ? await repo.findOne({ where: { codigo: dto.codigo } }) : null;
+    if (dto.codigo && !existente) throw new NotFoundException('Ese dato no existe');
+
+    const fila =
+      existente ??
+      repo.create({
+        codigo: await this.codigoLibre(dto.etiqueta),
+        orden: Number((await repo.createQueryBuilder('c').select('MAX(c.orden)', 'max').getRawOne())?.max ?? 0) + 10,
+      });
+    fila.etiqueta = dto.etiqueta.trim();
+    if (dto.ayuda !== undefined) fila.ayuda = dto.ayuda.trim() || null;
+    fila.tipo = dto.tipo;
+    if (dto.obligatorio !== undefined) fila.obligatorio = dto.obligatorio;
+    if (dto.enModificacion !== undefined) fila.enModificacion = dto.enModificacion;
+    if (dto.enLiquidacion !== undefined) fila.enLiquidacion = dto.enLiquidacion;
+    if (dto.activo !== undefined) fila.activo = dto.activo;
+    if (dto.orden !== undefined) fila.orden = dto.orden;
+    if (fila.enModificacion === undefined) fila.enModificacion = true;
+    if (fila.enLiquidacion === undefined) fila.enLiquidacion = true;
+    if (!fila.enModificacion && !fila.enLiquidacion) {
+      throw new BadRequestException('El dato se pide en las modificaciones, en las liquidaciones o en las dos');
+    }
+    fila.confirmado = true;
+    return repo.save(fila);
+  }
+
+  private async codigoLibre(etiqueta: string) {
+    const base = codigoDeCampo(etiqueta);
+    if (!base) throw new BadRequestException('La etiqueta del dato no puede quedar vacía');
+    const usados = new Set(
+      (await this.dataSource.getRepository(CampoContratoPasado).find({ select: ['codigo'] })).map((c) => c.codigo),
+    );
+    let codigo = base;
+    for (let n = 2; usados.has(codigo); n++) codigo = `${base.slice(0, 56)}_${n}`;
+    return codigo;
   }
 }

@@ -8,6 +8,7 @@ import {
   IsIn,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsNumber,
   IsOptional,
   IsString,
@@ -131,15 +132,6 @@ export class CambioDto {
   descripcion?: string;
 }
 
-export class DatosContratoAntiguoDto {
-  @IsOptional() @IsString() @MaxLength(300) contratista?: string;
-  @IsOptional() @IsString() objeto?: string;
-  @IsOptional() @IsNumber() valor?: number;
-  @IsOptional() @IsString() @MaxLength(120) plazo?: string;
-  @IsOptional() @IsString() @MaxLength(200) supervisor?: string;
-  @IsOptional() @IsString() @MaxLength(500) secopUrl?: string;
-}
-
 /**
  * Lo que se radica. Llega como JSON en el campo `datos` del formulario, junto
  * a un archivo por documento requerido, cuyo nombre de campo es el id del
@@ -172,11 +164,21 @@ export class RadicarModificacionDto {
   @IsNotEmpty()
   justificacion: string;
 
-  @ApiPropertyOptional({ type: DatosContratoAntiguoDto })
+  @ApiPropertyOptional({
+    description:
+      'Contrato anterior a la plataforma (156): se radica como notificación. Sin el campo, lo decide que venga o no `contratoId`.',
+  })
   @IsOptional()
-  @ValidateNested()
-  @Type(() => DatosContratoAntiguoDto)
-  datosContrato?: DatosContratoAntiguoDto;
+  @IsBoolean()
+  contratoPasado?: boolean;
+
+  @ApiPropertyOptional({
+    example: { contratista: 'Ana Pérez', valor: 12000000 },
+    description: 'Solo en un contrato pasado: los datos de Configuración › Contratos pasados, por código.',
+  })
+  @IsOptional()
+  @IsObject()
+  datosContrato?: Record<string, unknown>;
 }
 
 // ------------------------------------------------------------ el flujo --
@@ -312,4 +314,33 @@ export class GuardarCadenaModificacionDto {
   })
   @IsArray()
   escalones: unknown[];
+}
+
+export class GuardarCampoContratoPasadoDto {
+  @ApiPropertyOptional({ example: 'numero_poliza', description: 'Solo al ajustar uno que ya existe; uno nuevo lo toma de la etiqueta.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  codigo?: string;
+
+  @ApiProperty({ example: 'Número de la póliza' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  etiqueta: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  ayuda?: string;
+
+  @ApiProperty({ enum: ['TEXTO', 'PARRAFO', 'NUMERO', 'MONEDA', 'FECHA', 'ENLACE'] })
+  @IsIn(['TEXTO', 'PARRAFO', 'NUMERO', 'MONEDA', 'FECHA', 'ENLACE'])
+  tipo: 'TEXTO' | 'PARRAFO' | 'NUMERO' | 'MONEDA' | 'FECHA' | 'ENLACE';
+
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() obligatorio?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() enModificacion?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() enLiquidacion?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() activo?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) orden?: number;
 }

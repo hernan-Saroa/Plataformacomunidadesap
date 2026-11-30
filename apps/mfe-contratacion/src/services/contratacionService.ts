@@ -106,6 +106,8 @@ import {
   DatosCitacion,
   DatosAudienciaCelebrada,
   DatosNotificacion,
+  CampoContratoPasadoConfig,
+  ParaRadicarLiquidacionPasado,
   EstadoRegistroPresupuestal,
   DatosExpedicionRp,
   EstadoPublicacionContrato,
@@ -2527,6 +2529,13 @@ export const contratacionService = {
       body: JSON.stringify({ nota }),
     }),
 
+  /** Rechaza la notificación de un contrato pasado: proceso no válido (156). */
+  rechazarNotificacionModificacion: (id: string, motivo: string) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/no-valida`, {
+      method: 'POST',
+      body: JSON.stringify({ motivo }),
+    }),
+
   asignarModificacion: (id: string, abogadoId: string, revisorId: string) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/asignar`, {
       method: 'POST',
@@ -2592,6 +2601,46 @@ export const contratacionService = {
   },
 
   bandejaLiquidaciones: () => pedir<TramiteLiquidacionResumen[]>('/tramites-liquidacion'),
+
+  /** Datos y documentos que se piden para la liquidación o el cierre de un contrato pasado (156). */
+  paraRadicarLiquidacionPasado: (clase: 'LIQUIDACION' | 'CIERRE') =>
+    pedir<ParaRadicarLiquidacionPasado>(`/tramites-liquidacion/contrato-pasado?clase=${clase}`),
+
+  radicarLiquidacionPasado: (
+    datos: {
+      clase: 'LIQUIDACION' | 'CIERRE';
+      contratoNumero: string;
+      observaciones?: string;
+      datosContrato: Record<string, string | number>;
+    },
+    documentos: Record<string, File>,
+  ) => {
+    const cuerpo = new FormData();
+    cuerpo.append('datos', JSON.stringify(datos));
+    for (const [requisitoId, archivo] of Object.entries(documentos)) cuerpo.append(requisitoId, archivo);
+    return pedir<TramiteLiquidacionDetalle>('/tramites-liquidacion/contrato-pasado', { method: 'POST', body: cuerpo });
+  },
+
+  recibirLiquidacionPasado: (id: string, nota?: string) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/recibir`, {
+      method: 'POST',
+      body: JSON.stringify({ nota }),
+    }),
+
+  rechazarLiquidacionPasado: (id: string, motivo: string) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/no-valida`, {
+      method: 'POST',
+      body: JSON.stringify({ motivo }),
+    }),
+
+  /** Configuración › Contratos pasados: los datos que se piden (156). */
+  camposContratoPasado: () => pedir<CampoContratoPasadoConfig[]>('/configuracion/campos-contrato-pasado'),
+
+  guardarCampoContratoPasado: (datos: Partial<CampoContratoPasadoConfig> & { etiqueta: string; tipo: string }) =>
+    pedir<CampoContratoPasadoConfig>('/configuracion/campos-contrato-pasado', {
+      method: 'POST',
+      body: JSON.stringify(datos),
+    }),
 
   tramiteLiquidacion: (id: string) => pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}`),
 

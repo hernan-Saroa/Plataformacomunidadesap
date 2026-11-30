@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -75,6 +76,23 @@ class CamposDocumentoRequerido {
   @IsArray()
   @IsString({ each: true })
   tiposModificacion?: string[];
+
+  @ApiPropertyOptional({
+    enum: ['LIQUIDACION', 'CIERRE'],
+    nullable: true,
+    description: 'Solo en la 10.2: el trámite al que se pide; null, a los dos.',
+  })
+  @IsOptional()
+  @IsIn(['LIQUIDACION', 'CIERRE', null])
+  tramiteLiquidacion?: 'LIQUIDACION' | 'CIERRE' | null;
+
+  @ApiPropertyOptional({
+    enum: ['AMBOS', 'PLATAFORMA', 'PASADO'],
+    description: 'Solo en la 9.5 y la 10.2 (156): a los contratos de la plataforma, a los pasados o a ambos.',
+  })
+  @IsOptional()
+  @IsIn(['AMBOS', 'PLATAFORMA', 'PASADO'])
+  contratoPasado?: 'AMBOS' | 'PLATAFORMA' | 'PASADO';
 
   @ApiPropertyOptional({ description: 'Posición en la lista de la actividad.' })
   @IsOptional()

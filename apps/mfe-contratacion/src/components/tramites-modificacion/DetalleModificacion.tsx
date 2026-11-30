@@ -7,6 +7,7 @@ import { DocumentoTramiteModificacion, TramiteModificacionDetalle } from '../../
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
+import { DatosContratoPasado } from './ContratoPasado';
 import { useDialogo } from '../shared/useDialogo';
 
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
@@ -14,6 +15,7 @@ const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP
 export const COLOR_ESTADO: Record<string, string> = {
   RADICADA: 'bg-blue-50 text-blue-800 border-blue-200',
   RECIBIDA: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  NO_VALIDA: 'bg-red-50 text-red-800 border-red-200',
   EN_REVISION: 'bg-amber-50 text-amber-800 border-amber-200',
   DEVUELTA: 'bg-red-50 text-red-800 border-red-200',
   MINUTA: 'bg-amber-50 text-amber-800 border-amber-200',
@@ -28,6 +30,7 @@ export const COLOR_ESTADO: Record<string, string> = {
 const NOMBRE_ACCION: Record<string, string> = {
   RADICAR: 'Radicó',
   RECIBIR: 'Dio por recibida',
+  NO_VALIDA: 'Rechazó: proceso no válido',
   ASIGNAR: 'Asignó abogado y revisor',
   APROBAR: 'Aprobó',
   DEVOLVER: 'Devolvió',
@@ -172,6 +175,18 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
     await hacer(() => contratacionService.recibirModificacion(t.id, nota || undefined), 'Notificación recibida');
   };
 
+  const rechazar = async () => {
+    const motivo = await dialogo.pedirMotivo({
+      titulo: 'Proceso no válido',
+      descripcion: 'La notificación se cierra sin tramitarse. El motivo le llega a quien la radicó.',
+      etiqueta: 'Por qué no es válido',
+      confirmar: 'Rechazar',
+      tono: 'peligro',
+    });
+    if (!motivo) return;
+    await hacer(() => contratacionService.rechazarNotificacionModificacion(t.id, motivo), 'Notificación rechazada');
+  };
+
   const reenviar = async () => {
     const nota = await dialogo.pedirMotivo({
       titulo: 'Reenviar a revisión',
@@ -197,7 +212,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
         <div className="flex items-center gap-2 flex-wrap">
           <h2 className="text-[15px] font-black text-slate-900 m-0">{t.radicado}</h2>
           <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${COLOR_ESTADO[t.estado] ?? ''}`}>{t.estadoNombre}</span>
-          <span className="text-[10.5px] font-bold text-slate-500">{t.vinculada ? 'Contrato de la plataforma' : 'Notificación · contrato antiguo'}</span>
+          <span className="text-[10.5px] font-bold text-slate-500">{t.vinculada ? 'Contrato de la plataforma' : 'Notificación · contrato pasado'}</span>
         </div>
         <p className="text-[12.5px] text-slate-700 m-0">
           Contrato <strong>{t.contratoNumero}</strong>
@@ -233,10 +248,19 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
         <section className="bg-white border-2 border-[#003DA5] rounded-xl px-4 py-4 space-y-3">
           <h3 className="text-[13px] font-extrabold text-[#003DA5] m-0">Te toca</h3>
 
-          {a.recibir && (
-            <Boton icono={<Inbox className="w-3.5 h-3.5" />} disabled={ocupado} onClick={recibir}>
-              Dar por recibida
-            </Boton>
+          {(a.recibir || a.rechazar) && (
+            <div className="flex items-center gap-2 flex-wrap">
+              {a.recibir && (
+                <Boton icono={<Inbox className="w-3.5 h-3.5" />} disabled={ocupado} onClick={recibir}>
+                  Dar por recibida
+                </Boton>
+              )}
+              {a.rechazar && (
+                <BotonSecundario icono={<Ban className="w-3.5 h-3.5" />} disabled={ocupado} onClick={rechazar}>
+                  Proceso no válido
+                </BotonSecundario>
+              )}
+            </div>
           )}
 
           {a.asignar && (
@@ -405,13 +429,9 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
         </Tarjeta>
       )}
 
-      {!t.vinculada && Object.values(t.datosContrato ?? {}).some(Boolean) && (
-        <Tarjeta titulo="Lo que el área contó del contrato">
-          {Object.entries(t.datosContrato).filter(([, v]) => v).map(([k, v]) => (
-            <p key={k} className="text-[12px] text-slate-700 m-0">
-              <span className="font-bold capitalize">{k}:</span> {String(v)}
-            </p>
-          ))}
+      {!t.vinculada && (
+        <Tarjeta titulo="Datos del contrato pasado">
+          <DatosContratoPasado datos={t.datosContrato} campos={t.camposContrato} />
         </Tarjeta>
       )}
 

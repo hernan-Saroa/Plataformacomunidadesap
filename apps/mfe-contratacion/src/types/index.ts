@@ -1423,6 +1423,10 @@ export interface DocumentoRequeridoConfig {
   tipologias: string[];
   /** Solo en la 9.5: tipos de modificación a los que se pide (150); vacío = todos. */
   tiposModificacion?: string[];
+  /** Solo en la 10.2: a cuál trámite se pide (151); null = a los dos. */
+  tramiteLiquidacion?: 'LIQUIDACION' | 'CIERRE' | null;
+  /** Solo en la 9.5 y la 10.2: a qué contratos se pide (156). */
+  contratoPasado?: AlcanceContratoPasado;
   orden: number;
   activo: boolean;
   confirmado: boolean;
@@ -1450,6 +1454,8 @@ export interface DatosDocumentoRequerido {
   modalidades?: string[];
   tipologias?: string[];
   tiposModificacion?: string[];
+  tramiteLiquidacion?: 'LIQUIDACION' | 'CIERRE' | null;
+  contratoPasado?: AlcanceContratoPasado;
   orden?: number;
   activo?: boolean;
 }
@@ -4807,9 +4813,43 @@ export interface RequisitoModificacion {
   obligatorio: boolean;
   plantillaCodigo: string | null;
   tiposModificacion: string[];
+  contratoPasado?: AlcanceContratoPasado;
+}
+
+// ------------------------------------------------ contratos pasados (156) --
+
+/** A qué contratos se pide un documento de la 9.5 o la 10.2. */
+export type AlcanceContratoPasado = 'AMBOS' | 'PLATAFORMA' | 'PASADO';
+
+export type TipoCampoContratoPasado = 'TEXTO' | 'PARRAFO' | 'NUMERO' | 'MONEDA' | 'FECHA' | 'ENLACE';
+
+/** Un dato que se pide de un contrato anterior a la plataforma. */
+export interface CampoContratoPasado {
+  codigo: string;
+  etiqueta: string;
+  ayuda: string | null;
+  tipo: TipoCampoContratoPasado;
+  obligatorio: boolean;
+}
+
+/** Tal como se administra en Configuración › Contratos pasados. */
+export interface CampoContratoPasadoConfig extends CampoContratoPasado {
+  enModificacion: boolean;
+  enLiquidacion: boolean;
+  activo: boolean;
+  orden: number;
+  confirmado: boolean;
+}
+
+export interface ParaRadicarLiquidacionPasado {
+  clase: ClaseTramiteLiquidacion;
+  campos: CampoContratoPasado[];
+  requisitos: RequisitoTramiteLiquidacion[];
 }
 
 export interface ParaRadicarModificacion {
+  /** Lo que se pide de un contrato pasado (156). */
+  campos: CampoContratoPasado[];
   tipos: Pick<TipoModificacionConfigurable, 'codigo' | 'nombre' | 'descripcion' | 'efecto' | 'vaSola'>[];
   requisitos: RequisitoModificacion[];
 }
@@ -4838,6 +4878,7 @@ export type ContratoBuscado =
 export type EstadoTramiteModificacion =
   | 'RADICADA'
   | 'RECIBIDA'
+  | 'NO_VALIDA'
   | 'EN_REVISION'
   | 'DEVUELTA'
   | 'MINUTA'
@@ -4918,6 +4959,8 @@ export interface CambioDeTramite {
 export interface TramiteModificacionDetalle extends TramiteModificacionResumen {
   justificacion: string;
   datosContrato: Record<string, string | number | undefined>;
+  /** Etiquetas de los datos de un contrato pasado. */
+  camposContrato?: { codigo: string; etiqueta: string; tipo: TipoCampoContratoPasado }[];
   contrato: {
     id: string;
     numero: string;
@@ -4944,6 +4987,8 @@ export interface TramiteModificacionDetalle extends TramiteModificacionResumen {
   eventos: { id: string; accion: string; observaciones: string | null; detalle: Record<string, unknown>; por: string | null; at: string }[];
   acciones: {
     recibir: boolean;
+    /** Rechazar la de un contrato pasado: proceso no válido (156). */
+    rechazar?: boolean;
     asignar: boolean;
     decidir: AccionModificacion[];
     escalonPendiente: { nombre: string; fase: FaseCadenaModificacion } | null;
@@ -4977,6 +5022,8 @@ export interface RadicarModificacion {
   contratoId?: string;
   cambios: CambioARadicar[];
   justificacion: string;
+  /** Contrato anterior a la plataforma (156). */
+  contratoPasado?: boolean;
   datosContrato?: Record<string, string | number>;
 }
 
@@ -4986,6 +5033,8 @@ export type ClaseTramiteLiquidacion = 'LIQUIDACION' | 'CIERRE';
 
 export type EstadoTramiteLiquidacion =
   | 'RADICADA'
+  | 'RECIBIDA'
+  | 'NO_VALIDA'
   | 'EN_REVISION'
   | 'DEVUELTA'
   | 'ACTA'
@@ -5001,8 +5050,11 @@ export interface TramiteLiquidacionResumen {
   radicado: string;
   clase: ClaseTramiteLiquidacion;
   claseNombre: string;
-  procesoId: string;
-  contratoId: string;
+  /** null en un contrato pasado (156). */
+  procesoId: string | null;
+  contratoId: string | null;
+  contratoPasado?: boolean;
+  notaRecibido?: string | null;
   estado: EstadoTramiteLiquidacion;
   estadoNombre: string;
   abogadoNombre: string | null;
@@ -5058,6 +5110,8 @@ export interface TramiteLiquidacionDetalle extends TramiteLiquidacionResumen {
   observaciones: string | null;
   tipoActa: 'BILATERAL' | 'UNILATERAL' | null;
   fechaActa: string | null;
+  datosContrato?: Record<string, string | number | undefined>;
+  camposContrato?: { codigo: string; etiqueta: string; tipo: TipoCampoContratoPasado }[];
   proceso: { id: string; radicado: string; objeto: string } | null;
   contrato: {
     id: string;
@@ -5081,6 +5135,9 @@ export interface TramiteLiquidacionDetalle extends TramiteLiquidacionResumen {
   }[];
   eventos: { id: string; accion: string; observaciones: string | null; detalle: Record<string, unknown>; por: string | null; at: string }[];
   acciones: {
+    /** Solo en un contrato pasado (156). */
+    recibir?: boolean;
+    rechazar?: boolean;
     asignar: boolean;
     devolverAlArea: boolean;
     decidir: ('APROBAR' | 'DEVOLVER')[];

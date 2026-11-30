@@ -207,6 +207,11 @@ export function TiposDeModificacion() {
           <div key={d.id} className={`flex items-center gap-2 flex-wrap ${d.activo ? '' : 'opacity-60'}`}>
             <FileText className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
             <span className="text-[11.5px] text-slate-800 font-semibold">{d.nombre}</span>
+            {d.contratoPasado && d.contratoPasado !== 'AMBOS' && (
+              <span className="text-[10px] font-bold text-slate-500">
+                {d.contratoPasado === 'PASADO' ? 'solo contratos pasados' : 'solo contratos de la plataforma'}
+              </span>
+            )}
             <span className={`text-[10px] font-bold ${d.obligatorio ? 'text-red-700' : 'text-slate-500'}`}>
               {d.activo ? (d.obligatorio ? 'obligatorio' : 'opcional') : 'ya no se pide'}
             </span>
