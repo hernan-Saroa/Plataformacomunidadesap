@@ -12,6 +12,7 @@ import { esSuperAdmin, HiringAccess } from '../../auth/hiring-access';
 import { AlcanceService } from '../../auth/alcance.service';
 import { Accion } from '../../auth/alcance';
 import { Contrato } from '../../entities/contrato.entity';
+import { ActaInicio } from '../../entities/acta-inicio.entity';
 import { Documento } from '../../entities/documento.entity';
 import { DocumentoRequerido } from '../../entities/documento-requerido.entity';
 import { Expediente } from '../../entities/expediente.entity';
@@ -49,6 +50,8 @@ import {
   ESTADOS_FINALES,
   esResponsable,
   faltanDeLaEtapa9,
+  finDelPlazo,
+  porQueSigueVigente,
   motivoParaNoDecidir,
   NOMBRE_CLASE,
   NOMBRE_ESTADO,
@@ -171,6 +174,14 @@ export class TramitesLiquidacionService {
             : 'el contrato todavía no está en ejecución',
       );
     }
+    // El plazo de ejecución tiene que haber terminado (AJUSTE-005 de QA).
+    const acta = await em.getRepository(ActaInicio).findOne({ where: { contratoId: contrato.id } });
+    const vigente = porQueSigueVigente(
+      contrato.estado,
+      finDelPlazo(acta?.fechaInicio ?? null, contrato.plazoDias, contrato.plazoFechaFin),
+      this.hoy(),
+    );
+    if (vigente) faltan.push(vigente);
     const etapa9 = await situacionDeLaEtapa9(em, proceso.id, contrato.id);
     faltan.push(...faltanDeLaEtapa9(etapa9.pasos, etapa9.modificacionEnCurso));
     return faltan;

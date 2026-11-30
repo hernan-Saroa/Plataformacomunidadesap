@@ -436,8 +436,12 @@ describe('Trámite de liquidación y cierre (151)', () => {
     return proceso;
   };
 
-  /** El contrato ya corriendo, que es la condición de entrada de la 9.4. */
-  const contratoEnEjecucion = async (fechaInicio = haceDias(30)) => {
+  /**
+   * El contrato ya corriendo, que es la condición de entrada de la 9.4. Por
+   * omisión arrancó hace más de los 180 días de su plazo: la liquidación se
+   * radica cuando el plazo terminó (AJUSTE-005 de QA).
+   */
+  const contratoEnEjecucion = async (fechaInicio = haceDias(200)) => {
     const proceso = await hastaContratoLegalizado();
     // El RP es requisito de ejecución: sin él no arranca la reunión de inicio.
     await dataSource.query(
@@ -817,6 +821,14 @@ describe('Trámite de liquidación y cierre (151)', () => {
       await terminarEtapa9(proceso.id);
       expect((await tramites.situacion(proceso.id, area)).puedeRadicar).toBe(true);
       await expect(tramites.radicar(proceso.id, null, [], area)).rejects.toThrow(/Faltan documentos/);
+    });
+
+    it('no se radica mientras corre el plazo de ejecución (AJUSTE-005 de QA)', async () => {
+      const proceso = await contratoEnEjecucion(haceDias(30));
+      await terminarEtapa9(proceso.id);
+      const situacion = await tramites.situacion(proceso.id, area);
+      expect(situacion.puedeRadicar).toBe(false);
+      expect(situacion.faltan.join(' ')).toMatch(/sigue en ejecución hasta el/);
     });
 
     it('de punta a punta: revisión con devolución, visto bueno, firma y SECOP', async () => {
