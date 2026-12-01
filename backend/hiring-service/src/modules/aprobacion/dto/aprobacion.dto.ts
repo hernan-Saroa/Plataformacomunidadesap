@@ -1,6 +1,6 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
+import { IsInt, IsOptional, IsString, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 
 import { FirmaOtpDto } from '../../cierre-actividad/dto/firma-otp.dto';
 
@@ -26,4 +26,30 @@ export class DecidirAprobacionDto {
   @ValidateNested()
   @Type(() => FirmaOtpDto)
   firma?: FirmaOtpDto;
+
+  /**
+   * Al devolver: a qué escalón de la cadena (149). Sin él, vuelve a quien la
+   * envió, como siempre. Solo los escalones que el escalón que devuelve tiene
+   * configurados.
+   */
+  @ApiPropertyOptional({
+    description: 'Al devolver, el orden del escalón de la cadena al que se devuelve. Sin él, vuelve a quien envió.',
+    example: 3,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  devolverA?: number;
+}
+
+/** Lo que va a corregir quien revisa (149). */
+export class AbrirCorreccionDto {
+  @ApiProperty({
+    description: 'Qué se va a corregir. Le llega a quien envió la actividad.',
+    example: 'Corrección ortográfica en el numeral 4 del estudio previo.',
+  })
+  @IsString()
+  @MinLength(5)
+  @MaxLength(2000)
+  nota: string;
 }

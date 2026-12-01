@@ -69,6 +69,14 @@ export class Revision {
   @Column({ name: 'estado_resultante', length: 30, nullable: true })
   estadoResultante: string | null;
 
+  /** A qué escalón se devolvió dentro de la cadena (149); NULL: a quien envió. */
+  @Column({ name: 'devuelto_a_escalon', type: 'int', nullable: true })
+  devueltoAEscalon: number | null;
+
+  /** En qué vuelta del escalón se decidió (149); NULL antes: la primera. */
+  @Column({ type: 'int', nullable: true })
+  vuelta: number | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 }

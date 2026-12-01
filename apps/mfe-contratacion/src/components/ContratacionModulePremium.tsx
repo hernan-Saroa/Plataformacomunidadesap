@@ -12,6 +12,8 @@ import {
   FileText,
   Store,
   Settings,
+  FilePen,
+  FileCheck2,
 } from 'lucide-react';
 import { Toaster } from '@esap-mfe/shared-ui/sonner';
 
@@ -24,7 +26,7 @@ import '../styles/layout.css';
 import { ModuleLayout, MenuGroup } from '../shared/ModuleLayout';
 import { VistaProcesos } from './procesos/VistaProcesos';
 import { DetalleProceso } from './proceso/DetalleProceso';
-import { VistaUmbrales } from './umbrales/VistaUmbrales';
+import { VistaSalarioMinimo } from './salario-minimo/VistaSalarioMinimo';
 import { VistaConfiguracion } from './configuracion/VistaConfiguracion';
 import { VistaPlantillas } from './plantillas/VistaPlantillas';
 import { VistaPlazosPublicacion } from './plazos/VistaPlazosPublicacion';
@@ -32,6 +34,8 @@ import { VistaCondicionesMipyme } from './mipyme/VistaCondicionesMipyme';
 import { VistaExpedientes } from './expedientes/VistaExpedientes';
 import { VistaAlertas } from './alertas/VistaAlertas';
 import { VistaEstadisticas } from './estadisticas/VistaEstadisticas';
+import { VistaModificaciones } from './tramites-modificacion/VistaModificaciones';
+import { VistaLiquidaciones } from './tramites-liquidacion/VistaLiquidaciones';
 import { RevisionDeActividad } from './revision/RevisionDeActividad';
 import { RevisionDelPaa } from './paa/RevisionDelPaa';
 import { PestanaTrabajo, VistaMiTrabajo } from './trabajo/VistaMiTrabajo';
@@ -41,12 +45,14 @@ import { useAlcance } from '../auth/alcance';
 
 type Seccion =
   | 'estudios-previos'
+  | 'modificaciones'
+  | 'liquidaciones'
   | 'mi-trabajo'
   | 'revision'
   | 'alertas'
   | 'expedientes'
   | 'estadisticas'
-  | 'umbrales'
+  | 'salario-minimo'
   | 'plazos'
   | 'mipyme'
   | 'plantillas'
@@ -64,7 +70,7 @@ type Seccion =
  */
 /** Las que exigen `config.manage`: escriben parámetros, no trabajan un proceso. */
 const SECCIONES_DE_CONFIGURACION: Seccion[] = [
-  'umbrales',
+  'salario-minimo',
   'plazos',
   'mipyme',
   'plantillas',
@@ -155,6 +161,32 @@ export default function ContratacionModulePremium() {
           icon: <FileSignature className="w-5 h-5" />,
           color: '#003DA5',
         },
+        // Las modificaciones viven fuera del proceso (150): sirven también para
+        // contratos que nunca se cargaron en la plataforma.
+        ...(!puede('ver', 'MOD')
+          ? []
+          : [
+              {
+                id: 'modificaciones' as Seccion,
+                label: 'Modificaciones',
+                subtitle: 'Adiciones, prórrogas y más',
+                icon: <FilePen className="w-5 h-5" />,
+                color: '#0F766E',
+              },
+            ]),
+        // La liquidación y el cierre se radican en la 10.2 (151); la bandeja es
+        // para quien los asigna, revisa y da visto bueno.
+        ...(!puede('ver', 'LIQ') && !puede('ver', 'CIE')
+          ? []
+          : [
+              {
+                id: 'liquidaciones' as Seccion,
+                label: 'Liquidaciones',
+                subtitle: 'Liquidación y cierre de contratos',
+                icon: <FileCheck2 className="w-5 h-5" />,
+                color: '#7C3AED',
+              },
+            ]),
         /*
          * Aquí había una sección «Revisión · Aprobación de documentos» marcada
          * como «Próx.». Se creó con la UI de aprobar y devolver del estudio
@@ -216,7 +248,7 @@ export default function ContratacionModulePremium() {
       ],
     },
     {
-      // Aparte del trabajo diario: no se administra un umbral mientras se
+      // Aparte del trabajo diario: no se administra un parámetro mientras se
       // diligencia un proceso.
       //
       // El grupo entero exige `config.manage`: sus seis pantallas escriben
@@ -229,10 +261,9 @@ export default function ContratacionModulePremium() {
         // participar— y con el mismo morado había que leer la etiqueta para
         // distinguirlos.
         {
-          id: 'umbrales',
-          label: 'Umbrales',
-          subtitle: 'Cuantías por modalidad',
-          // La balanza es de justicia; aquí lo que se configura son pesos.
+          id: 'salario-minimo',
+          label: 'Salario mínimo',
+          subtitle: 'SMMLV por año',
           icon: <Coins className="w-5 h-5" />,
           color: '#7C3AED',
         },
@@ -437,8 +468,28 @@ export default function ContratacionModulePremium() {
           }}
         />
       );
+    if (seccion === 'modificaciones')
+      return (
+        <VistaModificaciones
+          onVerProceso={(id) => {
+            setSeccion('estudios-previos');
+            setProcesoId(id);
+            setActividad('9.5');
+          }}
+        />
+      );
+    if (seccion === 'liquidaciones')
+      return (
+        <VistaLiquidaciones
+          onVerProceso={(id) => {
+            setSeccion('estudios-previos');
+            setProcesoId(id);
+            setActividad('10.2');
+          }}
+        />
+      );
     if (seccion === 'expedientes') return <VistaExpedientes />;
-    if (seccion === 'umbrales') return <VistaUmbrales />;
+    if (seccion === 'salario-minimo') return <VistaSalarioMinimo />;
     if (seccion === 'plazos') return <VistaPlazosPublicacion />;
     if (seccion === 'mipyme') return <VistaCondicionesMipyme />;
     if (seccion === 'plantillas') return <VistaPlantillas />;

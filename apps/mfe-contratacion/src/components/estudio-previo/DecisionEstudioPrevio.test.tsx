@@ -40,7 +40,7 @@ describe('DecisionEstudioPrevio', () => {
     // El último «Devolver» es el que confirma, dentro del modal.
     await userEvent.click(screen.getAllByRole('button', { name: /^Devolver$/ }).at(-1)!);
 
-    expect(devolver).toHaveBeenCalledWith('p-1', 'Falta el estudio de mercado.');
+    expect(devolver).toHaveBeenCalledWith('p-1', 'Falta el estudio de mercado.', null);
     expect(subir).toHaveBeenCalledTimes(2);
     expect(subir).toHaveBeenNthCalledWith(1, 'p-1', '3.1', archivo);
     expect(subir).toHaveBeenNthCalledWith(2, 'p-1', '3.1', anexo);

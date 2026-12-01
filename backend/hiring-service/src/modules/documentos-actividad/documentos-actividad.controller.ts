@@ -49,7 +49,7 @@ export class DocumentosActividadController {
   }
 
   @Post()
-  @Puede('editar', { param: 'numeral' })
+  @Puede('editar', { param: 'numeral' }, { oQuienCorrige: 'DOCUMENTOS' })
   @UseInterceptors(
     FileInterceptor(
       'file',
@@ -140,7 +140,7 @@ export class DocumentosActividadController {
   }
 
   @Post(':documentoProcesoId/anular')
-  @Puede('editar', { param: 'numeral' })
+  @Puede('editar', { param: 'numeral' }, { oQuienCorrige: 'DOCUMENTOS' })
   @ApiOperation({
     summary: 'Sustituir un documento requerido',
     description:
@@ -156,7 +156,7 @@ export class DocumentosActividadController {
   }
 
   @Delete(':documentoId')
-  @Puede('editar', { param: 'numeral' })
+  @Puede('editar', { param: 'numeral' }, { oQuienCorrige: 'DOCUMENTOS' })
   @ApiOperation({
     summary: 'Retirar un anexo adicional de la actividad',
     description:
