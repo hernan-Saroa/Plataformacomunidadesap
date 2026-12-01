@@ -86,13 +86,24 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     // Solo disponibilidad y orientación sin historial. Las conversaciones conservan JWT.
     { method: /^GET$/i, path: /^\/chatbot\/api\/v1\/public\/config\/?(?:\?.*)?$/i },
     { method: /^POST$/i, path: /^\/chatbot\/api\/v1\/public\/consultas\/?(?:\?.*)?$/i },
-    // Catálogos de EFDS-1730 Gestión de Infraestructura UMI. Son públicos igual
-    // que la geopolitica del auth service, porque los usan tanto el MFE sin
-    // sesion (preview) como fallos de SSR / primer render. Limitar a GET para
-    // no abrir accidentalmente POST /evidencias/upload o POST /mantenimiento.
+    // Catálogos y ubicaciones públicas de Gestión de Infraestructura UMI.
+    // Limitado estrictamente por método HTTP para permitir el formulario de radicación pública
+    // sin exponer endpoints administrativos (POST/PATCH/DELETE de sedes, espacios o bandeja UMI).
     {
       method: /^GET$/i,
-      path: /^\/infraestructura\/api\/v\d+\/mantenimiento\/catalogos\/[^/]+\/?$/i,
+      path: /^\/infraestructura\/api\/v\d+\/mantenimiento\/catalogos\/[^/]+\/?(?:\?.*)?$/i,
+    },
+    {
+      method: /^GET$/i,
+      path: /^\/infraestructura\/api\/v\d+\/sedes(?:\/territoriales-cetaps|\/cetap\/\d+\/bloques|\/[^/]+\/bloques)?\/?(?:\?.*)?$/i,
+    },
+    {
+      method: /^GET$/i,
+      path: /^\/infraestructura\/api\/v\d+\/espacios\/?(?:\?.*)?$/i,
+    },
+    {
+      method: /^POST$/i,
+      path: /^\/infraestructura\/api\/v\d+\/mantenimiento\/publico\/?(?:\?.*)?$/i,
     },
   ];
 

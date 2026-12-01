@@ -4,13 +4,14 @@ import { ESAPLogo } from '../assets/ESAPLogo';
 import studentsHeroImage from '../../assets/b908880c14a3cc806d23bc03bf323801e9003c27.png';
 import {
   ArrowRight, Users, Award, Zap, Star, Shield, Sparkles, TrendingUp, MapPin, Phone, Mail,
-  CheckCircle, Globe, Rocket, Clock, Briefcase, Layers, Check, ShieldCheck, Menu, X
+  CheckCircle, Globe, Rocket, Clock, Briefcase, Layers, Check, ShieldCheck, Menu, X, Wrench
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Card, CardContent } from '../ui/card';
 import { motion, useScroll, useTransform, useReducedMotion } from 'motion/react';
 import { SolicitarCertificadoLaboral } from './SolicitarCertificadoLaboral';
 import { PublicTitleVerification } from './PublicTitleVerification';
+import { PublicInfraestructuraRadicacion } from './PublicInfraestructuraRadicacion';
 import { EnrollmentActivationModal } from './EnrollmentActivationModal';
 import { ValidadorCertificadosPublico } from './ValidadorCertificadosPublico';
 
@@ -22,7 +23,7 @@ interface LandingPageProps {
 
 export function LandingPage({ onIrALogin, onLoginClick, onNavigate }: LandingPageProps) {
   const isMobile = useIsMobile();
-  const [vistaActual, setVistaActual] = useState<'landing' | 'certificados-laborales' | 'certificados-graduados' | 'validador-certificados'>('landing');
+  const [vistaActual, setVistaActual] = useState<'landing' | 'certificados-laborales' | 'certificados-graduados' | 'validador-certificados' | 'radicar-infraestructura'>('landing');
   const [isEnrollmentModalOpen, setIsEnrollmentModalOpen] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -82,6 +83,20 @@ export function LandingPage({ onIrALogin, onLoginClick, onNavigate }: LandingPag
         }
       },
       gradient: 'from-sky-600 to-blue-700',
+      badge: 'Abierto'
+    },
+    {
+      icon: <Wrench className="w-7 h-7" style={{ color: '#1e5da8' }} />,
+      title: 'Infraestructura y Mantenimiento',
+      description: 'Radica solicitudes de mantenimiento locativo, físico o tecnológico en Sede Central, Direcciones Territoriales y CETAPs sin iniciar sesión.',
+      action: () => {
+        if (onNavigate) {
+          onNavigate('radicar-infraestructura');
+        } else {
+          setVistaActual('radicar-infraestructura');
+        }
+      },
+      gradient: 'from-blue-700 to-indigo-700',
       badge: 'Abierto'
     }
   ];
@@ -173,6 +188,16 @@ export function LandingPage({ onIrALogin, onLoginClick, onNavigate }: LandingPag
     return (
       <ValidadorCertificadosPublico
         onBack={() => setVistaActual('landing')}
+      />
+    );
+  }
+
+  // Renderizar vista pública de radicación de infraestructura UMI si está activa
+  if (vistaActual === 'radicar-infraestructura') {
+    return (
+      <PublicInfraestructuraRadicacion
+        onBack={() => setVistaActual('landing')}
+        onLoginClick={handleLoginClick}
       />
     );
   }
