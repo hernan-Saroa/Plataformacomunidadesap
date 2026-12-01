@@ -28,7 +28,13 @@ describe('AvisosService', () => {
       const { srv } = conFilas([], { requiere: true });
       const { siempre, avisos } = await srv.deActividad('3.2');
 
-      expect(siempre.map((s) => s.evento)).toEqual(['DEVUELTA', 'ENVIADA_A_APROBACION', 'APROBADA']);
+      expect(siempre.map((s) => s.evento)).toEqual([
+        'DEVUELTA',
+        'DEVUELTA_EN_LA_CADENA',
+        'CORREGIDA_EN_REVISION',
+        'ENVIADA_A_APROBACION',
+        'APROBADA',
+      ]);
       expect(siempre.find((s) => s.evento === 'ENVIADA_A_APROBACION')?.aQuien).toEqual(['Quien la aprueba']);
       expect(avisos.map((a) => a.evento)).not.toContain('DEVUELTA');
     });

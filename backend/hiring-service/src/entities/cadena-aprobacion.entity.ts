@@ -28,6 +28,19 @@ export type ReglaDecision = 'UNO' | 'TODOS';
  */
 export type PapelEscalon = 'CONTRATACION' | 'SUPERVISOR';
 
+/**
+ * Qué puede corregir un escalón mientras revisa (149). `DATOS` son los campos
+ * del formulario, que hoy solo tiene la 3.1; en las demás actividades se
+ * corrigen los documentos.
+ */
+export type EdicionEscalon = 'NO' | 'DOCUMENTOS' | 'DOCUMENTOS_Y_DATOS';
+
+/**
+ * Tras corregir lo que otro escalón le devolvió (149): `DIRECTO` vuelve a
+ * quien lo devolvió; `EN_ORDEN` pasa otra vez por los escalones de en medio.
+ */
+export type AlCorregir = 'DIRECTO' | 'EN_ORDEN';
+
 /** Un escalón tal como se configura en la plantilla. */
 export interface EscalonConfigurado {
   nombre: string;
@@ -39,6 +52,12 @@ export interface EscalonConfigurado {
   puestos: string[];
   reglaDecision: ReglaDecision;
   acciones: AccionEscalon[];
+  /** Qué puede corregir mientras revisa (149). Sin dato: nada. */
+  edicion?: EdicionEscalon;
+  /** Si puede devolver a quien envió (149). Sin dato: sí, como antes. */
+  devuelveAlArea?: boolean;
+  /** A qué escalones anteriores puede devolver, por orden (149). */
+  devuelveAEscalones?: number[];
 }
 
 @Entity('cadenas_aprobacion', { schema: 'hiring' })
@@ -57,6 +76,9 @@ export class CadenaAprobacion {
 
   @Column({ name: 'permite_mismo_aprobador', default: false })
   permiteMismoAprobador: boolean;
+
+  @Column({ name: 'al_corregir', length: 10, default: 'DIRECTO' })
+  alCorregir: AlCorregir;
 
   @Column({ default: true })
   activa: boolean;
@@ -106,6 +128,13 @@ export class RondaAprobacion {
   @Column({ name: 'version_enviada', type: 'int' })
   versionEnviada: number;
 
+  @Column({ name: 'al_corregir', length: 10, default: 'DIRECTO' })
+  alCorregir: AlCorregir;
+
+  /** Los escalones que devolvieron dentro de la cadena y esperan, el último al final (149). */
+  @Column({ name: 'vuelve_a', type: 'int', array: true, default: () => "'{}'" })
+  vuelveA: number[];
+
   @Column({ length: 10, default: 'ENVIO' })
   origen: 'ENVIO' | 'LEGADA';
 
@@ -154,6 +183,22 @@ export class EscalonRonda {
   @Column({ type: 'text', array: true, default: () => "'{APROBAR,DEVOLVER}'" })
   acciones: AccionEscalon[];
 
+  @Column({ length: 20, default: 'NO' })
+  edicion: EdicionEscalon;
+
+  @Column({ name: 'devuelve_al_area', default: true })
+  devuelveAlArea: boolean;
+
+  @Column({ name: 'devuelve_a_escalones', type: 'int', array: true, default: () => "'{}'" })
+  devuelveAEscalones: number[];
+
+  /**
+   * Cuántas veces le ha tocado decidir en la ronda (149). Una devolución
+   * interna lo reactiva y suma una; sus decisiones de antes ya no cuentan.
+   */
+  @Column({ type: 'int', default: 1 })
+  vuelta: number;
+
   @Column({ length: 10, default: 'BLOQUEADO' })
   estado: EstadoEscalon;
 
@@ -166,4 +211,52 @@ export class EscalonRonda {
 
 
 
-export const ENTIDADES_APROBACION = [CadenaAprobacion, RondaAprobacion, EscalonRonda];
+/** Lo que cambió en una corrección hecha en la revisión (149). */
+export interface CambioDeCorreccion {
+  accion: 'CARGAR' | 'ANULAR' | 'RETIRAR' | 'REEMPLAZAR' | 'DATOS';
+  documento?: string | null;
+  archivo?: string | null;
+  at: string;
+}
+
+/** Una corrección hecha por un escalón mientras revisaba (149). */
+@Entity('correcciones_en_revision', { schema: 'hiring' })
+export class CorreccionEnRevision {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  @Column({ name: 'aprobacion_id', type: 'uuid' })
+  aprobacionId: string;
+
+  @Column({ name: 'proceso_actividad_id', type: 'uuid' })
+  procesoActividadId: string;
+
+  @Column({ type: 'int' })
+  escalon: number;
+
+  @Column({ type: 'int', default: 1 })
+  vuelta: number;
+
+  @Column({ name: 'escalon_nombre', length: 120 })
+  escalonNombre: string;
+
+  @Column({ type: 'text' })
+  nota: string;
+
+  @Column({ name: 'abierta_por', length: 200, nullable: true })
+  abiertaPor: string | null;
+
+  @Column({ name: 'abierta_por_id', length: 120, nullable: true })
+  abiertaPorId: string | null;
+
+  @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
+  cambios: CambioDeCorreccion[];
+
+  @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
+  createdAt: Date;
+
+  @Column({ name: 'cerrada_at', type: 'timestamptz', nullable: true })
+  cerradaAt: Date | null;
+}
+
+export const ENTIDADES_APROBACION = [CadenaAprobacion, RondaAprobacion, EscalonRonda, CorreccionEnRevision];

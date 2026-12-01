@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { PanelComiteContratacion } from './PanelComiteContratacion';
@@ -218,8 +218,8 @@ describe('PanelComiteContratacion · lo que decidió el comité', () => {
     );
     await userEvent.selectOptions(screen.getByLabelText(/Qué decidió/), 'RECHAZADO');
 
-    expect(screen.getByLabelText(/Por qué se rechaza el proceso/)).toBeInTheDocument();
-    expect(screen.getByText(/El rechazo termina el proceso/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Por qué no se recomienda la contratación/)).toBeInTheDocument();
+    expect(screen.getByText(/No recomendar la contratación termina el proceso/)).toBeInTheDocument();
   });
 
   it('rechazar no ofrece reabrir nada: el expediente queda negado', async () => {
@@ -248,7 +248,7 @@ describe('PanelComiteContratacion · lo que decidió el comité', () => {
     await userEvent.type(screen.getByLabelText(/Fecha de la sesión/), '2026-09-01');
     await userEvent.selectOptions(screen.getByLabelText(/Qué decidió/), 'RECHAZADO');
     await userEvent.type(
-      screen.getByLabelText(/Por qué se rechaza el proceso/),
+      screen.getByLabelText(/Por qué no se recomienda la contratación/),
       'La necesidad ya está cubierta por el contrato marco vigente',
     );
 
@@ -286,9 +286,9 @@ describe('PanelComiteContratacion · lo que decidió el comité', () => {
 
     // Exacto: el pie repite la frase para explicar por qué ya no hay nada que
     // hacer, y un `findByText` laxo se chocaría con los dos.
-    expect(await screen.findByText('El comité rechazó el proceso')).toBeInTheDocument();
+    expect(await screen.findByText('El Comité no recomendó la contratación')).toBeInTheDocument();
     expect(screen.getByText(/contrato marco vigente/)).toBeInTheDocument();
-    expect(screen.getByText(/la contratación terminó ahí/)).toBeInTheDocument();
+    expect(screen.getByText(/el proceso terminó ahí/)).toBeInTheDocument();
   });
 
   it('la aprobación condicionada pide las condiciones', async () => {
@@ -302,9 +302,9 @@ describe('PanelComiteContratacion · lo que decidió el comité', () => {
       'APROBADO_CON_CONDICIONES',
     );
 
-    expect(screen.getByLabelText(/A qué queda condicionada/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Qué ajustes solicitó el Comité/)).toBeInTheDocument();
     // Dice qué pasa al registrarla y no ofrece reabrir nada (AJU-004).
-    expect(screen.getByText(/fue aprobado con condiciones/)).toBeInTheDocument();
+    expect(screen.getByText(/El proceso sigue: las/)).toBeInTheDocument();
     expect(screen.queryByText(/A qué actividades vuelve el proceso/)).toBeNull();
   });
 
@@ -349,7 +349,7 @@ describe('PanelComiteContratacion · lo que decidió el comité', () => {
       }),
     );
 
-    expect(await screen.findByText(/Observado/)).toBeInTheDocument();
+    expect(await screen.findByText(/Se devuelven los documentos para ajuste/)).toBeInTheDocument();
     expect(screen.getByText(/no sustenta la experiencia exigida/)).toBeInTheDocument();
     expect(screen.getByText(/volver a llevarlo a comité/)).toBeInTheDocument();
   });
@@ -358,6 +358,7 @@ describe('PanelComiteContratacion · lo que decidió el comité', () => {
     pintar(
       estado({
         estado: 'APROBADO',
+        ajustesPendientes: true,
         sesiones: [
           sesion({
             decision: 'APROBADO_CON_CONDICIONES',
@@ -367,9 +368,59 @@ describe('PanelComiteContratacion · lo que decidió el comité', () => {
       }),
     );
 
-    expect(await screen.findByText(/Aprobado con condiciones/)).toBeInTheDocument();
+    expect((await screen.findAllByText(/sujeto a los ajustes solicitados/)).length).toBeGreaterThan(0);
     expect(screen.getByText(/Ajustar el análisis del sector/)).toBeInTheDocument();
-    expect(screen.getByText('Hay condiciones por atender')).toBeInTheDocument();
+    expect(screen.getByText('Hay ajustes por atender')).toBeInTheDocument();
+  });
+
+  it('quien registra la 3.7 da por atendidos los ajustes del Comité (155)', async () => {
+    pintar(
+      estado({
+        estado: 'APROBADO',
+        ajustesPendientes: true,
+        puedeAtenderAjustes: true,
+        sesiones: [
+          sesion({
+            decision: 'APROBADO_CON_CONDICIONES',
+            condiciones: 'Ajustar el análisis del sector antes de publicar',
+          }),
+        ],
+      }),
+    );
+    const atender = vi
+      .spyOn(contratacionService, 'atenderAjustesComite')
+      .mockResolvedValue(estado({ estado: 'APROBADO' }) as never);
+
+    await userEvent.type(
+      await screen.findByLabelText(/Cómo se atendieron/),
+      'Se ajustó el análisis del sector',
+    );
+    await userEvent.click(screen.getByRole('button', { name: /Dar por atendidos los ajustes/ }));
+
+    await waitFor(() =>
+      expect(atender).toHaveBeenCalledWith('p-1', 'Se ajustó el análisis del sector'),
+    );
+  });
+
+  it('los ajustes ya atendidos dicen quién y cuándo', async () => {
+    pintar(
+      estado({
+        estado: 'APROBADO',
+        ajustesPendientes: false,
+        sesiones: [
+          sesion({
+            decision: 'APROBADO_CON_CONDICIONES',
+            condiciones: 'Ajustar el análisis del sector antes de publicar',
+            ajustesAtendidosAt: '2026-11-30T15:00:00Z',
+            ajustesAtendidosPor: 'abogado.uno',
+          }),
+        ],
+      }),
+    );
+
+    expect(await screen.findByText('Ajustes atendidos')).toBeInTheDocument();
+    expect(screen.getByText(/abogado\.uno los dio por atendidos/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Dar por atendidos/ })).not.toBeInTheDocument();
   });
 
   it('guarda el historial: dos sesiones explican por qué el proceso tardó', async () => {

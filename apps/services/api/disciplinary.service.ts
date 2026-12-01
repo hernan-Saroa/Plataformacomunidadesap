@@ -907,8 +907,11 @@ if (fechaQuejaRaw) {
             radicado: string;
             asunto?: string;
             responsable?: string;
+            periodoResponsable?: string;
             numeroExpediente?: string;
             codigoIdentificacionExpediente?: string;
+            codigoDependencia?: string;
+            nombreDependencia?: string;
             codigoSerie?: string;
             nombreSerie?: string;
             serie?: string;
@@ -916,19 +919,35 @@ if (fechaQuejaRaw) {
             nombreSubserie?: string;
             subserie?: string;
             tieneSubserie?: boolean;
+            esHibrido?: boolean;
+            ubicacionSoporteFisico?: string;
+            trdVersion?: string;
+            fechaHechos?: string;
+            fechaRadicacion?: string;
+            estado?: string;
         },
         documentos: Array<{
+            id?: string;
             descripcionPrincipal?: string;
+            descripcionDetallada?: string;
             tipologiaDocumental?: string;
             anexos?: string;
+            anexosLista?: string[];
+            esAnexo?: boolean;
+            esAdjuntoNoticia?: boolean;
+            documentoPrincipalId?: string;
+            documentoPrincipalNombre?: string;
+            etapa?: string;
             fechaCreacion?: string;
             fechaIncorporacion?: string;
             paginaInicio?: number | string;
             paginaFinal?: number | string;
             formato?: string;
             tamanoKB?: string;
+            fileSize?: number;
             archivoAcceso?: string;
             urlAcceso?: string;
+            metadatos?: Record<string, any>;
         }>,
         filename: string,
     ): Promise<void> {

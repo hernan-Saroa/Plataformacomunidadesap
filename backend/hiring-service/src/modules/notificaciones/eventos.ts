@@ -14,6 +14,8 @@ export type EventoAviso =
   | 'HABILITADA'
   | 'VENCE_PLAZO'
   | 'DEVUELTA'
+  | 'DEVUELTA_EN_LA_CADENA'
+  | 'CORREGIDA_EN_REVISION'
   | 'ENVIADA_A_APROBACION'
   | 'APROBADA'
   | 'RECIBIDO_EN_CONTRATACION'
@@ -147,6 +149,24 @@ export const EVENTOS: DefinicionEvento[] = [
     codigo: 'DEVUELTA',
     nombre: 'Se devuelve una actividad',
     ayuda: 'Para que quien la trabajó sepa que tiene algo que corregir.',
+    numeral: null,
+    siempre: true,
+    sugerido: { activo: true, papeles: ['QUIEN_ENVIO'] },
+  },
+  {
+    codigo: 'DEVUELTA_EN_LA_CADENA',
+    nombre: 'Se devuelve a un escalón de la aprobación',
+    ayuda:
+      'Cuando un escalón le devuelve la actividad a otro anterior de la misma cadena —la jefa al estructurador—, para que sepa que le toca corregir o decidir otra vez.',
+    numeral: null,
+    siempre: true,
+    sugerido: { activo: true, papeles: ['QUIEN_APRUEBA'] },
+  },
+  {
+    codigo: 'CORREGIDA_EN_REVISION',
+    nombre: 'Quien revisa corrige lo enviado',
+    ayuda:
+      'Cuando un escalón que puede corregir cambia algo de lo enviado mientras lo revisa, para que quien lo envió sepa qué le cambiaron.',
     numeral: null,
     siempre: true,
     sugerido: { activo: true, papeles: ['QUIEN_ENVIO'] },
@@ -473,7 +493,12 @@ function eventoUnico(t: TrazaLeida): EventoOcurrido | null {
       }
       return ocurrido('APROBADA', numeral);
     case 'aprobacion_actividad:DEVOLVER':
-      return ocurrido('DEVUELTA', numeral);
+      // Dentro de la cadena (149) no vuelve a quien envió: le toca a otro escalón.
+      return typeof detalle.devueltoA === 'number'
+        ? ocurrido('DEVUELTA_EN_LA_CADENA', numeral)
+        : ocurrido('DEVUELTA', numeral);
+    case 'correccion_revision:CORREGIR':
+      return ocurrido('CORREGIDA_EN_REVISION', numeral);
 
     /*
      * El comité de contratación (3.7).
@@ -497,7 +522,9 @@ function eventoUnico(t: TrazaLeida): EventoOcurrido | null {
       }
       return ocurrido('APROBADA', '3.1');
     case 'estudio_previo:DEVOLVER':
-      return ocurrido('DEVUELTA', '3.1');
+      return typeof detalle.devueltoA === 'number'
+        ? ocurrido('DEVUELTA_EN_LA_CADENA', '3.1')
+        : ocurrido('DEVUELTA', '3.1');
 
     // Una solicitud de modificación (9.5) espera a quien la aprueba: la
     // registra la supervisión y le llega a Contratación (revisión de QA de
@@ -579,6 +606,22 @@ export function mensajeDeAviso(
         }`,
         // La única que para el trabajo de alguien hasta que la atienda.
         prioridad: 'Alta',
+      };
+    case 'DEVUELTA_EN_LA_CADENA':
+      return {
+        titulo: 'Te devolvieron una actividad en la aprobación',
+        mensaje: `${que}${proceso} te fue devuelta dentro de la cadena de aprobación${quien}${
+          ocurrido.observaciones ? `: «${ocurrido.observaciones}»` : '.'
+        }`,
+        prioridad: 'Alta',
+      };
+    case 'CORREGIDA_EN_REVISION':
+      return {
+        titulo: 'Corrigieron lo que enviaste',
+        mensaje: `${que}${proceso} está siendo corregida en la revisión${quien}${
+          ocurrido.observaciones ? `: «${ocurrido.observaciones}»` : '.'
+        }`,
+        prioridad: 'Media',
       };
     case 'ENVIADA_A_APROBACION':
       return {
