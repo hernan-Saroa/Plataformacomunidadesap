@@ -1057,6 +1057,8 @@ export interface RecepcionOfertas {
   estadoPlazo: 'VIGENTE' | 'POR_VENCER' | 'VENCIDO' | 'SIN_PLAZO';
   cerradaAt: string | null;
   cerradaPor: string | null;
+  /** Por qué se cerró sin ninguna oferta (161, AJU-008). */
+  justificacionCierre?: string | null;
 }
 
 /** Cómo va una etapa del cronograma de la 5.2 (135). */

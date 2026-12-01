@@ -89,3 +89,20 @@ export class RegistrarOferenteDto {
   @IsUUID('4', { message: 'La carga del soporte no es válida' })
   cargaId?: string;
 }
+
+/**
+ * Actividad 6.1 · cerrar la recepción (AJU-008).
+ *
+ * La justificación solo se exige si no hay ninguna oferta registrada: es lo que
+ * explica que la lista se publique vacía.
+ */
+export class CerrarRecepcionDto {
+  @ApiPropertyOptional({
+    description:
+      'Por qué se cierra sin ofertas. Obligatoria (mínimo 10 caracteres) cuando no hay ninguna registrada; con ofertas se ignora.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  justificacion?: string;
+}

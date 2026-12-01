@@ -736,8 +736,12 @@ export const contratacionService = {
     pedir<EstadoOfertas>(`/procesos/${procesoId}/ofertas/${oferenteId}`, { method: 'DELETE' }),
 
   /** Cierra la recepción al vencimiento y con ello publica la lista. */
-  cerrarRecepcion: (procesoId: string) =>
-    pedir<EstadoOfertas>(`/procesos/${procesoId}/ofertas/cerrar`, { method: 'POST' }),
+  /** Sin ofertas exige la justificación (AJU-008); con ofertas no hace falta. */
+  cerrarRecepcion: (procesoId: string, justificacion?: string) =>
+    pedir<EstadoOfertas>(`/procesos/${procesoId}/ofertas/cerrar`, {
+      method: 'POST',
+      body: JSON.stringify(justificacion ? { justificacion } : {}),
+    }),
 
   // -------------------------- etapa 6 · comité evaluador (6.2) --------------
 

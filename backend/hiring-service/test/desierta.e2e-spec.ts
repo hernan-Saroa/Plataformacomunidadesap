@@ -158,7 +158,7 @@ describe('HU EFDS-1160 · declaratoria desierta del proceso', () => {
       );
     }
 
-    const estado = await ofertas.cerrar(proceso.id, gestor);
+    const estado = await ofertas.cerrar(proceso.id, gestor, 'No se recibió ninguna oferta dentro del plazo');
     return { proceso, oferentes: estado.oferentes };
   };
 

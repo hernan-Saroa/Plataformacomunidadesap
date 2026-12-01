@@ -46,6 +46,9 @@ const NUMERAL_APERTURA = '5.7';
  */
 const FIN_DEL_DIA_BOGOTA = 'T23:59:59.999-05:00';
 
+/** Lo mínimo que explica un cierre sin ofertas (AJU-008). */
+const MINIMO_JUSTIFICACION_CIERRE = 10;
+
 interface ArchivoCargado {
   filename: string;
   originalname: string;
@@ -426,7 +429,7 @@ export class OfertasService {
    * ofertas, pueden retirarse— y después es el registro formal de lo que se
    * recibió.
    */
-  async cerrar(procesoId: string, acceso: HiringAccess) {
+  async cerrar(procesoId: string, acceso: HiringAccess, justificacion?: string) {
     await this.dataSource.transaction(async (em) => {
       const proceso = await this.exigirProceso(em, procesoId);
       await this.exigirQueAplique(em, proceso);
@@ -460,14 +463,26 @@ export class OfertasService {
         );
       }
 
-      recepcion.estado = 'CERRADA';
-      recepcion.cerradaAt = new Date();
-      recepcion.cerradaPor = acceso.userName;
-      await em.save(recepcion);
-
       const oferentes = await em.getRepository(Oferente).count({
         where: { recepcionId: recepcion.id },
       });
+
+      // AJU-008: sin ofertas la lista se publica vacía y el proceso va camino
+      // de declararse desierto. Casi siempre es un olvido —las que llegaron a
+      // ventanilla no se transcribieron—, así que se exige decir por qué no hay
+      // ninguna. Se comprueba aquí y no solo en la pantalla.
+      const porQue = justificacion?.trim() ?? '';
+      if (oferentes === 0 && porQue.length < MINIMO_JUSTIFICACION_CIERRE) {
+        throw new BadRequestException(
+          'No hay ninguna oferta registrada: explica por qué se cierra sin ofertas (al menos 10 caracteres). Si llegaron ofertas a la entidad, regístralas antes de cerrar',
+        );
+      }
+
+      recepcion.estado = 'CERRADA';
+      recepcion.cerradaAt = new Date();
+      recepcion.cerradaPor = acceso.userName;
+      recepcion.justificacionCierre = oferentes === 0 ? porQue : null;
+      await em.save(recepcion);
 
       await this.marcarActividad(em, procesoId, acceso);
 
@@ -478,6 +493,7 @@ export class OfertasService {
         // justo el hecho que hay que dejar registrado. Declarar desierto el
         // proceso es otra historia.
         oferentes,
+        ...(oferentes === 0 ? { justificacion: porQue } : {}),
       });
     });
 
@@ -524,6 +540,7 @@ export class OfertasService {
       vencido,
       cerradaAt: recepcion.cerradaAt,
       cerradaPor: recepcion.cerradaPor,
+      justificacionCierre: recepcion.justificacionCierre ?? null,
     };
   }
 
