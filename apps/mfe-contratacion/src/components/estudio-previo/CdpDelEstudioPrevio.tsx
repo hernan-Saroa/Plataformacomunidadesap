@@ -6,6 +6,7 @@ import { contratacionService } from '../../services/contratacionService';
 import { Cdp, CdpDelEstudioPrevio as EstadoCdpDelEstudio } from '../../types';
 import { frenteAlEstimado } from '../cdp/PanelCdp';
 import { CampoTipoRubro } from '../cdp/CampoTipoRubro';
+import { CertificadoDelCdp } from '../cdp/CertificadoDelCdp';
 import { TipoRubro, datosTipoRubro, rotuloTipoRubro, tipoRubroCompleto } from '../cdp/tipoRubro';
 import { useDialogo } from '../shared/useDialogo';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
@@ -206,6 +207,7 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
                 <Aviso tono={s.tono} titulo={s.titulo}>
                   {s.detalle}
                 </Aviso>
+                <CertificadoDelCdp cdp={cdp} />
                 {estado.puedeGestionar && !formulario && (
                   <div className="flex items-center gap-2 flex-wrap">
                     {cdp.origen === 'REGISTRADO_EN_ETAPA_3' && !enEdicion && (

@@ -146,6 +146,8 @@ export interface Cdp {
   /** Por el prefijo (C inversión, A funcionamiento) o elegido y justificado (160, AJU-004). */
   tipoRubro?: 'INVERSION' | 'FUNCIONAMIENTO' | 'SERVICIO_DEUDA' | 'OTRO' | null;
   tipoRubroJustificacion?: string | null;
+  /** El certificado cargado, para consultarlo o descargarlo (AJU-005). */
+  soporte?: { nombre: string; descargaUrl: string | null; mimeType: string | null } | null;
   fechaExpedicion: string | null;
   vigenciaFiscal: number | null;
   estado: EstadoCdp;

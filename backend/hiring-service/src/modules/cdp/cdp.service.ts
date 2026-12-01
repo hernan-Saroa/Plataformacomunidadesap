@@ -39,6 +39,7 @@ import { CierreActividadService } from '../cierre-actividad/cierre-actividad.ser
 import { cargarResponde, respondeEn, secuenciaEn } from '../participacion/quien-responde';
 import { FirmaOtpDto } from '../cierre-actividad/dto/firma-otp.dto';
 import { TipoRubro, resolverTipoRubro } from './tipo-rubro';
+import { rutaDeDescarga } from '../documentos-actividad/documentos-actividad.service';
 /**
  * La actividad en que se carga el CDP.
  *
@@ -464,8 +465,8 @@ export class CdpService {
     return {
       aplica: true,
       cdp,
-      /** Todos los CDP en curso del proceso (152), del primero al último. */
-      cdps,
+      /** Todos los CDP en curso del proceso (152), del primero al último, con su certificado. */
+      cdps: await this.conSoportes(manager, cdps),
       /** Lo que suman los expedidos: es lo que respalda el gasto. */
       valorTotal: respaldo.valor,
       cubreValorEstimado: cubre,
@@ -816,6 +817,29 @@ export class CdpService {
   }
 
   /** Los datos del certificado, iguales en la 3.1 y en la 4.2. */
+  /**
+   * Cada CDP con su certificado, para consultarlo y descargarlo desde la lista
+   * (AJU-005): cada uno tiene el suyo y ninguno pisa el de otro.
+   */
+  private async conSoportes(em: EntityManager, cdps: Cdp[]) {
+    const ids = cdps.map((c) => c.documentoId).filter((id): id is string => !!id);
+    const documentos = ids.length ? await em.getRepository(Documento).find({ where: { id: In(ids) } }) : [];
+    const porId = new Map(documentos.map((d) => [d.id, d]));
+    return cdps.map((c) => {
+      const d = c.documentoId ? porId.get(c.documentoId) : undefined;
+      return {
+        ...c,
+        soporte: d
+          ? {
+              nombre: d.archivoNombreOriginal ?? d.nombre,
+              descargaUrl: rutaDeDescarga(d.archivoUrl),
+              mimeType: d.archivoMimeType ?? null,
+            }
+          : null,
+      };
+    });
+  }
+
   private ponerDatos(
     cdp: Cdp,
     dto: {
@@ -928,8 +952,8 @@ export class CdpService {
       obligatorio,
       /** El primero, para quien todavía lee uno solo. */
       cdp: cdps[0] ?? null,
-      /** Todos los CDP en curso (152): se pueden cargar uno o más. */
-      cdps,
+      /** Todos los CDP en curso (152): se pueden cargar uno o más, cada uno con su certificado. */
+      cdps: await this.conSoportes(manager, cdps),
       valorTotal: respaldo.valor,
       cubreValorEstimado: cubre,
       advertencia,

@@ -58,3 +58,21 @@ describe('Tipo de rubro (AJU-004)', () => {
     });
   });
 });
+
+describe('Certificado de cada CDP (AJU-005)', () => {
+  it('cada CDP enlaza su propio certificado', async () => {
+    const { CertificadoDelCdp } = await import('./CertificadoDelCdp');
+    const { getByRole } = render(
+      <CertificadoDelCdp
+        cdp={{ numero: 'CDP-1', soporte: { nombre: 'cdp-1.pdf', descargaUrl: '/files/x.pdf', mimeType: null } } as never}
+      />,
+    );
+    expect(getByRole('link', { name: /Certificado: cdp-1.pdf/ })).toHaveAttribute('href', expect.stringContaining('/files/x.pdf'));
+  });
+
+  it('sin certificado no muestra enlace', async () => {
+    const { CertificadoDelCdp } = await import('./CertificadoDelCdp');
+    const { container } = render(<CertificadoDelCdp cdp={{ numero: 'CDP-2', soporte: null } as never} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});

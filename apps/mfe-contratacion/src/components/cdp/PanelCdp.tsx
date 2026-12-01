@@ -9,6 +9,7 @@ import { useFirma } from '../shared/useFirma';
 import { NombrePersona } from '../shared/NombrePersona';
 import { fechaLarga } from '../shared/fechas';
 import { CampoTipoRubro } from './CampoTipoRubro';
+import { CertificadoDelCdp } from './CertificadoDelCdp';
 import {
   TipoRubro,
   datosTipoRubro,
@@ -561,6 +562,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
                 )}
               </div>
               <Origen cdp={c} conSoporte={!!c.documentoId} />
+              <CertificadoDelCdp cdp={c} />
               {!c.documentoId && respaldo.puedeCargar && (
                 <div className="flex items-end gap-2 flex-wrap">
                   <SelectorArchivo
