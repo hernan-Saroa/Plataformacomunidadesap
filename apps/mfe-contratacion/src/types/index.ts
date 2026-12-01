@@ -4860,6 +4860,20 @@ export interface AccionesDeCadena {
 
 export type TramiteConCadenas = 'MOD' | 'LIQ' | 'CIE';
 
+/** Un escalón de una plantilla, en palabras, para ver el recorrido de un trámite. */
+export interface EscalonDePlantilla {
+  nombre: string;
+  /** Quién lo decide: puestos, roles o personas, por nombre. */
+  quien: string[];
+  /** Los puestos que nombra, por nombre. */
+  puestos: string[];
+  todos: boolean;
+  acciones: AccionModificacion[];
+  devuelveAlQueEnvio: boolean;
+  devuelveAEscalones: number[];
+  corrige: boolean;
+}
+
 /** Configuración › Trámites. */
 export interface ConfiguracionDeTramites {
   tramites: {
@@ -4875,7 +4889,7 @@ export interface ConfiguracionDeTramites {
     updatedBy: string | null;
     updatedAt: string | null;
   }[];
-  plantillas: { id: string; nombre: string; problemasPorTramite: Record<string, string[]> }[];
+  plantillas: { id: string; nombre: string; escalones: EscalonDePlantilla[]; problemasPorTramite: Record<string, string[]> }[];
   puestos: { id: string; nombre: string }[];
 }
 

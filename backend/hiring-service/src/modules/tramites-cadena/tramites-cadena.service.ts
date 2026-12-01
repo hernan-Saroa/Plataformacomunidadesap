@@ -56,6 +56,14 @@ export class TramitesCadenaService {
     const puestos = await this.dataSource.getRepository(PuestoProceso).find({ order: { orden: 'ASC', nombre: 'ASC' } });
     const deTramite = new Set(puestos.filter((p) => p.activo && p.enTramites).map((p) => p.id));
     const nombres = new Map(puestos.map((p) => [p.id, p.nombre]));
+    const codigosRol = [...new Set(plantillas.flatMap((p) => p.escalones.flatMap((e) => e.roles)))];
+    const roles = new Map<string, string>(
+      codigosRol.length
+        ? (await this.dataSource.query(`SELECT code, name FROM auth.role WHERE code = ANY($1::text[])`, [codigosRol])).map(
+            (r: any) => [r.code, r.name],
+          )
+        : [],
+    );
 
     const tramites = TRAMITES_CONFIGURABLES.map((tramite) => {
       const fila = filas.find((f) => f.tramite === tramite);
@@ -84,6 +92,22 @@ export class TramitesCadenaService {
         .map((p) => ({
           id: p.id,
           nombre: p.nombre,
+          /** Los pasos, en palabras, para ver el flujo sin abrir la otra pestaña. */
+          escalones: p.escalones.map((e) => ({
+            nombre: e.nombre,
+            quien: [
+              ...(e.puestos ?? []).map((id) => nombres.get(id) ?? 'puesto que ya no existe'),
+              ...e.roles.map((r) => `rol ${roles.get(r) ?? r}`),
+              ...(e.personas.length ? [`${e.personas.length} ${e.personas.length === 1 ? 'persona' : 'personas'} con nombre propio`] : []),
+            ],
+            /** Los puestos que nombra, por nombre: son las sillas que se llenan al asignar. */
+            puestos: (e.puestos ?? []).map((id) => nombres.get(id) ?? 'puesto que ya no existe'),
+            todos: e.reglaDecision === 'TODOS',
+            acciones: e.acciones,
+            devuelveAlQueEnvio: e.acciones.includes('DEVOLVER') && e.devuelveAlArea !== false,
+            devuelveAEscalones: e.acciones.includes('DEVOLVER') ? (e.devuelveAEscalones ?? []) : [],
+            corrige: (e.edicion ?? 'NO') !== 'NO',
+          })),
           problemasPorTramite: Object.fromEntries(
             CON_CADENAS.map((t) => [
               t,

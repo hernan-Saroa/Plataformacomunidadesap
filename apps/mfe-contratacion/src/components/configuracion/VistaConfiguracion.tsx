@@ -227,7 +227,7 @@ export function VistaConfiguracion() {
       {pestana === 'roles' && <PermisosPorEtapa />}
       {pestana === 'flujo' && <FlujoVisual />}
       {pestana === 'cadenas' && <CadenasDeAprobacion />}
-      {pestana === 'tramites' && <TramitesConCadenas />}
+      {pestana === 'tramites' && <TramitesConCadenas onEditarCadenas={() => setPestana('cadenas')} />}
       {pestana === 'cdp' && <CdpAntesDeRadicar />}
       {pestana === 'paa' && <PlanDeAdquisiciones />}
 
