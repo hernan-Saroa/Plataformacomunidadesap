@@ -8,6 +8,14 @@ import { useDialogo } from '../shared/useDialogo';
 import { useFirma } from '../shared/useFirma';
 import { NombrePersona } from '../shared/NombrePersona';
 import { fechaLarga } from '../shared/fechas';
+import { CampoTipoRubro } from './CampoTipoRubro';
+import {
+  TipoRubro,
+  datosTipoRubro,
+  rotuloTipoRubro,
+  tipoPorPrefijo,
+  tipoRubroCompleto,
+} from './tipoRubro';
 import {
   Aviso,
   Ayuda,
@@ -129,6 +137,9 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
   const [numero, setNumero] = useState('');
   const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
   const [rubro, setRubro] = useState('');
+  /** Solo cuenta si el prefijo del rubro no es C ni A (AJU-004). */
+  const [tipoRubro, setTipoRubro] = useState<TipoRubro | ''>('');
+  const [justificacionRubro, setJustificacionRubro] = useState('');
   const [soporte, setSoporte] = useState<File | null>(null);
   /** Soporte para un CDP que quedó sin él, por id. */
   const [soportes, setSoportes] = useState<Record<string, File | null>>({});
@@ -144,6 +155,8 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
     setValorTexto('');
     setFecha(new Date().toISOString().slice(0, 10));
     setRubro('');
+    setTipoRubro('');
+    setJustificacionRubro('');
     setSoporte(null);
     setCorrigiendo(null);
     setAgregando(false);
@@ -154,6 +167,8 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
     setValorTexto(actual.valor !== null && actual.valor !== undefined ? String(actual.valor) : '');
     setFecha(actual.fechaExpedicion ?? new Date().toISOString().slice(0, 10));
     setRubro(actual.rubro ?? '');
+    setTipoRubro(actual.tipoRubro ?? '');
+    setJustificacionRubro(actual.tipoRubroJustificacion ?? '');
     setSoporte(null);
     setCorrigiendo(actual);
     setAgregando(false);
@@ -230,7 +245,12 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
   const otros = sumaDe(expedidos, corrigiendo?.id);
   const frente = frenteAlEstimado(valor, valorEstimado, otros);
   const completo =
-    !!rubro.trim() && !!numero.trim() && valor !== null && !!fecha && (!!soporte || !!corrigiendo);
+    tipoRubroCompleto(rubro, tipoRubro, justificacionRubro) &&
+    !!numero.trim() &&
+    valor !== null &&
+    !!fecha &&
+    (!!soporte || !!corrigiendo);
+  const tipoElegido = rotuloTipoRubro(tipoPorPrefijo(rubro) ?? (tipoRubro || null));
 
   /*
    * Confirmar antes de cargar, con la comparación a la vista.
@@ -243,7 +263,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
     if (!completo) return;
     const resumen =
       `CDP ${numero.trim()} por ${formatoPesos.format(valor!)} del ${fecha}, ` +
-      `contra el rubro ${rubro.trim()}, ` +
+      `contra el rubro ${rubro.trim()}${tipoElegido ? ` (${tipoElegido.toLowerCase()})` : ''}, ` +
       (soporte ? `con el soporte «${soporte.name}».` : 'con el soporte que ya estaba.');
     const despues = corrigiendo
       ? enviar
@@ -274,6 +294,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
       numero: numero.trim(),
       valor: valor!,
       fechaExpedicion: fecha,
+      ...datosTipoRubro(rubro, tipoRubro, justificacionRubro),
       enviar,
     };
     const accion = (firmaOtp?: Parameters<typeof contratacionService.cargarCdp>[1]['firma']) =>
@@ -366,6 +387,14 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
         placeholder="Rubro presupuestal (p. ej. A-02-02-02-008)"
         aria-label="Rubro presupuestal"
         className={campo}
+      />
+      <CampoTipoRubro
+        id="cdp-42"
+        rubro={rubro}
+        elegido={tipoRubro}
+        justificacion={justificacionRubro}
+        onElegir={setTipoRubro}
+        onJustificar={setJustificacionRubro}
       />
       <div className="grid grid-cols-3 gap-2.5">
         <input
@@ -508,6 +537,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
                     {pesos(c.valor)}
                     {c.fechaExpedicion ? ` · ${fechaLarga(c.fechaExpedicion.slice(0, 10))}` : ''}
                     {c.rubro ? ` · rubro ${c.rubro}` : ''}
+                    {rotuloTipoRubro(c.tipoRubro) ? ` · ${rotuloTipoRubro(c.tipoRubro)}` : ''}
                   </p>
                 </div>
                 {editable && (

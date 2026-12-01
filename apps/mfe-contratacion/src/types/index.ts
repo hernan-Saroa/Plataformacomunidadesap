@@ -143,6 +143,9 @@ export interface Cdp {
   numero: string | null;
   valor: number | null;
   rubro: string | null;
+  /** Por el prefijo (C inversión, A funcionamiento) o elegido y justificado (160, AJU-004). */
+  tipoRubro?: 'INVERSION' | 'FUNCIONAMIENTO' | 'SERVICIO_DEUDA' | 'OTRO' | null;
+  tipoRubroJustificacion?: string | null;
   fechaExpedicion: string | null;
   vigenciaFiscal: number | null;
   estado: EstadoCdp;

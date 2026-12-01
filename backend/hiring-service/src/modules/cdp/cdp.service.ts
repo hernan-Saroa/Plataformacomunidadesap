@@ -38,6 +38,7 @@ import {
 import { CierreActividadService } from '../cierre-actividad/cierre-actividad.service';
 import { cargarResponde, respondeEn, secuenciaEn } from '../participacion/quien-responde';
 import { FirmaOtpDto } from '../cierre-actividad/dto/firma-otp.dto';
+import { TipoRubro, resolverTipoRubro } from './tipo-rubro';
 /**
  * La actividad en que se carga el CDP.
  *
@@ -593,6 +594,7 @@ export class CdpService {
         numero: guardado.numero,
         valor: guardado.valor,
         rubro: guardado.rubro,
+        tipoRubro: guardado.tipoRubro,
         fechaExpedicion: guardado.fechaExpedicion,
         enviado: dto.enviar !== false,
       });
@@ -729,6 +731,7 @@ export class CdpService {
         numero: guardado.numero,
         valor: guardado.valor,
         rubro: guardado.rubro,
+        tipoRubro: guardado.tipoRubro,
         fechaExpedicion: guardado.fechaExpedicion,
         documento: documento?.id ?? null,
       });
@@ -815,12 +818,25 @@ export class CdpService {
   /** Los datos del certificado, iguales en la 3.1 y en la 4.2. */
   private ponerDatos(
     cdp: Cdp,
-    dto: { numero: string; valor: number; rubro: string; fechaExpedicion: string; vigenciaFiscal?: number },
+    dto: {
+      numero: string;
+      valor: number;
+      rubro: string;
+      fechaExpedicion: string;
+      vigenciaFiscal?: number;
+      tipoRubro?: TipoRubro;
+      justificacionTipoRubro?: string;
+    },
     acceso: HiringAccess,
   ) {
+    // El tipo sale del prefijo (C inversión, A funcionamiento); con otro
+    // prefijo se elige y se justifica, nunca se supone (AJU-004).
+    const tipo = resolverTipoRubro(dto.rubro, dto.tipoRubro, dto.justificacionTipoRubro);
     cdp.numero = dto.numero.trim();
     cdp.valor = dto.valor;
     cdp.rubro = dto.rubro.trim();
+    cdp.tipoRubro = tipo.tipo;
+    cdp.tipoRubroJustificacion = tipo.justificacion;
     cdp.fechaExpedicion = dto.fechaExpedicion;
     cdp.vigenciaFiscal = dto.vigenciaFiscal ?? Number(dto.fechaExpedicion.slice(0, 4));
     // Quién lo cargó, que no es quien lo expidió: el certificado lo firmó la
@@ -1010,6 +1026,7 @@ export class CdpService {
       numero: guardado.numero,
       valor: guardado.valor,
       rubro: guardado.rubro,
+      tipoRubro: guardado.tipoRubro,
       fechaExpedicion: guardado.fechaExpedicion,
       ...(archivo ? { soporte: archivo.originalname } : {}),
     });

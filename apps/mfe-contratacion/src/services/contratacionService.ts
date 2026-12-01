@@ -460,6 +460,9 @@ export const contratacionService = {
       numero: string;
       valor: number;
       fechaExpedicion: string;
+      /** Solo si el prefijo del rubro no es C ni A (AJU-004). */
+      tipoRubro?: string;
+      justificacionTipoRubro?: string;
       firma?: EvidenciaFirmaOtp;
       /** En falso queda cargado sin enviar la 4.2, para agregar otros (152). */
       enviar?: boolean;
@@ -472,6 +475,8 @@ export const contratacionService = {
     cuerpo.append('numero', datos.numero);
     cuerpo.append('valor', String(datos.valor));
     cuerpo.append('fechaExpedicion', datos.fechaExpedicion);
+    if (datos.tipoRubro) cuerpo.append('tipoRubro', datos.tipoRubro);
+    if (datos.justificacionTipoRubro) cuerpo.append('justificacionTipoRubro', datos.justificacionTipoRubro);
     if (datos.enviar !== undefined) cuerpo.append('enviar', String(datos.enviar));
     if (datos.firma) cuerpo.append('firma', JSON.stringify(datos.firma));
     return pedir<Cdp>(`/procesos/${procesoId}/cdp/cargue`, { method: 'POST', body: cuerpo });
@@ -489,6 +494,9 @@ export const contratacionService = {
       numero: string;
       valor: number;
       fechaExpedicion: string;
+      /** Solo si el prefijo del rubro no es C ni A (AJU-004). */
+      tipoRubro?: string;
+      justificacionTipoRubro?: string;
       firma?: EvidenciaFirmaOtp;
       enviar?: boolean;
     },
@@ -500,6 +508,8 @@ export const contratacionService = {
     cuerpo.append('numero', datos.numero);
     cuerpo.append('valor', String(datos.valor));
     cuerpo.append('fechaExpedicion', datos.fechaExpedicion);
+    if (datos.tipoRubro) cuerpo.append('tipoRubro', datos.tipoRubro);
+    if (datos.justificacionTipoRubro) cuerpo.append('justificacionTipoRubro', datos.justificacionTipoRubro);
     if (datos.enviar !== undefined) cuerpo.append('enviar', String(datos.enviar));
     if (datos.firma) cuerpo.append('firma', JSON.stringify(datos.firma));
     return pedir<Cdp>(`/procesos/${procesoId}/cdp/cargue/${cdpId}`, { method: 'PUT', body: cuerpo });
@@ -530,7 +540,15 @@ export const contratacionService = {
    */
   registrarCdpDesdeElEstudioPrevio: (
     procesoId: string,
-    datos: { numero: string; valor: number; rubro: string; fechaExpedicion: string; cdpId?: string },
+    datos: {
+      numero: string;
+      valor: number;
+      rubro: string;
+      fechaExpedicion: string;
+      cdpId?: string;
+      tipoRubro?: string;
+      justificacionTipoRubro?: string;
+    },
     archivo: File | null,
   ) => {
     const cuerpo = new FormData();
@@ -540,6 +558,8 @@ export const contratacionService = {
     cuerpo.append('valor', String(datos.valor));
     cuerpo.append('rubro', datos.rubro);
     cuerpo.append('fechaExpedicion', datos.fechaExpedicion);
+    if (datos.tipoRubro) cuerpo.append('tipoRubro', datos.tipoRubro);
+    if (datos.justificacionTipoRubro) cuerpo.append('justificacionTipoRubro', datos.justificacionTipoRubro);
     return pedir<CdpDelEstudioPrevio>(`/procesos/${procesoId}/estudio-previo/cdp/registro`, {
       method: 'POST',
       body: cuerpo,
