@@ -72,6 +72,32 @@ const SIN_DECORADOR: Record<string, string> = {
   'TramitesModificacionController.perfeccionar': 'el área que radicó',
   'TramitesModificacionController.publicar': 'el abogado asignado',
   'TramitesModificacionController.desistir': 'el área que radicó',
+  // El escalón que revisa y corrige (157): lo decide la cadena del trámite.
+  'TramitesModificacionController.corregir': 'el responsable del escalón pendiente, si su escalón corrige',
+  // Liquidación y cierre (151, 156, 157): como las modificaciones, cada acción
+  // la comprueba el servicio con la persona del trámite y los permisos de LIQ
+  // o CIE según la clase del contrato, que la ruta no conoce.
+  'TramitesLiquidacionController.situacion': 'lo que el proceso muestra; radicar lo comprueba el servicio',
+  'TramitesLiquidacionController.radicar': 'editar LIQ/CIE o quien creó el proceso',
+  'TramitesLiquidacionController.bandeja': 'filtra por los permisos de LIQ y CIE y por la persona',
+  'TramitesLiquidacionController.buscarContrato': 'consulta para radicar: número, objeto y clase del contrato',
+  'TramitesLiquidacionController.paraRadicarPasado': 'catálogo de lo que se pide para radicar',
+  'TramitesLiquidacionController.radicarPasado': 'editar LIQ/CIE',
+  'TramitesLiquidacionController.candidatos': 'catálogo de quiénes pueden ocupar los puestos del trámite',
+  'TramitesLiquidacionController.detalle': 'ver LIQ/CIE o una persona del trámite',
+  'TramitesLiquidacionController.subirDocumento': 'el área que radicó',
+  'TramitesLiquidacionController.recibirPasado': 'decidir en la clase del trámite',
+  'TramitesLiquidacionController.rechazarPasado': 'decidir en la clase del trámite',
+  'TramitesLiquidacionController.asignar': 'decidir en la clase del trámite (el asignador líder)',
+  'TramitesLiquidacionController.devolver': 'el asignador antes de asignar, o el abogado en el cierre',
+  'TramitesLiquidacionController.decidir': 'el responsable del escalón pendiente',
+  'TramitesLiquidacionController.corregir': 'el responsable del escalón pendiente, si su escalón corrige',
+  'TramitesLiquidacionController.reenviar': 'el área que radicó',
+  'TramitesLiquidacionController.enviarActa': 'quien ocupa el puesto que elabora',
+  'TramitesLiquidacionController.perfeccionar': 'el área que radicó',
+  'TramitesLiquidacionController.publicar': 'quien ocupa el puesto que elabora',
+  'TramitesLiquidacionController.cerrar': 'quien ocupa el puesto que revisa el cierre',
+  'TramitesLiquidacionController.desistir': 'el área que radicó',
   // Infraestructura y lo que cada quien pregunta de sí mismo.
   'AlcanceController.mio': 'el alcance de quien pregunta',
   'FilesController.descargar': 'descarga por nombre firmado',
