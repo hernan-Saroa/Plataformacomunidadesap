@@ -14,6 +14,14 @@ export interface EstadoMiTrabajo {
   plazos: ReturnType<typeof usePlazos>;
   cargando: boolean;
   error: string | null;
+  /**
+   * Trámites de modificación y de liquidación o cierre que le tocan.
+   *
+   * Viven en sus propias bandejas, fuera del proceso, pero también reclaman una
+   * acción: sin contarlos, el menú decía «4» mientras Modificaciones tenía otras
+   * cuatro esperando.
+   */
+  tramites: { modificaciones: number; liquidaciones: number };
   /** Lo que reclama una acción de quien mira: el número del menú. */
   pendientes: number;
   recargar: () => void;
@@ -28,6 +36,7 @@ export interface EstadoMiTrabajo {
 export function useMiTrabajo(recargarToken?: unknown): EstadoMiTrabajo {
   const [procesos, setProcesos] = useState<ProcesoResumen[]>([]);
   const [porRevisar, setPorRevisar] = useState<ElementoPorRevisar[]>([]);
+  const [tramites, setTramites] = useState({ modificaciones: 0, liquidaciones: 0 });
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [vuelta, setVuelta] = useState(0);
@@ -37,9 +46,22 @@ export function useMiTrabajo(recargarToken?: unknown): EstadoMiTrabajo {
 
   const recargar = useCallback(() => setVuelta((v) => v + 1), []);
 
+  const veModificaciones = !cargado || puede('ver', 'MOD');
+  const veLiquidaciones = !cargado || puede('ver', 'LIQ') || puede('ver', 'CIE');
+
   useEffect(() => {
     let vigente = true;
     setCargando(true);
+    /** Cuántos le tocan en una bandeja; sin permiso o sin respuesta, ninguno. */
+    const meTocan = (leer: () => Promise<{ meToca?: boolean }[]>) =>
+      Promise.resolve()
+        .then(leer)
+        .then((l) => (Array.isArray(l) ? l.filter((t) => t?.meToca).length : 0))
+        .catch(() => 0);
+    Promise.all([
+      veModificaciones ? meTocan(() => contratacionService.bandejaModificaciones()) : 0,
+      veLiquidaciones ? meTocan(() => contratacionService.bandejaLiquidaciones()) : 0,
+    ]).then(([modificaciones, liquidaciones]) => vigente && setTramites({ modificaciones, liquidaciones }));
     Promise.all([
       Promise.resolve().then(() => contratacionService.listarProcesos()),
       // Sin la bandeja de revisión se sigue con el resto: es otra consulta.
@@ -58,7 +80,7 @@ export function useMiTrabajo(recargarToken?: unknown): EstadoMiTrabajo {
     return () => {
       vigente = false;
     };
-  }, [vuelta, recargarToken]);
+  }, [vuelta, recargarToken, veModificaciones, veLiquidaciones]);
 
   const trabajo = useMemo(
     () =>
@@ -77,7 +99,13 @@ export function useMiTrabajo(recargarToken?: unknown): EstadoMiTrabajo {
     plazos,
     cargando,
     error,
-    pendientes: trabajo.porHacer.length + trabajo.porAsignar.length + porRevisar.length,
+    tramites,
+    pendientes:
+      trabajo.porHacer.length +
+      trabajo.porAsignar.length +
+      porRevisar.length +
+      tramites.modificaciones +
+      tramites.liquidaciones,
     recargar,
   };
 }

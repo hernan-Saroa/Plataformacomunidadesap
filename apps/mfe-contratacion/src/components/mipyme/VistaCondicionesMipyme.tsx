@@ -5,7 +5,6 @@ import { SkeletonTable } from '@esap-mfe/shared-ui/skeleton';
 
 import { contratacionService } from '../../services/contratacionService';
 import { CondicionesMipymeConfig, ParametroMipyme } from '../../types';
-import { ModuleHeader } from '../shared/ModuleHeader';
 import { Modal } from '../shared/Modal';
 import { EditorCondicionMipyme } from './EditorCondicionMipyme';
 
@@ -93,12 +92,6 @@ export function VistaCondicionesMipyme() {
 
   return (
     <div className="space-y-3 md:space-y-4">
-      <ModuleHeader
-        title="Limitación a MIPYME"
-        subtitle="Condiciones que habilitan limitar la convocatoria"
-        icon={<Building2 className="w-5 h-5" />}
-        color="#7C3AED"
-      />
 
       {/* De estas dos cifras depende a quién se le deja participar en un
           proceso público, así que que estén sin validar no es un detalle. */}

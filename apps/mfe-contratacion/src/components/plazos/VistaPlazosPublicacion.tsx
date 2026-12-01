@@ -5,7 +5,6 @@ import { SkeletonTable } from '@esap-mfe/shared-ui/skeleton';
 
 import { contratacionService } from '../../services/contratacionService';
 import { ModalidadConPlazo, PlazosPublicacion } from '../../types';
-import { ModuleHeader } from '../shared/ModuleHeader';
 import { Modal } from '../shared/Modal';
 import { EditorPlazo } from './EditorPlazo';
 
@@ -79,12 +78,6 @@ export function VistaPlazosPublicacion() {
 
   return (
     <div className="space-y-3 md:space-y-4">
-      <ModuleHeader
-        title="Plazos de publicidad"
-        subtitle="Días hábiles del proyecto de pliego por modalidad"
-        icon={<CalendarClock className="w-5 h-5" />}
-        color="#7C3AED"
-      />
 
       {/* El aviso es del conjunto: de él depende si estas cifras se pueden usar
           de verdad, y es el trabajo que EFDS-1385 tiene que cerrar. */}

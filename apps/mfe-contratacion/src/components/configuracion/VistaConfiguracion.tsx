@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Archive, CalendarRange, FilePen, FileSignature, FileSpreadsheet, Grid3x3, Landmark, ListOrdered, Route, Settings, Shield, ShieldCheck, Users, Workflow } from 'lucide-react';
+import { AlertTriangle, Archive, Building2, CalendarClock, CalendarRange, Coins, FileText, FilePen, FileSignature, FileSpreadsheet, Grid3x3, Landmark, ListOrdered, Route, Settings, Shield, ShieldCheck, Users, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -21,6 +21,10 @@ import { CadenasDeAprobacion } from './CadenasDeAprobacion';
 import { TramitesConCadenas } from './TramitesConCadenas';
 import { FlujoVisual } from './FlujoVisual';
 import { PlanDeAdquisiciones } from '../paa/PlanDeAdquisiciones';
+import { VistaSalarioMinimo } from '../salario-minimo/VistaSalarioMinimo';
+import { VistaPlazosPublicacion } from '../plazos/VistaPlazosPublicacion';
+import { VistaCondicionesMipyme } from '../mipyme/VistaCondicionesMipyme';
+import { BibliotecaFormatos } from './BibliotecaFormatos';
 import { useAlcance } from '../../auth/alcance';
 import { PETICIONES, Peticion } from './peticiones';
 
@@ -38,6 +42,10 @@ const PESTANAS = [
   { clave: 'roles' as const, etiqueta: 'Permisos por etapa', icono: ShieldCheck },
   { clave: 'cdp' as const, etiqueta: 'CDP', titulo: 'CDP en el estudio previo', icono: Landmark },
   { clave: 'paa' as const, etiqueta: 'Plan de adquisiciones', icono: FileSpreadsheet },
+  { clave: 'salario' as const, etiqueta: 'Salario mínimo', titulo: 'SMMLV con el que se llevan a pesos los topes que la norma fija en salarios', icono: Coins },
+  { clave: 'plazos' as const, etiqueta: 'Plazos', titulo: 'Días hábiles de publicidad del proyecto de pliego por modalidad', icono: CalendarClock },
+  { clave: 'mipyme' as const, etiqueta: 'MIPYME', titulo: 'Condiciones que habilitan limitar la convocatoria', icono: Building2 },
+  { clave: 'plantillas' as const, etiqueta: 'Plantillas', titulo: 'Formatos aprobados del Sistema Integrado de Gestión', icono: FileText },
 ];
 
 type Pestana = (typeof PESTANAS)[number]['clave'];
@@ -47,6 +55,8 @@ const GRUPOS: { nombre: string; claves: Pestana[] }[] = [
   { nombre: 'Actividades', claves: ['matriz', 'tipologias', 'polizas', 'modificaciones', 'pasados', 'comite', 'cronograma'] },
   { nombre: 'Quién hace qué', claves: ['flujo', 'cadenas', 'tramites', 'roles'] },
   { nombre: 'Presupuesto', claves: ['cdp', 'paa'] },
+  // Antes eran entradas sueltas del menú del módulo, aparte de estas pestañas.
+  { nombre: 'Parámetros y formatos', claves: ['salario', 'plazos', 'mipyme', 'plantillas'] },
 ];
 
 /** Qué se abrió: la actividad, y la columna desde la que se llegó si fue una celda. */
@@ -163,9 +173,8 @@ export function VistaConfiguracion() {
           aquí una pantalla que no se parecía a las otras dos. */}
       <ModuleHeader
         title="Configuraciones"
-        subtitle="Actividades, cronograma, flujo de trabajo, aprobaciones, permisos y Plan Anual de Adquisiciones"
+        subtitle="Actividades, flujo de trabajo, aprobaciones, presupuesto, parámetros y formatos"
         icon={<Settings className="w-5 h-5" />}
-        color="#003DA5"
       />
 
       <nav
@@ -230,6 +239,10 @@ export function VistaConfiguracion() {
       {pestana === 'tramites' && <TramitesConCadenas onEditarCadenas={() => setPestana('cadenas')} />}
       {pestana === 'cdp' && <CdpAntesDeRadicar />}
       {pestana === 'paa' && <PlanDeAdquisiciones />}
+      {pestana === 'salario' && <VistaSalarioMinimo />}
+      {pestana === 'plazos' && <VistaPlazosPublicacion />}
+      {pestana === 'mipyme' && <VistaCondicionesMipyme />}
+      {pestana === 'plantillas' && <BibliotecaFormatos />}
 
       <Modal
         isOpen={seleccion !== null}

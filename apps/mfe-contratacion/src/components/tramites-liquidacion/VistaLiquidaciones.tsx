@@ -79,7 +79,6 @@ export function VistaLiquidaciones({ onVerProceso }: { onVerProceso?: (procesoId
         title="Liquidaciones y cierres"
         subtitle="Se radican aquí o desde la 10.2 del proceso, cuando termina el plazo; también las de contratos pasados"
         icon={<FileCheck2 className="w-5 h-5" />}
-        color="#7C3AED"
         buttons={
           radica
             ? [{ label: 'Radicar una liquidación o cierre', icon: <Plus className="w-4 h-4" />, onClick: () => setRadicando(true) }]
