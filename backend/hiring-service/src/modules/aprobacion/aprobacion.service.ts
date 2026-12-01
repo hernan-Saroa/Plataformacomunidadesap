@@ -363,8 +363,9 @@ export class AprobacionService {
   }
 
   /**
-   * Devuelve la actividad a quien la envió, desde cualquier escalón: es el
-   * único que la corrige, y al reenviarla la cadena empieza otra vez.
+   * Devuelve la actividad a quien la envió, desde cualquier escalón, y al
+   * reenviarla la cadena empieza otra vez. O, si el escalón lo tiene
+   * configurado, a un escalón anterior de la cadena (149): la ronda sigue.
    *
    * Las observaciones son obligatorias: devolver sin decir qué corregir deja al
    * gestor adivinando, y es la misma regla que ya aplica el estudio previo.
@@ -374,13 +375,14 @@ export class AprobacionService {
     numeral: string,
     observaciones: string,
     acceso: HiringAccess,
+    devolverA: number | null = null,
   ) {
     if (!observaciones?.trim()) {
       throw new BadRequestException(
         'Explica qué debe corregirse: sin observaciones quien la trabajó no sabe qué cambiar',
       );
     }
-    return this.decidir(procesoId, numeral, 'DEVOLVER', observaciones, acceso);
+    return this.decidir(procesoId, numeral, 'DEVOLVER', observaciones, acceso, undefined, devolverA);
   }
 
   /**
@@ -409,6 +411,7 @@ export class AprobacionService {
     observaciones: string | undefined,
     acceso: HiringAccess,
     firma?: FirmaOtpDto,
+    devolverA: number | null = null,
   ) {
     // El estudio previo lo decide en la 3.4 el abogado asignado en la 3.3, con
     // su propio trámite; por aquí lo podría resolver cualquiera con el rol.
@@ -429,6 +432,7 @@ export class AprobacionService {
         proceso.modalidad ?? null,
         accion,
         acceso,
+        devolverA,
       );
       const { tras, decision } = preparada;
 
@@ -486,6 +490,8 @@ export class AprobacionService {
           // intermedia por la definitiva: si cerró, y a quién le toca ahora.
           definitiva: tras.aprobacionDefinitiva,
           activado: tras.activado,
+          // Devuelta dentro de la cadena (149): a qué escalón, para el aviso.
+          devueltoA: tras.devueltoA,
         },
       );
 
@@ -509,7 +515,37 @@ export class AprobacionService {
         escalon: preparada.escalon.orden,
         definitiva: tras.aprobacionDefinitiva,
         siguiente: tras.activado,
+        devueltoA: tras.devueltoA,
       };
+    });
+  }
+
+  /**
+   * Quien revisa empieza a corregir lo enviado (149): queda la nota, se le
+   * avisa a quien envió, y los cambios que haga mientras su escalón espera se
+   * anotan en ella. La actividad sigue en revisión.
+   */
+  async abrirCorreccion(procesoId: string, numeral: string, nota: string, acceso: HiringAccess) {
+    return this.dataSource.transaction(async (em) => {
+      const { actividad } = await this.exigirActividad(em, procesoId, numeral);
+      const { correccion, escalon } = await this.cadenas.abrirCorreccion(em, actividad, nota, acceso);
+      await em.save(
+        em.create(Trazabilidad, {
+          procesoId,
+          entidad: 'correccion_revision',
+          entidadId: correccion.id,
+          accion: 'CORREGIR',
+          detalle: {
+            numeral,
+            observaciones: correccion.nota,
+            escalon: escalon.orden,
+            escalonNombre: escalon.nombre,
+          },
+          usuarioId: acceso.userId,
+          usuarioNombre: acceso.userName,
+        } as Partial<Trazabilidad>),
+      );
+      return { id: correccion.id, nota: correccion.nota, cambios: correccion.cambios };
     });
   }
 

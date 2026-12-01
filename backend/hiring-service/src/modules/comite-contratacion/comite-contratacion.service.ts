@@ -29,6 +29,7 @@ import {
 import { CierreActividadService } from '../cierre-actividad/cierre-actividad.service';
 import { FirmaOtpDto } from '../cierre-actividad/dto/firma-otp.dto';
 import { numeralDeLaSumision } from './segunda-sesion';
+import { quedanAjustesPendientes } from './ajustes';
 
 /** Actividad 3.7 de la matriz —su 3.6—: el comité de contratación. */
 export const NUMERAL_COMITE_CONTRATACION = '3.7';
@@ -252,7 +253,17 @@ export class ComiteContratacionService {
         tieneActa: s.actaDocumentoId !== null,
         registradoPor: s.registradoPor,
         createdAt: s.createdAt,
+        ajustesAtendidosAt: s.ajustesAtendidosAt,
+        ajustesAtendidosPor: s.ajustesAtendidosPor,
+        ajustesNota: s.ajustesNota,
       })),
+      /**
+       * Si la última sesión recomendó contratar sujeto a ajustes que siguen
+       * pendientes (155): los documentos de la 3.1 se pueden ajustar.
+       */
+      ajustesPendientes: !!sesiones[0] && quedanAjustesPendientes(sesiones[0]),
+      /** Y si quien mira puede darlos por atendidos: quien registra la 3.7. */
+      puedeAtenderAjustes: !!sesiones[0] && quedanAjustesPendientes(sesiones[0]) && motivo === null,
       /**
        * Qué actividades anteriores puede reabrir esta sesión, ya filtradas por
        * las que este proceso tiene cerradas.
@@ -532,6 +543,47 @@ export class ComiteContratacionService {
       });
 
       await this.cdp.abrirEtapa4SiCerroLaEtapa3(em, procesoId, acceso);
+    });
+
+    return this.estado(procesoId, acceso);
+  }
+
+  /**
+   * Da por atendidos los ajustes a los que el Comité sujetó su recomendación
+   * (155, AJUSTE-003 de QA).
+   *
+   * Mientras estén pendientes, los documentos de la 3.1 se pueden sustituir
+   * sin devolver el proceso; al darlos por atendidos se vuelven a cerrar. Lo
+   * hace quien registra la 3.7, que es quien responde por lo que el Comité
+   * pidió. La nota es opcional: lo que cambió ya está en la traza de cada
+   * documento.
+   */
+  async atenderAjustes(procesoId: string, nota: string | undefined, acceso: HiringAccess) {
+    await this.exigirQueLeToque(procesoId, acceso);
+
+    await this.dataSource.transaction(async (em) => {
+      const sesion = await em.getRepository(SesionComiteContratacion).findOne({
+        where: { procesoId, sumision: 1 },
+        order: { fecha: 'DESC', createdAt: 'DESC' },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!sesion || !quedanAjustesPendientes(sesion)) {
+        throw new ConflictException(
+          'El Comité no tiene ajustes pendientes en este proceso: su última sesión no recomendó contratar sujeto a ajustes, o ya se dieron por atendidos',
+        );
+      }
+
+      sesion.ajustesAtendidosAt = new Date();
+      sesion.ajustesAtendidosPor = acceso.userName ?? null;
+      sesion.ajustesNota = nota?.trim() || null;
+      await em.save(sesion);
+
+      await this.traza(em, procesoId, sesion.id, 'GUARDAR', acceso, {
+        actividad: NUMERAL_COMITE_CONTRATACION,
+        ajustesAtendidos: true,
+        condiciones: sesion.condiciones,
+        nota: sesion.ajustesNota,
+      });
     });
 
     return this.estado(procesoId, acceso);

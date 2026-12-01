@@ -32,10 +32,12 @@ const formatoPesos = new Intl.NumberFormat('es-CO', {
 });
 
 const ROTULO: Record<DecisionComite, string> = {
-  APROBADO: 'Aprobado',
-  APROBADO_CON_CONDICIONES: 'Aprobado con condiciones',
-  OBSERVADO: 'Observado',
-  RECHAZADO: 'Rechazado',
+  // Terminología de la Dirección (AJUSTE-003 de QA, 30/11): el Comité es
+  // asesor, recomienda o no; no aprueba.
+  APROBADO: 'Se recomienda la contratación',
+  APROBADO_CON_CONDICIONES: 'Se recomienda la contratación sujeto a los ajustes solicitados',
+  OBSERVADO: 'No se recomienda / Se devuelven los documentos para ajuste',
+  RECHAZADO: 'No se recomienda la contratación',
 };
 
 /**
@@ -78,6 +80,7 @@ export function PanelComiteContratacion({ procesoId, onCambio }: Props) {
   const [texto, setTexto] = useState('');
   const [numerales, setNumerales] = useState<string[]>([]);
   const [acta, setActa] = useState<File | null>(null);
+  const [notaAjustes, setNotaAjustes] = useState('');
 
   const cargar = () => {
     setCargando(true);
@@ -177,8 +180,9 @@ export function PanelComiteContratacion({ procesoId, onCambio }: Props) {
     <Marco>
       <Titulo>Comité de contratación</Titulo>
       <Ayuda>
-        El comité revisa los documentos del proceso y puede aprobarlos, aprobarlos con condiciones,
-        devolverlos con observaciones de fondo o rechazarlos. Sesiona en la Dirección de
+        El Comité revisa los documentos del proceso y recomienda o no la contratación: puede
+        recomendarla, recomendarla sujeta a ajustes, devolver los documentos para ajuste o no
+        recomendarla. Sesiona en la Dirección de
         Contratación: aquí se transcribe lo que decidió y se guarda el acta, que puede cargarse
         después.
       </Ayuda>
@@ -278,22 +282,70 @@ export function PanelComiteContratacion({ procesoId, onCambio }: Props) {
         />
       )}
 
-      {ultima?.decision === 'APROBADO_CON_CONDICIONES' && (
-        <Aviso tono="aviso" titulo="Hay condiciones por atender">
-          El proceso fue aprobado con condiciones. Se deberán atender las observaciones registradas
-          antes de continuar con las actividades afectadas.
-        </Aviso>
-      )}
+      {/* Los ajustes a los que el Comité sujetó su recomendación (155): el
+          proceso sigue, y mientras estén pendientes los documentos de la 3.1
+          se pueden sustituir sin devolverlo. */}
+      {ultima?.decision === 'APROBADO_CON_CONDICIONES' &&
+        (estado.ajustesPendientes ? (
+          <div className="space-y-2">
+            <Aviso tono="aviso" titulo="Hay ajustes por atender">
+              Se recomendó la contratación sujeto a los ajustes solicitados. Las versiones ajustadas
+              de los documentos se cargan en el estudio previo (3.1), sin devolver el proceso; cada
+              cambio queda en el historial.
+            </Aviso>
+            {estado.puedeAtenderAjustes && (
+              <div className="rounded-lg border border-gray-200 bg-slate-50 px-3.5 py-3 space-y-2">
+                <label htmlFor="comite-ajustes" className="block text-xs font-bold text-gray-600">
+                  Cómo se atendieron (opcional)
+                </label>
+                <textarea
+                  id="comite-ajustes"
+                  rows={2}
+                  value={notaAjustes}
+                  disabled={guardando}
+                  onChange={(e) => setNotaAjustes(e.target.value)}
+                  placeholder="Se ajustó el análisis del sector con las tres cotizaciones que pidió el Comité…"
+                  className={campo}
+                />
+                <BotonSecundario
+                  icono={<Check className="w-3.5 h-3.5" />}
+                  disabled={guardando}
+                  onClick={() =>
+                    hacer(
+                      () =>
+                        contratacionService.atenderAjustesComite(
+                          procesoId,
+                          notaAjustes.trim() || undefined,
+                        ),
+                      'Los ajustes del Comité quedaron atendidos',
+                    )
+                  }
+                >
+                  Dar por atendidos los ajustes
+                </BotonSecundario>
+                <p className="text-[11px] text-slate-500 m-0">
+                  Al darlos por atendidos, los documentos del estudio previo se vuelven a cerrar.
+                </p>
+              </div>
+            )}
+          </div>
+        ) : ultima.ajustesAtendidosAt ? (
+          <Aviso tono="ok" titulo="Ajustes atendidos">
+            {ultima.ajustesAtendidosPor ?? 'Alguien'} los dio por atendidos el{' '}
+            {momento(ultima.ajustesAtendidosAt)}.
+            {ultima.ajustesNota ? ` ${ultima.ajustesNota}` : ''}
+          </Aviso>
+        ) : null)}
 
       {observado && (
-        <Aviso tono="aviso" titulo="El comité devolvió los documentos">
+        <Aviso tono="aviso" titulo="El Comité devolvió los documentos para ajuste">
           Hay que atender las observaciones de fondo y volver a llevarlo a comité. Al registrar la
           nueva sesión, esta queda en el expediente junto a la anterior.
         </Aviso>
       )}
 
       {rechazado && (
-        <Aviso tono="error" titulo="El comité rechazó el proceso">
+        <Aviso tono="error" titulo="El Comité no recomendó la contratación">
           El proceso queda negado y no sale al mercado: lo que terminó no es la etapa, es la
           contratación. Lo que el comité objetó queda en el expediente junto con el acta.
         </Aviso>
@@ -350,22 +402,22 @@ export function PanelComiteContratacion({ procesoId, onCambio }: Props) {
             onChange={(e) => setDecision(e.target.value as DecisionComite)}
             className={campo}
           >
-            <option value="APROBADO">Aprobado</option>
-            <option value="APROBADO_CON_CONDICIONES">Aprobado con condiciones</option>
-            <option value="OBSERVADO">Observado: devuelve los documentos</option>
-            <option value="RECHAZADO">Rechazado: el proceso no sale al mercado</option>
+            <option value="APROBADO">{ROTULO.APROBADO}</option>
+            <option value="APROBADO_CON_CONDICIONES">{ROTULO.APROBADO_CON_CONDICIONES}</option>
+            <option value="OBSERVADO">{ROTULO.OBSERVADO}</option>
+            <option value="RECHAZADO">{ROTULO.RECHAZADO}</option>
           </select>
           {/* Cada desenlace dice qué pasa al registrarlo (AJU-004 de QA, 14/11). */}
           {decision === 'APROBADO_CON_CONDICIONES' && (
-            <Aviso tono="aviso" titulo="El proceso sigue, con condiciones">
-              El proceso fue aprobado con condiciones. Se deberán atender las observaciones
-              registradas antes de continuar con las actividades afectadas.
+            <Aviso tono="aviso" titulo="El proceso sigue, sujeto a ajustes">
+              Se recomendó la contratación sujeto a los ajustes solicitados. El proceso sigue: las
+              versiones ajustadas de los documentos se cargan en el estudio previo sin devolverlo.
             </Aviso>
           )}
           {decision === 'RECHAZADO' && (
-            <Aviso tono="aviso" titulo="El rechazo termina el proceso">
+            <Aviso tono="aviso" titulo="No recomendar la contratación termina el proceso">
               La actividad queda negada y el proceso también: no admite corregir y volver a comité.
-              Si lo que procede es devolver para corregir, el desenlace es «Observado».
+              Si lo que procede es devolver para corregir, el desenlace es «No se recomienda / Se devuelven los documentos para ajuste».
             </Aviso>
           )}
 
@@ -373,9 +425,9 @@ export function PanelComiteContratacion({ procesoId, onCambio }: Props) {
             <>
               <label htmlFor="comite-texto" className="block text-xs font-bold text-gray-600">
                 {decision === 'APROBADO_CON_CONDICIONES'
-                  ? 'A qué queda condicionada la aprobación'
+                  ? 'Qué ajustes solicitó el Comité'
                   : decision === 'RECHAZADO'
-                    ? 'Por qué se rechaza el proceso'
+                    ? 'Por qué no se recomienda la contratación'
                     : 'Observaciones de fondo'}{' '}
                 <span className="text-red-600">*</span>
               </label>
@@ -396,7 +448,7 @@ export function PanelComiteContratacion({ procesoId, onCambio }: Props) {
               />
               <p className="text-[11px] text-slate-500 m-0">
                 {decision === 'APROBADO_CON_CONDICIONES'
-                  ? 'Sin condiciones escritas es una aprobación a secas, y el expediente no puede decir a qué quedó sujeto el proceso.'
+                  ? 'Sin los ajustes escritos es una recomendación a secas, y el expediente no puede decir a qué quedó sujeto el proceso.'
                   : decision === 'RECHAZADO'
                     ? 'A quien le rechazan un proceso no le queda ocasión de preguntar por qué corrigiendo: esto es todo lo que va a tener.'
                     : 'Sin ellas el proceso queda devuelto sin saber qué corregir.'}
@@ -470,7 +522,7 @@ export function PanelComiteContratacion({ procesoId, onCambio }: Props) {
                     decision === 'OBSERVADO'
                       ? 'Registrado: el comité devolvió los documentos'
                       : decision === 'RECHAZADO'
-                        ? 'Registrado: el comité rechazó el proceso'
+                        ? 'Registrado: el Comité no recomendó la contratación'
                         : 'Registrado lo que decidió el comité',
                   ),
                 )
@@ -494,7 +546,7 @@ export function PanelComiteContratacion({ procesoId, onCambio }: Props) {
       {!estado.puedeRegistrar && !estado.puedeDejarConstancia && !constancia && (
         <p className="text-[11.5px] text-slate-500 m-0">
           {negado
-            ? 'El comité rechazó el proceso: la contratación terminó ahí.'
+            ? 'El Comité no recomendó la contratación: el proceso terminó ahí.'
             : cerrado
             ? 'El comité ya se pronunció y la actividad quedó cerrada.'
             : estado.motivoNoDecide === 'SIN_ASIGNAR'

@@ -26,10 +26,17 @@ import {
 import { ExpedienteDelProceso } from '../proceso/ExpedienteDelProceso';
 import { DecisionEstudioPrevio } from '../estudio-previo/DecisionEstudioPrevio';
 import { EscalonesDeLaRonda } from '../shared/EscalonesDeLaRonda';
+import { CorreccionEnLaRevision } from '../shared/CorreccionEnLaRevision';
+import { usarAprobacion } from '../shared/usarAprobacion';
+import { ContenidoEstudioPrevio } from '../estudio-previo/ContenidoEstudioPrevio';
 import { RondaDeAprobacion } from '../../types';
 
 /** El escalón que sigue al que espera, si aprobar aquí no es lo definitivo (101). */
 function siguienteEscalon(ronda: RondaDeAprobacion | null | undefined): string | null {
+  // Tras una devolución dentro de la cadena (149) sigue quien la devolvió.
+  if (ronda?.siguiente !== undefined) {
+    return ronda.siguiente ? `${ronda.siguiente.orden}. ${ronda.siguiente.nombre}` : null;
+  }
   const actual = ronda?.escalones.find((e) => e.estado === 'PENDIENTE');
   const siguiente = actual ? ronda?.escalones.find((e) => e.orden > actual.orden) : undefined;
   return siguiente ? `${siguiente.orden}. ${siguiente.nombre}` : null;
@@ -73,6 +80,17 @@ export function RevisionDeActividad({ procesoId, numeral, volverA, onVolver, onV
   const [faltanFormatos, setFaltanFormatos] = useState(0);
   const [hayDecision, setHayDecision] = useState(false);
   const [vista, setVista] = useState<VistaDeLaRevision>('actividad');
+  /*
+   * La ronda, para corregir sin devolver (149): si el escalón de quien mira
+   * puede corregir y ya abrió la corrección, lo enviado se puede tocar aquí.
+   * Va antes de cualquier retorno: es un hook.
+   */
+  const aprobacion = usarAprobacion(procesoId, numeral, undefined, token);
+  const ronda = aprobacion.ronda;
+  const corrigiendo =
+    ronda?.estado === 'EN_CURSO' && ronda.correccionAbierta && ronda.corregir
+      ? ronda.corregir
+      : null;
 
   if (cargando && !estudio) {
     return (
@@ -169,7 +187,21 @@ export function RevisionDeActividad({ procesoId, numeral, volverA, onVolver, onV
         {/* Lo que se revisa. */}
         <div className="min-w-0">
           {esEstudio ? (
-            <LecturaEstudioPrevio estudio={estudio} procesoId={procesoId} />
+            corrigiendo ? (
+              // Corrigiendo (149): el formulario y su lista, con lo que el
+              // escalón puede cambiar; sin enviar, porque sigue en revisión.
+              <div className="bg-white border border-[#003DA5]/30 rounded-xl overflow-hidden">
+                <p className="px-4 py-2.5 m-0 bg-[#EFF5FF] border-b border-[#003DA5]/15 text-[12px] text-[#00307f] flex items-start gap-2">
+                  <Info className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" aria-hidden="true" />
+                  {corrigiendo.datos
+                    ? 'Estás corrigiendo el estudio previo: puedes cambiar los datos y los documentos. Lo que cambies queda anotado.'
+                    : 'Estás corrigiendo los documentos del estudio previo. Lo que cambies queda anotado.'}
+                </p>
+                <ContenidoEstudioPrevio procesoId={procesoId} corrigiendo={corrigiendo} onCambio={releer} />
+              </div>
+            ) : (
+              <LecturaEstudioPrevio estudio={estudio} procesoId={procesoId} />
+            )
           ) : (
             <>
             {conElProceso && <PestanasDeLaRevision numeral={numeral} vista={vistaActiva} onCambiar={setVista} />}
@@ -206,16 +238,26 @@ export function RevisionDeActividad({ procesoId, numeral, volverA, onVolver, onV
                 />
               </div>
               {/* Las de lista propia ya la enseñan dentro del panel, como en el
-                  trabajo del proceso: montarla aquí la repetía. */}
-              {!NUMERALES_CON_LISTA_PROPIA.includes(numeral) && (
+                  trabajo del proceso: montarla aquí la repetía. Corrigiendo
+                  (149) sí se monta, abierta, porque la del panel sigue en
+                  solo lectura. */}
+              {(!NUMERALES_CON_LISTA_PROPIA.includes(numeral) || corrigiendo) && (
                 <div className="mt-3">
-                  <ListaDeDocumentos
-                    procesoId={procesoId}
-                    numeral={numeral}
-                    recargarToken={token}
-                    onFaltantes={setFaltanFormatos}
-                    bloqueo="Estás revisando: los documentos los carga quien trabaja la actividad"
-                  />
+                  <SoloLectura motivo={null}>
+                    <ListaDeDocumentos
+                      procesoId={procesoId}
+                      numeral={numeral}
+                      recargarToken={token}
+                      onFaltantes={setFaltanFormatos}
+                      onCambio={releer}
+                      titulo={corrigiendo ? 'Corrige los documentos' : undefined}
+                      bloqueo={
+                        corrigiendo
+                          ? null
+                          : 'Estás revisando: los documentos los carga quien trabaja la actividad'
+                      }
+                    />
+                  </SoloLectura>
                 </div>
               )}
             </SoloLectura>
@@ -250,6 +292,8 @@ export function RevisionDeActividad({ procesoId, numeral, volverA, onVolver, onV
                 <div className="p-4 space-y-3">
                   {/* Con cadena (101): quién aprobó, a quién le toca y quién sigue. */}
                   <EscalonesDeLaRonda ronda={estudio.revision?.ronda ?? null} />
+                  {/* Quién se la devolvió y corregir sin devolver (149). */}
+                  <CorreccionEnLaRevision procesoId={procesoId} numeral="3.1" ronda={ronda} onCambio={releer} />
                   {estudio.revision?.puedeDecidir ? (
                     <>
                       <p className="text-[12px] text-slate-500 m-0">
@@ -285,6 +329,7 @@ export function RevisionDeActividad({ procesoId, numeral, volverA, onVolver, onV
                         onDecidido={releer}
                         acciones={estudio.revision?.acciones}
                         siguiente={siguienteEscalon(estudio.revision?.ronda)}
+                        ronda={ronda}
                       />
                     </>
                   ) : (
@@ -318,6 +363,8 @@ export function RevisionDeActividad({ procesoId, numeral, volverA, onVolver, onV
             </div>
           ) : (
             <>
+              {/* Quién se la devolvió y corregir sin devolver (149). */}
+              <CorreccionEnLaRevision procesoId={procesoId} numeral={numeral} ronda={ronda} onCambio={releer} />
               <AprobacionDeLaActividad
                 procesoId={procesoId}
                 numeral={numeral}

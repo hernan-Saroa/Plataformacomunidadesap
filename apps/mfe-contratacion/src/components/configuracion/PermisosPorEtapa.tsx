@@ -64,6 +64,24 @@ const GRUPOS_DE_TRAMITES = [
       { lugar: 'PAA.R', nombre: 'Revisiones de procesos afectados (aprobar: autorizar migraciones)' },
     ],
   },
+  {
+    titulo: 'Modificaciones',
+    ayuda: 'Viven fuera del proceso: sirven también para contratos que no están en la plataforma',
+    tramites: [
+      {
+        lugar: 'MOD',
+        nombre: 'Modificaciones (editar: radicar · aprobar: ser abogado o revisor · decidir: asignar y recibir)',
+      },
+    ],
+  },
+  {
+    titulo: 'Liquidación y cierre',
+    ayuda: 'Se radican en la 10.2 al terminar la etapa 9; cada uno tiene su asignador líder',
+    tramites: [
+      { lugar: 'LIQ', nombre: 'Liquidación (editar: radicar · aprobar: ser abogado · decidir: asignar y ser la líder)' },
+      { lugar: 'CIE', nombre: 'Cierre de PSPAG (editar: radicar · aprobar: ser abogado · decidir: asignar o devolver)' },
+    ],
+  },
 ];
 
 const clave = (accion: AccionAlcance, lugar: string) => `${accion}|${lugar}`;

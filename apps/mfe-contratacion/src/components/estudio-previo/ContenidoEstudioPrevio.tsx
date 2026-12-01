@@ -42,6 +42,11 @@ interface Props {
    * todavía no se llega por la revisión— la decisión se sigue tomando al pie.
    */
   onRevisar?: () => void;
+  /**
+   * Quien revisa lo está corrigiendo sin devolverlo (149): según su escalón,
+   * los documentos o también los datos. Se edita en revisión, sin enviar.
+   */
+  corrigiendo?: { documentos: boolean; datos: boolean } | null;
 }
 
 /**
@@ -54,7 +59,7 @@ interface Props {
 /** La actividad que este panel resuelve. */
 const NUMERAL = '3.1';
 
-export function ContenidoEstudioPrevio({ procesoId, onCambio, onRevisar }: Props) {
+export function ContenidoEstudioPrevio({ procesoId, onCambio, onRevisar, corrigiendo = null }: Props) {
   /** Quien solo puede ver la 3.1 no guarda ni envía. */
   const soloVer = useSoloVer();
   const {
@@ -163,6 +168,10 @@ export function ContenidoEstudioPrevio({ procesoId, onCambio, onRevisar }: Props
   const aprobado = datos.estado === 'APROBADO';
   const negado = datos.estado === 'NEGADO';
   const bloqueado = enRevision || aprobado || negado;
+  /** Corrigiendo en la revisión (149): solo lo que el escalón puede cambiar. */
+  const corrigeDatos = enRevision && !!corrigiendo?.datos;
+  const corrigeDocumentos = enRevision && !!corrigiendo?.documentos;
+  const camposBloqueados = bloqueado && !corrigeDatos;
   const ultimaDevolucion = revisiones.find((r) => r.decision === 'DEVUELTO');
   const laNegativa = revisiones.find((r) => r.decision === 'NEGADO');
 
@@ -197,11 +206,16 @@ export function ContenidoEstudioPrevio({ procesoId, onCambio, onRevisar }: Props
   };
 
   /** Por qué la lista no se puede tocar, dicho para quien la mira. */
+  /**
+   * El Comité recomendó contratar sujeto a ajustes que siguen pendientes
+   * (155): los documentos aprobados se pueden sustituir sin devolver nada.
+   */
+  const ajustesDelComite = aprobado ? (datos.ajustesDelComite ?? null) : null;
   const motivoBloqueo = negado
     ? 'El proceso fue negado, así que no hay documentos por radicar'
-    : aprobado
+    : aprobado && !ajustesDelComite
       ? 'El estudio previo ya fue aprobado y sus documentos no se pueden cambiar'
-      : enRevision
+      : enRevision && !corrigeDocumentos
         ? 'El estudio previo está en revisión. Si te lo devuelven, podrás cambiar los documentos'
         : null;
 
@@ -230,8 +244,10 @@ export function ContenidoEstudioPrevio({ procesoId, onCambio, onRevisar }: Props
         </div>
       )}
 
-      {/* Observaciones de la última devolución */}
-      {datos.estado === 'BORRADOR' && ultimaDevolucion && (
+      {/* Observaciones de la última devolución. La de la cadena deja la 3.1 en
+          BORRADOR, pero la que hace quien la recibe en la radicación la deja
+          en DEVUELTO: con solo BORRADOR esa primera devolución no se veía. */}
+      {(datos.estado === 'BORRADOR' || datos.estado === 'DEVUELTO') && ultimaDevolucion && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 flex items-start gap-2.5">
           <RotateCcw className="w-4 h-4 text-amber-700 mt-0.5 flex-shrink-0" />
           <div className="min-w-0">
@@ -339,7 +355,7 @@ export function ContenidoEstudioPrevio({ procesoId, onCambio, onRevisar }: Props
                   campo={campo}
                   valor={valores[campo.codigo]}
                   error={errores[campo.codigo]}
-                  disabled={bloqueado}
+                  disabled={camposBloqueados}
                   onChange={(v) => cambiar(campo.codigo, v)}
                 />
               ))}
@@ -353,6 +369,26 @@ export function ContenidoEstudioPrevio({ procesoId, onCambio, onRevisar }: Props
           lleva la lista lo decide Configuración, no esta pantalla. */}
       {seccion === 'documentos' && (
         <div className="space-y-3">
+          {ajustesDelComite && (
+            <div
+              role="status"
+              className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5"
+            >
+              <p className="text-[12.5px] font-bold text-amber-800 m-0">
+                El Comité recomendó contratar sujeto a ajustes
+              </p>
+              {ajustesDelComite.condiciones && (
+                <p className="text-[12px] text-amber-900 m-0 mt-0.5 leading-relaxed whitespace-pre-line">
+                  {ajustesDelComite.condiciones}
+                </p>
+              )}
+              <p className="text-[11.5px] text-amber-800 m-0 mt-1 leading-relaxed">
+                Puedes sustituir los documentos por sus versiones ajustadas sin devolver el proceso:
+                cada cambio queda en el historial. Cuando estén listos, el abogado los da por
+                atendidos en el Comité de contratación (3.7).
+              </p>
+            </div>
+          )}
           <ListaDeDocumentos
             procesoId={procesoId}
             numeral={NUMERAL}
@@ -442,6 +478,37 @@ export function ContenidoEstudioPrevio({ procesoId, onCambio, onRevisar }: Props
             <Ban className="w-3.5 h-3.5" />
             Negado · el proceso terminó
           </span>
+        ) : enRevision && corrigiendo ? (
+          // Corrigiendo en la revisión (149): se guarda, no se envía; sigue en revisión.
+          <>
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-[#003DA5]">
+              Corrigiendo en la revisión
+            </span>
+            <span className="flex-1" />
+            {mensaje && (
+              <span
+                className={`text-[11px] font-bold ${mensaje.tipo === 'ok' ? 'text-emerald-700' : 'text-red-600'}`}
+              >
+                {mensaje.texto}
+              </span>
+            )}
+            {corrigeDatos ? (
+              <button
+                type="button"
+                onClick={async () => {
+                  await guardar();
+                  onCambio?.();
+                }}
+                disabled={guardando}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11.5px] font-bold
+                  rounded-md bg-white text-slate-700 border border-slate-300
+                  hover:border-[#003DA5] hover:text-[#003DA5] disabled:opacity-50 transition-all"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {guardando ? 'Guardando…' : 'Guardar la corrección'}
+              </button>
+            ) : null}
+          </>
         ) : enRevision ? (
           <>
             <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-amber-700">

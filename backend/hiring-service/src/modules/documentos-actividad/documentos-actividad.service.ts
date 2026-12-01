@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { access } from 'fs/promises';
@@ -10,6 +11,8 @@ import { basename, join } from 'path';
 
 import { HiringAccess } from '../../auth/hiring-access';
 import { AlcanceService } from '../../auth/alcance.service';
+import { CorreccionEnRevision } from '../../entities/cadena-aprobacion.entity';
+import { CadenaAprobacionService } from '../cadena-aprobacion/cadena-aprobacion.service';
 import { Documento } from '../../entities/documento.entity';
 import { DocumentoProceso } from '../../entities/documento-proceso.entity';
 import { DocumentoRequerido } from '../../entities/documento-requerido.entity';
@@ -173,7 +176,29 @@ export class DocumentosActividadService {
     private readonly dataSource: DataSource,
     /** Quién puede cargar en cada actividad (migración 083). */
     private readonly alcance: AlcanceService,
-  ) {}
+    /**
+     * Si quien cambia un documento es el escalón que revisa la actividad y la
+     * está corrigiendo (149). Opcional para las pruebas que construyen el
+     * servicio a mano.
+     */
+    @Optional() cadenas?: CadenaAprobacionService,
+  ) {
+    this.cadenas = cadenas ?? new CadenaAprobacionService(dataSource, alcance);
+  }
+
+  private readonly cadenas: CadenaAprobacionService;
+
+  /**
+   * La corrección en curso si quien cambia es el escalón que revisa (149).
+   *
+   * Entonces no rigen las reglas de quien trabaja la actividad —que la tenga
+   * en sus manos, que sea suya—, porque no es él quien cambia: es la revisión,
+   * dentro de lo que su cadena le permite. Y no se mueve el estado de la
+   * actividad: sigue en revisión.
+   */
+  private correccionDe(em: EntityManager, procesoId: string, numeral: string, acceso: HiringAccess) {
+    return this.cadenas.correccionEnCurso(em, procesoId, numeral, acceso, 'DOCUMENTOS');
+  }
 
   /**
    * Registra las reglas propias de una actividad.
@@ -455,7 +480,8 @@ export class DocumentosActividadService {
   ): Promise<Documento> {
     const trabajo = async (m: EntityManager) => {
       await this.exigirProceso(m, procesoId);
-      await this.guardias.get(numeral)?.antesDeCambiar?.(m, procesoId, 'cargar', acceso);
+      const correccion = await this.correccionDe(m, procesoId, numeral, acceso);
+      if (!correccion) await this.guardias.get(numeral)?.antesDeCambiar?.(m, procesoId, 'cargar', acceso);
 
       let requisito: DocumentoRequerido | undefined;
       if (codigo) {
@@ -528,9 +554,18 @@ export class DocumentosActividadService {
         documento: requisito?.codigo ?? null,
         formato: plantilla ? `${plantilla.codigo} v${plantilla.version}` : null,
         archivo: archivo.originalname,
+        ...(correccion ? { correccion: correccion.id } : {}),
       });
 
-      await this.guardias.get(numeral)?.despuesDeCambiar?.(m, procesoId, acceso);
+      if (correccion) {
+        await this.cadenas.anotarCambio(m, correccion, {
+          accion: 'CARGAR',
+          documento: requisito?.nombre ?? null,
+          archivo: archivo.originalname,
+        });
+      } else {
+        await this.guardias.get(numeral)?.despuesDeCambiar?.(m, procesoId, acceso);
+      }
       return documento;
     };
 
@@ -557,7 +592,8 @@ export class DocumentosActividadService {
   ) {
     const trabajo = async (em: EntityManager) => {
       await this.exigirProceso(em, procesoId);
-      await this.guardias.get(numeral)?.antesDeCambiar?.(em, procesoId, 'anular', acceso);
+      const correccion = await this.correccionDe(em, procesoId, numeral, acceso);
+      if (!correccion) await this.guardias.get(numeral)?.antesDeCambiar?.(em, procesoId, 'anular', acceso);
       await exigirExpedienteAbierto(em, procesoId);
 
       const entregado = await em.getRepository(DocumentoProceso).findOne({
@@ -574,9 +610,14 @@ export class DocumentosActividadService {
       await this.traza(em, procesoId, entregado.documentoId, 'ANULAR', acceso, {
         numeral,
         documento: entregado.codigo,
+        ...(correccion ? { correccion: correccion.id } : {}),
       });
 
-      await this.guardias.get(numeral)?.despuesDeCambiar?.(em, procesoId, acceso);
+      if (correccion) {
+        await this.cadenas.anotarCambio(em, correccion, { accion: 'ANULAR', documento: entregado.codigo });
+      } else {
+        await this.guardias.get(numeral)?.despuesDeCambiar?.(em, procesoId, acceso);
+      }
     };
 
     await (manager ? trabajo(manager) : this.dataSource.transaction(trabajo));
@@ -629,14 +670,26 @@ export class DocumentosActividadService {
         );
       }
 
-      await this.guardias
-        .get(documento.numeral)
-        ?.antesDeCambiar?.(em, procesoId, 'anular', acceso);
+      const correccion: CorreccionEnRevision | null = documento.numeral
+        ? await this.correccionDe(em, procesoId, documento.numeral, acceso)
+        : null;
+      if (!correccion) {
+        await this.guardias
+          .get(documento.numeral)
+          ?.antesDeCambiar?.(em, procesoId, 'anular', acceso);
+      }
 
       await this.traza(em, procesoId, documento.id, 'ANULAR', acceso, {
         numeral: documento.numeral,
         archivo: documento.archivoNombreOriginal ?? documento.nombre,
+        ...(correccion ? { correccion: correccion.id } : {}),
       });
+      if (correccion) {
+        await this.cadenas.anotarCambio(em, correccion, {
+          accion: 'RETIRAR',
+          archivo: documento.archivoNombreOriginal ?? documento.nombre,
+        });
+      }
 
       // El soporte del CDP queda apuntado desde hiring.cdp: retirarlo daba un
       // error 500 por la llave foránea (BUG-001 de QA, 14/11). Con la 4.2 en
@@ -828,7 +881,14 @@ export class DocumentosActividadService {
       // El estudio previo devuelto vuelve a borrador; lo demás queda DEVUELTO.
       // Una aprobación o una negativa no tienen esa carrera: mientras sean la
       // última decisión, nadie ha actuado después sobre lo que se decidió.
-      if (ultima.decision === 'DEVUELTO' && actividad.estado !== 'DEVUELTO' && actividad.estado !== 'BORRADOR') {
+      // Devuelta dentro de la cadena (149) sigue en revisión, y es lo esperado.
+      const dentroDeLaCadena = ultima.devueltoAEscalon != null && actividad.estado === 'EN_REVISION';
+      if (
+        ultima.decision === 'DEVUELTO' &&
+        !dentroDeLaCadena &&
+        actividad.estado !== 'DEVUELTO' &&
+        actividad.estado !== 'BORRADOR'
+      ) {
         throw new ConflictException(
           'La actividad ya se corrigió y se volvió a enviar: ya no se adjunta soporte a la decisión anterior',
         );

@@ -6,6 +6,8 @@ import { HiringAccess } from '../../auth/hiring-access';
 import {
   AccionEscalon,
   CadenaAprobacion,
+  CambioDeCorreccion,
+  CorreccionEnRevision,
   EscalonRonda,
   PapelEscalon,
   RondaAprobacion,
@@ -23,10 +25,13 @@ import {
   TrasDecision,
   escalonCompleto,
   esResponsable,
+  leerAlCorregir,
   leerConfigDeRegla,
   mensajeDePuesto,
+  motivoParaNoCorregir,
   motivoParaNoDecidir,
   trasDecision,
+  vigentes,
 } from './cadena';
 
 /** Cómo se lee cada papel en pantalla. */
@@ -45,6 +50,9 @@ export interface DecisionPreparada {
   decision: 'APROBADO' | 'DEVUELTO' | 'NEGADO';
   tras: TrasDecision;
 }
+
+/** Lo que se puede corregir mientras se revisa (149). */
+export type QueSeCorrige = 'DOCUMENTOS' | 'DATOS';
 
 /**
  * La aprobación por escalones (migración 101): qué cadena rige, abrir una
@@ -119,6 +127,7 @@ export class CadenaAprobacionService {
       cadenaId: plantilla.id,
       nombre: plantilla.nombre,
       permiteMismoAprobador: plantilla.permiteMismoAprobador,
+      alCorregir: leerAlCorregir(plantilla.alCorregir),
       // Las guardadas antes de la 109 no traen puestos.
       escalones: plantilla.escalones.map((e) => ({ ...e, puestos: e.puestos ?? [] })),
     };
@@ -159,6 +168,8 @@ export class CadenaAprobacionService {
         cadenaId: cadena.cadenaId,
         cadenaNombre: cadena.nombre,
         permiteMismoAprobador: cadena.permiteMismoAprobador,
+        alCorregir: leerAlCorregir(cadena.alCorregir),
+        vuelveA: [],
         estado: 'EN_CURSO',
         escalonActual: 1,
         versionEnviada: actividad.version ?? 1,
@@ -180,6 +191,11 @@ export class CadenaAprobacionService {
           puestos: e.puestos ?? [],
           reglaDecision: e.reglaDecision,
           acciones: e.acciones,
+          // Lo de la 149; las cadenas de antes no lo traen y siguen como eran.
+          edicion: e.edicion ?? 'NO',
+          devuelveAlArea: e.devuelveAlArea !== false,
+          devuelveAEscalones: e.devuelveAEscalones ?? [],
+          vuelta: 1,
           estado: i === 0 ? 'PENDIENTE' : 'BLOQUEADO',
           activadoAt: i === 0 ? ahora : null,
         }),
@@ -208,6 +224,7 @@ export class CadenaAprobacionService {
       { aprobacionId: abierta.id, estado: In(['PENDIENTE', 'BLOQUEADO']) },
       { estado: 'ANULADO', resueltoAt: new Date() },
     );
+    await this.cerrarCorrecciones(em, abierta.id);
   }
 
   rondaEnCurso(em: EntityManager, procesoActividadId: string, bloquear = false) {
@@ -316,14 +333,25 @@ export class CadenaAprobacionService {
     return { roles, personaId, papeles, puestos, usuarioId: acceso.userId };
   }
 
-  private async previasDe(em: EntityManager, rondaId: string): Promise<DecisionPrevia[]> {
+  /**
+   * Las decisiones de la ronda que siguen valiendo: las de la vuelta en curso
+   * de cada escalón (149). Lo que un escalón decidió antes de que una
+   * devolución interna lo reactivara ya no cuenta.
+   */
+  private async previasDe(
+    em: EntityManager,
+    rondaId: string,
+    escalones: Pick<EscalonRonda, 'orden' | 'vuelta'>[],
+  ): Promise<DecisionPrevia[]> {
     const filas = await em.getRepository(Revision).find({ where: { aprobacionId: rondaId } });
-    return filas.map((r) => ({
+    const todas = filas.map((r) => ({
       escalon: r.escalon ?? 0,
       decision: r.decision,
       personaId: r.personaId ?? null,
       usuarioId: r.revisadoPorId ?? null,
+      vuelta: r.vuelta ?? 1,
     }));
+    return vigentes(todas, new Map(escalones.map((e) => [e.orden, e.vuelta ?? 1])));
   }
 
   /**
@@ -344,6 +372,8 @@ export class CadenaAprobacionService {
     modalidad: string | null,
     accion: AccionEscalon,
     acceso: HiringAccess,
+    /** Al devolver, a qué escalón de la cadena (149); sin dato, a quien envió. */
+    devolverA: number | null = null,
   ): Promise<DecisionPreparada> {
     if (actividad.estado !== 'EN_REVISION') {
       throw new ConflictException('La actividad no está esperando aprobación: no hay nada que decidir');
@@ -373,7 +403,7 @@ export class CadenaAprobacionService {
     if (!escalon) throw new ConflictException('Esta aprobación no tiene ningún escalón pendiente de decidir');
 
     const quien = await this.quienEs(em, actividad.procesoId, acceso, actividad.numeral);
-    const previas = await this.previasDe(em, ronda.id);
+    const previas = await this.previasDe(em, ronda.id, escalones);
 
     // Un escalón de puestos sin nadie que pueda decidirlo: se dice qué hacer.
     const { problema, cuentas: ocupantes } = await this.puestosDelEscalon(
@@ -391,6 +421,7 @@ export class CadenaAprobacionService {
       usuarioId: acceso.userId || null,
       previas,
       permiteMismoAprobador: ronda.permiteMismoAprobador,
+      devolverA: accion === 'DEVOLVER' ? devolverA : null,
     });
     if (motivo) {
       throw escalon.estado !== 'PENDIENTE' ? new ConflictException(motivo) : new ForbiddenException(motivo);
@@ -406,6 +437,11 @@ export class CadenaAprobacionService {
       escalon.orden,
       decision,
       completo,
+      {
+        devolverA: accion === 'DEVOLVER' ? devolverA : null,
+        alCorregir: ronda.alCorregir,
+        vuelveA: ronda.vuelveA ?? [],
+      },
     );
 
     return { actividad, ronda, escalon, escalones, quien, decision, tras };
@@ -431,9 +467,12 @@ export class CadenaAprobacionService {
      */
     estadoAlDevolver: EstadoActividad = 'DEVUELTO',
   ): Promise<Revision> {
-    const { actividad, ronda, escalon, quien, decision } = preparada;
+    const { actividad, ronda, escalon, escalones, quien, decision } = preparada;
+    // Devuelta dentro de la cadena (149), la actividad sigue en revisión.
     const tras =
-      decision === 'DEVUELTO' ? { ...preparada.tras, actividad: estadoAlDevolver } : preparada.tras;
+      decision === 'DEVUELTO' && preparada.tras.devueltoA === null
+        ? { ...preparada.tras, actividad: estadoAlDevolver }
+        : preparada.tras;
     const ahora = new Date();
 
     const revision = await em.save(
@@ -449,20 +488,39 @@ export class CadenaAprobacionService {
         personaId: quien.personaId,
         estadoAnterior: actividad.estado,
         estadoResultante: tras.actividad,
+        devueltoAEscalon: tras.devueltoA,
+        vuelta: escalon.vuelta ?? 1,
       } as Partial<Revision>),
     );
 
     for (const [orden, estado] of tras.escalones) {
+      // Reactivado por una devolución interna (149): empieza otra vuelta.
+      const vuelta = tras.reactivados.includes(orden)
+        ? (escalones.find((e) => e.orden === orden)?.vuelta ?? 1) + 1
+        : undefined;
+      const cambio =
+        estado === 'PENDIENTE'
+          ? { estado, activadoAt: ahora, resueltoAt: null }
+          : estado === 'BLOQUEADO'
+            ? { estado, activadoAt: null, resueltoAt: null }
+            : { estado, resueltoAt: ahora };
       await em.update(
         EscalonRonda,
         { aprobacionId: ronda.id, orden },
-        estado === 'PENDIENTE' ? { estado, activadoAt: ahora } : { estado, resueltoAt: ahora },
+        vuelta ? { ...cambio, vuelta } : cambio,
       );
     }
 
+    // Lo que corrigió el escalón queda cerrado con su decisión.
+    await this.cerrarCorrecciones(em, ronda.id, escalon.orden);
+
     ronda.estado = tras.ronda;
     ronda.escalonActual = tras.escalonActual;
-    if (tras.ronda !== 'EN_CURSO') ronda.cerradaAt = ahora;
+    ronda.vuelveA = tras.vuelveA;
+    if (tras.ronda !== 'EN_CURSO') {
+      ronda.cerradaAt = ahora;
+      await this.cerrarCorrecciones(em, ronda.id);
+    }
     await em.save(ronda);
 
     if (tras.actividad !== 'EN_REVISION') {
@@ -496,7 +554,7 @@ export class CadenaAprobacionService {
     const escalones = await em
       .getRepository(EscalonRonda)
       .find({ where: { aprobacionId: ronda.id }, order: { orden: 'ASC' } });
-    const previas = await this.previasDe(em, ronda.id);
+    const previas = await this.previasDe(em, ronda.id, escalones);
     const quien = await this.quienEs(em, actividad.procesoId, acceso, actividad.numeral);
 
     const roles = await this.nombresDeRoles(escalones.flatMap((e) => e.roles));
@@ -526,10 +584,46 @@ export class CadenaAprobacionService {
         permiteMismoAprobador: ronda.permiteMismoAprobador,
       }) === null;
 
+    // Lo que puede corregir quien mira, si le toca (149).
+    const puedeCorregir = (que: QueSeCorrige) =>
+      !!pendiente &&
+      !faltaDesignar &&
+      motivoParaNoCorregir({ escalon: pendiente, quien, usuarioId: acceso.userId || null, previas, que }) === null;
+    const correcciones = await em
+      .getRepository(CorreccionEnRevision)
+      .find({ where: { aprobacionId: ronda.id }, order: { createdAt: 'ASC' } });
+    const abierta = pendiente
+      ? correcciones.find(
+          (c) =>
+            !c.cerradaAt &&
+            c.escalon === pendiente.orden &&
+            c.vuelta === (pendiente.vuelta ?? 1) &&
+            c.abiertaPorId === (acceso.userId || null),
+        )
+      : undefined;
+    // Dónde puede devolver quien mira: el área y los escalones que su escalón nombra.
+    const destinos =
+      pendiente && puedo('DEVOLVER')
+        ? [
+            ...(pendiente.devuelveAlArea !== false
+              ? [{ escalon: null as number | null, nombre: ronda.iniciadaPor ? `Quien envió (${ronda.iniciadaPor})` : 'Quien envió' }]
+              : []),
+            ...(pendiente.devuelveAEscalones ?? [])
+              .map((o) => escalones.find((e) => e.orden === o))
+              .filter((e): e is EscalonRonda => !!e)
+              .map((e) => ({ escalon: e.orden as number | null, nombre: `${e.orden}. ${e.nombre}` })),
+          ]
+        : [];
+    const devueltaPor = (orden: number) => {
+      const d = [...decisiones].reverse().find((x) => x.devueltoAEscalon === orden);
+      return d ? { escalon: d.escalon, revisadoPor: d.revisadoPor, observaciones: d.observaciones, fecha: d.createdAt } : null;
+    };
+
     return {
       id: ronda.id,
       ronda: ronda.ronda,
       nombre: ronda.cadenaNombre,
+      alCorregir: ronda.alCorregir,
       estado: viva ? 'EN_CURSO' : ronda.estado === 'EN_CURSO' ? 'CANCELADA' : ronda.estado,
       escalonActual: viva ? ronda.escalonActual : null,
       iniciadaPor: ronda.iniciadaPor,
@@ -551,12 +645,49 @@ export class CadenaAprobacionService {
           : null,
       /** A quién espera, dicho para cualquiera que mire. */
       espera: problemaPendiente,
+      /** A dónde puede devolver quien mira (149); `escalon: null` es quien envió. */
+      destinos,
+      /**
+       * Quién decide si el escalón que espera aprueba (149): con una
+       * devolución interna de por medio no es el siguiente por número sino
+       * quien la devolvió. `null` si aprobar ahí es la aprobación definitiva.
+       */
+      siguiente: (() => {
+        if (!pendiente) return null;
+        const t = trasDecision(escalones.map((e) => e.orden), pendiente.orden, 'APROBADO', true, {
+          vuelveA: ronda.vuelveA ?? [],
+          alCorregir: ronda.alCorregir,
+        });
+        const e = t.activado ? escalones.find((x) => x.orden === t.activado) : undefined;
+        return e ? { orden: e.orden, nombre: e.nombre } : null;
+      })(),
+      /** Qué puede corregir quien mira mientras revisa (149). */
+      corregir: { documentos: puedeCorregir('DOCUMENTOS'), datos: puedeCorregir('DATOS') },
+      /** La corrección que quien mira tiene abierta, si la tiene. */
+      correccionAbierta: abierta ? { id: abierta.id, nota: abierta.nota, cambios: abierta.cambios } : null,
+      /**
+       * Si el escalón que espera recibió la actividad de vuelta de otro
+       * escalón (149): quién, cuándo y qué le pidió.
+       */
+      devueltaPor: viva && pendiente && (pendiente.vuelta ?? 1) > 1 ? devueltaPor(pendiente.orden) : null,
+      correcciones: correcciones.map((c) => ({
+        id: c.id,
+        escalon: c.escalon,
+        escalonNombre: c.escalonNombre,
+        nota: c.nota,
+        abiertaPor: c.abiertaPor,
+        fecha: c.createdAt,
+        cambios: c.cambios,
+        cerrada: !!c.cerradaAt,
+      })),
       escalones: escalones.map((e) => ({
         orden: e.orden,
         nombre: e.nombre,
         estado: e.estado,
         reglaDecision: e.reglaDecision,
         acciones: e.acciones,
+        edicion: e.edicion ?? 'NO',
+        vuelta: e.vuelta ?? 1,
         // Los puestos con el nombre de quien los ocupa: «Andrés Rojas (Abogado)».
         responsables: [
           ...(dePuestos.get(e.orden)?.textos ?? []),
@@ -568,7 +699,14 @@ export class CadenaAprobacionService {
         resueltoAt: e.resueltoAt,
         decisiones: decisiones
           .filter((d) => d.escalon === e.orden)
-          .map((d) => ({ decision: d.decision, revisadoPor: d.revisadoPor, fecha: d.createdAt })),
+          .map((d) => ({
+            decision: d.decision,
+            revisadoPor: d.revisadoPor,
+            fecha: d.createdAt,
+            devueltoA: d.devueltoAEscalon ?? null,
+            // Si sigue valiendo o una devolución interna la dejó atrás (149).
+            vigente: (d.vuelta ?? 1) === (e.vuelta ?? 1),
+          })),
       })),
     };
   }
@@ -686,7 +824,10 @@ export class CadenaAprobacionService {
          )
          AND NOT EXISTS (
            SELECT 1 FROM hiring.revisiones v
+           -- Solo las de la vuelta en curso de su escalón (149).
+           JOIN hiring.aprobacion_escalones ve ON ve.aprobacion_id = v.aprobacion_id AND ve.orden = v.escalon
             WHERE v.aprobacion_id = r.id
+              AND COALESCE(v.vuelta, 1) = ve.vuelta
               AND v.decision = 'APROBADO'
               AND (($2 <> '' AND v.persona_id::text = $2) OR ($3 <> '' AND v.revisado_por_id = $3))
               AND (v.escalon = e.orden OR NOT r.permite_mismo_aprobador)
@@ -703,6 +844,164 @@ export class CadenaAprobacionService {
       if (!f.solo_por_puesto || (await this.alcance.puedeEn(acceso, 'aprobar', f.numeral))) quedan.push(f);
     }
     return quedan.map(({ solo_por_puesto: _, ...f }) => f);
+  }
+
+  // ------------------------------------------- corregir en la revisión --
+
+  /**
+   * El escalón que espera y la ronda, si quien mira puede corregir ahora lo
+   * enviado (149); si no, por qué. No escribe nada.
+   */
+  async comoCorrector(
+    em: EntityManager,
+    actividad: ProcesoActividad,
+    acceso: HiringAccess,
+    que: QueSeCorrige,
+  ): Promise<{ ronda: RondaAprobacion; escalon: EscalonRonda } | { motivo: string }> {
+    if (actividad.estado !== 'EN_REVISION') return { motivo: 'La actividad no está en revisión' };
+    const ronda = await this.rondaEnCurso(em, actividad.id);
+    if (!ronda) return { motivo: 'La actividad no está en revisión' };
+    const escalones = await em
+      .getRepository(EscalonRonda)
+      .find({ where: { aprobacionId: ronda.id }, order: { orden: 'ASC' } });
+    const escalon = escalones.find((e) => e.estado === 'PENDIENTE');
+    if (!escalon) return { motivo: 'Ningún escalón está revisando ahora' };
+    const quien = await this.quienEs(em, actividad.procesoId, acceso, actividad.numeral);
+    const previas = await this.previasDe(em, ronda.id, escalones);
+    const motivo = motivoParaNoCorregir({ escalon, quien, usuarioId: acceso.userId || null, previas, que });
+    return motivo ? { motivo } : { ronda, escalon };
+  }
+
+  /**
+   * Si quien mira puede corregir la actividad del proceso ahora (149). Lo usa
+   * el guard de permisos: quien revisa suele tener el permiso de aprobar y no
+   * el de editar, y su escalón es lo que le deja corregir.
+   */
+  async puedeCorregir(procesoId: string, numeral: string, acceso: HiringAccess, que: QueSeCorrige = 'DOCUMENTOS') {
+    const actividad = await this.dataSource.manager
+      .getRepository(ProcesoActividad)
+      .findOne({ where: { procesoId, numeral } });
+    if (!actividad) return false;
+    return !('motivo' in (await this.comoCorrector(this.dataSource.manager, actividad, acceso, que)));
+  }
+
+  /**
+   * Abre la corrección de quien revisa, con la nota de qué va a corregir
+   * (149). Si ya tenía una abierta en esta vuelta, se le cambia la nota: es la
+   * misma corrección.
+   */
+  async abrirCorreccion(
+    em: EntityManager,
+    actividad: ProcesoActividad,
+    nota: string,
+    acceso: HiringAccess,
+  ): Promise<{ correccion: CorreccionEnRevision; ronda: RondaAprobacion; escalon: EscalonRonda }> {
+    const texto = nota?.trim() ?? '';
+    if (texto.length < 5) {
+      throw new ConflictException('Escribe qué vas a corregir: es lo que le llega al área');
+    }
+    const como = await this.comoCorrector(em, actividad, acceso, 'DOCUMENTOS');
+    if ('motivo' in como) throw new ForbiddenException(como.motivo);
+    const { ronda, escalon } = como;
+
+    const repo = em.getRepository(CorreccionEnRevision);
+    const abierta = await repo.findOne({
+      where: {
+        aprobacionId: ronda.id,
+        escalon: escalon.orden,
+        vuelta: escalon.vuelta ?? 1,
+        abiertaPorId: acceso.userId || IsNull(),
+        cerradaAt: IsNull(),
+      },
+    });
+    if (abierta) {
+      abierta.nota = texto;
+      return { correccion: await repo.save(abierta), ronda, escalon };
+    }
+    const correccion = await repo.save(
+      repo.create({
+        aprobacionId: ronda.id,
+        procesoActividadId: actividad.id,
+        escalon: escalon.orden,
+        vuelta: escalon.vuelta ?? 1,
+        escalonNombre: escalon.nombre,
+        nota: texto,
+        abiertaPor: acceso.userName ?? null,
+        abiertaPorId: acceso.userId || null,
+        cambios: [],
+      }),
+    );
+    return { correccion, ronda, escalon };
+  }
+
+  /**
+   * Para los servicios que cambian lo enviado: si quien cambia es el escalón
+   * que revisa, la corrección abierta donde anotarlo (149).
+   *
+   * - `null`: no es una corrección —quien cambia no es el escalón que revisa, o
+   *   la actividad no está en revisión—, y rige lo de siempre.
+   * - Lanza si es el escalón que revisa pero no puede corregir eso, o si no
+   *   abrió la corrección: sin nota, el área no sabría qué le cambiaron.
+   */
+  async correccionEnCurso(
+    em: EntityManager,
+    procesoId: string,
+    numeral: string,
+    acceso: HiringAccess,
+    que: QueSeCorrige,
+  ): Promise<CorreccionEnRevision | null> {
+    const actividad = await em.getRepository(ProcesoActividad).findOne({ where: { procesoId, numeral } });
+    if (!actividad || actividad.estado !== 'EN_REVISION') return null;
+    const ronda = await this.rondaEnCurso(em, actividad.id);
+    if (!ronda) return null;
+    const escalones = await em.getRepository(EscalonRonda).find({ where: { aprobacionId: ronda.id } });
+    const escalon = escalones.find((e) => e.estado === 'PENDIENTE');
+    if (!escalon) return null;
+    const quien = await this.quienEs(em, procesoId, acceso, numeral);
+    // Un escalón que no corrige no convierte nada en corrección: rige lo de siempre.
+    if ((escalon.edicion ?? 'NO') === 'NO' || !esResponsable(escalon, quien)) return null;
+    const previas = await this.previasDe(em, ronda.id, escalones);
+    const motivo = motivoParaNoCorregir({ escalon, quien, usuarioId: acceso.userId || null, previas, que });
+    if (motivo) throw new ForbiddenException(motivo);
+
+    const abierta = await em.getRepository(CorreccionEnRevision).findOne({
+      where: {
+        aprobacionId: ronda.id,
+        escalon: escalon.orden,
+        vuelta: escalon.vuelta ?? 1,
+        abiertaPorId: acceso.userId || IsNull(),
+        cerradaAt: IsNull(),
+      },
+    });
+    if (!abierta) {
+      throw new ConflictException('Antes de cambiar algo, escribe qué vas a corregir: es lo que le llega al área');
+    }
+    return abierta;
+  }
+
+  /** Anota un cambio en la corrección abierta (149). Solo se añade. */
+  async anotarCambio(
+    em: EntityManager,
+    correccion: CorreccionEnRevision,
+    cambio: Omit<CambioDeCorreccion, 'at'>,
+  ) {
+    await em.query(
+      `UPDATE hiring.correcciones_en_revision
+          SET cambios = cambios || $2::jsonb
+        WHERE id = $1`,
+      [correccion.id, JSON.stringify([{ ...cambio, at: new Date().toISOString() }])],
+    );
+  }
+
+  /** Cierra las correcciones abiertas de la ronda, o solo las de un escalón. */
+  private async cerrarCorrecciones(em: EntityManager, rondaId: string, escalon?: number) {
+    await em.update(
+      CorreccionEnRevision,
+      escalon === undefined
+        ? { aprobacionId: rondaId, cerradaAt: IsNull() }
+        : { aprobacionId: rondaId, escalon, cerradaAt: IsNull() },
+      { cerradaAt: new Date() },
+    );
   }
 
   // ---------------------------------------------------------------- nombres --

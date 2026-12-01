@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import { ArrowRight, Ban, Check, Scale, Undo2 } from 'lucide-react';
 
 import { contratacionService } from '../../services/contratacionService';
-import { AccionEscalon, EvidenciaFirmaOtp } from '../../types';
+import { AccionEscalon, EvidenciaFirmaOtp, RondaDeAprobacion } from '../../types';
 import { Modal } from '../shared/Modal';
 import { useFirma } from '../shared/useFirma';
 import { ElegirSoportes } from '../shared/ElegirSoportes';
 import { adjuntarSoportes } from '../shared/usarAprobacion';
+import { Destino, DestinoDeDevolucion, destinoInicial } from '../shared/DestinoDeDevolucion';
 
 type Accion = 'aprobar' | 'devolver' | 'negar';
 
@@ -37,6 +38,8 @@ interface Props {
    * ratifica la modalidad ni cierra la 3.4, solo pasa el estudio.
    */
   siguiente?: string | null;
+  /** La ronda en curso: a dónde puede devolver quien decide (149). */
+  ronda?: RondaDeAprobacion | null;
 }
 
 /**
@@ -60,7 +63,10 @@ export function DecisionEstudioPrevio({
   modalidad,
   acciones = ['APROBAR', 'DEVOLVER', 'NEGAR'],
   siguiente = null,
+  ronda = null,
 }: Props) {
+  /** A quién se devuelve (149): el área, o un escalón de la cadena. */
+  const [destino, setDestino] = useState<Destino>(null);
   const [accion, setAccion] = useState<Accion | null>(null);
   const [observaciones, setObservaciones] = useState('');
   const [soportes, setSoportes] = useState<File[]>([]);
@@ -72,6 +78,7 @@ export function DecisionEstudioPrevio({
 
   const abrir = (a: Accion) => {
     setAccion(a);
+    setDestino(destinoInicial(ronda));
     setObservaciones('');
     setSoportes([]);
     setError(null);
@@ -90,7 +97,7 @@ export function DecisionEstudioPrevio({
         await contratacionService.negar(procesoId, observaciones.trim());
         await adjuntarSoportes(procesoId, '3.1', soportes, 'Se negó');
       } else {
-        await contratacionService.devolver(procesoId, observaciones.trim());
+        await contratacionService.devolver(procesoId, observaciones.trim(), destino);
         await adjuntarSoportes(procesoId, '3.1', soportes);
       }
       setAccion(null);
@@ -181,7 +188,9 @@ export function DecisionEstudioPrevio({
               ? // Se dice lo que de verdad va a pasar, y que no tiene vuelta:
                 // es la única decisión de la pantalla que no se puede deshacer.
                 'La contratación no procede. El proceso termina aquí y no admite reenvío.'
-              : 'Vuelve al área para que lo corrija; al reenviarlo, la revisión empieza otra vez desde el primer escalón'
+              : destino !== null
+                ? 'Sigue en revisión: el escalón al que lo devuelves lo corrige o lo decide otra vez'
+                : 'Vuelve al área para que lo corrija; al reenviarlo, la revisión empieza otra vez desde el primer escalón'
         }
         icon={
           accion === 'aprobar' ? (
@@ -287,8 +296,11 @@ export function DecisionEstudioPrevio({
         {accion === 'devolver' && (
           <>
             <p className="text-[11px] text-gray-500 mt-2 mb-0">
-              Sin observaciones el área no sabría qué corregir, por eso son obligatorias.
+              Sin observaciones no sabrían qué corregir, por eso son obligatorias.
             </p>
+            <div className="mt-3">
+              <DestinoDeDevolucion ronda={ronda} valor={destino} onCambio={setDestino} />
+            </div>
             <div className="mt-3">
               <ElegirSoportes
                 archivos={soportes}

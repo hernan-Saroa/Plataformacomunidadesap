@@ -86,4 +86,39 @@ describe('CadenasDeAprobacion', () => {
     expect(screen.getByRole('checkbox', { name: 'Aprobar' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: 'Negar' })).not.toBeChecked();
   });
+
+  /*
+   * Corregir y devolver dentro de la cadena (149): el caso del cliente, la jefa
+   * le devuelve al escalón anterior. Se guarda por número, aunque se haya
+   * reordenado antes de guardar.
+   */
+  it('guarda a qué escalón devuelve cada uno y qué corrige, por su número de hoy', async () => {
+    vi.spyOn(contratacionService, 'cadenasDeAprobacion').mockResolvedValue([cadena] as never);
+    const guardar = vi.spyOn(contratacionService, 'guardarCadenaDeAprobacion').mockResolvedValue({ id: 'c-1' });
+    render(<CadenasDeAprobacion />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /Editar/ }));
+    await userEvent.click(screen.getByRole('checkbox', { name: '1. Técnico' }));
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Qué corrige el escalón 1 mientras revisa' }),
+      'DOCUMENTOS_Y_DATOS',
+    );
+    expect(screen.getByText(/Vuelve directo a quien se lo devolvió/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Guardar la cadena/ }));
+
+    const datos = guardar.mock.calls[0][1];
+    expect(datos.alCorregir).toBe('DIRECTO');
+    expect(datos.escalones[0]).toMatchObject({ edicion: 'DOCUMENTOS_Y_DATOS', devuelveAEscalones: [] });
+    expect(datos.escalones[1]).toMatchObject({ devuelveAlArea: true, devuelveAEscalones: [1] });
+  });
+
+  it('el primer escalón solo devuelve al área', async () => {
+    vi.spyOn(contratacionService, 'cadenasDeAprobacion').mockResolvedValue([] as never);
+    render(<CadenasDeAprobacion />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /Nueva cadena/ }));
+
+    expect(screen.getByRole('checkbox', { name: 'Quien la envió (el área)' })).toBeChecked();
+    expect(screen.getByText('El primer escalón solo puede devolver al área.')).toBeInTheDocument();
+  });
 });
