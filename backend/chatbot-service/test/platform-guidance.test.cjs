@@ -47,7 +47,8 @@ test('las instrucciones de navegación no sustituyen contenido documental ni con
   assert(platformGuidance('Como solicito mi certificado laboral?').includes('/solicitar-certificado-laboral'));
   assert(!platformGuidance('Como solicito mi certificado laboral?').includes('/certificacion-titulos-graduados'));
   for (const question of ['Según Isolución, cómo verifico títulos?', 'Cuáles son los requisitos de títulos?',
-    'Objetivo del certificado laboral', 'Cómo consultar el contenido del procedimiento de verificación de títulos?']) {
+    'Objetivo del certificado laboral', 'Cómo consultar el contenido del procedimiento de verificación de títulos?',
+    '¿Cómo se aprueba un pago de viáticos?']) {
     assert.equal(platformGuidance(question), undefined);
   }
 });

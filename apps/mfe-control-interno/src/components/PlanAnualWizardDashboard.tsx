@@ -37,7 +37,7 @@ import { VistaAprobadorPlanAnual } from './VistaAprobadorPlanAnual';
 
 // a️ IMPORTACIN OBLIGATORIA DE REGLAS DE NEGOCIO Y CUMPLIMIENTO NORMATIVO
 import { REGLAS_NEGOCIO_OCIG } from '../config/reglas-negocio-ocig';
-import { normalizarRolOcigOperativo } from '../config/roles-ocig-operativos';
+import { ROL_OCI_JEFE, cumpleConAlgunRolOci, normalizarRolOcigOperativo, tieneRolOci } from '../config/roles-ocig-operativos';
 import { createPortal } from 'react-dom';
 // Hook para sincronizar evidencias con backend y API de auditores
 import {
@@ -85,9 +85,16 @@ interface Auditor {
   idPerson?: string;
   idTercero?: string;
   configId?: string;
+  /** Roles además del principal (cargo), p. ej. el Jefe OCI que también audita (EFDS-2452) */
+  rolesAdicionales?: string[];
 }
 
 const NOMBRES_PERSONA_INVALIDOS = new Set(['usuario sin nombre', 'sin nombre']);
+
+/** Clave de una actividad del asistente mientras conserva su identificador provisional (EFDS-2450). */
+export function claveActividadAsistente(rolNumero: unknown, idProvisional: unknown): string {
+  return `${rolNumero}::${idProvisional}`;
+}
 
 /** Plan en estado borrador (editable en el wizard; no bloquea la vigencia). */
 export function esEstadoPlanBorrador(estado?: string | null): boolean {
@@ -96,6 +103,30 @@ export function esEstadoPlanBorrador(estado?: string | null): boolean {
     .replace(/_/g, '-')
     .trim();
   return e === 'borrador';
+}
+
+/**
+ * Vigencia que se propone al crear un plan anual (EFDS-2502): el año siguiente al del plan en
+ * ejecución y, si ese año ya tiene plan, el siguiente libre. Sin plan en ejecución, desde el año
+ * actual. Antes proponía el primer año libre contando desde 2020.
+ */
+export function vigenciaPropuestaPlanAnual(
+  planes: Array<{ vigencia?: number | null; estado?: string | null }>,
+  anioActual: number,
+): number {
+  const conPlan = new Set(planes.map((p) => Number(p.vigencia)).filter((v) => !isNaN(v)));
+  const enEjecucion = planes
+    .filter((p) => {
+      const e = String(p.estado ?? '').toLowerCase().replace(/_/g, '-').trim();
+      return e === 'en-ejecucion' || e === 'vigente';
+    })
+    .map((p) => Number(p.vigencia))
+    .filter((v) => !isNaN(v));
+  const desde = enEjecucion.length > 0 ? Math.max(...enEjecucion) + 1 : anioActual;
+  for (let anio = desde; anio <= 2100; anio += 1) {
+    if (!conPlan.has(anio)) return anio;
+  }
+  return desde;
 }
 
 function nombreProfesionalOCIVisible(nombre?: string | null): boolean {
@@ -221,6 +252,7 @@ function mapearProfesionalesOCIGDesdeApi(data: any[]): Auditor[] {
       idTercero: id,
       nombre: String(config.nombre).trim(),
       cargo: String(normalizarRolOcigOperativo(config.rolOcig || config.rolOCI || config.cargo)),
+      rolesAdicionales: Array.isArray(config.rolesAdicionales) ? config.rolesAdicionales : [],
       email: config.email || '',
       configId: config.id,
     });
@@ -979,8 +1011,103 @@ function mergeRolesConfigResponsablesFromDraft(base: RolConfig[], draft: RolConf
   });
 }
 
+/**
+ * Selección con la que arranca un plan nuevo: las actividades de la plantilla de cada rol, todas
+ * marcadas, con sus cortes según la periodicidad y las tareas repartidas en esos cortes.
+ */
+function rolesConfigIniciales(vigencia: number): RolConfig[] {
+  return ROLES_DECRETO_648.map(rol => {
+    const actividades = getActividadesPorRol(rol.numero);
+    
+    // a Auto-generar puntos de control según la periodicidad de cada actividad
+    const actividadesConPuntos = actividades.map((act, idx) => {
+      const uniqueId = `rol-${rol.numero}-act-${idx}`;
+      const año = Number(vigencia || new Date().getFullYear());
+
+      // Las actividades del Rol 4 que se alimentan solas (auditorías y planes de
+      // mejoramiento) también llevan sus cortes según el "Control": mensual o trimestral (EFDS-2237).
+      const mkPC = (pcId: string, orden: number, fi: string, ff: string): PuntoControl => ({
+        id: pcId, orden, nombre: `Corte ${orden}`, descripcion: '',
+        fechaProgramada: fi, fechaSeguimiento: ff,
+        fechaReal: null, responsable: '', estado: 'pendiente' as const, observaciones: '', evidencias: []
+      });
+      const ctrl = (act.control || '').toLowerCase();
+      let puntosDefault: PuntoControl[];
+      let frecuencia: FrecuenciaPuntoControl = 'trimestral';
+      if (ctrl.includes('semestral')) {
+        frecuencia = 'semestral';
+        puntosDefault = [
+          mkPC(`pc-${uniqueId}-1`, 1, `${año}-01-01`, `${año}-06-30`),
+          mkPC(`pc-${uniqueId}-2`, 2, `${año}-07-01`, `${año}-12-31`),
+        ];
+      } else if (ctrl.includes('cuatrimestral')) {
+        frecuencia = 'cuatrimestral';
+        puntosDefault = [
+          mkPC(`pc-${uniqueId}-1`, 1, `${año}-01-01`, `${año}-04-30`),
+          mkPC(`pc-${uniqueId}-2`, 2, `${año}-05-01`, `${año}-08-31`),
+          mkPC(`pc-${uniqueId}-3`, 3, `${año}-09-01`, `${año}-12-31`),
+        ];
+      } else if (ctrl.includes('trimestral')) {
+        frecuencia = 'trimestral';
+        puntosDefault = [
+          mkPC(`pc-${uniqueId}-1`, 1, `${año}-01-01`, `${año}-03-31`),
+          mkPC(`pc-${uniqueId}-2`, 2, `${año}-04-01`, `${año}-06-30`),
+          mkPC(`pc-${uniqueId}-3`, 3, `${año}-07-01`, `${año}-09-30`),
+          mkPC(`pc-${uniqueId}-4`, 4, `${año}-10-01`, `${año}-12-31`),
+        ];
+      } else if (ctrl.includes('anual')) {
+        frecuencia = 'anual';
+        puntosDefault = [
+          mkPC(`pc-${uniqueId}-1`, 1, `${año}-01-01`, `${año}-12-31`),
+        ];
+      } else if (ctrl.includes('mensual')) {
+        frecuencia = 'mensual';
+        puntosDefault = Array.from({length: 12}, (_, i) => {
+          const m = (i+1).toString().padStart(2, '0');
+          const lastDay = new Date(año, i+1, 0).getDate().toString().padStart(2, '0');
+          return mkPC(`pc-${uniqueId}-${i+1}`, i+1, `${año}-${m}-01`, `${año}-${m}-${lastDay}`);
+        });
+      } else {
+        // Default: anual para actividades sin periodicidad definida
+        frecuencia = 'anual';
+        puntosDefault = [
+          mkPC(`pc-${uniqueId}-1`, 1, act.fechaInicio || `${año}-01-01`, act.fechaFin || `${año}-12-31`),
+        ];
+      }
+      puntosDefault = alinearCortesConFechasOficiales(puntosDefault, act, año);
+
+      // Auto-asignar tareas al corte correspondiente (tarea N -> corte N)
+      const tareasConCorte = (act.tareasSeguimiento || []).map((t, tIdx) => ({
+        ...t,
+        puntoControlId: puntosDefault[tIdx % puntosDefault.length]?.id,
+      }));
+      return {
+        ...act,
+        id: uniqueId,
+        tipoEvidencia: 'SOLO_CHECK' as const,
+        fechaInicio: act.fechaInicio || `${año}-01-01`,
+        fechaFin: act.fechaFin || `${año}-12-31`,
+        fechaCorte: puntosDefault[puntosDefault.length - 1]?.fechaSeguimiento || `${año}-12-31`,
+        puntosControl: puntosDefault,
+        frecuenciaPuntosControl: frecuencia,
+        tareasSeguimiento: tareasConCorte,
+      };
+    });
+    
+    return {
+      ...rol,
+      actividadesSeleccionadas: actividadesConPuntos,
+      actividadesCustom: [],
+      responsables: []
+    };
+  });
+}
+
 /** Reconstruye roles del paso 2 desde un plan ya guardado (edición / borrador cargado). */
-function buildRolesConfigFromPlanAnual(plan: PlanAnual): RolConfig[] {
+function buildRolesConfigFromPlanAnual(
+  plan: PlanAnual,
+  opciones?: { proponerSeleccionInicial?: boolean },
+): RolConfig[] {
   if (!plan?.roles?.length) {
     return ROLES_DECRETO_648.map((rolDef) => ({
       ...rolDef,
@@ -996,6 +1123,18 @@ function buildRolesConfigFromPlanAnual(plan: PlanAnual): RolConfig[] {
       responsables: [],
     }));
   }
+
+  // Un borrador que tiene sus roles pero ninguna actividad es un plan cuya creación quedó a medias:
+  // los roles los crea el servidor y las actividades las guarda el asistente después. Se le propone
+  // la selección inicial completa, como a un plan nuevo, en vez de abrirlo todo desmarcado; al
+  // guardar quedan creadas una sola vez (EFDS-2450).
+  const borradorSinActividades =
+    opciones?.proponerSeleccionInicial === true &&
+    esEstadoPlanBorrador(plan.estado) &&
+    plan.roles.every((r) => !(r.actividades || []).some((a: any) => a?.activo !== false));
+  const seleccionInicial = borradorSinActividades
+    ? rolesConfigIniciales(Number(plan.vigencia ?? (plan as { año?: number }).año ?? new Date().getFullYear()))
+    : null;
 
   const standardRoles = ROLES_DECRETO_648.map((rolDef) => {
     const rolEdit = plan.roles.find((r) => (r.rol_numero ?? r.numero) === rolDef.numero);
@@ -1106,7 +1245,8 @@ function buildRolesConfigFromPlanAnual(plan: PlanAnual): RolConfig[] {
     return {
       ...rolDef,
       id: rolEdit.id,
-      actividadesSeleccionadas: actividadesSeleccionadas as any,
+      actividadesSeleccionadas: (seleccionInicial?.find((r) => r.numero === rolDef.numero)?.actividadesSeleccionadas ??
+        actividadesSeleccionadas) as any,
       actividadesCustom: actividadesCustom as any,
       responsables: mapResponsablesRolDesdeBackend(rolEdit),
       activo: rolEdit.activo !== false,
@@ -1905,7 +2045,11 @@ interface WizardCreacionProps {
     fechaFin: string,
     comiteAprobacion?: Auditor[],
     ordenAprobacion?: 'secuencial' | 'paralelo',
-    opciones?: { silencioso?: boolean },
+    opciones?: {
+      silencioso?: boolean;
+      /** Recibe el identificador real de las actividades guardadas con uno provisional. */
+      alResolverIds?: (ids: Record<string, string>) => void;
+    },
   ) => Promise<boolean>;
   onTerminado?: () => void;
   planesExistentes?: PlanAnual[];
@@ -1999,13 +2143,20 @@ export function WizardCreacion({ planAEditar, pasoInicial, soloLectura = false, 
   const vigenciasDisponibles = Array.from({ length: 2100 - 2020 + 1 }, (_, i) => 2020 + i)
     .filter((y) => !vigenciasBloqueadas.includes(y));
 
+  const vigenciaPropuesta = useMemo(
+    () => vigenciaPropuestaPlanAnual(planesOtros, anioActual),
+    [planesOtros, anioActual],
+  );
+  /** La vigencia ya la fijó algo distinto de la propuesta (plan que se edita, borrador o el usuario). */
+  const vigenciaFijadaRef = useRef(
+    Boolean(planAEditar?.vigencia) || Boolean(draft?.vigencia && !vigenciasBloqueadas.includes(draft.vigencia)),
+  );
+
   const [vigencia, setVigencia] = useState(() => {
     if (planAEditar?.vigencia) return planAEditar.vigencia;
     // Si hay draft, usarlo SOLO si la vigencia sigue disponible
     if (draft?.vigencia && !vigenciasBloqueadas.includes(draft.vigencia)) return draft.vigencia;
-    
-    // Auto-seleccionar el primer año disponible
-    return vigenciasDisponibles[0] || anioActual;
+    return vigenciaPropuesta;
   });
   
   const vigenciaInicial = planAEditar?.vigencia ?? vigencia;
@@ -2129,7 +2280,9 @@ export function WizardCreacion({ planAEditar, pasoInicial, soloLectura = false, 
         
         // Filtrar solo los que son Jefe OCI
         const jefes = profesionales.filter((a: Auditor) => 
-          a.cargo === 'Jefe OCI' || a.cargo.toLowerCase().includes('jefe')
+          a.cargo === 'Jefe OCI' || a.cargo.toLowerCase().includes('jefe') ||
+          // También quien tiene Jefe OCI como rol adicional (EFDS-2452)
+          cumpleConAlgunRolOci(a, (rol) => tieneRolOci(rol, ROL_OCI_JEFE))
         );
         setJefesOCI(jefes.length > 0 ? jefes : profesionales);
         
@@ -2188,96 +2341,37 @@ export function WizardCreacion({ planAEditar, pasoInicial, soloLectura = false, 
 
     // 2. Si no hay borrador pero hay un plan para editar, mapearlo desde el backend
     if (planAEditar && planAEditar.roles) {
-      return buildRolesConfigFromPlanAnual(planAEditar);
+      return buildRolesConfigFromPlanAnual(planAEditar, { proponerSeleccionInicial: !soloLectura });
     }
 
     // Comportamiento por defecto (nuevo plan sin borrador)
-    return ROLES_DECRETO_648.map(rol => {
-      const actividades = getActividadesPorRol(rol.numero);
-      
-      // a Auto-generar puntos de control según la periodicidad de cada actividad
-      const actividadesConPuntos = actividades.map((act, idx) => {
-        const uniqueId = `rol-${rol.numero}-act-${idx}`;
-        const año = Number(vigencia || new Date().getFullYear());
+    return rolesConfigIniciales(Number(vigencia || new Date().getFullYear()));
+  });
 
-        // Las actividades del Rol 4 que se alimentan solas (auditorías y planes de
-        // mejoramiento) también llevan sus cortes según el "Control": mensual o trimestral (EFDS-2237).
-        const mkPC = (pcId: string, orden: number, fi: string, ff: string): PuntoControl => ({
-          id: pcId, orden, nombre: `Corte ${orden}`, descripcion: '',
-          fechaProgramada: fi, fechaSeguimiento: ff,
-          fechaReal: null, responsable: '', estado: 'pendiente' as const, observaciones: '', evidencias: []
-        });
-        const ctrl = (act.control || '').toLowerCase();
-        let puntosDefault: PuntoControl[];
-        let frecuencia: FrecuenciaPuntoControl = 'trimestral';
-        if (ctrl.includes('semestral')) {
-          frecuencia = 'semestral';
-          puntosDefault = [
-            mkPC(`pc-${uniqueId}-1`, 1, `${año}-01-01`, `${año}-06-30`),
-            mkPC(`pc-${uniqueId}-2`, 2, `${año}-07-01`, `${año}-12-31`),
-          ];
-        } else if (ctrl.includes('cuatrimestral')) {
-          frecuencia = 'cuatrimestral';
-          puntosDefault = [
-            mkPC(`pc-${uniqueId}-1`, 1, `${año}-01-01`, `${año}-04-30`),
-            mkPC(`pc-${uniqueId}-2`, 2, `${año}-05-01`, `${año}-08-31`),
-            mkPC(`pc-${uniqueId}-3`, 3, `${año}-09-01`, `${año}-12-31`),
-          ];
-        } else if (ctrl.includes('trimestral')) {
-          frecuencia = 'trimestral';
-          puntosDefault = [
-            mkPC(`pc-${uniqueId}-1`, 1, `${año}-01-01`, `${año}-03-31`),
-            mkPC(`pc-${uniqueId}-2`, 2, `${año}-04-01`, `${año}-06-30`),
-            mkPC(`pc-${uniqueId}-3`, 3, `${año}-07-01`, `${año}-09-30`),
-            mkPC(`pc-${uniqueId}-4`, 4, `${año}-10-01`, `${año}-12-31`),
-          ];
-        } else if (ctrl.includes('anual')) {
-          frecuencia = 'anual';
-          puntosDefault = [
-            mkPC(`pc-${uniqueId}-1`, 1, `${año}-01-01`, `${año}-12-31`),
-          ];
-        } else if (ctrl.includes('mensual')) {
-          frecuencia = 'mensual';
-          puntosDefault = Array.from({length: 12}, (_, i) => {
-            const m = (i+1).toString().padStart(2, '0');
-            const lastDay = new Date(año, i+1, 0).getDate().toString().padStart(2, '0');
-            return mkPC(`pc-${uniqueId}-${i+1}`, i+1, `${año}-${m}-01`, `${año}-${m}-${lastDay}`);
-          });
-        } else {
-          // Default: anual para actividades sin periodicidad definida
-          frecuencia = 'anual';
-          puntosDefault = [
-            mkPC(`pc-${uniqueId}-1`, 1, act.fechaInicio || `${año}-01-01`, act.fechaFin || `${año}-12-31`),
-          ];
-        }
-        puntosDefault = alinearCortesConFechasOficiales(puntosDefault, act, año);
-
-        // Auto-asignar tareas al corte correspondiente (tarea N -> corte N)
-        const tareasConCorte = (act.tareasSeguimiento || []).map((t, tIdx) => ({
-          ...t,
-          puntoControlId: puntosDefault[tIdx % puntosDefault.length]?.id,
-        }));
+  /**
+   * Al guardar, cada actividad nueva recibe su identificador real. El asistente lo adopta en el acto,
+   * sin tocar lo que el usuario esté editando; si se quedara con el provisional, el siguiente
+   * guardado la tomaría por nueva y la crearía otra vez (EFDS-2450).
+   */
+  const adoptarIdsDeActividades = useCallback((ids: Record<string, string>) => {
+    setRolesConfig((previo) => {
+      let huboCambio = false;
+      const siguiente = previo.map((rol) => {
+        const conIdReal = <T extends { id: string }>(act: T): T => {
+          const idReal = ids[claveActividadAsistente(rol.numero, act.id)];
+          if (!idReal || idReal === act.id) return act;
+          huboCambio = true;
+          return { ...act, id: idReal };
+        };
         return {
-          ...act,
-          id: uniqueId,
-          tipoEvidencia: 'SOLO_CHECK' as const,
-          fechaInicio: act.fechaInicio || `${año}-01-01`,
-          fechaFin: act.fechaFin || `${año}-12-31`,
-          fechaCorte: puntosDefault[puntosDefault.length - 1]?.fechaSeguimiento || `${año}-12-31`,
-          puntosControl: puntosDefault,
-          frecuenciaPuntosControl: frecuencia,
-          tareasSeguimiento: tareasConCorte,
+          ...rol,
+          actividadesSeleccionadas: (rol.actividadesSeleccionadas || []).map(conIdReal),
+          actividadesCustom: (rol.actividadesCustom || []).map(conIdReal),
         };
       });
-      
-      return {
-        ...rol,
-        actividadesSeleccionadas: actividadesConPuntos,
-        actividadesCustom: [],
-        responsables: []
-      };
-    })
-  });
+      return huboCambio ? siguiente : previo;
+    });
+  }, []);
 
   // Re-vincular responsables de cada rol con profesionales OCI al editar (id_person vs config OCI).
   useEffect(() => {
@@ -2292,6 +2386,13 @@ export function WizardCreacion({ planAEditar, pasoInicial, soloLectura = false, 
       }),
     );
   }, [planAEditar?.id, planAEditar?.roles, auditores, cargandoAuditores]);
+
+  // Los planes pueden llegar después de abrir el asistente: mientras nadie haya fijado la
+  // vigencia, se vuelve a proponer con la lista completa (las fechas se ajustan abajo).
+  useEffect(() => {
+    if (vigenciaFijadaRef.current) return;
+    setVigencia((actual) => (actual === vigenciaPropuesta ? actual : vigenciaPropuesta));
+  }, [vigenciaPropuesta]);
 
   // Sincronizar fechas solo cuando el usuario cambia la vigencia (no al abrir edición/creación).
   const vigenciaPrevRef = useRef<number | null>(null);
@@ -2451,6 +2552,7 @@ export function WizardCreacion({ planAEditar, pasoInicial, soloLectura = false, 
   const handleVigenciaChange = (nuevaVigencia: number) => {
     if (planAEditar?.id) return;
     if (nuevaVigencia === vigencia) return;
+    vigenciaFijadaRef.current = true;
 
     if (!wizardHydrationCompletedRef.current) {
       setVigencia(nuevaVigencia);
@@ -2497,6 +2599,7 @@ export function WizardCreacion({ planAEditar, pasoInicial, soloLectura = false, 
     if (!planAEditar?.id) return;
     const v = planAEditar.vigencia;
     if (v && !isNaN(v)) {
+      vigenciaFijadaRef.current = true;
       setVigencia(v);
       vigenciaPrevRef.current = v;
       omitirSyncVigenciaInicialRef.current = true;
@@ -2545,7 +2648,7 @@ export function WizardCreacion({ planAEditar, pasoInicial, soloLectura = false, 
 
   useEffect(() => {
     if (!planAEditar?.id || !Array.isArray(planAEditar.roles) || planAEditar.roles.length === 0) return;
-    let config = buildRolesConfigFromPlanAnual(planAEditar);
+    let config = buildRolesConfigFromPlanAnual(planAEditar, { proponerSeleccionInicial: !soloLectura });
     try {
       const editRaw = localStorage.getItem(`esap:wizard_plan_anual_edit_${planAEditar.id}`);
       if (editRaw) {
@@ -2625,6 +2728,7 @@ export function WizardCreacion({ planAEditar, pasoInicial, soloLectura = false, 
 
         if (typeof winner.paso === 'number') setPaso(winner.paso);
         if (typeof winner.vigencia === 'number' && !ocupadas.includes(winner.vigencia)) {
+          vigenciaFijadaRef.current = true;
           setVigencia(winner.vigencia);
         }
         if (typeof winner.fechaInicio === 'string') setFechaInicio(winner.fechaInicio);
@@ -2734,7 +2838,7 @@ export function WizardCreacion({ planAEditar, pasoInicial, soloLectura = false, 
             fechaFin,
             comiteAprobacion,
             ordenAprobacion,
-            { silencioso: true }
+            { silencioso: true, alResolverIds: adoptarIdsDeActividades }
           );
           if (ok) {
             lastServerAutosaveSignatureRef.current = serverAutosaveSignature;
@@ -2925,7 +3029,7 @@ export function WizardCreacion({ planAEditar, pasoInicial, soloLectura = false, 
           fechaFin,
           comiteAprobacion,
           ordenAprobacion,
-          { silencioso: true }
+          { silencioso: true, alResolverIds: adoptarIdsDeActividades }
         );
         if (!ok) return; // Si falla la creación, no avanzamos de paso
       } catch (e) {
@@ -3267,6 +3371,7 @@ export function WizardCreacion({ planAEditar, pasoInicial, soloLectura = false, 
                     fechaFin,
                     comiteAprobacion,
                     ordenAprobacion,
+                    { alResolverIds: adoptarIdsDeActividades },
                   );
                   setIsSubmitting(false);
                   if (ok) setLastSaved(new Date());
@@ -3796,7 +3901,8 @@ function Paso1({ vigencia, onVigenciaChange, jefeOCI, onJefeChange, fechaInicio,
             // Solo mostrar profesionales con base en las reglas de negocio y perfil normativo
             const responsablesAutorizados = auditores.filter((a: any) =>
               nombreProfesionalOCIVisible(a.nombre) &&
-              REGLAS_NEGOCIO_OCIG.ROLES_RESPONSABLES_PLAN_ANUAL.esAutorizadoParaResponsablePlan(a.cargo)
+              // Con el rol principal o con uno adicional (EFDS-2452)
+              cumpleConAlgunRolOci(a, REGLAS_NEGOCIO_OCIG.ROLES_RESPONSABLES_PLAN_ANUAL.esAutorizadoParaResponsablePlan)
             );
             const opcionesResponsable = [...responsablesAutorizados];
             if (
