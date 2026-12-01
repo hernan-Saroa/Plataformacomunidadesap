@@ -4480,6 +4480,8 @@ export interface CadenaDeAprobacion {
   })[];
   /** Las actividades que la exigen hoy. */
   usadaEn: { numeral: string; nombre: string }[];
+  /** Los trámites que la usan (157): la revisión o el visto bueno de modificaciones o liquidación. */
+  usadaEnTramites?: { tramite: string; nombre: string }[];
   /** Escalones que nombran roles que ya no existen o están inactivos. */
   problemas?: string[];
   updatedAt: string;
@@ -4564,6 +4566,10 @@ export interface Puesto {
   rol?: { id: string; nombre: string } | null;
   /** Lo que le falta a ese rol para hacer lo que el puesto hace. */
   permisosDelRol?: PermisosDelRolDelPuesto | null;
+  /** Se ocupa en los procesos, en la 3.3 (157). */
+  enProcesos?: boolean;
+  /** Se ocupa en los trámites de modificación, liquidación y cierre (157). */
+  enTramites?: boolean;
 }
 
 /** Lo que el rol de un puesto no tiene de lo que el puesto pide (143). */
@@ -4791,19 +4797,86 @@ export interface GuardarTipoModificacion {
 export type FaseCadenaModificacion = 'REVISION' | 'VISTO_BUENO';
 export type AccionModificacion = 'APROBAR' | 'DEVOLVER' | 'NEGAR';
 
-export interface EscalonModificacion {
-  nombre: string;
-  papel: 'ABOGADO' | 'REVISOR' | null;
-  roles: string[];
-  acciones: AccionModificacion[];
+// --------------------- cadenas en los trámites de modificación y liquidación (157) --
+
+/** Una decisión de un escalón dentro de una ronda de un trámite. */
+export interface DecisionEnTramite {
+  decision: 'APROBADO' | 'DEVUELTO' | 'NEGADO';
+  vuelta: number;
+  por: string;
+  at: string;
+  devueltoA?: number | null;
+  observaciones?: string | null;
 }
 
-export interface CadenaModificacionConfig {
-  fase: FaseCadenaModificacion;
-  escalones: EscalonModificacion[];
-  confirmado: boolean;
-  updatedBy: string | null;
-  updatedAt: string;
+/** Un escalón de una ronda de un trámite: la copia de la plantilla más lo que pasó. */
+export interface EscalonEnRondaTramite {
+  orden: number;
+  nombre: string;
+  roles: string[];
+  puestos: string[];
+  acciones: AccionModificacion[];
+  edicion?: 'NO' | 'DOCUMENTOS' | 'DOCUMENTOS_Y_DATOS';
+  devuelveAlArea?: boolean;
+  devuelveAEscalones?: number[];
+  estado: 'BLOQUEADO' | 'PENDIENTE' | 'APROBADO' | 'DEVUELTO' | 'NEGADO' | 'ANULADO';
+  vuelta?: number;
+  decisiones?: DecisionEnTramite[];
+}
+
+export interface RondaDeTramite {
+  id: string;
+  fase: 'REVISION' | 'VISTO_BUENO';
+  ronda: number;
+  estado: string;
+  escalonActual: number | null;
+  cadenaNombre?: string | null;
+  escalones: EscalonEnRondaTramite[];
+  iniciadaAt: string;
+  cerradaAt: string | null;
+}
+
+/** Quién ocupa un puesto en el trámite. */
+export interface PuestoOcupado {
+  puestoId: string;
+  puesto: string;
+  usuarioId: string;
+  nombre: string;
+}
+
+/** Lo que pide la asignación: los puestos del trámite y quiénes pueden ocuparlos. */
+export interface ParaAsignarTramite {
+  elaboraId: string;
+  puestos: { id: string; nombre: string }[];
+  candidatos: { id: string; nombre: string }[];
+}
+
+/** Lo que el escalón que espera puede hacer, además de sus acciones. */
+export interface AccionesDeCadena {
+  devuelveAlQueEnvio?: boolean;
+  devuelveAEscalones?: { orden: number; nombre: string }[];
+  corregirEnRevision?: boolean;
+}
+
+export type TramiteConCadenas = 'MOD' | 'LIQ' | 'CIE';
+
+/** Configuración › Trámites. */
+export interface ConfiguracionDeTramites {
+  tramites: {
+    tramite: TramiteConCadenas;
+    nombre: string;
+    conCadenas: boolean;
+    cadenaRevision: { id: string; nombre: string; activa: boolean } | null;
+    cadenaVistoBueno: { id: string; nombre: string; activa: boolean } | null;
+    puestoElabora: { id: string; nombre: string } | null;
+    puestosQuePide: { id: string; nombre: string }[];
+    confirmado: boolean;
+    problemas: string[];
+    updatedBy: string | null;
+    updatedAt: string | null;
+  }[];
+  plantillas: { id: string; nombre: string; problemasPorTramite: Record<string, string[]> }[];
+  puestos: { id: string; nombre: string }[];
 }
 
 export interface RequisitoModificacion {
@@ -4944,12 +5017,6 @@ export interface DocumentoTramiteModificacion {
   createdAt: string;
 }
 
-export interface EscalonEnRondaModificacion extends EscalonModificacion {
-  orden: number;
-  estado: 'BLOQUEADO' | 'PENDIENTE' | 'APROBADO' | 'DEVUELTO' | 'NEGADO' | 'ANULADO';
-  decididoPor?: string | null;
-  decididoAt?: string | null;
-}
 
 export interface CambioDeTramite {
   id: string;
@@ -4992,18 +5059,10 @@ export interface TramiteModificacionDetalle extends TramiteModificacionResumen {
   cambios: CambioDeTramite[];
   requisitos: (Omit<RequisitoModificacion, 'tiposModificacion'> & { documento: DocumentoTramiteModificacion | null })[];
   documentos: DocumentoTramiteModificacion[];
-  rondas: {
-    id: string;
-    fase: FaseCadenaModificacion;
-    ronda: number;
-    estado: string;
-    escalonActual: number | null;
-    escalones: EscalonEnRondaModificacion[];
-    iniciadaAt: string;
-    cerradaAt: string | null;
-  }[];
+  puestos?: PuestoOcupado[];
+  rondas: RondaDeTramite[];
   eventos: { id: string; accion: string; observaciones: string | null; detalle: Record<string, unknown>; por: string | null; at: string }[];
-  acciones: {
+  acciones: AccionesDeCadena & {
     recibir: boolean;
     /** Rechazar la de un contrato pasado: proceso no válido (156). */
     rechazar?: boolean;
@@ -5113,16 +5172,8 @@ export interface RequisitoTramiteLiquidacion {
   documento?: DocumentoTramiteLiquidacion | null;
 }
 
-export interface EscalonLiquidacionEnRonda {
-  orden: number;
-  nombre: string;
-  papel: 'ABOGADO' | 'LIDER' | null;
-  roles: string[];
-  acciones: ('APROBAR' | 'DEVOLVER')[];
-  estado: 'BLOQUEADO' | 'PENDIENTE' | 'APROBADO' | 'DEVUELTO' | 'ANULADO';
-  decididoPor?: string | null;
-  decididoAt?: string | null;
-}
+/** Desde la 157 los escalones de la liquidación son los de cualquier trámite. */
+export type EscalonLiquidacionEnRonda = EscalonEnRondaTramite;
 
 export interface TramiteLiquidacionDetalle extends TramiteLiquidacionResumen {
   observaciones: string | null;
@@ -5141,24 +5192,16 @@ export interface TramiteLiquidacionDetalle extends TramiteLiquidacionResumen {
   } | null;
   requisitos: RequisitoTramiteLiquidacion[];
   documentos: DocumentoTramiteLiquidacion[];
-  rondas: {
-    id: string;
-    fase: 'REVISION' | 'VISTO_BUENO';
-    ronda: number;
-    estado: string;
-    escalonActual: number | null;
-    escalones: EscalonLiquidacionEnRonda[];
-    iniciadaAt: string;
-    cerradaAt: string | null;
-  }[];
+  puestos?: PuestoOcupado[];
+  rondas: RondaDeTramite[];
   eventos: { id: string; accion: string; observaciones: string | null; detalle: Record<string, unknown>; por: string | null; at: string }[];
-  acciones: {
+  acciones: AccionesDeCadena & {
     /** Solo en un contrato pasado (156). */
     recibir?: boolean;
     rechazar?: boolean;
     asignar: boolean;
     devolverAlArea: boolean;
-    decidir: ('APROBAR' | 'DEVOLVER')[];
+    decidir: AccionModificacion[];
     escalonPendiente: { nombre: string; fase: 'REVISION' | 'VISTO_BUENO' } | null;
     corregirDocumentos: boolean;
     reenviar: boolean;

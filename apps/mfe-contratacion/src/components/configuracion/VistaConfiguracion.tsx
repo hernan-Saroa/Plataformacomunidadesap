@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Archive, CalendarRange, FilePen, FileSignature, FileSpreadsheet, Grid3x3, Landmark, ListOrdered, Settings, Shield, ShieldCheck, Users, Workflow } from 'lucide-react';
+import { AlertTriangle, Archive, CalendarRange, FilePen, FileSignature, FileSpreadsheet, Grid3x3, Landmark, ListOrdered, Route, Settings, Shield, ShieldCheck, Users, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -18,6 +18,7 @@ import { CdpAntesDeRadicar } from './CdpAntesDeRadicar';
 import { CuantiaDelComite } from './CuantiaDelComite';
 import { CronogramaPredeterminado } from './CronogramaPredeterminado';
 import { CadenasDeAprobacion } from './CadenasDeAprobacion';
+import { TramitesConCadenas } from './TramitesConCadenas';
 import { FlujoVisual } from './FlujoVisual';
 import { PlanDeAdquisiciones } from '../paa/PlanDeAdquisiciones';
 import { useAlcance } from '../../auth/alcance';
@@ -27,12 +28,13 @@ const PESTANAS = [
   { clave: 'matriz' as const, etiqueta: 'Matriz de actividades', icono: Grid3x3 },
   { clave: 'tipologias' as const, etiqueta: 'Tipologías', titulo: 'Tipologías de contrato', icono: FileSignature },
   { clave: 'polizas' as const, etiqueta: 'Pólizas y amparos', titulo: 'Tipos de póliza y amparos', icono: Shield },
-  { clave: 'modificaciones' as const, etiqueta: 'Modificaciones', titulo: 'Tipos de modificación, documentos y cadenas', icono: FilePen },
+  { clave: 'modificaciones' as const, etiqueta: 'Modificaciones', titulo: 'Tipos de modificación y documentos', icono: FilePen },
   { clave: 'pasados' as const, etiqueta: 'Contratos pasados', titulo: 'Lo que se pide de un contrato anterior a la plataforma', icono: Archive },
   { clave: 'comite' as const, etiqueta: 'Comité', titulo: 'Cuantía para ir al Comité de Contratación', icono: Users },
   { clave: 'cronograma' as const, etiqueta: 'Cronograma', titulo: 'Cronograma predeterminado por modalidad', icono: CalendarRange },
   { clave: 'flujo' as const, etiqueta: 'Flujo', titulo: 'Flujo de trabajo', icono: Workflow },
   { clave: 'cadenas' as const, etiqueta: 'Cadenas de aprobación', icono: ListOrdered },
+  { clave: 'tramites' as const, etiqueta: 'Trámites', titulo: 'Modificaciones, liquidación y cierre: cadenas y puestos', icono: Route },
   { clave: 'roles' as const, etiqueta: 'Permisos por etapa', icono: ShieldCheck },
   { clave: 'cdp' as const, etiqueta: 'CDP', titulo: 'CDP en el estudio previo', icono: Landmark },
   { clave: 'paa' as const, etiqueta: 'Plan de adquisiciones', icono: FileSpreadsheet },
@@ -43,7 +45,7 @@ type Pestana = (typeof PESTANAS)[number]['clave'];
 /** Las pestañas agrupadas por para qué sirven: siete sueltas no se leían. */
 const GRUPOS: { nombre: string; claves: Pestana[] }[] = [
   { nombre: 'Actividades', claves: ['matriz', 'tipologias', 'polizas', 'modificaciones', 'pasados', 'comite', 'cronograma'] },
-  { nombre: 'Quién hace qué', claves: ['flujo', 'cadenas', 'roles'] },
+  { nombre: 'Quién hace qué', claves: ['flujo', 'cadenas', 'tramites', 'roles'] },
   { nombre: 'Presupuesto', claves: ['cdp', 'paa'] },
 ];
 
@@ -225,6 +227,7 @@ export function VistaConfiguracion() {
       {pestana === 'roles' && <PermisosPorEtapa />}
       {pestana === 'flujo' && <FlujoVisual />}
       {pestana === 'cadenas' && <CadenasDeAprobacion />}
+      {pestana === 'tramites' && <TramitesConCadenas />}
       {pestana === 'cdp' && <CdpAntesDeRadicar />}
       {pestana === 'paa' && <PlanDeAdquisiciones />}
 

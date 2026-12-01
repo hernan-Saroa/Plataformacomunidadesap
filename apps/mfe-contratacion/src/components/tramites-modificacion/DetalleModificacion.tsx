@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Ban, Check, ExternalLink, FileText, Inbox, RotateCcw, Send, Stamp, Upload, UserCheck, X } from 'lucide-react';
+import { ArrowLeft, Ban, ExternalLink, FileText, Inbox, Send, Stamp, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -9,6 +9,7 @@ import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { DatosContratoPasado } from './ContratoPasado';
 import { useDialogo } from '../shared/useDialogo';
+import { AsignarPuestos, CorregirEnRevision, DecidirEscalon, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
@@ -31,7 +32,9 @@ const NOMBRE_ACCION: Record<string, string> = {
   RADICAR: 'Radicó',
   RECIBIR: 'Dio por recibida',
   NO_VALIDA: 'Rechazó: proceso no válido',
-  ASIGNAR: 'Asignó abogado y revisor',
+  ASIGNAR: 'Asignó los puestos',
+  CORREGIR_EN_REVISION: 'Corrigió un documento en la revisión',
+  SIN_CADENA: 'Sin cadena configurada: la fase se saltó',
   APROBAR: 'Aprobó',
   DEVOLVER: 'Devolvió',
   NEGAR: 'Negó',
@@ -81,8 +84,6 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
   const [error, setError] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [visto, setVisto] = useState<DocumentoVisible | null>(null);
-  const [candidatos, setCandidatos] = useState<{ id: string; nombre: string }[]>([]);
-  const [asignacion, setAsignacion] = useState({ abogadoId: '', revisorId: '' });
   const [archivo, setArchivo] = useState<File | null>(null);
   const [firma, setFirma] = useState({ numero: '', fechaSuscripcion: hoyEnBogota(), rpNumero: '', rpFechaExpedicion: hoyEnBogota() });
   const [publicacion, setPublicacion] = useState({ fechaPublicacion: hoyEnBogota(), secopNumero: '', secopUrl: '' });
@@ -100,12 +101,6 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
   useEffect(() => {
     leer();
   }, [id]);
-
-  useEffect(() => {
-    if (t?.acciones.asignar && !candidatos.length) {
-      contratacionService.candidatosModificacion().then(setCandidatos).catch(() => undefined);
-    }
-  }, [t?.acciones.asignar]);
 
   const hacer = async (accion: () => Promise<TramiteModificacionDetalle>, exito: string) => {
     setOcupado(true);
@@ -127,29 +122,20 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
   const ver = (d: DocumentoTramiteModificacion) =>
     setVisto({ nombre: d.archivoNombreOriginal ?? d.nombre, descargaUrl: d.archivoUrl, detalle: `${d.subidoPor ?? ''} · ${momento(d.createdAt)}` });
 
-  const decidir = async (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR') => {
-    let observaciones: string | undefined;
-    if (accion !== 'APROBAR') {
-      const motivo = await dialogo.pedirMotivo({
-        titulo: accion === 'DEVOLVER' ? 'Devolver la modificación' : 'Negar la modificación',
-        descripcion:
-          accion === 'DEVOLVER'
-            ? t.estado === 'EN_VISTO_BUENO'
-              ? 'Vuelve al abogado para ajustar la minuta.'
-              : 'Vuelve al área para que corrija; al reenviarla, la revisión empieza otra vez desde el primer escalón.'
-            : 'La modificación termina sin perfeccionarse. Queda el registro con el motivo.',
-        etiqueta: accion === 'DEVOLVER' ? 'Qué hay que corregir' : 'Por qué se niega',
-        confirmar: accion === 'DEVOLVER' ? 'Devolver' : 'Negar la modificación',
-        tono: accion === 'NEGAR' ? 'peligro' : 'normal',
-      });
-      if (!motivo) return;
-      observaciones = motivo;
-    }
-    await hacer(
-      () => contratacionService.decidirModificacion(t.id, accion, observaciones),
+  const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
+    hacer(
+      () => contratacionService.decidirModificacion(t.id, accion, observaciones, devolverA),
       accion === 'APROBAR' ? 'Aprobado' : accion === 'DEVOLVER' ? 'Devuelta' : 'Modificación negada',
     );
-  };
+
+  const pedirMotivoNegar = () =>
+    dialogo.pedirMotivo({
+      titulo: 'Negar la modificación',
+      descripcion: 'La modificación termina sin perfeccionarse. Queda el registro con el motivo.',
+      etiqueta: 'Por qué se niega',
+      confirmar: 'Negar la modificación',
+      tono: 'peligro',
+    });
 
   const desistir = async () => {
     const motivo = await dialogo.pedirMotivo({
@@ -225,9 +211,10 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
         </p>
         <p className="text-[11.5px] text-slate-500 m-0">
           {t.tipos.map((x) => x.nombre).join(' + ')} · radicada por {t.radicadaPor} el {momento(t.radicadaAt)}
-          {t.abogadoNombre ? ` · abogado ${t.abogadoNombre}` : ''}
-          {t.revisorNombre ? ` · revisor ${t.revisorNombre}` : ''}
+          {!t.puestos?.length && t.abogadoNombre ? ` · abogado ${t.abogadoNombre}` : ''}
+          {!t.puestos?.length && t.revisorNombre ? ` · revisor ${t.revisorNombre}` : ''}
         </p>
+        <PuestosDelTramite puestos={t.puestos} />
         <p className="text-[12px] text-slate-700 m-0 whitespace-pre-line">{t.justificacion}</p>
         {t.motivoCierre && <Aviso tono="error" titulo={t.estadoNombre}>{t.motivoCierre}</Aviso>}
         {t.notaRecibido && <Aviso tono="ok" titulo="Nota de Contratación">{t.notaRecibido}</Aviso>}
@@ -244,7 +231,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
       </section>
 
       {/* ------------------------------------------- lo que le toca a quien mira */}
-      {(a.recibir || a.asignar || a.decidir.length > 0 || a.reenviar || a.enviarMinuta || a.perfeccionar || a.publicar) && (
+      {(a.recibir || a.asignar || a.decidir.length > 0 || a.corregirEnRevision || a.reenviar || a.enviarMinuta || a.perfeccionar || a.publicar) && (
         <section className="bg-white border-2 border-[#003DA5] rounded-xl px-4 py-4 space-y-3">
           <h3 className="text-[13px] font-extrabold text-[#003DA5] m-0">Te toca</h3>
 
@@ -264,50 +251,38 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
           )}
 
           {a.asignar && (
-            <div className="space-y-2">
-              <p className="text-[11.5px] text-slate-600 m-0">Elige al abogado y al revisor. La revisión empieza con el abogado.</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {(['abogadoId', 'revisorId'] as const).map((clave) => (
-                  <div key={clave}>
-                    <label htmlFor={`asig-${clave}`} className="block text-xs font-bold text-gray-600 mb-1.5">
-                      {clave === 'abogadoId' ? 'Abogado' : 'Revisor'} <span className="text-red-600">*</span>
-                    </label>
-                    <select id={`asig-${clave}`} className={campo} value={asignacion[clave]} onChange={(e) => setAsignacion((s) => ({ ...s, [clave]: e.target.value }))}>
-                      <option value="">Elige…</option>
-                      {candidatos.map((c) => (
-                        <option key={c.id} value={c.id}>{c.nombre}</option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
-              <Boton
-                icono={<UserCheck className="w-3.5 h-3.5" />}
-                disabled={ocupado || !asignacion.abogadoId || !asignacion.revisorId || asignacion.abogadoId === asignacion.revisorId}
-                onClick={() => hacer(() => contratacionService.asignarModificacion(t.id, asignacion.abogadoId, asignacion.revisorId), 'Asignada; pasa a revisión')}
-              >
-                Asignar
-              </Boton>
-            </div>
+            <AsignarPuestos
+              cargar={contratacionService.candidatosModificacion}
+              ocupado={ocupado}
+              onAsignar={(asignaciones) => hacer(() => contratacionService.asignarModificacion(t.id, asignaciones), 'Asignada')}
+            />
           )}
 
           {a.decidir.length > 0 && a.escalonPendiente && (
-            <div className="space-y-2">
-              <p className="text-[11.5px] text-slate-600 m-0">
-                {a.escalonPendiente.fase === 'REVISION' ? 'Revisión' : 'Visto bueno de la minuta'} · escalón «{a.escalonPendiente.nombre}»
-              </p>
-              <div className="flex gap-2 flex-wrap">
-                {a.decidir.includes('APROBAR') && (
-                  <Boton icono={<Check className="w-3.5 h-3.5" />} disabled={ocupado} onClick={() => decidir('APROBAR')}>Aprobar</Boton>
-                )}
-                {a.decidir.includes('DEVOLVER') && (
-                  <BotonSecundario icono={<RotateCcw className="w-3.5 h-3.5" />} disabled={ocupado} onClick={() => decidir('DEVOLVER')}>Devolver</BotonSecundario>
-                )}
-                {a.decidir.includes('NEGAR') && (
-                  <BotonSecundario icono={<Ban className="w-3.5 h-3.5" />} disabled={ocupado} onClick={() => decidir('NEGAR')}>Negar</BotonSecundario>
-                )}
-              </div>
-            </div>
+            <DecidirEscalon
+              acciones={a.decidir}
+              escalon={a.escalonPendiente.nombre}
+              fase={a.escalonPendiente.fase}
+              devuelveAlQueEnvio={a.devuelveAlQueEnvio}
+              devuelveAEscalones={a.devuelveAEscalones}
+              alQueEnvio={a.escalonPendiente.fase === 'REVISION' ? 'El área (vuelve a radicar)' : `Quien elaboró la minuta${t.abogadoNombre ? ` (${t.abogadoNombre})` : ''}`}
+              ocupado={ocupado}
+              onDecidir={decidir}
+              pedirMotivoNegar={pedirMotivoNegar}
+            />
+          )}
+
+          {a.corregirEnRevision && (
+            <CorregirEnRevision
+              ocupado={ocupado}
+              documentos={[
+                ...(minutas.some((d) => d.clase === 'MINUTA' && d.vigente) ? [{ id: null, nombre: 'Minuta de la modificación' }] : []),
+                ...t.requisitos.filter((r) => r.documento).map((r) => ({ id: r.id, nombre: r.nombre })),
+              ]}
+              onCorregir={(nota, archivo, requisitoId) =>
+                hacer(() => contratacionService.corregirModificacion(t.id, nota, archivo, requisitoId), 'Corrección cargada; se le avisó al área')
+              }
+            />
           )}
 
           {a.reenviar && (
@@ -472,32 +447,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
 
       {t.rondas.length > 0 && (
         <Tarjeta titulo={viva ? `${viva.fase === 'REVISION' ? 'Revisión' : 'Visto bueno'} en curso` : 'Revisiones'}>
-          {[...t.rondas].reverse().map((r) => (
-            <div key={r.id} className="space-y-1">
-              <p className="text-[11px] font-bold text-slate-500 m-0">
-                {r.fase === 'REVISION' ? 'Revisión' : 'Visto bueno'} · ronda {r.ronda} · {r.estado.toLowerCase().replace('_', ' ')}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {r.escalones.map((e) => (
-                  <span
-                    key={e.orden}
-                    className={`text-[11px] px-2 py-0.5 rounded-full border ${
-                      e.estado === 'APROBADO'
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                        : e.estado === 'PENDIENTE'
-                          ? 'bg-amber-50 border-amber-200 text-amber-800'
-                          : e.estado === 'DEVUELTO' || e.estado === 'NEGADO'
-                            ? 'bg-red-50 border-red-200 text-red-800'
-                            : 'bg-slate-50 border-slate-200 text-slate-500'
-                    }`}
-                  >
-                    {e.orden}. {e.nombre} · {e.estado.toLowerCase()}
-                    {e.decididoPor ? ` · ${e.decididoPor}` : ''}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ))}
+          <RondasDelTramite rondas={t.rondas} />
         </Tarjeta>
       )}
 
