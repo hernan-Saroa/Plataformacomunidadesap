@@ -77,6 +77,27 @@ const SECCIONES_DE_CONFIGURACION: Seccion[] = [
   'configuracion',
 ];
 
+/**
+ * Lleva al principio el contenedor que hace scroll al montar una pantalla.
+ *
+ * Quien desplaza es el `<main>` del shell, que no se entera de que el módulo
+ * cambió de sección: sin esto la pantalla nueva abría a la altura en que
+ * quedó la anterior, a veces con el encabezado fuera de la vista.
+ *
+ * Va como ref de callback del nodo con `key={pantalla}`: React lo monta de
+ * nuevo solo cuando cambia de pantalla, no al elegir otra actividad dentro del
+ * mismo proceso.
+ */
+function alInicio(nodo: HTMLElement | null) {
+  for (let el = nodo?.parentElement; el; el = el.parentElement) {
+    if (el.scrollHeight > el.clientHeight && /(auto|scroll)/.test(getComputedStyle(el).overflowY)) {
+      el.scrollTop = 0;
+      return;
+    }
+  }
+  window.scrollTo(0, 0);
+}
+
 export default function ContratacionModulePremium() {
   // «Mi trabajo» y no el listado (reestructuración del flujo): quien entra
   // quiere saber qué le toca hoy, no qué procesos existen.
@@ -545,6 +566,8 @@ export default function ContratacionModulePremium() {
     );
   };
 
+  const pantalla = `${seccion}-${procesoId ?? ''}-${revision ? `${revision.procesoId}-${revision.numeral}` : ''}`;
+
   return (
     <ModuleLayout
       moduleName="CONTRATACIÓN"
@@ -562,10 +585,7 @@ export default function ContratacionModulePremium() {
     >
       {/* La clave reinicia la animación al cambiar de sección: sin ella React
           reutiliza el nodo y el cambio es un corte seco. */}
-      <div
-        key={`${seccion}-${procesoId ?? ''}-${revision ? `${revision.procesoId}-${revision.numeral}` : ''}`}
-        className="anima-seccion"
-      >
+      <div key={pantalla} ref={alInicio} className="anima-seccion">
         {contenido()}
       </div>
       {/* Misma configuración que gestión legal y control interno, para que las

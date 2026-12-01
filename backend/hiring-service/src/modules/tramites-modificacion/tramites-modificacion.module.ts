@@ -9,10 +9,11 @@ import {
   TramitesModificacionController,
 } from './tramites-modificacion.controller';
 import { TramitesModificacionService } from './tramites-modificacion.service';
+import { TramitesCadenaModule } from '../tramites-cadena/tramites-cadena.module';
 
 /** El módulo de Modificaciones, fuera del proceso (150). */
 @Module({
-  imports: [TypeOrmModule.forFeature(ENTIDADES_TRAMITE_MODIFICACION), ModificacionesModule],
+  imports: [TypeOrmModule.forFeature(ENTIDADES_TRAMITE_MODIFICACION), ModificacionesModule, TramitesCadenaModule],
   controllers: [TramitesModificacionController, ConfiguracionModificacionesController],
   providers: [TramitesModificacionService, ConfiguracionModificacionesService],
 })

@@ -431,7 +431,7 @@ export function PanelTraslado({ procesoId, onCambio, numeral = NUMERAL_TRASLADO,
       )}
 
       {informe && informe.estado !== 'CERRADO' && (
-        <BotonSecundario icono={<Undo2 className="w-3.5 h-3.5" />} onClick={anular} disabled={guardando}>
+        <BotonSecundario peligro icono={<Undo2 className="w-3.5 h-3.5" />} onClick={anular} disabled={guardando}>
           Anular el informe
         </BotonSecundario>
       )}

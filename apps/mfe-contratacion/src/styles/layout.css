@@ -53,6 +53,12 @@
   display: none;
 }
 
+/* Tiene que ir antes del media query: con la misma especificidad gana la
+   regla que se escribe después, y la columna de estado nunca aparecía. */
+.solo-columnas {
+  display: none;
+}
+
 /* Desde 1280px hay ancho para repartir los datos en columnas. */
 @media (min-width: 1280px) {
   .fila-proceso,
@@ -78,10 +84,6 @@
   .solo-columnas {
     display: block;
   }
-}
-
-.solo-columnas {
-  display: none;
 }
 
 /* ------------------------------------------------------------- tablero --- */

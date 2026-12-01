@@ -25,6 +25,14 @@ const PLAZO: Record<string, { nombre: string; valor: (n: number) => string }> = 
     valor: (n) => `${n} ${n === 1 ? 'día' : 'días'} antes`,
   },
   hora_aviso: { nombre: 'Aviso diario', valor: (n) => `${n}:00, hora de Bogotá` },
+  meses_aviso_liquidacion: {
+    nombre: 'Recordatorio al supervisor para liquidar',
+    valor: (n) => `cada ${n} ${n === 1 ? 'mes' : 'meses'} desde la terminación`,
+  },
+  meses_fin_aviso_liquidacion: {
+    nombre: 'Último recordatorio para liquidar',
+    valor: (n) => `hasta ${n} ${n === 1 ? 'mes' : 'meses'} después de la terminación`,
+  },
 };
 
 /**

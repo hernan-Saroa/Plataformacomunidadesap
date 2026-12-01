@@ -113,7 +113,15 @@ export class PuestosService {
   }
 
   async crear(
-    dto: { nombre: string; descripcion?: string | null; obligatorio?: boolean; orden?: number; rolId?: string | null },
+    dto: {
+      nombre: string;
+      descripcion?: string | null;
+      obligatorio?: boolean;
+      orden?: number;
+      rolId?: string | null;
+      enProcesos?: boolean;
+      enTramites?: boolean;
+    },
     acceso: HiringAccess,
   ) {
     const nombre = this.nombreValido(dto.nombre);
@@ -127,6 +135,8 @@ export class PuestosService {
         obligatorio: !!dto.obligatorio,
         orden: dto.orden ?? 100,
         rolId,
+        enProcesos: dto.enProcesos ?? true,
+        enTramites: dto.enTramites ?? false,
         activo: true,
         createdBy: acceso.userName,
         updatedBy: acceso.userName,
@@ -136,7 +146,15 @@ export class PuestosService {
 
   async actualizar(
     id: string,
-    dto: { nombre?: string; descripcion?: string | null; obligatorio?: boolean; orden?: number; rolId?: string | null },
+    dto: {
+      nombre?: string;
+      descripcion?: string | null;
+      obligatorio?: boolean;
+      orden?: number;
+      rolId?: string | null;
+      enProcesos?: boolean;
+      enTramites?: boolean;
+    },
     acceso: HiringAccess,
   ) {
     const repo = this.dataSource.getRepository(PuestoProceso);
@@ -151,6 +169,11 @@ export class PuestosService {
     if (dto.obligatorio !== undefined) puesto.obligatorio = dto.obligatorio;
     if (dto.orden !== undefined) puesto.orden = dto.orden;
     if (dto.rolId !== undefined) puesto.rolId = dto.rolId ? await this.exigirRol(dto.rolId) : null;
+    if (dto.enProcesos !== undefined) puesto.enProcesos = dto.enProcesos;
+    if (dto.enTramites !== undefined) puesto.enTramites = dto.enTramites;
+    if (!puesto.enProcesos && !puesto.enTramites) {
+      throw new BadRequestException('El puesto tiene que ocuparse en los procesos, en los trámites o en los dos');
+    }
     puesto.updatedBy = acceso.userName;
     return repo.save(puesto);
   }
@@ -216,6 +239,16 @@ export class PuestosService {
     );
     for (const { version } of enUso) {
       usos.push(...(await this.usos(undefined, undefined, version)).filter((u) => u.puestoId === id));
+    }
+    // Ni si un trámite lo tiene como el que elabora (157).
+    const enTramites: { tramite: string }[] = await this.dataSource.query(
+      `SELECT tramite FROM hiring.configuracion_tramites WHERE puesto_elabora_id = $1`,
+      [id],
+    );
+    if (enTramites.length) {
+      throw new ConflictException(
+        `El puesto ${puesto.nombre} es el que elabora en ${enTramites.map((t) => t.tramite).join(', ')}: cámbialo en Configuración › Trámites antes de archivarlo`,
+      );
     }
     if (usos.length) {
       throw new ConflictException(
@@ -349,6 +382,8 @@ export class PuestosService {
     for (const p of puestos) {
       const suyos = usos.filter((u) => u.puestoId === p.id);
       const ocupa = asignaciones.find((a) => a.puestoId === p.id && a.estado === 'VIGENTE') ?? null;
+      // Uno que solo se ocupa en los trámites no es de la 3.3 (157).
+      if (!p.enProcesos && !ocupa) continue;
       // Un puesto que en esta modalidad no hace nada y nadie ocupa no se enseña,
       // aunque sea obligatorio: aquí no hay nada que hacer con él.
       if (!suyos.length && !ocupa) continue;

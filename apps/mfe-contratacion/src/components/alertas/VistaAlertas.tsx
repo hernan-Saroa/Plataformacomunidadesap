@@ -307,9 +307,11 @@ function Fila({
 
       <div className="text-right flex-shrink-0">
         <span
+          /* La aprobación no vence, pero tampoco está «bien»: en verde, «Esperando
+             33 días» parecía una buena noticia. Va en neutro. */
           className={`block text-[12px] font-bold ${
             esAprobacion
-              ? 'text-emerald-700'
+              ? 'text-slate-600'
               : esDevolucion
                 ? 'text-amber-700'
                 : vencido

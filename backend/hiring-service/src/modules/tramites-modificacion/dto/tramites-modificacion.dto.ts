@@ -18,7 +18,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-import { ACCIONES_MODIFICACION, EFECTOS } from '../reglas';
+import { EFECTOS } from '../reglas';
 
 // ------------------------------------------------------------- radicar --
 
@@ -190,29 +190,6 @@ export class RecibirNotificacionDto {
   nota?: string;
 }
 
-export class AsignarModificacionDto {
-  @ApiProperty({ description: 'Cuenta (id_user) del abogado.' })
-  @IsString()
-  @IsNotEmpty()
-  abogadoId: string;
-
-  @ApiProperty({ description: 'Cuenta (id_user) del revisor.' })
-  @IsString()
-  @IsNotEmpty()
-  revisorId: string;
-}
-
-export class DecidirModificacionDto {
-  @ApiProperty({ enum: ACCIONES_MODIFICACION })
-  @IsIn(ACCIONES_MODIFICACION)
-  accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR';
-
-  @ApiPropertyOptional({ description: 'Obligatorias al devolver o negar.' })
-  @IsOptional()
-  @IsString()
-  observaciones?: string;
-}
-
 export class ReenviarModificacionDto {
   @ApiPropertyOptional({ example: 'Se adjunta el concepto del supervisor corregido.' })
   @IsOptional()
@@ -306,14 +283,6 @@ export class GuardarTipoModificacionDto {
   @IsInt()
   @Min(0)
   orden?: number;
-}
-
-export class GuardarCadenaModificacionDto {
-  @ApiProperty({
-    example: [{ nombre: 'Abogado', papel: 'ABOGADO', roles: [], acciones: ['APROBAR', 'DEVOLVER'] }],
-  })
-  @IsArray()
-  escalones: unknown[];
 }
 
 export class GuardarCampoContratoPasadoDto {

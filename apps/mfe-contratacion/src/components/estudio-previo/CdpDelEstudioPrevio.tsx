@@ -203,6 +203,7 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
                     )}
                     {puedeRetirar(cdp) && (
                       <BotonSecundario
+                        peligro
                         disabled={trabajando}
                         onClick={() => retirar(cdp)}
                         icono={<Undo2 className="w-3.5 h-3.5" />}
