@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Archive, ArrowLeft, FileCheck2 } from 'lucide-react';
+import { ArrowLeft, FileCheck2, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -7,7 +7,7 @@ import { TramiteLiquidacionResumen } from '../../types';
 import { ModuleHeader } from '../shared/ModuleHeader';
 import { momento } from '../shared/fechas';
 import { useAlcance } from '../../auth/alcance';
-import { RadicarLiquidacionPasado } from './RadicarLiquidacionPasado';
+import { RadicarLiquidacion } from './RadicarLiquidacion';
 import { COLOR_ESTADO_LIQUIDACION, DetalleTramiteLiquidacion } from './DetalleTramiteLiquidacion';
 
 type Filtro = 'mias' | 'abiertas' | 'todas';
@@ -17,8 +17,9 @@ const CERRADAS = ['RECIBIDA', 'NO_VALIDA', 'PUBLICADA', 'CERRADA', 'DESISTIDA'];
  * Bandeja de liquidaciones y cierres (151).
  *
  * El trámite se radica desde la 10.2 del proceso; aquí lo ven quienes lo
- * asignan, revisan y dan visto bueno, con lo que les toca primero. Los
- * contratos pasados, sin proceso en la plataforma, se radican aquí (156).
+ * asignan, revisan y dan visto bueno, con lo que les toca primero. También
+ * se radica aquí, buscando el contrato de la plataforma por número o con un
+ * contrato pasado (156).
  */
 export function VistaLiquidaciones({ onVerProceso }: { onVerProceso?: (procesoId: string) => void }) {
   const [lista, setLista] = useState<TramiteLiquidacionResumen[]>([]);
@@ -27,7 +28,7 @@ export function VistaLiquidaciones({ onVerProceso }: { onVerProceso?: (procesoId
   const [filtro, setFiltro] = useState<Filtro>('mias');
   const [radicando, setRadicando] = useState(false);
   const { puede } = useAlcance();
-  const radicaPasados = puede('editar', 'LIQ') || puede('editar', 'CIE');
+  const radica = puede('editar', 'LIQ') || puede('editar', 'CIE');
 
   useEffect(() => {
     if (abierta || radicando) return;
@@ -41,7 +42,7 @@ export function VistaLiquidaciones({ onVerProceso }: { onVerProceso?: (procesoId
 
   if (radicando) {
     return (
-      <RadicarLiquidacionPasado
+      <RadicarLiquidacion
         onVolver={() => setRadicando(false)}
         onRadicada={(t) => {
           setRadicando(false);
@@ -75,12 +76,12 @@ export function VistaLiquidaciones({ onVerProceso }: { onVerProceso?: (procesoId
     <div className="space-y-3 md:space-y-4">
       <ModuleHeader
         title="Liquidaciones y cierres"
-        subtitle="Se radican desde la 10.2 del proceso, cuando termina la etapa 9; las de contratos pasados, desde aquí"
+        subtitle="Se radican aquí o desde la 10.2 del proceso, cuando termina el plazo; también las de contratos pasados"
         icon={<FileCheck2 className="w-5 h-5" />}
         color="#7C3AED"
         buttons={
-          radicaPasados
-            ? [{ label: 'Radicar de un contrato pasado', icon: <Archive className="w-4 h-4" />, onClick: () => setRadicando(true) }]
+          radica
+            ? [{ label: 'Radicar una liquidación o cierre', icon: <Plus className="w-4 h-4" />, onClick: () => setRadicando(true) }]
             : []
         }
       />

@@ -108,6 +108,7 @@ import {
   DatosNotificacion,
   CampoContratoPasadoConfig,
   ParaRadicarLiquidacionPasado,
+  ContratoBuscadoLiquidacion,
   EstadoRegistroPresupuestal,
   DatosExpedicionRp,
   EstadoPublicacionContrato,
@@ -2601,6 +2602,10 @@ export const contratacionService = {
   },
 
   bandejaLiquidaciones: () => pedir<TramiteLiquidacionResumen[]>('/tramites-liquidacion'),
+
+  /** Un contrato de la plataforma por número, para radicar su liquidación o su cierre desde la bandeja. */
+  buscarContratoParaLiquidar: (numero: string) =>
+    pedir<ContratoBuscadoLiquidacion>(`/tramites-liquidacion/contrato?numero=${encodeURIComponent(numero)}`),
 
   /** Datos y documentos que se piden para la liquidación o el cierre de un contrato pasado (156). */
   paraRadicarLiquidacionPasado: (clase: 'LIQUIDACION' | 'CIERRE') =>

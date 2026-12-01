@@ -398,6 +398,38 @@ export class TramitesLiquidacionService {
     return this.detalle(id, acceso);
   }
 
+  /**
+   * El contrato de la plataforma con ese número, para radicar su liquidación o
+   * su cierre desde la bandeja. Lo demás —clase, si ya se puede, documentos—
+   * lo dice la situación del proceso.
+   */
+  async buscarContrato(numero: string) {
+    const limpio = (numero ?? '').trim();
+    if (!limpio) throw new BadRequestException('Escribe el número del contrato');
+    const contrato = await this.dataSource
+      .getRepository(Contrato)
+      .createQueryBuilder('c')
+      .where('upper(trim(c.numero)) = upper(:numero)', { numero: limpio })
+      .andWhere("c.estado <> 'RECHAZADO'")
+      .getOne();
+    if (!contrato) return { encontrado: false as const, numero: limpio };
+    const proceso = await this.dataSource.getRepository(Proceso).findOne({ where: { id: contrato.procesoId } });
+    return {
+      encontrado: true as const,
+      numero: contrato.numero,
+      contrato: {
+        id: contrato.id,
+        numero: contrato.numero,
+        objeto: contrato.objeto,
+        estado: contrato.estado,
+        valor: contrato.valor,
+        contratistaNombre: contrato.contratistaNombre,
+        procesoId: contrato.procesoId,
+        radicadoProceso: proceso?.radicado ?? null,
+      },
+    };
+  }
+
   // ------------------------------------------------ contratos pasados (156) --
 
   /** Lo que se pide para radicar la liquidación o el cierre de un contrato pasado. */

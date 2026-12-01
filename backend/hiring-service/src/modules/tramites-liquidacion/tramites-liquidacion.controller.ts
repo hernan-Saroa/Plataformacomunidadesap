@@ -114,6 +114,15 @@ export class TramitesLiquidacionController {
     return this.service.bandeja(getHiringAccess(req));
   }
 
+  @Get('tramites-liquidacion/contrato')
+  @ApiOperation({
+    summary: 'Buscar un contrato de la plataforma por número',
+    description: 'Para radicar su liquidación o su cierre desde la bandeja; lo demás lo dice la situación del proceso.',
+  })
+  buscarContrato(@Query('numero') numero: string) {
+    return this.service.buscarContrato(numero);
+  }
+
   @Get('tramites-liquidacion/contrato-pasado')
   @ApiOperation({ summary: 'Datos y documentos que se piden para la liquidación o el cierre de un contrato pasado' })
   paraRadicarPasado(@Query('clase') clase: string) {
