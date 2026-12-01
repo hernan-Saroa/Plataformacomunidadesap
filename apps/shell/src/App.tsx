@@ -32,6 +32,7 @@ import { getAppOnlineStatus } from './utils/connectivity';
 import { EnrollmentQRLandingUnified } from './components/portal/EnrollmentQRLandingUnified';
 import { VinculacionForm } from './components/portal/VinculacionForm';
 import { PublicTitleVerification } from './components/portal/PublicTitleVerification';
+import { PublicInfraestructuraRadicacion } from './components/portal/PublicInfraestructuraRadicacion';
 
 const LEGACY_DISCIPLINARY_ROLES = new Set([
   'CONTROL_DISCIPLINARIO',
@@ -121,11 +122,12 @@ type AppView =
   | 'verificar-certificado'
   | 'verificar-certificado'
   | 'solicitar-certificados-graduados'
+  | 'radicar-infraestructura'
   | 'convocatorias-docentes';
 
 type UserType = 'estudiante' | 'graduado' | 'docente' | 'administrativo' | 'portal' | null;
 
-type Vista = 'landing' | 'login' | 'portal' | 'backoffice' | 'pta-demo' | 'solicitar-certificados-laborales' | 'solicitar-certificados-graduados' | 'password-demo' | 'procesos-coactivos-demo' | 'edicion-foto-perfil-demo';
+type Vista = 'landing' | 'login' | 'portal' | 'backoffice' | 'pta-demo' | 'solicitar-certificados-laborales' | 'solicitar-certificados-graduados' | 'radicar-infraestructura' | 'password-demo' | 'procesos-coactivos-demo' | 'edicion-foto-perfil-demo';
 // type Vista = 'landing' | 'login' | 'portal' | 'backoffice' | 'pta-demo' | 'password-demo' | 'procesos-coactivos-demo' | 'edicion-foto-perfil-demo';
 
 interface Usuario {
@@ -998,6 +1000,13 @@ export default function App() {
       return;
     }
 
+    if (section === 'radicar-infraestructura') {
+      setCurrentView('radicar-infraestructura');
+      setVistaActual('radicar-infraestructura');
+      navigate('/radicar-solicitud-mantenimiento');
+      return;
+    }
+
     if (section === 'convocatorias-docentes') {
       setCurrentView('convocatorias-docentes');
       return;
@@ -1048,6 +1057,9 @@ export default function App() {
 
       case 'solicitar-certificados-graduados':
         return <PublicTitleVerification onBack={handleBackToHome} onLoginClick={handleLoginClick} />;
+
+      case 'radicar-infraestructura':
+        return <PublicInfraestructuraRadicacion onBack={handleBackToHome} onLoginClick={handleLoginClick} />;
 
       case 'login':
         return (
@@ -1153,6 +1165,8 @@ export default function App() {
         return <SolicitarCertificadoLaboral onBack={handleBackToHome} onLoginClick={handleLoginClick} />
       case 'solicitar-certificados-graduados':
         return <PublicTitleVerification onBack={handleBackToHome} onLoginClick={handleLoginClick} />
+      case 'radicar-infraestructura':
+        return <PublicInfraestructuraRadicacion onBack={handleBackToHome} onLoginClick={handleLoginClick} />
       case 'enrollment-qr':
         return (
           <EnrollmentQRLandingUnified
@@ -1234,6 +1248,10 @@ export default function App() {
           <Route
             path="/solicitar-certificado-graduado"
             element={<Navigate to="/certificacion-titulos-graduados" replace />}
+          />
+          <Route
+            path="/radicar-solicitud-mantenimiento"
+            element={<PublicInfraestructuraRadicacion onBack={handleBackToHome} onLoginClick={handleLoginClick} />}
           />
           <Route
             path="/verificar-certificado/:codigo"
