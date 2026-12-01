@@ -14,6 +14,7 @@ import { AlcanceService } from '../../auth/alcance.service';
 import { CorreccionEnRevision } from '../../entities/cadena-aprobacion.entity';
 import { CadenaAprobacionService } from '../cadena-aprobacion/cadena-aprobacion.service';
 import { Documento } from '../../entities/documento.entity';
+import { DocumentoPliegoDefinitivo } from '../../entities/documento-pliego-definitivo.entity';
 import { DocumentoProceso } from '../../entities/documento-proceso.entity';
 import { DocumentoRequerido } from '../../entities/documento-requerido.entity';
 import { Expediente } from '../../entities/expediente.entity';
@@ -383,8 +384,11 @@ export class DocumentosActividadService {
      * siendo la versión anterior del memorando.
      */
     const conRequisito = new Set(entregas.map((d) => d.documentoId));
+    // Ni las versiones que el pliego definitivo le subió a un documento del
+    // estudio previo: tienen su sitio en la 5.6.1, enlazadas al original (162).
+    const delPliego = await this.versionesDelPliegoDefinitivo(em, procesoId);
     const adicionales = archivos
-      .filter((d) => !conRequisito.has(d.id) && !deRevisor.has(d.id))
+      .filter((d) => !conRequisito.has(d.id) && !deRevisor.has(d.id) && !delPliego.has(d.id))
       .map((d) => ({
         id: d.id,
         nombre: d.archivoNombreOriginal ?? d.nombre,
@@ -659,6 +663,12 @@ export class DocumentosActividadService {
         );
       }
 
+      if ((await this.versionesDelPliegoDefinitivo(em, procesoId)).has(documento.id)) {
+        throw new ConflictException(
+          'Es una versión de un documento del estudio previo en el pliego definitivo: se sustituye o se quita desde la 5.6.1',
+        );
+      }
+
       const deUnaDevolucion = await em
         .getRepository(Revision)
         .createQueryBuilder('r')
@@ -826,6 +836,14 @@ export class DocumentosActividadService {
    * devolver la columna cruda da un 404 en la mitad de los casos. Se rearma
    * desde el nombre, que es lo unico que el controlador necesita.
    */
+  /** Los documentos nuevos que el pliego definitivo enlazó al estudio previo (162). */
+  private async versionesDelPliegoDefinitivo(em: EntityManager, procesoId: string): Promise<Set<string>> {
+    const filas = await em
+      .getRepository(DocumentoPliegoDefinitivo)
+      .find({ where: { procesoId, nuevaVersion: true } });
+    return new Set(filas.map((f) => f.documentoId));
+  }
+
   private rutaDescarga(url: string | null | undefined): string | null {
     return rutaDeDescarga(url);
   }

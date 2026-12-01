@@ -23,6 +23,7 @@ import { momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { DocumentoVisible, VisorDocumento, sePuedeVer } from '../shared/VisorDocumento';
 import { ActaDeLaSesion } from './ActaDeLaSesion';
+import { DocumentosDelEstudioEnElPliego } from './DocumentosDelEstudioEnElPliego';
 
 interface Props {
   procesoId: string;
@@ -217,7 +218,7 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
 
       {/* --------------------------------------- versiones definitivas ---- */}
       <div className="space-y-1.5">
-        <p className="text-xs font-bold text-gray-600 m-0">Documentos del proceso</p>
+        <p className="text-xs font-bold text-gray-600 m-0">Documentos del proceso (5.1)</p>
         <p className="text-[11px] text-slate-500 m-0">
           {cambiados === 0
             ? 'Todos conservan la versión del proyecto de pliego.'
@@ -246,6 +247,20 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
           )}
         </ul>
       </div>
+
+      {/* ------------------------- documentos del estudio previo (AJU-007) -- */}
+      {estado.documentosEstudioPrevio && (
+        <DocumentosDelEstudioEnElPliego
+          procesoId={procesoId}
+          documentos={estado.documentosEstudioPrevio}
+          puedeAjustar={estado.puedeAjustar}
+          onEstado={(nuevo) => {
+            setEstado(nuevo);
+            onCambio?.();
+          }}
+          onVer={setViendo}
+        />
+      )}
 
       {/* --------------------------------------------- enviar a revisión -- */}
       {estado.puedeAjustar && (

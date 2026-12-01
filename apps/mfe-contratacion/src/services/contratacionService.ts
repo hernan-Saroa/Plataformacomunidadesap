@@ -1113,6 +1113,27 @@ export const contratacionService = {
       { method: 'POST', body: conArchivo({}, archivo) },
     ),
 
+  /** Lleva tal cual al pliego definitivo un documento del estudio previo (AJU-007). */
+  incorporarDelEstudioPrevio: (procesoId: string, codigo: string) =>
+    pedir<EstadoSegundaSesion>(
+      `/procesos/${procesoId}/segunda-sesion-comite/estudio-previo/${encodeURIComponent(codigo)}/incorporar`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
+  /** Versión nueva de un documento del estudio previo, enlazada al original (AJU-007). */
+  versionDelEstudioPrevio: (procesoId: string, codigo: string, archivo: File, observacion: string) =>
+    pedir<EstadoSegundaSesion>(
+      `/procesos/${procesoId}/segunda-sesion-comite/estudio-previo/${encodeURIComponent(codigo)}/version`,
+      { method: 'POST', body: conArchivo({ observacion }, archivo) },
+    ),
+
+  /** Saca del pliego definitivo un documento del estudio previo; queda en el historial. */
+  quitarDelEstudioPrevio: (procesoId: string, codigo: string) =>
+    pedir<EstadoSegundaSesion>(
+      `/procesos/${procesoId}/segunda-sesion-comite/estudio-previo/${encodeURIComponent(codigo)}/quitar`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
   /** Envía el pliego definitivo a su cadena: lo hace quien ocupa el puesto de la 5.6.1. */
   enviarPliegoDefinitivo: (procesoId: string) =>
     pedir<EstadoSegundaSesion>(`/procesos/${procesoId}/segunda-sesion-comite/enviar`, {

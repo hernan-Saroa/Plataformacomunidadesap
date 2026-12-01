@@ -671,6 +671,40 @@ export interface DocumentoDelPliegoDefinitivo {
   nuevaVersion: boolean;
 }
 
+/** Lo que el pliego definitivo lleva de un documento del estudio previo (162, AJU-007). */
+export interface VersionEnElPliego {
+  id: string;
+  /** Falso: el mismo documento de la 3.1, reutilizado. */
+  nuevaVersion: boolean;
+  nombre: string;
+  descargaUrl: string | null;
+  mimeType: string | null;
+  /** Qué cambió, en una versión nueva. */
+  observacion: string | null;
+  registradoPor: string | null;
+  registradoAt: string;
+  retiradoAt: string | null;
+  retiradoPor: string | null;
+}
+
+/** Un documento cargado del estudio previo (3.1) visto desde el pliego definitivo. */
+export interface DocumentoDelEstudioEnElPliego {
+  codigo: string;
+  nombre: string;
+  /** El de la 3.1, que no cambia. */
+  original: {
+    nombre: string;
+    descargaUrl: string | null;
+    mimeType: string | null;
+    subidoPor: string | null;
+    cargadoAt: string;
+  };
+  incorporado: boolean;
+  vigente: VersionEnElPliego | null;
+  /** Lo que el pliego llevó antes, de lo más nuevo a lo más viejo. */
+  historial: VersionEnElPliego[];
+}
+
 /** Pliego definitivo y segunda sesión del Comité — actividad 5.6.1 (113). */
 export interface EstadoSegundaSesion {
   aplica: boolean;
@@ -681,6 +715,8 @@ export interface EstadoSegundaSesion {
   /** Cuándo se registró la publicación del proyecto de pliego (5.3). */
   publicadoEl: string | null;
   documentos: DocumentoDelPliegoDefinitivo[];
+  /** Los del estudio previo, reutilizados o en versión nueva (162, AJU-007). */
+  documentosEstudioPrevio?: DocumentoDelEstudioEnElPliego[];
   /** Si quien mira sube versiones: le toca y el pliego no está en revisión ni aprobado. */
   puedeAjustar: boolean;
   /** Si quien mira puede retirarlo de revisión: le toca y está en revisión. */
