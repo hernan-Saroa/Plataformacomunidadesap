@@ -35,6 +35,18 @@ const ANTICIPACION_DE: Record<string, ClaveParametroAlerta> = {
 export const ANTICIPACION_POR_DEFECTO = 30;
 
 /**
+ * «28 de octubre de 2026»: la fecha `AAAA-MM-DD` como se lee en un título.
+ *
+ * En UTC y a mediodía para que la zona horaria no la corra al día anterior.
+ */
+export function fechaEnTexto(ymd: string): string {
+  const fecha = new Date(`${String(ymd).slice(0, 10)}T12:00:00Z`);
+  return Number.isNaN(fecha.getTime())
+    ? String(ymd)
+    : fecha.toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+/**
  * Días que un proceso puede estar recibido y sin abogado antes de alertar.
  *
  * Dos, y no los treinta de los vencimientos: aquello anticipa una fecha que
@@ -364,12 +376,48 @@ export class AlertasService {
       })
       .filter((a) => a.estado !== 'VIGENTE');
 
-    return [...aprobaciones, ...devueltas, ...sinResponsable, ...actasPendientes, ...memorandosPendientes, ...cronograma, ...cronogramaActividades, ...conPlazo, ...vencimientos]
+    const todas = [...aprobaciones, ...devueltas, ...sinResponsable, ...actasPendientes, ...memorandosPendientes, ...cronograma, ...cronogramaActividades, ...conPlazo, ...vencimientos]
       // Lo más urgente primero: lo vencido arriba, y dentro de eso lo que lleva
       // más tiempo vencido. Las aprobaciones usan el mismo número en negativo
       // —los días que llevan esperando—, así que una que lleva una semana sin
       // resolverse sube por encima de una póliza que vence dentro de un mes.
       .sort((a, b) => a.diasRestantes - b.diasRestantes);
+    return this.conNombres(todas);
+  }
+
+  /**
+   * El nombre de la persona donde la consulta trajo su correo.
+   *
+   * Quien envió, revisó o designó queda guardado como la cuenta con la que
+   * entró, que es su correo. En la lista se lee un nombre: «Carlos Mendoza
+   * Ruiz» dice quién es, «carlos.mendoza@esap.edu.co» obliga a deducirlo. Una
+   * sola consulta para toda la lista; lo que no se encuentra se deja como vino.
+   */
+  private async conNombres(alertas: Alerta[]): Promise<Alerta[]> {
+    const correos = [
+      ...new Set(alertas.map((a) => a.responsable).filter((r): r is string => !!r && r.includes('@'))),
+    ];
+    if (!correos.length) return alertas;
+    try {
+      const filas: { correo: string; nombre: string | null }[] = await this.dataSource.query(
+        `SELECT lower(u.username) AS correo, COALESCE(pe.nom_largo, pe.nom_tercero) AS nombre
+           FROM auth."user" u
+           JOIN auth.personas pe ON pe.id_person = u.id_person
+          WHERE lower(u.username) = ANY($1::text[])`,
+        [correos.map((c) => c.toLowerCase())],
+      );
+      const nombres = new Map(
+        (Array.isArray(filas) ? filas : [])
+          .filter((f) => f?.correo && f?.nombre?.trim())
+          .map((f) => [f.correo, f.nombre!.trim()]),
+      );
+      return alertas.map((a) => {
+        const nombre = a.responsable ? nombres.get(a.responsable.toLowerCase()) : undefined;
+        return nombre ? { ...a, responsable: nombre } : a;
+      });
+    } catch {
+      return alertas;
+    }
   }
 
   /**
@@ -864,7 +912,7 @@ export class AlertasService {
           procesoId: f.proceso_id,
           radicado: f.radicado,
           contrato: null,
-          descripcion: `3.3 · nadie ocupa el puesto ${f.puesto}`,
+          descripcion: `3.3 · Nadie ocupa el puesto ${f.puesto}`,
           vence,
           diasRestantes,
           estado: estadoAlerta(diasRestantes, tolerancia),
@@ -925,7 +973,7 @@ export class AlertasService {
         procesoId: f.proceso_id,
         radicado: f.radicado,
         contrato: null,
-        descripcion: `${numeral} · acta de la ${Number(f.sumision) === 2 ? 'segunda' : 'primera'} sesión del comité (${f.fecha})`,
+        descripcion: `${numeral} · Acta de la ${Number(f.sumision) === 2 ? 'segunda' : 'primera'} sesión del comité (${fechaEnTexto(f.fecha)})`,
         vence,
         diasRestantes,
         // Siempre se alerta, dentro y fuera del plazo: el acta se debe desde el
@@ -979,7 +1027,7 @@ export class AlertasService {
         procesoId: f.proceso_id,
         radicado: f.radicado,
         contrato: null,
-        descripcion: `6.2 · memorando de designación del comité evaluador (desde el ${f.desde})`,
+        descripcion: `6.2 · Memorando de designación del comité evaluador (desde el ${fechaEnTexto(f.desde)})`,
         vence,
         diasRestantes,
         estado: estadoAlerta(diasRestantes, plazo),

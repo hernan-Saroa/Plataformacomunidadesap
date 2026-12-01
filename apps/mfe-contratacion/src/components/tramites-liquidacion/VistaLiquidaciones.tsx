@@ -9,6 +9,7 @@ import { momento } from '../shared/fechas';
 import { useAlcance } from '../../auth/alcance';
 import { RadicarLiquidacion } from './RadicarLiquidacion';
 import { COLOR_ESTADO_LIQUIDACION, DetalleTramiteLiquidacion } from './DetalleTramiteLiquidacion';
+import { NombrePersona } from '../shared/NombrePersona';
 
 type Filtro = 'mias' | 'abiertas' | 'todas';
 const CERRADAS = ['RECIBIDA', 'NO_VALIDA', 'PUBLICADA', 'CERRADA', 'DESISTIDA'];
@@ -128,7 +129,7 @@ export function VistaLiquidaciones({ onVerProceso }: { onVerProceso?: (procesoId
                   {t.contratistaNombre ? `${t.contratistaNombre} · ` : ''}
                   {t.radicadoProceso ? `${t.radicadoProceso} · ` : ''}
                   {t.contratoPasado ? 'contrato pasado · ' : ''}
-                  {t.radicadaPor} · {momento(t.radicadaAt)}
+                  <NombrePersona correo={t.radicadaPor} /> · {momento(t.radicadaAt)}
                 </p>
               </div>
               {t.meToca && <span className="text-[10px] font-black text-[#003DA5]">TE TOCA</span>}

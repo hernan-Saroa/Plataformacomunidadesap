@@ -27,6 +27,7 @@ import {
 } from '../../types';
 import { DocumentoVisible, VisorDocumento, sePuedeVer } from './VisorDocumento';
 import { useSoloLectura } from './SoloLectura';
+import { NombrePersona } from './NombrePersona';
 
 interface Props {
   procesoId: string;
@@ -527,7 +528,7 @@ function FilaDocumento({
           {cargado && (
             <p className="text-[11.5px] text-emerald-900 m-0 mt-1 leading-relaxed break-words">
               {cargado.nombre}
-              {cargado.subidoPor ? ` · ${cargado.subidoPor}` : ''}
+              {cargado.subidoPor ? <> · <NombrePersona correo={cargado.subidoPor} /></> : null}
               {` · ${new Date(cargado.cargadoAt).toLocaleDateString('es-CO')}`}
             </p>
           )}
@@ -648,7 +649,7 @@ function FilaAdicional({
         <p className="text-[11.5px] font-semibold text-slate-800 m-0 truncate">{documento.nombre}</p>
         <p className="text-[10.5px] text-slate-500 m-0 tabular-nums">
           {new Date(documento.cargadoAt).toLocaleDateString('es-CO')}
-          {documento.subidoPor ? ` · ${documento.subidoPor}` : ''}
+          {documento.subidoPor ? <> · <NombrePersona correo={documento.subidoPor} /></> : null}
         </p>
       </div>
 
@@ -843,7 +844,7 @@ function HistorialDeVersiones({
                 </p>
                 <p className="text-[10.5px] text-slate-400 m-0 tabular-nums">
                   Cargada {dia(v.cargadoAt)}
-                  {v.subidoPor ? ` por ${v.subidoPor}` : ''} · sustituida {dia(v.sustituidoAt)}
+                  {v.subidoPor ? <> por <NombrePersona correo={v.subidoPor} /></> : null} · sustituida {dia(v.sustituidoAt)}
                   {v.sustituidoPor ? ` por ${v.sustituidoPor}` : ''}
                 </p>
               </div>

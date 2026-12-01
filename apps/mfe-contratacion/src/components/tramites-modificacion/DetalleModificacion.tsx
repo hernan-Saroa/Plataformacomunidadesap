@@ -10,6 +10,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { DatosContratoPasado } from './ContratoPasado';
 import { useDialogo } from '../shared/useDialogo';
 import { AsignarPuestos, CorregirEnRevision, DecidirEscalon, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { NombrePersona } from '../shared/NombrePersona';
 
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
@@ -210,7 +211,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
           )}
         </p>
         <p className="text-[11.5px] text-slate-500 m-0">
-          {t.tipos.map((x) => x.nombre).join(' + ')} · radicada por {t.radicadaPor} el {momento(t.radicadaAt)}
+          {t.tipos.map((x) => x.nombre).join(' + ')} · radicada por <NombrePersona correo={t.radicadaPor} /> el {momento(t.radicadaAt)}
           {!t.puestos?.length && t.abogadoNombre ? ` · abogado ${t.abogadoNombre}` : ''}
           {!t.puestos?.length && t.revisorNombre ? ` · revisor ${t.revisorNombre}` : ''}
         </p>

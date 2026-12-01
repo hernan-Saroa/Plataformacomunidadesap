@@ -430,6 +430,12 @@ export const contratacionService = {
         (cargo ? `&cargo=${encodeURIComponent(cargo)}` : ''),
     ),
 
+  /** El nombre de cada cuenta a partir de su correo; ver `NombrePersona`. */
+  personasPorCorreo: (correos: string[]) =>
+    pedir<{ correo: string; nombre: string }[]>(
+      `/personas/por-correo?correos=${encodeURIComponent(correos.join(','))}`,
+    ),
+
   // ------------------------------------------------------ etapa 4 · CDP ----
 
   /** Actividades de una etapa con su estado; alimenta el riel. */

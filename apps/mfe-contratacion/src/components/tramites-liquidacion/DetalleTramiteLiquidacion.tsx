@@ -10,6 +10,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
 import { DatosContratoPasado } from '../tramites-modificacion/ContratoPasado';
 import { AsignarPuestos, CorregirEnRevision, DecidirEscalon, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { NombrePersona } from '../shared/NombrePersona';
 
 export const COLOR_ESTADO_LIQUIDACION: Record<string, string> = {
   RADICADA: 'bg-blue-50 text-blue-800 border-blue-200',
@@ -246,7 +247,7 @@ export function DetalleTramiteLiquidacion({
           </p>
         )}
         <p className="text-[11.5px] text-slate-500 m-0">
-          Radicada por {t.radicadaPor} el {momento(t.radicadaAt)}
+          Radicada por <NombrePersona correo={t.radicadaPor} /> el {momento(t.radicadaAt)}
           {t.liderNombre ? ` · asignó ${t.liderNombre}` : ''}
           {!t.puestos?.length && t.abogadoNombre ? ` · abogado ${t.abogadoNombre}` : ''}
         </p>
