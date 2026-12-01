@@ -66,7 +66,6 @@ export function VistaModificaciones({ onVerProceso }: { onVerProceso?: (procesoI
         title="Modificaciones"
         subtitle="Adiciones, prórrogas, cesiones y demás cambios a los contratos, también a los contratos pasados"
         icon={<FilePen className="w-5 h-5" />}
-        color="#0F766E"
         buttons={
           puede('editar', 'MOD')
             ? [{ label: 'Radicar una modificación', icon: <Plus className="w-4 h-4" />, onClick: () => setRadicando(true) }]

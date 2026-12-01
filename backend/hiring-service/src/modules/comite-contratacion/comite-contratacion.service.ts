@@ -734,7 +734,7 @@ export class ComiteContratacionService {
       valor: Number(filas[0].valor),
       unidad: 'SMMLV',
       fundamento:
-        'Parámetro general: el Comité de Contratación solo conoce los procesos que superan esta cuantía, sin importar la modalidad (revisión de QA de EFDS-1147).',
+        'Parámetro general: el Comité de Contratación solo conoce los procesos que superan esta cuantía, sin importar la modalidad.',
       confirmado: false,
     });
   }

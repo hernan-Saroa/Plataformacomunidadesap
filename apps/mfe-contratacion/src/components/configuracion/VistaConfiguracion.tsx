@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Archive, CalendarRange, FilePen, FileSignature, FileSpreadsheet, Grid3x3, Landmark, ListOrdered, Route, Settings, Shield, ShieldCheck, Users, Workflow } from 'lucide-react';
+import { AlertTriangle, Archive, Building2, CalendarClock, CalendarRange, Coins, FileText, FilePen, FileSignature, FileSpreadsheet, Grid3x3, Landmark, ListOrdered, Route, Settings, Shield, ShieldCheck, Users, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -21,6 +21,10 @@ import { CadenasDeAprobacion } from './CadenasDeAprobacion';
 import { TramitesConCadenas } from './TramitesConCadenas';
 import { FlujoVisual } from './FlujoVisual';
 import { PlanDeAdquisiciones } from '../paa/PlanDeAdquisiciones';
+import { VistaSalarioMinimo } from '../salario-minimo/VistaSalarioMinimo';
+import { VistaPlazosPublicacion } from '../plazos/VistaPlazosPublicacion';
+import { VistaCondicionesMipyme } from '../mipyme/VistaCondicionesMipyme';
+import { BibliotecaFormatos } from './BibliotecaFormatos';
 import { useAlcance } from '../../auth/alcance';
 import { PETICIONES, Peticion } from './peticiones';
 
@@ -38,6 +42,10 @@ const PESTANAS = [
   { clave: 'roles' as const, etiqueta: 'Permisos por etapa', icono: ShieldCheck },
   { clave: 'cdp' as const, etiqueta: 'CDP', titulo: 'CDP en el estudio previo', icono: Landmark },
   { clave: 'paa' as const, etiqueta: 'Plan de adquisiciones', icono: FileSpreadsheet },
+  { clave: 'salario' as const, etiqueta: 'Salario mínimo', titulo: 'SMMLV con el que se llevan a pesos los topes que la norma fija en salarios', icono: Coins },
+  { clave: 'plazos' as const, etiqueta: 'Plazos', titulo: 'Días hábiles de publicidad del proyecto de pliego por modalidad', icono: CalendarClock },
+  { clave: 'mipyme' as const, etiqueta: 'MIPYME', titulo: 'Condiciones que habilitan limitar la convocatoria', icono: Building2 },
+  { clave: 'plantillas' as const, etiqueta: 'Plantillas', titulo: 'Formatos aprobados del Sistema Integrado de Gestión', icono: FileText },
 ];
 
 type Pestana = (typeof PESTANAS)[number]['clave'];
@@ -47,6 +55,8 @@ const GRUPOS: { nombre: string; claves: Pestana[] }[] = [
   { nombre: 'Actividades', claves: ['matriz', 'tipologias', 'polizas', 'modificaciones', 'pasados', 'comite', 'cronograma'] },
   { nombre: 'Quién hace qué', claves: ['flujo', 'cadenas', 'tramites', 'roles'] },
   { nombre: 'Presupuesto', claves: ['cdp', 'paa'] },
+  // Antes eran entradas sueltas del menú del módulo, aparte de estas pestañas.
+  { nombre: 'Parámetros y formatos', claves: ['salario', 'plazos', 'mipyme', 'plantillas'] },
 ];
 
 /** Qué se abrió: la actividad, y la columna desde la que se llegó si fue una celda. */
@@ -144,6 +154,14 @@ export function VistaConfiguracion() {
     }
   };
 
+  // El PAA se lo muestra solo a quien puede verlo: es de la Dirección, no de
+  // todo el que configura actividades.
+  const grupos = GRUPOS.map((g) => ({
+    nombre: g.nombre,
+    pestanas: PESTANAS.filter((p) => g.claves.includes(p.clave) && (p.clave !== 'paa' || puede('ver', 'PAA'))),
+  })).filter((g) => g.pestanas.length > 0);
+  const grupoActual = grupos.find((g) => g.pestanas.some((p) => p.clave === pestana)) ?? grupos[0];
+
   const cerrar = () => {
     setSeleccion(null);
     setVersionMatriz((v) => v + 1);
@@ -163,50 +181,64 @@ export function VistaConfiguracion() {
           aquí una pantalla que no se parecía a las otras dos. */}
       <ModuleHeader
         title="Configuraciones"
-        subtitle="Actividades, cronograma, flujo de trabajo, aprobaciones, permisos y Plan Anual de Adquisiciones"
+        subtitle="Actividades, flujo de trabajo, aprobaciones, presupuesto, parámetros y formatos"
         icon={<Settings className="w-5 h-5" />}
-        color="#003DA5"
       />
 
+      {/* Dos niveles: arriba los grupos, abajo solo las pestañas del grupo
+          abierto. Con las diecisiete a la vista, en tres renglones, la barra
+          pesaba más que la pantalla que abría. */}
       <nav
         aria-label="Secciones de configuración"
-        className="bg-white rounded-xl shadow-sm border border-gray-200 px-2 py-1.5 flex flex-wrap items-end gap-y-2"
+        className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden"
       >
-        {GRUPOS.map((g, i) => {
-          // El PAA se lo muestra solo a quien puede verlo: es de la Dirección,
-          // no de todo el que configura actividades.
-          const pestanas = PESTANAS.filter(
-            (p) => g.claves.includes(p.clave) && (p.clave !== 'paa' || puede('ver', 'PAA')),
-          );
-          if (!pestanas.length) return null;
-          return (
-            <div key={g.nombre} className={`px-2 ${i > 0 ? 'border-l border-gray-100' : ''}`}>
-              <p className="m-0 px-2 pb-1 text-xs font-bold uppercase tracking-wide text-slate-400">{g.nombre}</p>
-              <div className="flex flex-wrap items-center gap-1">
-                {pestanas.map(({ clave, etiqueta, icono: Icono, ...p }) => {
-                  const activa = pestana === clave;
-                  const titulo = 'titulo' in p ? p.titulo : undefined;
-                  return (
-                    <button
-                      key={clave}
-                      type="button"
-                      onClick={() => setPestana(clave)}
-                      aria-pressed={activa}
-                      title={titulo}
-                      className={`px-3 py-1.5 rounded-lg text-sm font-bold flex items-center gap-1.5
-                        transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
-                          activa ? 'bg-[#003DA5] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
-                        }`}
-                    >
-                      <Icono className="w-4 h-4" aria-hidden="true" />
-                      {etiqueta}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
+        <div className="flex flex-wrap items-end gap-1 px-3" role="tablist" aria-label="Grupos">
+          {grupos.map((g) => {
+            const activo = g.nombre === grupoActual?.nombre;
+            return (
+              <button
+                key={g.nombre}
+                type="button"
+                role="tab"
+                aria-selected={activo}
+                onClick={() => !activo && setPestana(g.pestanas[0].clave)}
+                className={`px-3 py-2.5 border-b-2 text-sm font-bold transition-colors
+                  focus:outline-none focus-visible:ring-2 focus-visible:ring-[#003DA5] ${
+                    activo
+                      ? 'border-[#003DA5] text-[#003DA5]'
+                      : 'border-transparent text-slate-500 hover:text-slate-900'
+                  }`}
+              >
+                {g.nombre}
+              </button>
+            );
+          })}
+        </div>
+
+        {grupoActual && grupoActual.pestanas.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1 px-3 py-2 bg-slate-50 border-t border-gray-200">
+            {grupoActual.pestanas.map(({ clave, etiqueta, icono: Icono, ...p }) => {
+              const activa = pestana === clave;
+              const titulo = 'titulo' in p ? p.titulo : undefined;
+              return (
+                <button
+                  key={clave}
+                  type="button"
+                  onClick={() => setPestana(clave)}
+                  aria-pressed={activa}
+                  title={titulo}
+                  className={`px-2.5 py-1 rounded-md text-[13px] font-bold flex items-center gap-1.5
+                    transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#003DA5] ${
+                      activa ? 'bg-white text-[#003DA5] shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                >
+                  <Icono className="w-4 h-4" aria-hidden="true" />
+                  {etiqueta}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </nav>
 
       {pestana === 'matriz' && (
@@ -230,6 +262,10 @@ export function VistaConfiguracion() {
       {pestana === 'tramites' && <TramitesConCadenas onEditarCadenas={() => setPestana('cadenas')} />}
       {pestana === 'cdp' && <CdpAntesDeRadicar />}
       {pestana === 'paa' && <PlanDeAdquisiciones />}
+      {pestana === 'salario' && <VistaSalarioMinimo />}
+      {pestana === 'plazos' && <VistaPlazosPublicacion />}
+      {pestana === 'mipyme' && <VistaCondicionesMipyme />}
+      {pestana === 'plantillas' && <BibliotecaFormatos />}
 
       <Modal
         isOpen={seleccion !== null}
