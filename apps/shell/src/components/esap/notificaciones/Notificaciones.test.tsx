@@ -203,6 +203,81 @@ describe('Notificaciones dentro de Gestión de módulos (EFDS-2406)', () => {
   });
 });
 
+// Devolución de QA del 01/12: se apagó el módulo (menú) creyendo apagar sus notificaciones.
+describe('Desactivar un módulo del menú no se confunde con apagar sus notificaciones (EFDS-2406)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    modulos.getModulesWithPermissions.mockResolvedValue([
+      moduloAuth({ id: '7', code: 'graduates-certificates', name: 'Verificación de Títulos' }),
+      moduloAuth({ id: '8', code: 'viaticos', name: 'Viáticos', is_active: false }),
+    ]);
+    modulos.updateModule.mockImplementation(async (_id: string, cambios: Record<string, unknown>) => cambios);
+    servicio.misPermisos.mockResolvedValue({ gestionar: true, compuerta_encendida: true });
+    servicio.listarModulos.mockResolvedValue([modulo({ codigo: 'graduates-certificates', nombre: 'Verificación de Títulos' })]);
+  });
+
+  const filaDe = async (nombre: string) => (await screen.findByText(nombre)).closest('tr') as HTMLElement;
+
+  it('la columna dice qué controla: visibilidad en el menú, aparte de Notificaciones', async () => {
+    render(<ModulesManagementModulePremium />);
+    expect(await screen.findByText('Visible en el menú')).toBeInTheDocument();
+    expect(screen.getByText('Notificaciones')).toBeInTheDocument();
+  });
+
+  it('el botón «Activo» de la fila pide confirmación; al cancelar no cambia nada', async () => {
+    render(<ModulesManagementModulePremium />);
+    const fila = await filaDe('Verificación de Títulos');
+    fireEvent.click(within(fila).getByRole('button', { name: /Activo/ }));
+    const dialogo = await screen.findByRole('dialog');
+    expect(within(dialogo).getByText(/desaparece del menú para todos los usuarios/)).toBeInTheDocument();
+    expect(within(dialogo).getByText(/Esto no cambia las notificaciones/)).toBeInTheDocument();
+    expect(modulos.updateModule).not.toHaveBeenCalled();
+    fireEvent.click(within(dialogo).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(modulos.updateModule).not.toHaveBeenCalled();
+    expect(servicio.actualizarModulo).not.toHaveBeenCalled();
+  });
+
+  it('al confirmar se oculta del menú y no se toca la configuración de notificaciones', async () => {
+    render(<ModulesManagementModulePremium />);
+    const fila = await filaDe('Verificación de Títulos');
+    fireEvent.click(within(fila).getByRole('button', { name: /Activo/ }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Desactivar módulo' }));
+    await waitFor(() => expect(modulos.updateModule).toHaveBeenCalledWith('7', { is_active: false }));
+    expect(servicio.actualizarModulo).not.toHaveBeenCalled();
+  });
+
+  it('volver a activar un módulo inactivo no pide confirmación', async () => {
+    render(<ModulesManagementModulePremium />);
+    const fila = await filaDe('Viáticos');
+    fireEvent.click(within(fila).getByRole('button', { name: /Inactivo/ }));
+    await waitFor(() => expect(modulos.updateModule).toHaveBeenCalledWith('8', { is_active: true }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('desmarcar «Módulo activo» en Editar también pide confirmación antes de guardar', async () => {
+    render(<ModulesManagementModulePremium />);
+    const fila = await filaDe('Verificación de Títulos');
+    fireEvent.click(within(fila).getByRole('button', { name: /Editar/ }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Módulo Activo en el Sistema/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Guardar Cambios/ }));
+    const dialogo = await screen.findByRole('dialog', { name: /Desactivar el módulo/ });
+    expect(modulos.updateModule).not.toHaveBeenCalled();
+    fireEvent.click(within(dialogo).getByRole('button', { name: 'Desactivar módulo' }));
+    await waitFor(() => expect(modulos.updateModule).toHaveBeenCalledWith('7', expect.objectContaining({ is_active: false })));
+    expect(servicio.actualizarModulo).not.toHaveBeenCalled();
+  });
+
+  it('guardar en Editar sin cambiar el estado no pide confirmación', async () => {
+    render(<ModulesManagementModulePremium />);
+    const fila = await filaDe('Verificación de Títulos');
+    fireEvent.click(within(fila).getByRole('button', { name: /Editar/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Guardar Cambios/ }));
+    await waitFor(() => expect(modulos.updateModule).toHaveBeenCalledWith('7', expect.objectContaining({ is_active: true })));
+    expect(screen.queryByRole('dialog', { name: /Desactivar el módulo/ })).not.toBeInTheDocument();
+  });
+});
+
 describe('validarCorreoDesvio', () => {
   it('acepta vacío, rechaza formato malo y dominios ajenos', () => {
     expect(validarCorreoDesvio('')).toBeNull();

@@ -72,4 +72,36 @@ export class PersonasController {
 
     return filas;
   }
+
+  /**
+   * El nombre de cada cuenta, a partir de su correo.
+   *
+   * Quien carga un documento, transcribe un CDP o radica un trámite queda
+   * guardado con la cuenta con la que entró, que es su correo. La pantalla lo
+   * traduce aquí, en lote, para mostrar «Carlos Mendoza Ruiz» y no
+   * «carlos.mendoza@esap.edu.co». Lo que no corresponde a una cuenta no vuelve.
+   */
+  @Get('por-correo')
+  @Puede('ver')
+  @ApiOperation({ summary: 'Nombre de las personas por el correo de su cuenta' })
+  async porCorreo(@Query('correos') correos?: string): Promise<{ correo: string; nombre: string }[]> {
+    const lista = [
+      ...new Set(
+        (correos ?? '')
+          .split(',')
+          .map((c) => c.trim().toLowerCase())
+          .filter((c) => c.length > 0 && c.length <= 200),
+      ),
+    ].slice(0, LIMITE_MAXIMO);
+    if (!lista.length) return [];
+
+    return this.dataSource.query(
+      `SELECT lower(u.username) AS correo, COALESCE(p.nom_largo, p.nom_tercero) AS nombre
+         FROM auth."user" u
+         JOIN auth.personas p ON p.id_person = u.id_person
+        WHERE lower(u.username) = ANY($1::text[])
+          AND COALESCE(p.nom_largo, p.nom_tercero) IS NOT NULL`,
+      [lista],
+    );
+  }
 }

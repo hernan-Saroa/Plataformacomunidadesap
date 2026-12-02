@@ -3,29 +3,9 @@ import { Transform } from 'class-transformer';
 import { IsBoolean, IsDateString, IsIn, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 
 import type { TipoLiquidacion } from '../../../entities/acta-liquidacion.entity';
-import { ACCIONES_LIQUIDACION } from '../reglas';
 import type { AccionLiquidacion } from '../../../entities/tramite-liquidacion.entity';
 
 const TIPOS_ACTA: TipoLiquidacion[] = ['BILATERAL', 'UNILATERAL'];
-
-export class AsignarLiquidacionDto {
-  @ApiProperty({ description: 'Cuenta del abogado (id de usuario)' })
-  @IsString()
-  @IsNotEmpty({ message: 'Elige al abogado' })
-  abogadoId: string;
-}
-
-export class DecidirLiquidacionDto {
-  @ApiProperty({ enum: ACCIONES_LIQUIDACION })
-  @IsIn(ACCIONES_LIQUIDACION, { message: 'La decisión es aprobar o devolver' })
-  accion: AccionLiquidacion;
-
-  @ApiPropertyOptional({ description: 'Obligatorias al devolver: qué hay que corregir' })
-  @IsOptional()
-  @IsString()
-  @MaxLength(4000)
-  observaciones?: string;
-}
 
 /** Devolver al área: el asignador antes de asignar, o el abogado en el cierre. */
 export class DevolverAlAreaDto {

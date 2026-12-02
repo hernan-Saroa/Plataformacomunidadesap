@@ -23,13 +23,21 @@ interface BancoDocentesBulkUploadProps {
   onPeriodoChange?: (periodo: string) => void;
 }
 
+function correctionHeader(value: unknown) {
+  const header = String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/gi, '').toUpperCase();
+  if (header === 'TIPODEDICACION') return 'DEDICACION';
+  if (!header.includes('SEMANA') && /^HORAS.*(?:PTA|PROGRAMABLE|ASIGNABLE)/.test(header)) return 'HORASPTA';
+  return header;
+}
+
 type WizardStep = 'upload' | 'validate' | 'importing';
 
 export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], periodoSeleccionado, onPeriodoChange }: BancoDocentesBulkUploadProps) {
   const [convocatoria, setConvocatoria] = useState('');
   const requestVersion = useRef(0);
   useEffect(() => {
-    requestVersion.current++; setConvocatoria(''); resetState(); setLoading(false);
+    setConvocatoria(''); resetState(); setLoading(false);
   }, [periodoSeleccionado]);
   useEffect(() => () => { requestVersion.current++; }, []);
   const [file, setFile] = useState<File | null>(null);
@@ -47,7 +55,6 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
   const [corrections, setCorrections] = useState<Record<string, string>>({});
   const [showCorrectionPanel, setShowCorrectionPanel] = useState(false);
   const [isErrorPanelExpanded, setIsErrorPanelExpanded] = useState(false);
-  const workbookRef = useRef<XLSX.WorkBook | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // ─── Derive wizard step ───
@@ -70,26 +77,13 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
     else if (e.type === 'dragleave') setDragActive(false);
   };
 
-  const analyzeFile = (selectedFile: File) => {
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      try {
-        const data = new Uint8Array(ev.target?.result as ArrayBuffer);
-        workbookRef.current = /\.csv$/i.test(selectedFile.name)
-          ? XLSX.read(decodeRundCsv(data), { type: 'string' })
-          : XLSX.read(data, { type: 'array' });
-      } catch (e) { console.warn('No se pudo parsear el workbook:', e); }
-    };
-    reader.readAsArrayBuffer(selectedFile);
-  };
-
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault(); e.stopPropagation(); setDragActive(false);
     if (e.dataTransfer.files?.[0]) {
       const f = e.dataTransfer.files[0];
       const ext = f.name.split('.').pop()?.toLowerCase();
       if (['xlsx', 'xls', 'csv'].includes(ext || '')) {
-        setFile(f); analyzeFile(f); handleImportar(true, f);
+        resetState(); setFile(f); handleImportar(true, f);
       } else { toast.error('Archivo no soportado. Use .xlsx, .xls o .csv'); }
     }
   };
@@ -97,7 +91,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files?.[0]) {
       const f = e.target.files[0];
-      setFile(f); analyzeFile(f); handleImportar(true, f);
+      resetState(); setFile(f); handleImportar(true, f);
     }
   };
 
@@ -136,7 +130,9 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
       });
 
       setIsSimulated(dryRun);
-      if (!dryRun) {
+      if (stats.importacionBloqueada) {
+        toast.error('No se aplicó la carga. Revise los errores antes de volver a importar.');
+      } else if (!dryRun) {
         const omitidos = stats.errors || 0;
         if (stats.detalleNoDisponible) {
           toast.warning(stats.message || 'La carga terminó. Consulte el listado antes de repetir la importación.', { duration: 12000 });
@@ -156,9 +152,11 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
   };
 
   const resetState = () => {
+    requestVersion.current++;
+    if (fileInputRef.current) fileInputRef.current.value = '';
     setFile(null); setResult(null); setError(null); setValidationErrors([]);
     setIsSimulated(false); setSelectedDtCode(null); setSearchTerm('');
-    setCorrections({}); setShowCorrectionPanel(false); workbookRef.current = null;
+    setCorrections({}); setShowCorrectionPanel(false);
   };
 
   const handleCorrectionChange = useCallback((key: string, value: string) => {
@@ -166,37 +164,50 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
   }, []);
 
   const handleRevalidateWithCorrections = useCallback(async () => {
-    const wb = workbookRef.current;
-    if (!wb) { toast.error('No se pudo acceder al archivo original.'); return; }
-    const wbData = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
-    const newWb = XLSX.read(wbData, { type: 'array' });
+    if (!file) return;
+    const version = requestVersion.current;
+    let newWb: XLSX.WorkBook;
+    try {
+      const data = new Uint8Array(await file.arrayBuffer());
+      if (version !== requestVersion.current) return;
+      newWb = /\.csv$/i.test(file.name)
+        ? XLSX.read(decodeRundCsv(data), { type: 'string', raw: true })
+        : XLSX.read(data, { type: 'array' });
+    } catch {
+      if (version === requestVersion.current) toast.error('No se pudo leer el archivo para aplicar las correcciones.');
+      return;
+    }
 
+    let applied = 0;
     for (const [key, newValue] of Object.entries(corrections)) {
-      if (!newValue && newValue !== '0') continue;
       const [sheetName, rowStr, colName] = key.split('::');
-      const rowNum = parseInt(rowStr, 10);
+      const rowNum = Number(rowStr);
       const ws = newWb.Sheets[sheetName] || newWb.Sheets[newWb.SheetNames[0]];
-      if (!ws) continue;
+      if (!ws || !Number.isInteger(rowNum) || rowNum < 2 || colName === '-') continue;
       const range = XLSX.utils.decode_range(ws['!ref'] || 'A1');
       let colIdx = -1;
-      const maxHeaderRow = Math.min(range.e.r, range.s.r + 10);
+      const maxHeaderRow = Math.min(range.e.r, range.s.r + 10, rowNum - 2);
       for (let r = range.s.r; r <= maxHeaderRow && colIdx === -1; r++) {
         for (let c = range.s.c; c <= range.e.c; c++) {
           const cellAddr = XLSX.utils.encode_cell({ r, c });
           const cell = ws[cellAddr];
-          if (cell && String(cell.v).toLowerCase().trim() === colName.toLowerCase().trim()) { colIdx = c; break; }
+          if (cell && correctionHeader(cell.v) === correctionHeader(colName)) { colIdx = c; break; }
         }
       }
       if (colIdx === -1) continue;
-      const cellAddr = XLSX.utils.encode_cell({ r: Math.max(rowNum - 1, 0), c: colIdx });
-      if (!ws[cellAddr]) ws[cellAddr] = { t: 's', v: newValue };
-      else { ws[cellAddr].v = newValue; ws[cellAddr].t = 's'; }
+      const cellAddr = XLSX.utils.encode_cell({ r: rowNum - 1, c: colIdx });
+      ws[cellAddr] = { t: 's', v: newValue };
+      applied++;
+    }
+    if (!applied) {
+      toast.error('No se encontraron las columnas indicadas. Corrija el archivo y vuelva a cargarlo.');
+      return;
     }
 
     const correctedData = XLSX.write(newWb, { type: 'array', bookType: 'xlsx' });
-    const blob = new Blob([correctedData], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const correctedFile = new File([blob], file?.name || 'estructura_corregida.xlsx', { type: blob.type });
-    workbookRef.current = newWb; setFile(correctedFile);
+    const correctedFile = new File([correctedData], file.name.replace(/\.[^.]+$/, '.xlsx'),
+      { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    setFile(correctedFile);
     setCorrections({}); setShowCorrectionPanel(false);
     toast.info('Correcciones aplicadas. Re-validando...');
     await handleImportar(true, correctedFile);
@@ -377,7 +388,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                     </h3>
                     <div className="space-y-4">
                       {[
-                        { n: '1', t: 'Descargue la plantilla Excel', s: 'Hoja CARGA_DOCENTES con las 38 columnas oficiales, listas desplegables y el período en el título.' },
+                        { n: '1', t: 'Descargue la plantilla Excel', s: 'Hoja CARGA_DOCENTES con las 38 columnas oficiales. Los ejemplos están en las filas 3 y 4. Ingrese sus datos desde la fila 5.' },
                         { n: '2', t: 'Complete los datos', s: 'Una fila por docente. Las columnas naranja son obligatorias; las amarillas se calculan si las deja vacías.' },
                         { n: '3', t: 'Suba el archivo', s: 'Arrastre o seleccione — se valida automáticamente fila por fila antes de importar.' },
                         { n: '4', t: 'Confirme la importación', s: 'Revise el preview y confirme. Puede corregir errores directamente.' },
@@ -786,6 +797,9 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                           <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Fila</th>
                           <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Nombre</th>
                           <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Documento</th>
+                          <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Dedicación</th>
+                          <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Horas PTA</th>
+                          <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Clase</th>
                           <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Estado</th>
                         </tr>
                       </thead>
@@ -801,6 +815,9 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                               <td className="px-4 py-2 text-[10px] font-mono text-gray-400">{r.sourceRowNumber ? `F${r.sourceRowNumber}` : idx + 1}</td>
                               <td className="px-4 py-2 text-gray-700 font-medium">{r.fullName || '—'}</td>
                               <td className="px-4 py-2 font-mono text-gray-600">{r.documentNumber || '—'}</td>
+                              <td className="px-4 py-2 text-gray-700">{r.dedicacion || '—'}</td>
+                              <td className="px-4 py-2 text-gray-700">{r.horasProgramables ?? '—'}</td>
+                              <td className="px-4 py-2 text-gray-700">{r.claseDocente === 'PLANTA' ? 'Planta' : r.claseDocente === 'CATEDRA' ? 'Cátedra' : '—'}</td>
                               <td className="px-4 py-2">
                                 <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold border ${estado.cls}`}>{estado.label}</span>
                               </td>
@@ -830,7 +847,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                       <Download className="w-3 h-3" />
                       Descargar reporte de errores
                     </button>
-                    {result.errores.some((e: any) => e.fila) && workbookRef.current && (
+                    {result.errores.some((e: any) => (e.fila || e.row) && e.columna) && file && (
                       <button
                         onClick={() => setShowCorrectionPanel(!showCorrectionPanel)}
                         className={`px-3 py-1 rounded-md text-[10px] font-bold transition-all flex items-center gap-1 ${
@@ -897,17 +914,17 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-gray-50">
-                            {result.errores.filter((e: any) => (e.fila || e.row)).map((err: any, idx: number) => {
+                            {result.errores.filter((e: any) => (e.fila || e.row) && e.columna).map((err: any, idx: number) => {
                               const fila = err.fila || err.row;
                               const mensaje = err.mensaje || err.message;
                               const corrKey = `${err.hoja || 'Archivo'}::${fila}::${err.columna || '-'}`;
-                              const hasCorrected = corrections[corrKey] !== undefined && corrections[corrKey] !== '';
+                              const hasCorrected = corrections[corrKey] !== undefined;
                               return (
                                 <tr key={idx} className={hasCorrected ? 'bg-emerald-50/30' : 'bg-red-50/20'}>
                                   <td className="px-3 py-2 text-[10px] font-mono text-gray-400">{err.hoja || 'Archivo'}</td>
                                   <td className="px-3 py-2 font-mono text-gray-500">{fila}</td>
                                   <td className="px-3 py-2 font-mono text-gray-600 font-medium">{err.columna || '-'}</td>
-                                  <td className="px-3 py-2"><span className="text-red-500 font-medium line-through text-[11px]">{err.datoErrado || '(vacío)'}</span></td>
+                                  <td className="px-3 py-2"><span className="text-red-500 font-medium line-through text-[11px]">{err.datoErrado ?? '(vacío)'}</span></td>
                                   <td className="px-3 py-2">
                                     <input type="text" placeholder={err.valorEsperado || 'Nuevo valor...'} value={corrections[corrKey] || ''}
                                       onChange={(e) => handleCorrectionChange(corrKey, e.target.value)}
@@ -930,12 +947,12 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                         </table>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-gray-400">{Object.values(corrections).filter(v => v !== '').length} / {result.errores.filter((e: any) => e.fila && e.columna).length} corregido(s)</span>
+                        <span className="text-[10px] text-gray-400">{Object.keys(corrections).length} / {result.errores.filter((e: any) => (e.fila || e.row) && e.columna).length} corregido(s)</span>
                         <div className="flex gap-2">
                           <button onClick={() => { setCorrections({}); setShowCorrectionPanel(false); }} className="px-3 py-1.5 text-[10px] font-semibold text-gray-500 border border-gray-200 rounded-lg hover:bg-gray-50 transition-all">Cancelar</button>
                           <button onClick={handleRevalidateWithCorrections}
-                            disabled={Object.values(corrections).filter(v => v !== '').length === 0}
-                            className={`px-3 py-1.5 text-[10px] font-bold rounded-lg transition-all flex items-center gap-1 ${Object.values(corrections).filter(v => v !== '').length > 0 ? 'bg-[#003DA5] text-white hover:bg-[#002d7a]' : 'bg-gray-100 text-gray-400 cursor-not-allowed'}`}>
+                            disabled={Object.keys(corrections).length === 0}
+                            className={`px-3 py-1.5 text-[10px] font-bold rounded-lg transition-all flex items-center gap-1 ${Object.keys(corrections).length > 0 ? 'bg-[#003DA5] text-white hover:bg-[#002d7a]' : 'bg-gray-100 text-gray-400 cursor-not-allowed'}`}>
                             <RefreshCw className="w-3 h-3" /> Re-validar
                           </button>
                         </div>

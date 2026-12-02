@@ -42,11 +42,32 @@ const estado = (): EstadoMiTrabajo => ({
   plazos: new Map(),
   cargando: false,
   error: null,
+  tramites: { modificaciones: 0, liquidaciones: 0 },
   pendientes: 1,
   recargar: vi.fn(),
 });
 
 describe('VistaMiTrabajo', () => {
+  it('cuenta los trámites que le tocan y lleva a su bandeja', async () => {
+    const onIrABandeja = vi.fn();
+    render(
+      <VistaMiTrabajo
+        estado={{ ...estado(), tramites: { modificaciones: 4, liquidaciones: 0 } }}
+        pestana="hacer"
+        onPestana={vi.fn()}
+        onRevisar={vi.fn()}
+        onTrabajar={vi.fn()}
+        onConsultar={vi.fn()}
+        onIrABandeja={onIrABandeja}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: '4 modificaciones' }));
+
+    expect(onIrABandeja).toHaveBeenCalledWith('modificaciones');
+    expect(screen.queryByText(/liquidaci/)).toBeNull();
+  });
+
   it('lo que me toca lleva a trabajar esa actividad', async () => {
     const onTrabajar = vi.fn();
     render(

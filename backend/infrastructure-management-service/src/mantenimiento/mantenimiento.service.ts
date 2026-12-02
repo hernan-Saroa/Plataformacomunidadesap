@@ -1,9 +1,9 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException, ConflictException, InternalServerErrorException, OnModuleInit, OnModuleDestroy, Optional, Inject, forwardRef, Logger, GoneException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, ConflictException, InternalServerErrorException, HttpException, HttpStatus, OnModuleInit, OnModuleDestroy, Optional, Inject, forwardRef, Logger, GoneException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository, Between, In, IsNull, Not } from 'typeorm';
 import { PassThrough, Readable } from 'node:stream';
 import { SolicitudMantenimiento } from './mantenimiento.entity.js';
-import { CreateMantenimientoDto, UpdateMantenimientoEstadoDto, RemitirATIDto, IniciarValoracionDto, GuardarValoracionCompletaDto, ConfirmarRecepcionInsumosDto, NotaRecepcionInsumosTecnicoDto, TecnicoUmiFromAuthDto, AsignarTecnicoPayload, MarcarRequiereContratacionDto, ConfirmarEmergenciaDto, RegistrarVoBoCierreDtDto } from './dto/create-mantenimiento.dto.js';
+import { CreateMantenimientoDto, CreateMantenimientoPublicoDto, UpdateMantenimientoEstadoDto, RemitirATIDto, IniciarValoracionDto, GuardarValoracionCompletaDto, ConfirmarRecepcionInsumosDto, NotaRecepcionInsumosTecnicoDto, TecnicoUmiFromAuthDto, AsignarTecnicoPayload, MarcarRequiereContratacionDto, ConfirmarEmergenciaDto, RegistrarVoBoCierreDtDto } from './dto/create-mantenimiento.dto.js';
 import { CerrarTecnicamenteDto, CierreTecnicoResponse } from './dto/cerrar-tecnicamente.dto.js';
 import { ConfirmarConformidadDto } from './dto/confirmar-conformidad.dto.js';
 import { RechazarConformidadDto } from './dto/rechazar-conformidad.dto.js';
@@ -270,7 +270,7 @@ function nuevoItemRemision(args: {
   usuarioId?: string;
   usuarioEmail?: string;
   usuarioNombre?: string;
-  origenArea: 'UMI' | 'FORMULARIO' | 'TI' | 'PENDIENTE_CLASIFICACION';
+  origenArea: 'UMI' | 'FORMULARIO' | 'PORTAL_PUBLICO' | 'TI' | 'PENDIENTE_CLASIFICACION';
   destinoArea: 'UMI' | 'TI';
   motivo: string;
   canalRemision?: string;
@@ -356,6 +356,13 @@ export interface AmbitoTerritorialUsuario {
 export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
   private readonly notifLogger = new Logger(`${MantenimientoService.name}.notificaciones`);
   private timerCierreAutomatico?: NodeJS.Timeout;
+  // Control anti-abuso en memoria para radicaciones públicas (ventana deslizante de 1 hora)
+  private readonly publicRateLimitByIp = new Map<string, number[]>();
+  private readonly publicRateLimitByEmail = new Map<string, number[]>();
+  private static readonly PUBLIC_RATE_WINDOW_MS = 60 * 60 * 1000;
+  private static readonly PUBLIC_RATE_MAX_IP = 15;
+  private static readonly PUBLIC_RATE_MAX_EMAIL = 8;
+  private static readonly PUBLIC_EMAIL_ESAP_RE = /^[a-zA-Z0-9._%+-]+@esap\.edu\.co$/i;
 
   constructor(
     @InjectRepository(SolicitudMantenimiento)
@@ -465,6 +472,13 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
           );
           CREATE INDEX IF NOT EXISTS idx_solicitud_ejecucion_territorial_solicitud ON "infrastructure-management".solicitud_ejecucion_territorial(id_solicitud);
+
+          -- 2b. Asegurar columnas de trazabilidad de radicación pública (Migración 038)
+          ALTER TABLE "infrastructure-management".solicitud_mantenimiento
+            ADD COLUMN IF NOT EXISTS origen_radicacion VARCHAR(30) NOT NULL DEFAULT 'INTERNO',
+            ADD COLUMN IF NOT EXISTS ip_origen_radicacion VARCHAR(45) NULL;
+          CREATE INDEX IF NOT EXISTS idx_solicitud_origen_radicacion
+            ON "infrastructure-management".solicitud_mantenimiento (origen_radicacion);
 
           -- 3. Asegurar roles explícitos 5.2 (Radicador, Coordinador DT, Responsable CETAP)
           IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'auth' AND table_name = 'role') THEN
@@ -1155,10 +1169,139 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
     return enriquecida || solicitud;
   }
 
+  private verificarYRegistrarRateLimitPublico(
+    mapa: Map<string, number[]>,
+    clave: string,
+    maximo: number,
+    mensajeError: string,
+  ): void {
+    const key = clave.trim().toLowerCase();
+    if (!key) return;
+    const ahora = Date.now();
+    const limiteTiempo = ahora - MantenimientoService.PUBLIC_RATE_WINDOW_MS;
+    const historial = (mapa.get(key) || []).filter((ts) => ts > limiteTiempo);
+    if (historial.length >= maximo) {
+      mapa.set(key, historial);
+      throw new HttpException(mensajeError, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    historial.push(ahora);
+    mapa.set(key, historial);
+
+    // Limpieza preventiva si el mapa crece demasiado
+    if (mapa.size > 2000) {
+      for (const [k, vals] of mapa.entries()) {
+        const vigentes = vals.filter((ts) => ts > limiteTiempo);
+        if (vigentes.length === 0) mapa.delete(k);
+        else mapa.set(k, vigentes);
+      }
+    }
+  }
+
+  async createPublico(
+    dto: CreateMantenimientoPublicoDto,
+    ipOrigen?: string,
+  ): Promise<SolicitudMantenimiento> {
+    if (dto.website && String(dto.website).trim().length > 0) {
+      throw new BadRequestException('Solicitud rechazada por validación anti-spam.');
+    }
+
+    const solicitanteNombre = String(dto.solicitanteNombre || '').trim().replace(/\s+/g, ' ');
+    const solicitanteEmail = String(dto.solicitanteEmail || '').trim().toLowerCase();
+
+    if (solicitanteNombre.length < 5) {
+      throw new BadRequestException('El nombre completo del solicitante debe tener mínimo 5 caracteres.');
+    }
+    if (!MantenimientoService.PUBLIC_EMAIL_ESAP_RE.test(solicitanteEmail)) {
+      throw new BadRequestException(
+        'Debe ingresar un correo institucional ESAP válido (@esap.edu.co).',
+      );
+    }
+
+    if (Array.isArray(dto.uploadedEvidenciaIds) && dto.uploadedEvidenciaIds.length > 5) {
+      throw new BadRequestException(
+        'Para radicaciones públicas se permite un máximo de 5 archivos de evidencia.',
+      );
+    }
+
+    if (ipOrigen) {
+      this.verificarYRegistrarRateLimitPublico(
+        this.publicRateLimitByIp,
+        ipOrigen,
+        MantenimientoService.PUBLIC_RATE_MAX_IP,
+        'Has superado el límite temporal de radicaciones desde esta conexión. Intenta nuevamente más tarde.',
+      );
+    }
+    this.verificarYRegistrarRateLimitPublico(
+      this.publicRateLimitByEmail,
+      solicitanteEmail,
+      MantenimientoService.PUBLIC_RATE_MAX_EMAIL,
+      'Este correo ha superado el límite temporal de radicaciones en la última hora. Intenta nuevamente más tarde.',
+    );
+
+    // Enlace transparente opcional: si el correo corresponde a un usuario registrado en auth."user",
+    // se asocia su id_user para que pueda consultar la solicitud en "Mis Solicitudes" al iniciar sesión.
+    let usuarioEnlazado: AuthUser | undefined;
+    try {
+      const userRows = await this.dataSource.query(
+        `SELECT u.id_user AS "userId",
+                u.email AS "email",
+                u.username AS "username",
+                p.nom_largo AS "nomLargo"
+           FROM auth."user" u
+           LEFT JOIN auth.personas p ON p.id_person = u.id_person
+          WHERE LOWER(u.email) = $1
+          LIMIT 1`,
+        [solicitanteEmail],
+      );
+      if (Array.isArray(userRows) && userRows.length > 0 && userRows[0]?.userId) {
+        usuarioEnlazado = {
+          userId: String(userRows[0].userId),
+          email: String(userRows[0].email || solicitanteEmail),
+          username: userRows[0].username ? String(userRows[0].username) : undefined,
+          name: userRows[0].nomLargo ? String(userRows[0].nomLargo) : solicitanteNombre,
+          roles: [],
+        };
+      }
+    } catch (errLookup: any) {
+      Logger.warn(
+        `[createPublico] No se pudo consultar auth.user para enlace transparente (${solicitanteEmail}): ${errLookup?.message || errLookup}`,
+        'MantenimientoService.createPublico',
+      );
+    }
+
+    return this.crearSolicitudInterna(dto, {
+      user: usuarioEnlazado,
+      origenRadicacion: 'PORTAL_PUBLICO',
+      ipOrigen: ipOrigen || null,
+      solicitanteNombrePublico: solicitanteNombre,
+      solicitanteEmailPublico: solicitanteEmail,
+    });
+  }
+
   async create(dto: CreateMantenimientoDto, user: AuthUser): Promise<SolicitudMantenimiento> {
     if (!user || !user.userId) {
       throw new ForbiddenException('Usuario autenticado requerido para radicar solicitud');
     }
+
+    return this.crearSolicitudInterna(dto, {
+      user,
+      origenRadicacion: 'INTERNO',
+      ipOrigen: null,
+    });
+  }
+
+  private async crearSolicitudInterna(
+    dto: CreateMantenimientoDto,
+    contexto: {
+      user?: AuthUser;
+      origenRadicacion: 'INTERNO' | 'PORTAL_PUBLICO';
+      ipOrigen?: string | null;
+      solicitanteNombrePublico?: string;
+      solicitanteEmailPublico?: string;
+    },
+  ): Promise<SolicitudMantenimiento> {
+    const user = contexto.user;
+    const esPublico = contexto.origenRadicacion === 'PORTAL_PUBLICO';
 
     let sede: any = null;
     let resolvedDtId: number | null = dto.idDireccionTerritorial ? Number(dto.idDireccionTerritorial) : null;
@@ -1299,38 +1442,53 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
 
     const ahora = new Date();
 
-    // Obtener nombre completo del solicitante desde auth.personas (Source of Truth)
-    let solicitanteNombreResuelto: string = user.name || user.username || dto.nombreAreaSolicitante || 'Solicitante';
-    try {
-      const personaRows = await this.dataSource.query(
-        `SELECT p.nom_largo AS "nomLargo"
-           FROM auth."user" u
-           JOIN auth.personas p ON p.id_person = u.id_person
-          WHERE u.id_user = $1
-          LIMIT 1`,
-        [user.userId],
-      );
-      if (Array.isArray(personaRows) && personaRows.length > 0 && personaRows[0]?.nomLargo) {
-        solicitanteNombreResuelto = String(personaRows[0].nomLargo);
+    // Obtener nombre completo del solicitante:
+    // - En canal público: se respeta el nombre y correo institucional ingresados en el formulario.
+    // - En canal interno: se consulta auth.personas como fuente de verdad.
+    let solicitanteNombreResuelto: string =
+      (esPublico && contexto.solicitanteNombrePublico) ||
+      user?.name ||
+      user?.username ||
+      dto.nombreAreaSolicitante ||
+      'Solicitante';
+    if (!esPublico && user?.userId) {
+      try {
+        const personaRows = await this.dataSource.query(
+          `SELECT p.nom_largo AS "nomLargo"
+             FROM auth."user" u
+             JOIN auth.personas p ON p.id_person = u.id_person
+            WHERE u.id_user = $1
+            LIMIT 1`,
+          [user.userId],
+        );
+        if (Array.isArray(personaRows) && personaRows.length > 0 && personaRows[0]?.nomLargo) {
+          solicitanteNombreResuelto = String(personaRows[0].nomLargo);
+        }
+      } catch (errPersona: any) {
+        Logger.warn(
+          `No se pudo resolver nombre de solicitante desde auth.personas (userId=${user.userId}): ${errPersona?.message || errPersona}. Usando fallback.`,
+          'MantenimientoService.create',
+        );
       }
-    } catch (errPersona: any) {
-      Logger.warn(
-        `No se pudo resolver nombre de solicitante desde auth.personas (userId=${user.userId}): ${errPersona?.message || errPersona}. Usando fallback.`,
-        'MantenimientoService.create',
-      );
     }
 
-    let solicitanteEmailResuelto = user.email || (user.username ? `${user.username}@esap.edu.co` : undefined);
+    const solicitanteEmailResuelto =
+      (esPublico && contexto.solicitanteEmailPublico) ||
+      user?.email ||
+      (user?.username ? `${user.username}@esap.edu.co` : 'solicitante@esap.edu.co');
+
     const remisionesIniciales: Record<string, any>[] = [];
     if (dto.tipoAtencion === 'TECNOLOGICA') {
       remisionesIniciales.push(
         nuevoItemRemision({
-          usuarioId: userIdUuidOrNull(user.userId) ?? undefined,
+          usuarioId: userIdUuidOrNull(user?.userId) ?? undefined,
           usuarioEmail: solicitanteEmailResuelto,
           usuarioNombre: solicitanteNombreResuelto,
-          origenArea: 'FORMULARIO',
+          origenArea: esPublico ? 'PORTAL_PUBLICO' : 'FORMULARIO',
           destinoArea: 'TI',
-          motivo: 'Clasificación TECNOLÓGICA seleccionada por el solicitante en el formulario de radicación (EFDS-1731)',
+          motivo: esPublico
+            ? 'Clasificación TECNOLÓGICA seleccionada por el solicitante en el formulario público de radicación'
+            : 'Clasificación TECNOLÓGICA seleccionada por el solicitante en el formulario de radicación (EFDS-1731)',
           canalRemision: 'CORREO_ELECTRONICO_OTIC',
           destinatarioEmail: this.CORREO_OTIC_DESTINO,
           eventoNotificacion: 'UMI OTIC SOLICITUD RADICADA',
@@ -1364,10 +1522,12 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       fechaRadicacion: ahora,
       fechaLimiteAtencion: this.aplicarFechaLimite(ahora, dto.idCategoria ?? null),
       asignaciones: [],
-      usuarioSolicitanteId: userIdUuidOrNull(user.userId) ?? undefined,
-      usuarioSolicitanteEmail: user.email,
+      usuarioSolicitanteId: userIdUuidOrNull(user?.userId) ?? undefined,
+      usuarioSolicitanteEmail: user?.email || (esPublico ? solicitanteEmailResuelto : undefined),
       solicitanteNombre: solicitanteNombreResuelto,
-      solicitanteEmail: user.email || (user.username || 'solicitante') + '@esap.edu.co',
+      solicitanteEmail: solicitanteEmailResuelto,
+      origenRadicacion: contexto.origenRadicacion,
+      ipOrigenRadicacion: contexto.ipOrigen ?? null,
       evidenciaInicialUrl: dto.evidenciaInicialUrl,
       clasificacionMantenimiento: 'MENOR',
       requiereContratacion: false,
@@ -1405,8 +1565,8 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
           ...e,
           idSolicitud: saved.idSolicitud,
           orden: e.orden || i + 1,
-          usuarioQueSubioId: e.usuarioQueSubioId || userIdUuidOrNull(user.userId) || undefined,
-          usuarioQueSubioEmail: e.usuarioQueSubioEmail || user.email,
+          usuarioQueSubioId: e.usuarioQueSubioId || userIdUuidOrNull(user?.userId) || undefined,
+          usuarioQueSubioEmail: e.usuarioQueSubioEmail || solicitanteEmailResuelto,
         }));
       if (actualizados.length > 0) {
         await this.evidenciaRepo.save(actualizados as any);

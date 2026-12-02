@@ -288,6 +288,7 @@ export function PanelInformeFinal({ procesoId, onCambio }: Props) {
                 </BotonSecundario>
               ) : null}
               <BotonSecundario
+                peligro
                 icono={<Undo2 className="w-3.5 h-3.5" />}
                 disabled={guardando}
                 onClick={anular}

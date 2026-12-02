@@ -1,9 +1,10 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 
 import { HiringAccess } from '../../auth/hiring-access';
 import { CadenaAprobacion } from '../../entities/cadena-aprobacion.entity';
 import { leerAlCorregir, validarEscalones } from './cadena';
+import { NOMBRE_TRAMITE, problemasEnTramite, TramiteConfigurable } from '../tramites-cadena/motor';
 import { CadenaAprobacionService, NOMBRE_PAPEL } from './cadena-aprobacion.service';
 import { GuardarCadenaDto } from './dto/cadena.dto';
 
@@ -37,6 +38,8 @@ export class PlantillasCadenaService {
         WHERE f.aprobacion ->> 'tipo' = 'CADENA'
         ORDER BY a.etapa, a.orden`,
     );
+
+    const deTramites = await this.usosEnTramites();
 
     const roles = await this.cadenas.nombresDeRoles(plantillas.flatMap((p) => p.escalones.flatMap((e) => e.roles)));
     /*
@@ -85,6 +88,8 @@ export class PlantillasCadenaService {
         nombresPuestos: (e.puestos ?? []).map((id) => puestos.get(id)?.nombre ?? 'Puesto que ya no existe'),
       })),
       usadaEn: usos.filter((u) => u.cadena_id === p.id).map((u) => ({ numeral: u.numeral, nombre: u.nombre })),
+      /** Los trámites que la usan (157): Modificaciones o Liquidación, en su revisión o su visto bueno. */
+      usadaEnTramites: deTramites.filter((u) => u.cadenaId === p.id).map((u) => ({ tramite: u.tramite, nombre: u.nombre })),
       /** Lo que hay que corregir para que cada escalón tenga quién lo decida. */
       problemas: p.escalones.flatMap((e, i) => {
         const sinPuesto = (e.puestos ?? []).filter((id) => !puestos.get(id)?.activo);
@@ -134,8 +139,16 @@ export class PlantillasCadenaService {
       const plantilla = await repo.findOne({ where: { id, activa: true } });
       if (!plantilla) throw new NotFoundException('La cadena no existe o ya se archivó');
 
-      Object.assign(plantilla, this.validar(dto), { updatedBy: acceso.userName });
+      const datos = this.validar(dto);
+      // Si la usa un trámite (157), tiene que seguir sirviéndole: sin papeles
+      // del proceso, con puestos que se asignan en los trámites.
+      const problemas = await this.problemasParaSusTramites(id, datos.escalones);
+      if (problemas.length) throw new BadRequestException(problemas.join('. '));
+
+      Object.assign(plantilla, datos, { updatedBy: acceso.userName });
       await repo.save(plantilla);
+      await this.alDia(em, 'rondas_modificacion', id, plantilla);
+      await this.alDia(em, 'rondas_liquidacion', id, plantilla);
 
       // Por orden: el escalón N de la ronda es el N de la plantilla. Los que
       // ya decidieron no cambian, y si la plantilla perdió escalones los que
@@ -192,11 +205,84 @@ export class PlantillasCadenaService {
         `La usan ${usos.map((u) => u.numeral).join(', ')}: cámbiales la aprobación antes de archivarla`,
       );
     }
+    const tramites = (await this.usosEnTramites()).filter((u) => u.cadenaId === id);
+    if (tramites.length) {
+      throw new ConflictException(
+        `La usa ${tramites.map((u) => u.nombre).join(' y ')}: elige otra en Configuración › Trámites antes de archivarla`,
+      );
+    }
 
     plantilla.activa = false;
     plantilla.updatedBy = acceso.userName;
     await repo.save(plantilla);
     return { id };
+  }
+
+  /** Dónde la usan los trámites (157), en palabras. */
+  private async usosEnTramites(): Promise<{ cadenaId: string; tramite: TramiteConfigurable; nombre: string }[]> {
+    let filas: { tramite: TramiteConfigurable; cadena_revision_id: string | null; cadena_visto_bueno_id: string | null }[];
+    try {
+      filas = await this.dataSource.query(
+        `SELECT tramite, cadena_revision_id::text, cadena_visto_bueno_id::text FROM hiring.configuracion_tramites`,
+      );
+    } catch {
+      return []; // La 157 sin aplicar.
+    }
+    return filas.flatMap((f) => [
+      ...(f.cadena_revision_id
+        ? [{ cadenaId: f.cadena_revision_id, tramite: f.tramite, nombre: `la revisión de ${NOMBRE_TRAMITE[f.tramite]}` }]
+        : []),
+      ...(f.cadena_visto_bueno_id
+        ? [{ cadenaId: f.cadena_visto_bueno_id, tramite: f.tramite, nombre: `el visto bueno de ${NOMBRE_TRAMITE[f.tramite]}` }]
+        : []),
+    ]);
+  }
+
+  private async problemasParaSusTramites(id: string, escalones: CadenaAprobacion['escalones']): Promise<string[]> {
+    const usos = (await this.usosEnTramites()).filter((u) => u.cadenaId === id);
+    if (!usos.length) return [];
+    const puestos: { id: string; nombre: string; de_tramite: boolean }[] = await this.dataSource.query(
+      `SELECT id::text AS id, nombre, (activo AND en_tramites) AS de_tramite FROM hiring.puestos_proceso`,
+    );
+    const opciones = {
+      puestosDeTramite: new Set(puestos.filter((p) => p.de_tramite).map((p) => p.id)),
+      nombresPuestos: new Map(puestos.map((p) => [p.id, p.nombre])),
+    };
+    return [...new Set(usos.map((u) => u.tramite))].flatMap((tramite) =>
+      problemasEnTramite(escalones, { tramite, ...opciones }).map(
+        (p) => `La usa ${NOMBRE_TRAMITE[tramite]}: ${p.charAt(0).toLowerCase()}${p.slice(1)}`,
+      ),
+    );
+  }
+
+  /**
+   * Las rondas en curso de los trámites que se abrieron con esta plantilla
+   * reciben lo que pueden hacer sus escalones que aún no decidieron, igual
+   * que las de las actividades (BUG-006 de QA): quién decide no cambia.
+   */
+  private async alDia(em: EntityManager, tabla: 'rondas_modificacion' | 'rondas_liquidacion', id: string, plantilla: CadenaAprobacion) {
+    const rondas: { id: string; escalones: any[] }[] = await em.query(
+      `SELECT id, escalones FROM hiring.${tabla} WHERE cadena_id = $1 AND estado = 'EN_CURSO'`,
+      [id],
+    );
+    for (const ronda of rondas) {
+      const escalones = ronda.escalones.map((e: any) => {
+        const nuevo = plantilla.escalones[e.orden - 1];
+        if (!nuevo || !['PENDIENTE', 'BLOQUEADO'].includes(e.estado)) return e;
+        return {
+          ...e,
+          acciones: nuevo.acciones,
+          edicion: nuevo.edicion ?? 'NO',
+          devuelveAlArea: nuevo.devuelveAlArea !== false,
+          devuelveAEscalones: nuevo.devuelveAEscalones ?? [],
+        };
+      });
+      await em.query(`UPDATE hiring.${tabla} SET escalones = $2::jsonb, al_corregir = $3 WHERE id = $1`, [
+        ronda.id,
+        JSON.stringify(escalones),
+        plantilla.alCorregir,
+      ]);
+    }
   }
 
   private validar(dto: GuardarCadenaDto) {

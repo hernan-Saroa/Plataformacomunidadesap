@@ -2,6 +2,8 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { BancoDocentesService, normalizeBancoDocentePayload, validateBulkDocumentFormat } from './banco-docentes.service';
 import { bulkRegistrationTrace } from './rund-registration-history';
 import { protectRundBulkResponse } from './banco-docentes-sensitive-data';
+import { BancoDocentesController } from './banco-docentes.controller';
+import * as xlsx from 'xlsx';
 
 // HU 1355 — migración masiva desde el Excel maestro: cédula inválida y log de errores descargable.
 const payloadWith = (doc: string, type?: string) =>
@@ -69,6 +71,133 @@ describe('HU 1355 - la fila inválida se rechaza y el resto sigue', () => {
     expect(result.errorDetails[0]).toEqual(expect.objectContaining({
       fila: 3, columna: 'DOCUMENTO_IDENTIDAD', datoErrado: '12', blocking: true,
     }));
+  });
+});
+
+describe('EFDS-1334 - archivo, previsualización y confirmación de carga', () => {
+  it('omite las dos filas guía del Excel en previsualización y en carga definitiva', async () => {
+    const documentosEjemplo = ['990000001', '990000002'];
+    for (const documento of documentosEjemplo) {
+      expect(() => validateBulkDocumentFormat(payloadWith(documento, 'CC'))).not.toThrow();
+    }
+    const service = {
+      bulkUpsert: jest.fn().mockResolvedValue({ total: 1, results: [], errorDetails: [] }),
+      logSensitiveResourceAccess: jest.fn().mockResolvedValue(undefined),
+    };
+    const controller = Object.create(BancoDocentesController.prototype);
+    controller.service = service;
+    const upload = async (withTeacher: boolean, dryRun: boolean) => {
+      const workbook = xlsx.utils.book_new();
+      workbook.Props = { Subject: 'RUND - Período 2027-2' };
+      const rows = [
+        [],
+        ['DOCUMENTO_IDENTIDAD', 'NOMBRE_COMPLETO', 'VINCULACION', 'CORREO_INSTITUCIONAL', 'OBSERVACIONES'],
+        [documentosEjemplo[0], 'Ana Ejemplo', 'Ocasional', 'rund.plantilla.ejemplo.1@esap.edu.co', 'Ejemplo de plantilla RUND'],
+        [documentosEjemplo[1], 'Luis Muestra', 'Carrera1', 'rund.plantilla.ejemplo.2@esap.edu.co', 'Ejemplo de plantilla RUND'],
+      ];
+      if (withTeacher) rows.push(['1020304050', 'Docente Uno', 'Ocasional', 'docente.uno@esap.edu.co', 'Ejemplo de plantilla RUND']);
+      xlsx.utils.book_append_sheet(workbook, xlsx.utils.aoa_to_sheet(rows), 'CARGA_DOCENTES');
+      return controller.bulkUpload({
+        buffer: xlsx.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
+        originalname: 'plantilla.xlsx',
+        mimetype: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }, {}, { user: { roles: ['SUPER_ADMIN'], userId: 'actor' }, headers: {} }, String(dryRun));
+    };
+
+    await expect(upload(false, true)).resolves.toMatchObject({ success: false });
+    expect(service.bulkUpsert).not.toHaveBeenCalled();
+    for (const dryRun of [true, false]) {
+      await expect(upload(true, dryRun)).resolves.toMatchObject({ success: true, data: { total: 1 } });
+      expect(service.bulkUpsert).toHaveBeenLastCalledWith([
+        expect.objectContaining({ DOCUMENTO_IDENTIDAD: '1020304050', __sourceRowNumber: 5 }),
+      ], expect.objectContaining({ dryRun, periodoCarga: '2027-2' }));
+    }
+  });
+
+  function setup() {
+    const service = Object.create(BancoDocentesService.prototype) as BancoDocentesService;
+    const manager = { query: jest.fn().mockResolvedValue([]) };
+    const committed: string[] = [];
+    let pending: string[] = [];
+    (service as any).dataSource = {
+      query: jest.fn().mockResolvedValue([]),
+      transaction: jest.fn(async (callback) => {
+        pending = [];
+        const result = await callback(manager);
+        committed.push(...pending);
+        return result;
+      }),
+    };
+    jest.spyOn(service, 'logSensitiveResourceAccess').mockResolvedValue(undefined);
+    jest.spyOn(service, 'upsertDocente').mockImplementation(async (row, options) => {
+      const normalized = normalizeBancoDocentePayload(row, options?.bulkImport);
+      const documentNumber = normalized.documentNumber!;
+      (options?.outerManager ? pending : committed).push(documentNumber);
+      return {
+        action: 'insert', documentNumber, sourceRowNumber: row.__sourceRowNumber,
+        dedicacion: normalized.dedicacion, horasProgramables: normalized.horasAsignables, claseDocente: normalized.claseDocente,
+      } as any;
+    });
+
+    const workbook = xlsx.utils.book_new();
+    xlsx.utils.book_append_sheet(workbook, xlsx.utils.aoa_to_sheet([['Instrucciones']]), 'DATOS_AUXILIARES');
+    const sheet: xlsx.WorkSheet = {};
+    xlsx.utils.sheet_add_aoa(sheet, [
+      ['RUND 2026-2'],
+      ['Documento', 'Nombre', 'Tipo Vinculación', 'Tipo Dedicación', 'Horas Programables (PTA)'],
+      ['1020304050', 'Docente Uno', 'Periodo de Prueba', '', 0],
+      [],
+      ['1020304051', 'Docente Dos', 'Ocasional', 'Tiempo Completo', 720.5],
+      ['1020304052', 'Docente Tres', 'Visitante', '', 720],
+      ['1020304053', 'Docente Cuatro', 'Ocasional', 'Tiempo Completo', 1200],
+      ['1020304054', 'Docente Cinco', 'Ocasional', 'Tiempo Completo', 0],
+    ], { origin: 'C5' });
+    sheet['!ref'] = 'C5:G12';
+    sheet.G9.z = '0';
+    sheet.G11.z = '#,##0';
+    sheet.G12 = { t: 'e', v: 7, f: '1/0' };
+    xlsx.utils.book_append_sheet(workbook, sheet, 'CARGA_DOCENTES');
+    const file = {
+      buffer: xlsx.write(workbook, { type: 'buffer', bookType: 'xlsx' }),
+      originalname: 'prueba.xlsx',
+      mimetype: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    } as Express.Multer.File;
+    const controller = Object.create(BancoDocentesController.prototype) as BancoDocentesController;
+    (controller as any).service = service;
+    const upload = (dryRun: boolean, omit: boolean) => controller.bulkUpload(file, {},
+      { user: { userId: 'actor', roles: ['SUPER_ADMIN'] }, headers: {} }, String(dryRun), String(omit));
+    return { upload, committed, manager };
+  }
+
+  it('valida las horas sin redondear ni interpretar el formato de Excel y conserva las filas originales', async () => {
+    const { upload, committed, manager } = setup();
+    const result = await upload(true, false);
+    expect(result).toMatchObject({ success: true, data: {
+      created: 3, errors: 2, soporteCargaMasivaId: null,
+      results: [
+        { sourceRowNumber: 7, dedicacion: 'HC', horasProgramables: 0, claseDocente: 'CATEDRA' },
+        { sourceRowNumber: 10, dedicacion: 'TC', horasProgramables: 720, claseDocente: 'PLANTA' },
+        { sourceRowNumber: 11, dedicacion: 'TC', horasProgramables: 1200, claseDocente: 'CATEDRA' },
+      ],
+      errorDetails: [
+        { fila: 9, hoja: 'CARGA_DOCENTES', columna: 'HORAS_PTA', datoErrado: '720.5' },
+        { fila: 12, hoja: 'CARGA_DOCENTES', columna: 'HORAS_PTA', datoErrado: '#DIV/0!' },
+      ],
+    } });
+    expect(manager.query).toHaveBeenCalledWith('ROLLBACK TO SAVEPOINT banco_docentes_row_1');
+    expect(committed).toEqual([]);
+  });
+
+  it('revierte la carga definitiva con errores y solo importa las válidas cuando se solicita', async () => {
+    const { upload, committed } = setup();
+    await expect(upload(false, false)).resolves.toMatchObject({
+      data: { created: 0, errors: 2, importacionBloqueada: true },
+    });
+    expect(committed).toEqual([]);
+    await expect(upload(false, true)).resolves.toMatchObject({
+      data: { created: 3, errors: 2, importacionBloqueada: false },
+    });
+    expect(committed).toEqual(['1020304050', '1020304052', '1020304053']);
   });
 });
 

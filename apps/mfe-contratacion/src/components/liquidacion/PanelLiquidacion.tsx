@@ -273,6 +273,7 @@ export function PanelLiquidacion({ procesoId, onCambio }: Props) {
           <Balance titulo="Balance financiero del acta" balance={estado.acta.balance} congelado />
 
           <BotonSecundario
+            peligro
             icono={<Undo2 className="w-3.5 h-3.5" />}
             disabled={guardando}
             onClick={anular}
