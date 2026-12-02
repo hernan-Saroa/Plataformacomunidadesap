@@ -62,8 +62,9 @@ export const ModulesManagementModulePremium: React.FC<ModulesManagementProps> = 
     color: '#003DA5',
     is_active: true
   });
-  // Módulo que se va a ocultar del menú, a la espera de confirmación
-  const [moduloPorDesactivar, setModuloPorDesactivar] = useState<ModuleWithPermissions | null>(null);
+  // Módulo que se va a ocultar del menú, a la espera de confirmación. Se pide igual desde el botón
+  // de la fila y desde «Editar», que también puede desmarcar «Módulo activo».
+  const [porDesactivar, setPorDesactivar] = useState<{ mod: ModuleWithPermissions; confirmar: () => void } | null>(null);
 
   // Notificaciones de cada módulo (EFDS-2406): solo con el permiso de la consola.
   const consola = useConsolaNotificaciones();
@@ -182,7 +183,16 @@ export const ModulesManagementModulePremium: React.FC<ModulesManagementProps> = 
   const handleSaveModule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedModule) return;
+    // Desmarcar «Módulo activo» saca el módulo del menú de todos: se confirma como en la fila
+    if (selectedModule.is_active && !formData.is_active) {
+      setPorDesactivar({ mod: selectedModule, confirmar: () => guardarModulo() });
+      return;
+    }
+    await guardarModulo();
+  };
 
+  const guardarModulo = async () => {
+    if (!selectedModule) return;
     setSaving(true);
     try {
       const updated = await modulesService.updateModule(selectedModule.id, formData);
@@ -342,7 +352,7 @@ export const ModulesManagementModulePremium: React.FC<ModulesManagementProps> = 
                   <th className="py-3.5 px-4">Descripción en Sidebar</th>
                   {/* <th className="py-3.5 px-4 text-center">Categoría</th> */}
                   {/* <th className="py-3.5 px-4 text-center">Orden</th> */}
-                  <th className="py-3.5 px-4 text-center">Estado</th>
+                  <th className="py-3.5 px-4 text-center">Visible en el menú</th>
                   {consola.puede && <th className="py-3.5 px-4 text-center">Notificaciones</th>}
                   <th className="py-3.5 px-4 text-right">Acciones</th>
                 </tr>
@@ -387,7 +397,7 @@ export const ModulesManagementModulePremium: React.FC<ModulesManagementProps> = 
                     <td className="py-4 px-4 text-center">
                       <button
                         // Apagar un módulo lo saca del menú de todos: se confirma antes (EFDS-2406, devolución 01/12)
-                        onClick={() => (mod.is_active ? setModuloPorDesactivar(mod) : handleToggleActive(mod))}
+                        onClick={() => (mod.is_active ? setPorDesactivar({ mod, confirmar: () => handleToggleActive(mod) }) : handleToggleActive(mod))}
                         disabled={togglingId === mod.id}
                         title={mod.is_active ? 'Ocultar el módulo del menú' : 'Mostrar el módulo en el menú'}
                         className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all shadow-sm ${
@@ -454,10 +464,11 @@ export const ModulesManagementModulePremium: React.FC<ModulesManagementProps> = 
       )}
 
       {/* Confirmación antes de desactivar un módulo: no es lo mismo que apagar sus notificaciones */}
-      {moduloPorDesactivar && (
+      {porDesactivar && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ backgroundColor: 'rgba(17, 24, 39, 0.6)' }}
+          className="fixed inset-0 flex items-center justify-center p-4"
+          // Por encima del modal de Edición (z-50), desde donde también se abre
+          style={{ backgroundColor: 'rgba(17, 24, 39, 0.6)', zIndex: 60 }}
           role="dialog"
           aria-modal="true"
           aria-labelledby="titulo-desactivar-modulo"
@@ -468,7 +479,7 @@ export const ModulesManagementModulePremium: React.FC<ModulesManagementProps> = 
                 <AlertTriangle className="w-6 h-6 text-amber-600 flex-shrink-0" />
                 <div>
                   <h3 id="titulo-desactivar-modulo" className="font-bold text-lg text-gray-900">
-                    ¿Desactivar el módulo «{moduloPorDesactivar.name}»?
+                    ¿Desactivar el módulo «{porDesactivar.mod.name}»?
                   </h3>
                   <p className="text-sm text-gray-600 leading-relaxed mt-1">
                     El módulo desaparece del menú para todos los usuarios y nadie podrá entrar a él hasta que se vuelva a activar.
@@ -483,7 +494,7 @@ export const ModulesManagementModulePremium: React.FC<ModulesManagementProps> = 
               <div className="flex justify-end gap-3">
                 <button
                   type="button"
-                  onClick={() => setModuloPorDesactivar(null)}
+                  onClick={() => setPorDesactivar(null)}
                   className="px-5 py-2 bg-gray-100 text-gray-700 rounded-xl text-sm font-semibold"
                 >
                   Cancelar
@@ -491,9 +502,9 @@ export const ModulesManagementModulePremium: React.FC<ModulesManagementProps> = 
                 <button
                   type="button"
                   onClick={() => {
-                    const mod = moduloPorDesactivar;
-                    setModuloPorDesactivar(null);
-                    handleToggleActive(mod);
+                    const { confirmar } = porDesactivar;
+                    setPorDesactivar(null);
+                    confirmar();
                   }}
                   className="px-5 py-2 text-white rounded-xl text-sm font-semibold"
                   style={{ backgroundColor: '#DC2626' }}
