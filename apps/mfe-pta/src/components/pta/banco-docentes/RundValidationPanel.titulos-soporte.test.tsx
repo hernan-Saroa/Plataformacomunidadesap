@@ -41,7 +41,7 @@ afterEach(() => cleanup());
 const abrirFormacion = async () => {
   render(<RundValidationPanel docenteId="docente-1" />);
   await screen.findByText('RUND-PRUEBA');
-  fireEvent.click(screen.getByRole('tab', { name: /01 Títulos de formación/ }));
+  fireEvent.click(screen.getByRole('tab', { name: /^Títulos de formación ·/ }));
   return screen.findByRole('region', { name: 'Soportes documentales según codificación' });
 };
 

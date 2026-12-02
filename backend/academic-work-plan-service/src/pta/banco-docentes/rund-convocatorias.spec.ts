@@ -10,7 +10,7 @@ describe('Convocatorias de cargas RUND', () => {
       if (sql.includes('SELECT resumen')) return [{ nombre: 'Convocatoria Pública' }];
       return [];
     });
-    (service as any).dataSource = { query };
+    (service as any).dataSource = { query, transaction: async (work: any) => work({ query }) };
     jest.spyOn(service, 'upsertDocente').mockResolvedValue({ action: 'unchanged', docenteId: 'docente-1', sourceRowNumber: 2, periodoCarga: '2026-2' } as any);
     return { service, query };
   };

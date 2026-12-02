@@ -50,16 +50,14 @@ interface CampoDoc {
 
 const CATALOGO_BR039: Record<string, {
   label: string;
-  letra: string;
   subtitle: string;
-  icon: any;
+  icon: typeof CheckCircle;
   color: string;
   bg: string;
   campos: CampoDoc[];
 }> = {
   IDENTIDAD: {
     label: RUND_BLOCK_LABELS.IDENTIDAD,
-    letra: '00',
     subtitle: 'Documentos que acreditan la identidad del docente',
     icon: User,
     color: '#3b82f6',
@@ -77,7 +75,6 @@ const CATALOGO_BR039: Record<string, {
   },
   CONTACTO: {
     label: 'Contacto',
-    letra: 'B',
     subtitle: 'Datos de contacto — no requiere documentos soporte',
     icon: Phone,
     color: '#10b981',
@@ -90,7 +87,6 @@ const CATALOGO_BR039: Record<string, {
   },
   FORMACION: {
     label: RUND_BLOCK_LABELS.FORMACION,
-    letra: '01',
     subtitle: 'Títulos académicos y soportes de formación',
     icon: GraduationCap,
     color: '#8b5cf6',
@@ -109,7 +105,6 @@ const CATALOGO_BR039: Record<string, {
   },
   VINCULACION: {
     label: RUND_BLOCK_LABELS.VINCULACION,
-    letra: '10',
     subtitle: 'Documentos administrativos de la vinculación docente',
     icon: Briefcase,
     color: '#f59e0b',
@@ -133,7 +128,6 @@ const CATALOGO_BR039: Record<string, {
   },
   ACADEMICO: {
     label: RUND_BLOCK_LABELS.ACADEMICO,
-    letra: '04',
     subtitle: 'Asignaciones académicas, investigación y evaluación',
     icon: BookOpen,
     color: '#06b6d4',
@@ -147,7 +141,6 @@ const CATALOGO_BR039: Record<string, {
   },
   TRANSVERSAL: {
     label: RUND_BLOCK_LABELS.TRANSVERSAL,
-    letra: 'T',
     subtitle: 'Información transversal y validación del revisor',
     icon: Shield,
     color: '#e11d48',
@@ -161,22 +154,22 @@ const CATALOGO_BR039: Record<string, {
 };
 
 /** Carpetas 02, 03 y 05 a 09 de la codificación: opcionales, cada una con su propia aprobación. */
-const carpetaOpcional = (bloque: string, letra: string, icon: any, color: string, bg: string, campos: CampoDoc[]) => {
-  CATALOGO_BR039[bloque] = { label: RUND_BLOCK_LABELS[bloque], letra, subtitle: '', icon, color, bg, campos };
+const carpetaOpcional = (bloque: string, icon: typeof CheckCircle, color: string, bg: string, campos: CampoDoc[]) => {
+  CATALOGO_BR039[bloque] = { label: RUND_BLOCK_LABELS[bloque], subtitle: '', icon, color, bg, campos };
 };
-carpetaOpcional('EXPERIENCIA_DOCENTE', '02', Briefcase, '#0ea5e9', '#F0F9FF', [
+carpetaOpcional('EXPERIENCIA_DOCENTE', Briefcase, '#0ea5e9', '#F0F9FF', [
   { campo: '02 Experiencia docente', documento: 'Certificaciones de experiencia docente', tipoSoporte: 'experiencia_docente', obligatorio: 'No' }]);
-carpetaOpcional('EXPERIENCIA_LABORAL', '03', Briefcase, '#14b8a6', '#F0FDFA', [
+carpetaOpcional('EXPERIENCIA_LABORAL', Briefcase, '#14b8a6', '#F0FDFA', [
   { campo: '03 Experiencia laboral', documento: 'Certificaciones de experiencia laboral', tipoSoporte: 'experiencia_laboral', obligatorio: 'No' }]);
-carpetaOpcional('PRODUCTIVIDAD_ACADEMICA', '05', BookOpen, '#6366f1', '#EEF2FF', [
+carpetaOpcional('PRODUCTIVIDAD_ACADEMICA', BookOpen, '#6366f1', '#EEF2FF', [
   { campo: 'Productividad académica', documento: 'Soportes de productividad académica', tipoSoporte: 'productividad_academica', obligatorio: 'No' }]);
-carpetaOpcional('SEGUNDA_LENGUA', '06', BookOpen, '#ec4899', '#FDF2F8', [
+carpetaOpcional('SEGUNDA_LENGUA', BookOpen, '#ec4899', '#FDF2F8', [
   { campo: 'Dominio de segunda lengua', documento: 'Certificado de dominio de segunda lengua', tipoSoporte: 'dominio_segunda_lengua', obligatorio: 'No' }]);
-carpetaOpcional('FORMACION_NO_FORMAL', '07', GraduationCap, '#84cc16', '#F7FEE7', [
+carpetaOpcional('FORMACION_NO_FORMAL', GraduationCap, '#84cc16', '#F7FEE7', [
   { campo: 'Formación no formal adicional', documento: 'Certificados de formación no formal', tipoSoporte: 'formacion_no_formal', obligatorio: 'No' }]);
-carpetaOpcional('ESTUDIO_HOJA_VIDA', '08', FileText, '#f97316', '#FFF7ED', [
+carpetaOpcional('ESTUDIO_HOJA_VIDA', FileText, '#f97316', '#FFF7ED', [
   { campo: 'Estudio de hoja de vida', documento: 'Estudio de hoja de vida', tipoSoporte: 'estudio_hoja_vida', obligatorio: 'No' }]);
-carpetaOpcional('DOCUMENTOS_NO_VALIDOS', '09', FolderOpen, '#64748b', '#F8FAFC', [
+carpetaOpcional('DOCUMENTOS_NO_VALIDOS', FolderOpen, '#64748b', '#F8FAFC', [
   { campo: 'Documentos no válidos', documento: 'Documentos que no corresponden a ninguna otra carpeta', tipoSoporte: 'documento_no_valido', obligatorio: 'No' }]);
 // La descripción de cada carpeta es la de la codificación documental.
 Object.entries(CATALOGO_BR039).forEach(([bloque, config]) => { const carpeta = rundCarpeta(bloque); if (carpeta) config.subtitle = carpeta.descripcion; });
@@ -853,6 +846,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
 
   const activeBlock = sortedRundBloques.find(block => block.bloque === selectedRundBloque);
   const activeConfig = CATALOGO_BR039[selectedRundBloque];
+  const activeLabel = rundCarpeta(selectedRundBloque)?.nombre || activeConfig?.label;
   const showExtraction = selectedRundBloque !== 'CONTACTO' && canReadExtraction && tarjetaRund.proteccion_datos?.acceso_completo === true && !loadError;
   const hasOriginalData = !!tarjetaRund.datos_carga_masiva && Object.keys(tarjetaRund.datos_carga_masiva).length > 0;
   const showSupportingTools = !!activeBlock && showExtraction;
@@ -887,7 +881,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
           {auditError ? <p role="alert" style={{ fontSize: 12, color: '#B91C1C' }}>No fue posible consultar la trazabilidad. <button onClick={fetchRundData}>Reintentar</button></p> : rundAuditLog.length === 0 && <p style={{ fontSize: 12 }}>Sin acciones registradas.</p>}
           {rundAuditLog.map((entry: any) => <div key={entry.id} style={{ borderLeft: '2px solid #CBD5E1', padding: '8px 14px', marginBottom: 8, fontSize: 12 }}>
             <strong>{String(entry.accion).replace(/_/g, ' ')} ·{CATALOGO_BR039[entry.bloque]?.label || (entry.bloque === 'DOCUMENTAL' ? 'Expediente documental' : entry.bloque)}</strong>
-            <div style={{ color: '#64748B', marginTop: 4 }}>{rundActorName(entry.actorNombre, entry.actorId || entry.actor_id)} · {new Date(entry.createdAt).toLocaleString('es-CO')}</div>
+            <div style={{ color: '#64748B', marginTop: 4 }}>{rundActorName(entry.actorNombre, entry.actorId || entry.actor_id)} · {new Date(entry.createdAt).toLocaleString('es-CO', { timeZone: 'America/Bogota' })}</div>
             {Array.isArray(entry.metadata?.campos) && entry.metadata.alcance === 'documento' && <div>Revisión del documento completo · {entry.metadata.campos.length} datos</div>}
             {entry.metadata?.campo && <div>Fila: {CATALOGO_BR039[entry.bloque]?.campos.find(c => (c.revisionId || c.tipoSoporte) === entry.metadata.campo)?.campo || entry.metadata.campo}</div>}
             {Number(entry.metadata?.evidenciasVigentes) > 1 && entry.metadata?.evidencia && <div>Evidencia {entry.metadata.evidencia} de {entry.metadata.evidenciasVigentes}{entry.metadata.evidenciaAdicional ? ' · evidencia adicional' : ''}</div>}
@@ -1005,14 +999,18 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
           {sortedRundBloques.map(b => {
             const cfg = CATALOGO_BR039[b.bloque];
             if (!cfg) return null;
+            const label = rundCarpeta(b.bloque)?.nombre || cfg.label;
             const isSelected = selectedRundBloque === b.bloque;
             const est = getRundEstadoBadge(b.estado);
             const EstIcon = est.icon;
+            const BlockIcon = b.estado === 'Aprobado' ? CheckCircle : cfg.icon;
+            const count = rundCarpetaSoportes(b.bloque);
+            const supportLabel = `${count} ${count === 1 ? 'soporte' : 'soportes'}`;
 
             return (
               <button
                 type="button" role="tab" aria-selected={isSelected} tabIndex={isSelected ? 0 : -1}
-                aria-label={`${cfg.label} · ${rundCarpetaSoportes(b.bloque)} ${rundCarpetaSoportes(b.bloque) === 1 ? 'soporte' : 'soportes'} · ${est.label}`}
+                aria-label={`${label} · ${supportLabel} · ${est.label}`}
                 id={`rund-tab-${tarjetaRund.docenteId}-${b.bloque}`} aria-controls={`rund-panel-${tarjetaRund.docenteId}`}
                 key={b.bloque}
                 onClick={() => toggleRundBloque(b.bloque)}
@@ -1030,20 +1028,19 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
                   opacity: isSelected ? 1 : 0.7
                 }}
               >
-                <div style={{ 
+                <div aria-hidden="true" style={{
                   width: 28, height: 28, borderRadius: 8, 
                   background: b.estado === 'Aprobado' ? '#10B981' : isSelected ? `linear-gradient(135deg, ${cfg.color}, ${cfg.color}DD)` : '#F1F5F9',
                   color: b.estado === 'Aprobado' || isSelected ? 'white' : '#64748B',
                   display: 'flex', alignItems: 'center', justifyContent: 'center', 
-                  fontSize: '0.8rem', fontWeight: 800,
                   boxShadow: isSelected ? `0 4px 10px ${cfg.color}40` : 'none'
                 }}>
-                  {b.estado === 'Aprobado' ? <CheckCircle size={18} /> : cfg.letra}
+                  <BlockIcon size={18} />
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
-                  <div style={{ fontSize: '0.8rem', fontWeight: 700, color: isSelected ? '#0F172A' : '#475569', whiteSpace: 'normal', maxWidth: 150 }}>{rundCarpeta(b.bloque)?.nombre || cfg.label}</div>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 700, color: isSelected ? '#0F172A' : '#475569', whiteSpace: 'normal', maxWidth: 150 }}>{label}</div>
                   <div title={est.label} style={{ fontSize: '0.65rem', color: b.estado === 'Aprobado' ? '#047857' : b.estado === 'Devuelto' ? '#B91C1C' : isSelected ? cfg.color : '#94A3B8', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                    <EstIcon size={10} /> {rundCarpetaSoportes(b.bloque)} {rundCarpetaSoportes(b.bloque) === 1 ? 'soporte' : 'soportes'}{b.estado === 'Devuelto' ? ' · Devuelto' : ''}
+                    <EstIcon size={10} /> {supportLabel}{b.estado === 'Devuelto' ? ' · Devuelto' : ''}
                   </div>
                 </div>
               </button>
@@ -1055,7 +1052,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
 
         <div role="tabpanel" id={`rund-panel-${tarjetaRund.docenteId}`} aria-labelledby={`rund-tab-${tarjetaRund.docenteId}-${selectedRundBloque}`} style={{ flex: 1, background: '#FAFBFC', position: 'relative', minWidth: 0 }}>
         <header className="rund-review-section-intro">
-          <h4>{rundCarpeta(selectedRundBloque) && rundCarpeta(selectedRundBloque)!.codigo !== 'T' ? `${rundCarpeta(selectedRundBloque)!.codigo} · ${rundCarpeta(selectedRundBloque)!.nombre}` : activeConfig.label}</h4>
+          <h4>{activeLabel}</h4>
           <p>{activeConfig.subtitle}</p>
         </header>
         <nav className="rund-review-guide" aria-label="Pasos para revisar esta sección">
@@ -1078,7 +1075,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
           revision={documentRevision}
           onSubirMasivo={subirSoporteMasivo}
           activeBlock={selectedRundBloque}
-          activeBlockLabel={CATALOGO_BR039[selectedRundBloque]?.label}
+          activeBlockLabel={activeLabel}
           renderSupportTable={({ accionesExtra }) => <RundSoportesCodificacion incrustada
             grupos={supportGroups}
             disabled={!!rundActionLoading || loadingRund || loadError}
@@ -1129,7 +1126,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
           <div>
             {showExtraction && <RundExtractionPanel
               key={tarjetaRund.docenteId} docenteId={tarjetaRund.docenteId} revision={documentRevision}
-              activeBlock={selectedRundBloque} activeBlockLabel={activeConfig.label} activeBlockColor={activeConfig.color} canEdit={canEditRund} canAnalyze={canEditRund || canValidateRund}
+              activeBlock={selectedRundBloque} activeBlockLabel={activeLabel} activeBlockColor={activeConfig.color} canEdit={canEditRund} canAnalyze={canEditRund || canValidateRund}
               onView={openDocViewer} onConfirmed={fetchRundData} />}
           </div>
         </details>}
@@ -1168,7 +1165,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
                 )}
 
                 {/* Unified Validation List */}
-                <section className="rund-data-section" aria-label={`Datos de ${cfg.label}`} style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                <section className="rund-data-section" aria-label={`Datos de ${activeLabel}`} style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
                   <div className="rund-section-heading"><span className="rund-section-step">{b.bloque === 'CONTACTO' ? 1 : 2}</span>
                     <div><h4>{canValidateRund ? 'Validación de datos' : 'Consulta de datos'}</h4><p>{!canValidateRund ? 'Consulta la información y su estado de revisión. Las decisiones corresponden al revisor autorizado.' : b.bloque === 'CONTACTO' ? 'Revisa los correos y teléfonos. Esta sección no requiere soportes.' : 'Comprueba la información registrada y decide sobre cada dato. Los soportes son opcionales.'}</p></div>
                     <span className="rund-section-progress">{requiredData.length ? `${approvedData} de ${requiredData.length} datos validados` : returnedData ? `${returnedData} ${returnedData === 1 ? 'dato devuelto' : 'datos devueltos'}` : 'Sin datos pendientes de revisión'}</span>

@@ -4,6 +4,7 @@ import { TravelExpensesController } from '../travel-expenses.controller';
 import { TravelExpensesService } from '../travel-expenses.service';
 import { DataSource } from 'typeorm';
 import { EstadoSolicitud } from '../../../entities/estado-solicitud.enum';
+import { ComisionadoEntity } from '../../../entities/comisionado.entity';
 
 describe('TravelExpensesController — Etapa 5 (RF-REC-002)', () => {
   let controller: TravelExpensesController;
@@ -29,6 +30,8 @@ describe('TravelExpensesController — Etapa 5 (RF-REC-002)', () => {
             autorizarComision: jest.fn(),
             devolverComisionAutorizacion: jest.fn(),
             exportarPdfTiqueteItinerario: jest.fn(),
+            consultarComisionado: jest.fn(),
+            identificarUsuarioComisionado: jest.fn(),
           },
         },
         {
@@ -696,6 +699,40 @@ describe('TravelExpensesController — Etapa 5 (RF-REC-002)', () => {
           'Content-Length': mockBuffer.length,
         });
         expect(mockRes.send).toHaveBeenCalledWith(mockBuffer);
+      });
+    });
+
+    describe('GET comisionados/:documento', () => {
+      it('debe serializar getters virtuales (cargo y salarioBasico=0) de ComisionadoEntity usando toJSON', async () => {
+        const entity = new ComisionadoEntity();
+        entity.id = 'com-roberto';
+        entity.numeroDocumento = '222222';
+        entity.primerNombre = 'Roberto';
+        entity.primerApellido = 'Gómez';
+        entity.email = 'roberto.gomez@esap.edu.co';
+        entity.idDependencia = 1;
+        entity.nomDependencia = 'Dirección Nacional';
+        entity.codDependencia = 'DEP-001';
+        entity.cargos = [{ id: 'c1', cargo: 'AUXILIAR', salario: 0, esPrincipal: true }];
+        entity.calcularVirtuales();
+
+        jest.spyOn(service, 'consultarComisionado').mockResolvedValue(entity);
+        jest.spyOn(service, 'identificarUsuarioComisionado').mockResolvedValue({
+          esUsuario: true,
+          usuarioId: 'u-1',
+          rolesUsuario: ['COMISIONADO'],
+          idPersona: 'p-1',
+          tieneRolComisionado: true,
+        });
+
+        const res = await controller.consultarComisionado('222222', '5');
+
+        expect(res.salarioBasico).toBe(0);
+        expect(res.cargo).toBe('AUXILIAR');
+        expect(res.idDependencia).toBe(1);
+        expect(res.nomDependencia).toBe('Dirección Nacional');
+        expect(res.codDependencia).toBe('DEP-001');
+        expect(res.esUsuario).toBe(true);
       });
     });
   });

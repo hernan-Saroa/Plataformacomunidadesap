@@ -137,14 +137,16 @@ function primerTexto(source: Record<string, any>, keys: string[]): string | null
   return null;
 }
 
-/** Planta o Cátedra: la clase que envía el servidor o, si falta, la que resulta de las horas PTA (> 0 = planta). */
-export function etiquetaClaseDocente(clase: unknown, horas?: unknown): string | null {
+/** Usa la clase que envía el servidor o comprueba la dedicación y las horas PTA. */
+export function etiquetaClaseDocente(clase: unknown, horas?: unknown, dedicacion?: unknown): string | null {
   const guardada = String(clase ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
   if (guardada === 'PLANTA') return 'Planta';
   if (guardada === 'CATEDRA') return 'Cátedra';
   if (horas === null || horas === undefined || String(horas).trim() === '') return null;
   const numero = Number(String(horas).replace(',', '.'));
-  return Number.isFinite(numero) ? (numero > 0 ? 'Planta' : 'Cátedra') : null;
+  if (!Number.isFinite(numero)) return null;
+  const codigo = String(dedicacion ?? '').trim().toLowerCase().replace(/[\s_-]/g, '');
+  return ['tc', 'tiempocompleto'].includes(codigo) && [720, 800].includes(numero) ? 'Planta' : 'Cátedra';
 }
 
 function formatearPuntaje(value: unknown): string | null {
@@ -280,7 +282,8 @@ export function buildCabezotePerfilDocente(
         nota: CABEZOTE_ORIGEN_EVALUACION[origenEvaluacion],
         textoAusente: 'Sin evaluación registrada',
       }),
-      campo('CLASE_DOCENTE', etiquetaClaseDocente(perfil.clase_docente ?? perfil.claseDocente, perfil.horas_programables ?? perfil.horasAsignables ?? perfil.horas_pta)),
+      campo('CLASE_DOCENTE', etiquetaClaseDocente(perfil.clase_docente ?? perfil.claseDocente,
+        perfil.horas_programables ?? perfil.horasAsignables ?? perfil.horas_pta, perfil.dedicacion_codigo ?? perfil.dedicacion)),
     ],
   };
 }

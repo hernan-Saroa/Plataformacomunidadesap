@@ -1,4 +1,5 @@
 import { RUND_STANDALONE_SUPPORTS } from '../../../utils/rundEvidenceData';
+import { RUND_CARPETAS } from '../../../utils/rundCarpetas';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -20,7 +21,7 @@ let blocks: any[];
 let authContext: any;
 let profileBlocks: Record<string, any>;
 let fixtureDataReviews:Record<string,any>;
-const fixtureBlocks=()=>JSON.parse(JSON.stringify(blocks.map(block=>({...block,revisionDatos:Object.fromEntries(RUND_DATA_FIELDS[block.bloque].map(field=>{
+const fixtureBlocks=()=>JSON.parse(JSON.stringify(blocks.map(block=>({...block,revisionDatos:Object.fromEntries((RUND_DATA_FIELDS[block.bloque] || []).map(field=>{
   const admitted=block.soportes.filter((support:any)=>field.types.includes(support.tipo_soporte)&&support.estado==='Aprobado');
   const huella=JSON.stringify({campo:field.id,refs:admitted.map((support:any)=>support.documento_perfil_id||support.documento_carpeta_id)});
   const saved=fixtureDataReviews[block.bloque+':'+field.id];
@@ -38,7 +39,7 @@ beforeEach(() => {
   vi.mocked(apiClient.get).mockImplementation(async (url: string) => {
     if (url.includes('/bloques')) return fixtureBlocks();
     if (url.includes('/auditoria')) return [{ id: 'log-1', accion: 'CARGAR_DOCUMENTO', bloque: 'IDENTIDAD', actorId: '770e8400-e29b-41d4-a716-446655440001', actorNombre: 'Gestor Documental', createdAt: '2026-09-08T12:00:00Z', metadata: { version: 1, nombreArchivo: 'identidad.pdf' } },
-      { id: 'log-2', accion: 'EDITAR', bloque: 'GENERAL', actorId: 'u-2', actorNombre: 'Super User', createdAt: '2026-09-09T12:00:00Z', metadata: {}, cambios: [{ campo: 'dedicacion', anterior: 'MT', nuevo: 'TC' }, { campo: 'observaciones', anterior: null, nuevo: 'texto' }] }];
+      { id: 'log-2', accion: 'EDITAR', bloque: 'GENERAL', actorId: 'u-2', actorNombre: 'Super User', createdAt: '2026-11-19T19:07:10Z', metadata: {}, cambios: [{ campo: 'dedicacion', anterior: 'MT', nuevo: 'TC' }, { campo: 'observaciones', anterior: null, nuevo: 'texto' }] }];
     return { docenteId: 'docente-1', idRund: 'RUND-PRUEBA', proteccion_datos: { acceso_completo: true }, bloques: profileBlocks };
   });
   vi.mocked(apiClient.post).mockImplementation(async (url: string, body: any) => {
@@ -161,7 +162,7 @@ describe('Revisión documental persistida en el panel RUND', () => {
 
   it('RUND-002: Datos básicos ofrece hoja de vida y tarjeta profesional como soportes opcionales sin dato previo ni validación de dato', async () => {
     render(<RundValidationPanel docenteId="docente-1" />);
-    await screen.findByRole('tab', { name: /00 Datos básicos/ });
+    await screen.findByRole('tab', { name: /^Datos básicos ·/ });
     for (const label of ['Hoja de vida', 'Tarjeta profesional']) {
       const row = (await screen.findByText(label, { selector: '.rund-checkpoint-label' })).closest('.rund-checkpoint-row') as HTMLElement;
       expect(row.textContent).toContain('Solo soporte documental (opcional)');
@@ -186,6 +187,21 @@ describe('Revisión documental persistida en el panel RUND', () => {
     await screen.findByRole('tab', { name: /Datos básicos/ });
     expect(screen.getAllByRole('tab')).toHaveLength(5);
     expect(screen.getByText('0 / 5')).toBeTruthy();
+  });
+
+  it('muestra las doce pestañas en orden con su nombre y conteo, sin códigos visibles ni accesibles', async () => {
+    blocks = RUND_CARPETAS.map(({ bloque }) => ({ bloque, version: 1, estado: 'Soporte faltante', soportes: [] }));
+    const supportCounts = [4, 8, 1, 1, 4, 1, 1, 1, 1, 1, 8, 1];
+    render(<RundValidationPanel docenteId="docente-1" />);
+
+    const tabs = await screen.findAllByRole('tab');
+    expect(tabs).toHaveLength(RUND_CARPETAS.length);
+    RUND_CARPETAS.forEach(({ nombre }, index) => {
+      const count = supportCounts[index];
+      const supportLabel = `${count} ${count === 1 ? 'soporte' : 'soportes'}`;
+      expect(tabs[index].textContent?.replace(/\s+/g, ' ')).toBe(`${nombre} ${supportLabel}`);
+      expect(tabs[index].getAttribute('aria-label')?.split(' · ').slice(0, 2)).toEqual([nombre, supportLabel]);
+    });
   });
 
   it('permite recorrer las cinco pestañas con el teclado y mantiene seleccionada la sección visible', async () => {
@@ -259,6 +275,7 @@ describe('Revisión documental persistida en el panel RUND', () => {
     expect(audit.getByText('identidad.pdf')).toBeTruthy();
     expect(audit.getByText('Versión 1')).toBeTruthy();
     expect(audit.getByText(/Gestor Documental/)).toBeTruthy();
+    expect(audit.getByText(/Super User.*2:07:10.*p\./i)).toBeTruthy();
     // HU 1365: cada edición muestra campo, valor anterior y valor nuevo.
     const cambios = audit.getAllByTestId('rund-audit-cambio').map(node => node.textContent);
     expect(cambios).toEqual(['dedicacion: MT → TC', 'observaciones: (vacío) → texto']);

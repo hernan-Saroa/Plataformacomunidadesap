@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiClient } from '../../../../../shell/src/services/api';
 import { PHOTO_ACCEPT, PHOTO_API, PHOTO_HELP, PHOTO_MANAGE, photoChanged, validatePhotoFile } from '../../../../../shared/profile-photos';
 import { hasRundPermission } from '../../../../../shared/rund-permissions';
@@ -9,6 +9,7 @@ import { useAuth } from '../../../contexts/AuthContext';
 import type { RundSuggestion } from './RundExtractionPanel';
 import { OFFICIAL_TERRITORIALES_ESAP } from '../../../../shared/territoriales-cetaps-esap';
 import { bancoDocentesColumnList } from '../../../utils/bancoDocentesWorkbook';
+import { etiquetaClaseDocente } from '../../../utils/rundPerfilCabezote';
 import {
   ETIQUETA_INFORMACION_ADICIONAL, ETIQUETA_INFORMACION_PRECARGADA, MAX_LONGITUD_TITULO, MAX_TITULOS_ADICIONALES_POR_NIVEL,
   NIVELES_TITULO, armarTitulosAdicionales, titulosAdicionalesDe, type NivelTitulo,
@@ -23,6 +24,7 @@ import {
   getManualErrorStep,
   getManualRegimen,
   getManualWeeklyHours,
+  isManualPtaHours,
   normalizeManualGender,
   sanitizeManualDecimal,
   sanitizeManualDocument,
@@ -250,6 +252,7 @@ export function BancoDocenteEditModal({ docente, periodoSeleccionado, onClose, o
   const [touchedSteps, setTouchedSteps] = useState<Set<number>>(new Set([0]));
   const auth = useAuth();
   const sensitiveDataRestricted = Boolean(docente?.proteccion_datos?.acceso_completo === false);
+  const horasPtaPersonalizadas = useRef(false);
 
   const [form, setForm] = useState({
     nombreCompleto: '',
@@ -259,8 +262,8 @@ export function BancoDocenteEditModal({ docente, periodoSeleccionado, onClose, o
     territorialNombre: '',
     tipoVinculacion: 'OCASIONAL',
     dedicacion: 'TC',
-    horasPta: '800',
-    dedicacionHorasSemana: '40',
+    horasPta: getManualDefaultPtaHours('OCASIONAL', 'TC'),
+    dedicacionHorasSemana: getManualWeeklyHours('TC'),
     regimenNormativo: getManualRegimen('OCASIONAL'),
     escalafon: '',
     origenVinculacion: '',
@@ -294,6 +297,7 @@ export function BancoDocenteEditModal({ docente, periodoSeleccionado, onClose, o
 
   useEffect(() => {
     if (docente) {
+      horasPtaPersonalizadas.current = true;
       const suggestionField = suggestion?.campo === 'documentNumber' ? 'documento_identidad'
         : suggestion?.campo === 'documentType' ? 'tipo_identificacion' : suggestion?.campo;
       const suggestionValue = suggestion?.campo === 'documentNumber'
@@ -376,25 +380,31 @@ export function BancoDocenteEditModal({ docente, periodoSeleccionado, onClose, o
 
   const handleVinculacion = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const tipoVinculacion = e.target.value;
+    const conservarHorasPta = horasPtaPersonalizadas.current;
     setForm((prev) => ({
       ...prev,
       tipoVinculacion,
       regimenNormativo: getManualRegimen(tipoVinculacion),
-      horasPta: getManualDefaultPtaHours(tipoVinculacion, prev.dedicacion),
+      horasPta: conservarHorasPta ? prev.horasPta : getManualDefaultPtaHours(tipoVinculacion, prev.dedicacion),
     }));
     setFieldErrors((current) => ({ ...current, tipoVinculacion: '' }));
   };
 
   const handleDedicacion = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const dedicacion = e.target.value;
+    horasPtaPersonalizadas.current = false;
     setForm((prev) => ({
       ...prev,
       dedicacion,
       dedicacionHorasSemana: getManualWeeklyHours(dedicacion),
       horasPta: getManualDefaultPtaHours(prev.tipoVinculacion, dedicacion),
     }));
-    setFieldErrors((current) => ({ ...current, dedicacion: '' }));
+    setFieldErrors((current) => ({ ...current, dedicacion: '', horasPta: '', dedicacionHorasSemana: '' }));
   };
+
+  const dedicacionLabel = MANUAL_DEDICACIONES.find((item) => item.value === form.dedicacion)?.label || form.dedicacion;
+  const horasPtaValidas = isManualPtaHours(form.horasPta);
+  const claseDocente = horasPtaValidas ? etiquetaClaseDocente(null, form.horasPta, form.dedicacion) : null;
 
   // Step progress calculation
   const getStepProgress = useCallback((step: number): number => {
@@ -498,7 +508,7 @@ export function BancoDocenteEditModal({ docente, periodoSeleccionado, onClose, o
         territorialNombre: form.territorialNombre,
         tipoVinculacion: form.tipoVinculacion,
         dedicacion: form.dedicacion,
-        dedicacionLabel: MANUAL_DEDICACIONES.find((item) => item.value === form.dedicacion)?.label || form.dedicacion,
+        dedicacionLabel,
         dedicacionHorasSemana: Number(form.dedicacionHorasSemana),
         regimenNormativo: form.regimenNormativo,
         horasPta: Number(form.horasPta),
@@ -746,12 +756,15 @@ export function BancoDocenteEditModal({ docente, periodoSeleccionado, onClose, o
                         </select>
                       </FloatingField>
                       <FloatingField label="Dedicación" required error={fieldErrors.dedicacion}>
-                        <select className="wizard-field wizard-select" style={fieldStyle} value={form.dedicacion} onChange={handleDedicacion} aria-invalid={Boolean(fieldErrors.dedicacion)}>
+                        <select className="wizard-field wizard-select" style={fieldStyle} value={form.dedicacion} onChange={handleDedicacion} aria-label="Dedicación" aria-invalid={Boolean(fieldErrors.dedicacion)}>
                           {MANUAL_DEDICACIONES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
                         </select>
                       </FloatingField>
                       <FloatingField label="Horas programables PTA" required error={fieldErrors.horasPta} hint="Bolsa autoritativa usada por creación, concertación y reportes PTA.">
-                        <input className="wizard-field" style={fieldStyle} value={form.horasPta} onChange={(e) => setValue('horasPta', sanitizeManualInteger(e.target.value))} inputMode="numeric" placeholder="Ej: 720, 800, 900" maxLength={4} aria-invalid={Boolean(fieldErrors.horasPta)} />
+                        <input className="wizard-field" style={fieldStyle} value={form.horasPta} onChange={(e) => {
+                          horasPtaPersonalizadas.current = true;
+                          setValue('horasPta', e.target.value);
+                        }} inputMode="numeric" placeholder="Ej: 0, 720, 800" aria-label="Horas programables PTA" aria-invalid={Boolean(fieldErrors.horasPta)} />
                       </FloatingField>
                       <FloatingField label="Régimen Normativo" hint="Derivado del tipo de vinculación, igual que en la carga masiva.">
                         <input className="wizard-field" style={{ ...fieldStyle, background: '#f1f5f9', color: '#475569' }} value={form.regimenNormativo} readOnly />
@@ -759,6 +772,10 @@ export function BancoDocenteEditModal({ docente, periodoSeleccionado, onClose, o
                       <FloatingField label="Horas de Dedicación Semanal" error={fieldErrors.dedicacionHorasSemana} hint="Valor derivado de la dedicación; puede ajustarse si el acto administrativo lo indica.">
                         <input className="wizard-field" style={fieldStyle} value={form.dedicacionHorasSemana} onChange={(e) => setValue('dedicacionHorasSemana', sanitizeManualInteger(e.target.value, 3))} inputMode="numeric" maxLength={3} aria-invalid={Boolean(fieldErrors.dedicacionHorasSemana)} />
                       </FloatingField>
+                      <div style={{ gridColumn: '1 / -1', fontSize: '0.73rem', color: '#475569' }}>
+                        <output aria-label="Clase de docente">Clase de docente · <strong>{claseDocente ?? 'Pendiente'}</strong></output>
+                        <p style={{ margin: '4px 0 0' }}>Planta requiere Tiempo Completo y 720 u 800 horas PTA.</p>
+                      </div>
                     </div>
                   </div>
 
@@ -987,7 +1004,9 @@ export function BancoDocenteEditModal({ docente, periodoSeleccionado, onClose, o
                         { l: 'Documento', v: `${form.tipo_identificacion} ${form.documento_identidad}` },
                         { l: 'Territorial', v: form.territorialNombre },
                         { l: 'Vinculación', v: form.tipoVinculacion },
-                        { l: 'Dedicación', v: form.dedicacion },
+                        { l: 'Dedicación', v: dedicacionLabel },
+                        { l: 'Horas PTA', v: horasPtaValidas ? `${Number(form.horasPta)}` : null },
+                        { l: 'Clase de docente', v: claseDocente },
                         { l: 'Correo', v: form.correoInstitucional },
                       ].map((item) => (
                         <div key={item.l} style={{ fontSize: '0.73rem' }}>

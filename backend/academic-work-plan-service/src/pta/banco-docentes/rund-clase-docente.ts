@@ -1,17 +1,14 @@
-/**
- * Clase del docente: Planta o Cátedra (solo esas dos).
- *
- * Regla: si la carga trae horas PTA mayores que 0 es de planta; con 0 o sin horas es de cátedra. La clase se
- * guarda en `Docente.claseDocente` al cargar o editar el perfil. Los registros anteriores no la tienen: para ellos
- * se deduce de las horas PTA que ya estaban guardadas con la misma regla.
- */
+import { dedicacionCodeOf } from './rund-dedicacion';
+
 export type ClaseDocente = 'PLANTA' | 'CATEDRA';
 
 export const CLASES_DOCENTE: readonly ClaseDocente[] = ['PLANTA', 'CATEDRA'];
+export const HORAS_PTA_PLANTA = [720, 800] as const;
 
-export function claseDesdeHoras(horas: unknown): ClaseDocente {
+export function claseDesdeDedicacionYHoras(dedicacion: unknown, horas: unknown): ClaseDocente {
   const valor = typeof horas === 'number' ? horas : Number(String(horas ?? '').trim().replace(',', '.'));
-  return Number.isFinite(valor) && valor > 0 ? 'PLANTA' : 'CATEDRA';
+  return dedicacionCodeOf(dedicacion) === 'TC' && HORAS_PTA_PLANTA.some(horasPlanta => horasPlanta === valor)
+    ? 'PLANTA' : 'CATEDRA';
 }
 
 /** Valor normalizado de la clase si es una de las dos admitidas; null en cualquier otro caso. */
@@ -20,10 +17,10 @@ export function normalizarClaseDocente(valor: unknown): ClaseDocente | null {
   return clave === 'PLANTA' || clave === 'CATEDRA' ? clave : null;
 }
 
-/** La clase guardada o, en registros anteriores, la que resulta de sus horas PTA; null si no hay ninguna de las dos. */
-export function resolverClaseDocente(guardada: unknown, horas?: unknown): ClaseDocente | null {
+/** Usa la clase de la proyección si está disponible. */
+export function resolverClaseDocente(guardada: unknown, horas?: unknown, dedicacion?: unknown): ClaseDocente | null {
   const clase = normalizarClaseDocente(guardada);
   if (clase) return clase;
   if (horas === null || horas === undefined || String(horas).trim() === '') return null;
-  return claseDesdeHoras(horas);
+  return claseDesdeDedicacionYHoras(dedicacion, horas);
 }

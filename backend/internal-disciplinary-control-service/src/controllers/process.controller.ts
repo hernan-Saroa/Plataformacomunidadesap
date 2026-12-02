@@ -1381,9 +1381,18 @@ export class ProcessController {
           item = {
             ...item,
             radicado: proceso.radicadoProceso || id,
-            nombreDisciplinado: (proceso.news as any)?.disciplinable?.nombre || 'Sin nombre',
+            descriptorIdentificacion: proceso.radicadoProceso || id,
             asunto: (proceso.news as any)?.conductas?.[0] || 'Proceso Disciplinario',
-            notas: proceso.etapaActual || proceso.estado || 'En Proceso',
+            estado: proceso.etapaActual || proceso.estado || 'Valoración',
+            notas: proceso.etapaActual || proceso.estado || 'Valoración',
+            codigoDependencia: (proceso as any)?.codigoDependencia,
+            codigoSerie: (proceso as any)?.codigoSerie,
+            nombreSerie: (proceso as any)?.nombreSerie,
+            codigoSubserie: (proceso as any)?.codigoSubserie,
+            nombreSubserie: (proceso as any)?.nombreSubserie,
+            codigoIdentificacionExpediente: (proceso as any)?.codigoIdentificacionExpediente,
+            trdVersion: (proceso as any)?.trdVersion,
+            fechaHechos: (proceso.news as any)?.fechaHechos || (proceso as any)?.fechaHechos,
           };
         }
       } catch (err) {
