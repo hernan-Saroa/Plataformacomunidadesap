@@ -1602,44 +1602,105 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
   }, [asignacionesBasicas]);
 
   // RF-LIQ-003/004 — Validación reactiva de ruta restringida y saldo
-  // presupuestal de tiquetes. Se ejecuta cada vez que el usuario cambia
-  // algún dato que pueda alterar la decisión (ruta, transporte, monto,
-  // dependencia). Sólo se dispara si requiere tiquetes.
+  // presupuestal de tiquetes. Evalúa cada tramo aéreo guardado del itinerario
+  // (para detectar rutas cortas restringidas en viajes de ida, regreso o multiruta)
+  // y el saldo presupuestal de la dependencia.
   useEffect(() => {
-    if (!form.requiereTiquetes) {
+    const tramosAereos = (form.itinerario || []).filter(
+      (r) =>
+        r.guardada &&
+        r.tipoTransporte === 'AEREO' &&
+        Boolean(r.origenCiudad?.trim()) &&
+        Boolean(r.destinoCiudad?.trim()),
+    );
+    const requiereValidacion = Boolean(form.requiereTiquetes) || tramosAereos.length > 0;
+    if (!requiereValidacion || typeof viaticosService.validarTiquete !== 'function') {
       setValidacionTiquete(null);
       setTarifaEstimadaReferencia(null);
       return;
     }
-    const { origenCiudad: origenItinerario, destinoCiudad: destinoItinerario } = obtenerOrigenDestinoItinerario();
-    if (!destinoItinerario || !origenItinerario) {
+
+    const depParaValidar =
+      dependenciaId || (idDependenciaActual != null ? String(idDependenciaActual) : '');
+    if (!depParaValidar) {
       return;
     }
+
+    const paresAValidar: Array<{
+      origenCiudad: string;
+      destinoCiudad: string;
+      tipoTransporte: TipoTransporteTiquete;
+    }> = [];
+    const clavesVistas = new Set<string>();
+
+    if (tramosAereos.length > 0) {
+      for (const tramo of tramosAereos) {
+        const origen = tramo.origenCiudad.trim();
+        const destino = tramo.destinoCiudad.trim();
+        const clave = `${origen.toUpperCase()}->${destino.toUpperCase()}`;
+        if (!clavesVistas.has(clave)) {
+          clavesVistas.add(clave);
+          paresAValidar.push({
+            origenCiudad: origen,
+            destinoCiudad: destino,
+            tipoTransporte: 'AEREO',
+          });
+        }
+      }
+    } else {
+      const { origenCiudad: origenItinerario, destinoCiudad: destinoItinerario } =
+        obtenerOrigenDestinoItinerario();
+      if (origenItinerario && destinoItinerario) {
+        paresAValidar.push({
+          origenCiudad: origenItinerario,
+          destinoCiudad: destinoItinerario,
+          tipoTransporte,
+        });
+      }
+    }
+
+    if (paresAValidar.length === 0) {
+      setValidacionTiquete(null);
+      return;
+    }
+
     const token = ++refTokenValidacionTiquete.current;
-
-    if (!dependenciaId) {
-      return;
-    }
-
     setValidandoTiquete(true);
 
-    void viaticosService
-      .validarTiquete({
-        dependenciaId,
-        origenCiudad: origenItinerario,
-        destinoCiudad: destinoItinerario,
-        tipoTransporte,
-        montoEstimadoTiquete: montoEstimadoTiquete || 0,
-      })
-      .then((res) => {
-        if (token === refTokenValidacionTiquete.current) {
-          setValidacionTiquete(res);
-          // Regla: si el saldo está en cero y el usuario eligió aéreo,
-          // forzamos terrestre. Para desactivar el bloqueo el usuario
-          // debe aportar una excepción firmada por Dirección Nacional.
-          if (res.force_land_transport && tipoTransporte === 'AEREO') {
-            setTipoTransporte('TERRESTRE');
-          }
+    void Promise.all(
+      paresAValidar.map((par) =>
+        viaticosService
+          .validarTiquete({
+            dependenciaId: depParaValidar,
+            origenCiudad: par.origenCiudad,
+            destinoCiudad: par.destinoCiudad,
+            tipoTransporte: par.tipoTransporte,
+            montoEstimadoTiquete: montoEstimadoTiquete || 0,
+          })
+          .catch(() => null),
+      ),
+    )
+      .then((resultados) => {
+        if (token !== refTokenValidacionTiquete.current) return;
+        const validos = resultados.filter(
+          (r): r is TicketValidationResult => Boolean(r),
+        );
+        if (validos.length === 0) {
+          setValidacionTiquete(null);
+          return;
+        }
+        const prioritario =
+          validos.find((r) => r.requires_route_exception) ||
+          validos.find((r) => r.force_land_transport) ||
+          validos.find((r) => r.requires_budget_exception) ||
+          validos[0];
+        setValidacionTiquete(prioritario);
+        if (
+          prioritario.force_land_transport &&
+          tramosAereos.length === 0 &&
+          tipoTransporte === 'AEREO'
+        ) {
+          setTipoTransporte('TERRESTRE');
         }
       })
       .finally(() => {
@@ -1652,7 +1713,9 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
     form.requiereTiquetes,
     form.itinerario,
     dependenciaId,
+    idDependenciaActual,
     tipoTransporte,
+    montoEstimadoTiquete,
   ]);
 
 
@@ -1910,6 +1973,23 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
       }
     }
 
+    // RF-LIQ-003/004 — Bloquea el avance si el tramo aéreo es ruta corta restringida
+    // o supera el saldo disponible y no se aportó el soporte de excepción firmado.
+    if (
+      validacionTiquete &&
+      (validacionTiquete.requires_route_exception ||
+        validacionTiquete.requires_budget_exception ||
+        validacionTiquete.force_land_transport) &&
+      (!numeroActoExcepcion.trim() || !soporteExcepcionPdf)
+    ) {
+      setErrorValidacion(
+        validacionTiquete.requires_route_exception
+          ? 'La ruta aérea seleccionada es corta y restringida. Debe registrar el número de acto de excepción y adjuntar el PDF firmado por Dirección Nacional o Sindicato antes de continuar.'
+          : 'El saldo presupuestal de tiquetes es insuficiente o está agotado. Debe registrar el número de acto de excepción y adjuntar el PDF firmado por Dirección Nacional antes de continuar.',
+      );
+      return;
+    }
+
     // ── Validación de duplicidad / solapamiento por cédula y fechas ──────────
     // Al intentar guardar y continuar al cargue de soportes, se verifica duplicidad.
     // Si se detecta solapamiento, se alerta al usuario y NO se le deja continuar la primera vez.
@@ -2043,6 +2123,7 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
         form.tipoComision || 'TERRESTRE',
       );
       const idExistente = solicitudBorrador?.id || solicitudAResumir?.id;
+      let solicitudIdActual = idExistente || '';
       if (idExistente) {
         // Ya existe una solicitud (borrador o devuelta para subsanar):
         // actualizar los campos editables sin crear un nuevo registro.
@@ -2186,11 +2267,40 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
         });
       } else {
         const creada = await viaticosService.crearSolicitudComision(payload);
+        solicitudIdActual = creada.id;
         setSolicitudBorrador({
           ...creada,
           documentosSoporte: (creada.documentosSoporte || []) as DocumentoSoporte[],
         });
       }
+
+      // RF-LIQ-003/004 — Persistir excepción de tiquete (ruta corta o presupuesto) cuando aplica
+      if (
+        solicitudIdActual &&
+        validacionTiquete &&
+        (validacionTiquete.requires_route_exception ||
+          validacionTiquete.requires_budget_exception ||
+          validacionTiquete.force_land_transport) &&
+        numeroActoExcepcion.trim() &&
+        soporteExcepcionPdf &&
+        typeof viaticosService.registrarExcepcionTiquete === 'function'
+      ) {
+        try {
+          await viaticosService.registrarExcepcionTiquete({
+            solicitudId: solicitudIdActual,
+            tipoExcepcion: validacionTiquete.requires_route_exception
+              ? 'RUTA_CORTA'
+              : 'PRESUPUESTO_AGOTADO',
+            autorizadoPor: 'DIRECTOR_NACIONAL',
+            numeroDocumentoSoporte: numeroActoExcepcion.trim(),
+            documentoSoporteUrl: soporteExcepcionPdf.base64,
+            comentarios: validacionTiquete.message,
+          });
+        } catch (errEx) {
+          console.warn('Error registrando excepción de tiquete:', errEx);
+        }
+      }
+
       const tipoChecklist = form.esInternacional ? 'INTERNACIONAL' : comisionado.tipoComisionado;
       await cargarChecklist(tipoChecklist);
       setPaso(3);
@@ -2384,6 +2494,18 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
     if (!checklistCompleto()) {
       setErrorValidacion(
         'Faltan cargar algunos soportes obligatorios en PDF. Complete el checklist antes de radicar.',
+      );
+      return;
+    }
+    if (
+      validacionTiquete &&
+      (validacionTiquete.requires_route_exception ||
+        validacionTiquete.requires_budget_exception ||
+        validacionTiquete.force_land_transport) &&
+      (!numeroActoExcepcion.trim() || !soporteExcepcionPdf)
+    ) {
+      setErrorValidacion(
+        'Debe registrar el número de acto de excepción y adjuntar el PDF firmado por Dirección Nacional o Sindicato antes de radicar.',
       );
       return;
     }
@@ -4263,6 +4385,98 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
                   }}
                   departamentos={departamentos}
                 />
+
+                {(validandoTiquete || validacionTiquete) && (
+                  <div className="space-y-3 pt-2 border-t border-slate-100">
+                    <TicketBudgetWidget
+                      validacion={validacionTiquete}
+                      cargando={validandoTiquete}
+                      montoEstimadoDisplay={formatearMoneda(montoEstimadoTiquete)}
+                    />
+
+                    {(validacionTiquete?.requires_route_exception ||
+                      validacionTiquete?.requires_budget_exception ||
+                      validacionTiquete?.force_land_transport) && (
+                      <div
+                        className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 space-y-3"
+                        role="alert"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                          <div className="space-y-0.5">
+                            <p className="text-xs font-bold uppercase tracking-wider text-amber-800">
+                              Soporte de excepción requerido
+                            </p>
+                            <p className="text-xs text-amber-900 leading-relaxed">
+                              {validacionTiquete.requires_route_exception
+                                ? 'La ruta aérea seleccionada es corta y restringida. Adjunte el PDF de excepción firmado por Dirección Nacional o Sindicato para continuar.'
+                                : 'El saldo de tiquetes de la dependencia está agotado o no cubre el valor con la holgura de mercado. Adjunte el PDF de excepción firmado por Dirección Nacional o cambie a transporte terrestre.'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className={labelCls} htmlFor="numeroActoExcepcion">
+                              Número de acto / resolución de excepción <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                              id="numeroActoExcepcion"
+                              type="text"
+                              value={numeroActoExcepcion}
+                              onChange={(e) => setNumeroActoExcepcion(e.target.value.toUpperCase())}
+                              placeholder="Ej. Resolución 023-2026"
+                              className={inputCls}
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-sm font-bold text-slate-700 block mb-1.5">
+                              PDF de soporte firmado <span className="text-red-500">*</span>
+                            </label>
+                            {soporteExcepcionPdf ? (
+                              <div className="flex items-center justify-between bg-white border border-emerald-200 rounded-xl px-3 py-2">
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-emerald-700 truncate">
+                                    {soporteExcepcionPdf.nombre}
+                                  </p>
+                                  <p className="text-[10px] text-slate-500">
+                                    {(soporteExcepcionPdf.tamano / 1024).toFixed(1)} KB · PDF
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setSoporteExcepcionPdf(null)}
+                                  className="text-red-500 hover:text-red-700 p-1"
+                                  title="Quitar soporte"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <label className="px-4 py-2.5 bg-[#003DA5] hover:bg-[#002b75] text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors">
+                                <input
+                                  type="file"
+                                  accept="application/pdf"
+                                  hidden
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) void cargarSoporteExcepcion(file);
+                                  }}
+                                />
+                                {subiendoExcepcion ? 'Cargando…' : 'Adjuntar PDF de excepción'}
+                              </label>
+                            )}
+                          </div>
+                        </div>
+
+                        {errorExcepcion && (
+                          <p className="text-xs text-red-600 font-semibold">{errorExcepcion}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* ========== BLOQUE 3: AUTOLIQUIDADOR Y VALORES DE LA COMISIÓN ========== */}
