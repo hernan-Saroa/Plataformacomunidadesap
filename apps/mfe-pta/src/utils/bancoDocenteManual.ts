@@ -102,10 +102,15 @@ export function getManualWeeklyHours(dedicacion: string): string {
 }
 
 export function getManualDefaultPtaHours(tipoVinculacion: string, dedicacion: string): string {
+  if (dedicacion === 'HC') return '0';
   if (tipoVinculacion === 'CARRERA1') return '720';
   if (dedicacion === 'MT') return '400';
-  if (dedicacion === 'HC') return '0';
   return '800';
+}
+
+export function isManualPtaHours(value: string | undefined): boolean {
+  const hours = value?.trim() || '';
+  return /^\d+$/.test(hours) && Number(hours) <= 2000;
 }
 
 export function computeManualAge(dateValue: string): number | null {
@@ -156,8 +161,7 @@ export function validateManualBancoDocenteStep(
     if (form.periodoCarga && !PERIOD_REGEX.test(form.periodoCarga)) {
       errors.periodoCarga = 'Use el formato AAAA-1 o AAAA-2, por ejemplo 2026-2.';
     }
-    const hours = Number(form.horasPta);
-    if (form.horasPta && (!Number.isInteger(hours) || hours < 0 || hours > 2000)) {
+    if (form.horasPta?.trim() && !isManualPtaHours(form.horasPta)) {
       errors.horasPta = 'Debe ser un entero entre 0 y 2000.';
     }
     const weeklyHours = Number(form.dedicacionHorasSemana);

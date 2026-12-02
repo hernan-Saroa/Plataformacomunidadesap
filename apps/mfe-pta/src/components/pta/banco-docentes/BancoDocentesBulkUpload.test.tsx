@@ -4,6 +4,7 @@ import { BancoDocentesBulkUpload } from './BancoDocentesBulkUpload';
 import { bulkUploadBancoDocentes, getRundConvocatorias } from '../../../services/api/ptaApi';
 import { downloadBancoDocentesTemplate } from '../../../utils/bancoDocentesExcel';
 import { downloadRundBulkErrorReport } from '../../../utils/rundBulkErrorReport';
+import * as XLSX from 'xlsx';
 
 vi.mock('../../../services/api/ptaApi', () => ({ getRundConvocatorias: vi.fn().mockResolvedValue([]), bulkUploadBancoDocentes: vi.fn() }));
 vi.mock('../../../utils/bancoDocentesExcel', () => ({ downloadBancoDocentesTemplate: vi.fn() }));
@@ -141,6 +142,48 @@ it('HU 1355: sin errores no aparece el botón del reporte', async () => {
   fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [archivo()] } });
   await screen.findByRole('button', { name: /Importar ahora/ });
   expect(screen.queryByRole('button', { name: /Descargar reporte de errores/ })).toBeNull();
+});
+
+it('muestra cómo quedarán la dedicación, las horas PTA y la clase antes de confirmar', async () => {
+  await subir({
+    results: [{ action: 'update', sourceRowNumber: 5, fullName: 'Docente Uno', dedicacion: 'Hora Cátedra',
+      horasProgramables: 0, claseDocente: 'CATEDRA' }],
+  });
+  const row = screen.getByText('Docente Uno').closest('tr');
+  expect(row?.textContent).toContain('Hora Cátedra0Cátedra');
+  expect(props.onSuccess).not.toHaveBeenCalled();
+});
+
+it('corrige en el CSV la fila indicada, conserva las demás y revalida como XLSX', async () => {
+  vi.mocked(bulkUploadBancoDocentes)
+    .mockResolvedValueOnce({ success: true, data: {
+      total: 2, created: 0, updated: 0, unchanged: 1, errors: 1, results: [],
+      errorDetails: [{ fila: 4, hoja: 'Sheet1', columna: 'HORAS_PTA', datoErrado: 'error', valorEsperado: 'Número entero', message: 'Horas inválidas' }],
+    } } as any)
+    .mockResolvedValueOnce({ success: true, data: { total: 2, created: 1, errors: 0, results: [] } } as any);
+  const csv = 'Documento,Nombre,Vinculacion,Horas Programables\n00010203040501234567,Uno,Ocasional,720\n\n1020304051,Dos,Visitante,error';
+  const file = new File([csv], 'Docentes.csv', { type: 'text/csv' });
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(csv).buffer });
+  const { container } = render(<BancoDocentesBulkUpload {...props} periodoSeleccionado="2026-2" />);
+  fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Corregir inline' }));
+  fireEvent.change(screen.getByPlaceholderText('Número entero'), { target: { value: '0' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Re-validar' }));
+  await waitFor(() => expect(bulkUploadBancoDocentes).toHaveBeenCalledTimes(2));
+  const [corrected, dryRun] = vi.mocked(bulkUploadBancoDocentes).mock.calls[1];
+  expect(dryRun).toBe(true);
+  expect((corrected as File).name).toBe('Docentes.xlsx');
+  const buffer = await new Promise<ArrayBuffer>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.readAsArrayBuffer(corrected as File);
+  });
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  expect(sheet.A2.v).toBe('00010203040501234567');
+  expect(sheet.D2.v).toBe('720');
+  expect(sheet.D3).toBeUndefined();
+  expect(sheet.D4.v).toBe('0');
 });
 
 const subir = async (data: object) => {

@@ -86,3 +86,58 @@ describe('Registro del docente y su foto sin alterar el flujo existente',()=>{
     await screen.findByText('Registro rechazado');expect(apiClient.upload).not.toHaveBeenCalled();expect(onSaved).not.toHaveBeenCalled();
   });
 });
+
+describe('Dedicación y clase en el alta individual RUND', () => {
+  it.each([
+    ['HC', '0', 'Hora Cátedra', 'Cátedra'],
+    ['TC', '720', 'Tiempo Completo', 'Planta'],
+    ['TC', '800', 'Tiempo Completo', 'Planta'],
+    ['TC', '900', 'Tiempo Completo', 'Cátedra'],
+    ['MT', '800', 'Medio Tiempo', 'Cátedra'],
+  ])('muestra y envía dedicación %s con %s horas', async (dedicacion, horas, etiqueta, clase) => {
+    const onSaved = vi.fn();
+    render(<BancoDocenteEditModal docente={null} periodoSeleccionado="2027-1" onClose={vi.fn()} onSaved={onSaved} />);
+    changeField('Tipo de Vinculación', 'CARRERA1');
+    changeField('Dedicación', dedicacion);
+    const hoursInput = screen.getByLabelText<HTMLInputElement>('Horas programables PTA');
+    if (dedicacion === 'HC' || horas === '720') expect(hoursInput.value).toBe(horas);
+    else fireEvent.change(hoursInput, { target: { value: horas } });
+    expect(screen.getByRole('status', { name: 'Clase de docente' }).textContent).toBe(`Clase de docente · ${clase}`);
+
+    completeRegistration();
+    const summary = screen.getByText('Resumen del registro').parentElement?.parentElement;
+    expect(summary?.textContent).toContain(`Dedicación: ${etiqueta}`);
+    expect(summary?.textContent).toContain(`Horas PTA: ${horas}`);
+    expect(summary?.textContent).toContain(`Clase de docente: ${clase}`);
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar Docente' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(createBancoDocente).toHaveBeenCalledWith(expect.objectContaining({
+      tipoVinculacion: 'CARRERA1', dedicacion, dedicacionLabel: etiqueta, periodoCarga: '2027-1',
+      horasPta: Number(horas), horasAsignables: Number(horas),
+    }));
+  });
+
+  it('conserva las horas ingresadas al cambiar la vinculación y valida la entrada original', () => {
+    render(<BancoDocenteEditModal docente={null} periodoSeleccionado="2027-1" onClose={vi.fn()} onSaved={vi.fn()} />);
+    const hoursInput = screen.getByLabelText<HTMLInputElement>('Horas programables PTA');
+    fireEvent.change(hoursInput, { target: { value: '0' } });
+    changeField('Tipo de Vinculación', 'CARRERA1');
+    expect(hoursInput.value).toBe('0');
+    expect(screen.getByRole('status', { name: 'Clase de docente' }).textContent).toContain('Cátedra');
+
+    fireEvent.change(hoursInput, { target: { value: '-5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
+    expect(hoursInput.value).toBe('-5');
+    expect(screen.getByText('Debe ser un entero entre 0 y 2000.')).toBeTruthy();
+    expect(screen.getByRole('status', { name: 'Clase de docente' }).textContent).toContain('Pendiente');
+    expect(createBancoDocente).not.toHaveBeenCalled();
+  });
+
+  it('al editar no reemplaza una bolsa registrada cuando solo cambia la vinculación', () => {
+    render(<BancoDocenteEditModal docente={{ id: 'DOCENTE', dedicacion_codigo: 'TC', vinculacion_codigo: 'OCASIONAL', horas_programables: 800 }}
+      onClose={vi.fn()} onSaved={vi.fn()} />);
+    changeField('Tipo de Vinculación', 'CARRERA1');
+    expect(screen.getByLabelText<HTMLInputElement>('Horas programables PTA').value).toBe('800');
+    expect(screen.getByRole('status', { name: 'Clase de docente' }).textContent).toContain('Planta');
+  });
+});

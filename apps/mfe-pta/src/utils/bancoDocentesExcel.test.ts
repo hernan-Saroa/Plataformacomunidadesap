@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import { BANCO_DOCENTES_HEADERS, buildTitulosFormacionRows, parseBancoDocentesFile } from './bancoDocentesExcel';
+import { getManualDefaultPtaHours, getManualRegimen, validateManualBancoDocenteForm } from './bancoDocenteManual';
 import {
   BANCO_DOCENTES_COLUMNS,
   BANCO_DOCENTES_SHEET_NAME,
@@ -72,8 +73,9 @@ describeConReferencia('plantilla de carga masiva RUND vs. Excel de referencia', 
     const plantilla = reloaded.getWorksheet(BANCO_DOCENTES_SHEET_NAME)!;
 
     for (let c = 1; c <= 38; c += 1) {
-      const esperado = KIND_BY_FILL[argb((referencia.getCell(2, c).fill as any)?.fgColor?.argb)!]
-        ?? 'optional';
+      const header = BANCO_DOCENTES_COLUMNS[c - 1].header;
+      const esperado = ['HORAS_PTA', 'DEDICACION'].includes(header) ? 'optional'
+        : KIND_BY_FILL[argb((referencia.getCell(2, c).fill as any)?.fgColor?.argb)!] ?? 'optional';
       const obtenido = KIND_BY_FILL[argb((plantilla.getCell(2, c).fill as any)?.fgColor?.argb)!];
       expect({ columna: String(plantilla.getCell(2, c).value), tipo: obtenido })
         .toEqual({ columna: String(referencia.getCell(2, c).value), tipo: esperado });
@@ -108,7 +110,10 @@ describeConReferencia('plantilla de carga masiva RUND vs. Excel de referencia', 
       const obtenida = plantilla.getCell(`${col}3`).dataValidation;
       expect(esperada?.type).toBe('list');
       expect(obtenida?.type).toBe('list');
-      if (col === 'AA') {
+      if (col === 'P') {
+        expect(obtenida).toMatchObject({ allowBlank: true, formulae: ['"Tiempo Completo,Medio Tiempo,Hora Cátedra"'] });
+        expect(plantilla.getCell('P2').note).toContain('720 u 800');
+      } else if (col === 'AA') {
         // La referencia omite "Magister cursando Doctorado", valor que sus propias filas usan (8 docentes).
         expect(String(obtenida.formulae![0])).toContain(String(esperada.formulae![0]).replace(/"$/, ''));
         expect(String(obtenida.formulae![0])).toContain('Magister cursando Doctorado');
@@ -118,33 +123,98 @@ describeConReferencia('plantilla de carga masiva RUND vs. Excel de referencia', 
     }
     const sinLista = ['A', 'C', 'F', 'I', 'O', 'S', 'AH'];
     for (const col of sinLista) expect(plantilla.getCell(`${col}3`).dataValidation).toBeUndefined();
-    expect(plantilla.getCell(`B${BANCO_DOCENTES_TEMPLATE_ROWS + 2}`).dataValidation?.type).toBe('list');
+    expect(plantilla.getCell(`B${BANCO_DOCENTES_TEMPLATE_ROWS + 4}`).dataValidation?.type).toBe('list');
   });
 
-  it('pone el período en el título para que el backend lo tome de ahí', async () => {
-    const { reloaded } = await roundTrip(await buildBancoDocentesWorkbook({ periodo: '2026-2' }));
-    const titulo = String(reloaded.getWorksheet(BANCO_DOCENTES_SHEET_NAME)!.getCell('A1').value);
-    expect(titulo).toContain('ESAP – SM-01 RUND');
-    expect(titulo).toMatch(/Período 2026-2/);
-    // Misma expresión que usa BancoDocentesController.bulkUpload.
-    expect(titulo.match(/\b20\d{2}\s*[-_]\s*[12]\b/)?.[0]).toBe('2026-2');
+  it('deja vacía la primera fila de la plantilla y guarda el período en las propiedades del Excel', async () => {
+    const { reloaded, buffer } = await roundTrip(await buildBancoDocentesWorkbook({ periodo: '2026-2' }));
+    const sheet = reloaded.getWorksheet(BANCO_DOCENTES_SHEET_NAME)!;
+    expect(sheet.getCell('A1').value).toBeNull();
+    expect(XLSX.read(buffer, { type: 'buffer' }).Props?.Subject).toBe('RUND - Período 2026-2');
   });
 
   it('colorea de amarillo/gris las columnas calculadas y de sistema en las filas de datos', async () => {
     const { reloaded } = await roundTrip(await buildBancoDocentesWorkbook({ periodo: '2025-1' }));
     const hoja = reloaded.getWorksheet(BANCO_DOCENTES_SHEET_NAME)!;
     const idx = (h: string) => BANCO_DOCENTES_HEADERS.indexOf(h) + 1;
-    expect(argb((hoja.getCell(3, idx('EDAD')).fill as any).fgColor.argb)).toBe('FFFFE699');
-    expect(argb((hoja.getCell(3, idx('ID_RUND')).fill as any).fgColor.argb)).toBe('FFD9D9D9');
-    expect(argb((hoja.getCell(3, idx('NOMBRE_COMPLETO')).fill as any).fgColor.argb)).toBe('FFFFFFFF');
-    expect(argb((hoja.getCell(4, idx('NOMBRE_COMPLETO')).fill as any).fgColor.argb)).toBe('FFEBF3FB');
+    expect(argb((hoja.getCell(5, idx('EDAD')).fill as any).fgColor.argb)).toBe('FFFFE699');
+    expect(argb((hoja.getCell(5, idx('ID_RUND')).fill as any).fgColor.argb)).toBe('FFD9D9D9');
+    expect(argb((hoja.getCell(5, idx('NOMBRE_COMPLETO')).fill as any).fgColor.argb)).toBe('FFFFFFFF');
+    expect(argb((hoja.getCell(6, idx('NOMBRE_COMPLETO')).fill as any).fgColor.argb)).toBe('FFEBF3FB');
   });
 });
 
 describe('ciclo plantilla → carga (parser de previsualización)', () => {
-  it('la plantilla vacía descargada no contiene registros', async () => {
-    const { buffer } = await roundTrip(await buildBancoDocentesWorkbook({ periodo: '2025-1' }));
+  it('muestra dos casos válidos para Crear Docente y la carga omite las filas de guía', async () => {
+    const { reloaded, buffer } = await roundTrip(await buildBancoDocentesWorkbook({ periodo: '2027-2' }));
+    expect(reloaded.worksheets.map(sheet => sheet.name)).toEqual([BANCO_DOCENTES_SHEET_NAME]);
+    const sheet = reloaded.getWorksheet(BANCO_DOCENTES_SHEET_NAME)!;
+    const sample = (name: string, row = 3) => sheet.getCell(row, BANCO_DOCENTES_HEADERS.indexOf(name) + 1);
+    expect(sheet.getCell('A1').value).toBeNull();
+    expect(sample('DOCUMENTO_IDENTIDAD').value).toBe('990000001');
+    expect(sample('NOMBRE_COMPLETO').value).toBe('Ana Ejemplo');
+    expect(sample('CORREO_INSTITUCIONAL').value).toBe('rund.plantilla.ejemplo.1@esap.edu.co');
+    expect(sample('VINCULACION').value).toBe('Ocasional');
+    expect(sample('HORAS_PTA').value).toBe(800);
+    expect(sample('DEDICACION').value).toBe('Tiempo Completo');
+    expect(sample('TERRITORIAL').value).toBe('Norte de Santander');
+    expect(sample('INICIO_VINCULACION').value).toBe('2027-07-15');
+    expect(sample('DOCUMENTO_IDENTIDAD', 4).value).toBe('990000002');
+    expect(sample('NOMBRE_COMPLETO', 4).value).toBe('Luis Muestra');
+    expect(sample('CORREO_INSTITUCIONAL', 4).value).toBe('rund.plantilla.ejemplo.2@esap.edu.co');
+    expect(sample('VINCULACION', 4).value).toBe('Carrera1');
+    expect(sample('HORAS_PTA', 4).value).toBe(720);
+    expect(sample('TERRITORIAL', 4).value).toBe('Sede Central');
+    for (const row of [3, 4]) {
+      for (const column of BANCO_DOCENTES_COLUMNS) {
+        const cell = sample(column.header, row);
+        if (column.kind === 'required') expect(cell.value, `${row} ${column.header}`).not.toBeNull();
+        expect(cell.font.bold, `${row} ${column.header}`).toBeFalsy();
+      }
+      const campo = (name: string) => String(sample(name, row).value ?? '');
+      const tipoVinculacion = campo('VINCULACION').toUpperCase();
+      expect(getManualRegimen(tipoVinculacion)).toBe(campo('REGIMEN_NORMATIVO'));
+      expect(getManualDefaultPtaHours(tipoVinculacion, 'TC')).toBe(campo('HORAS_PTA'));
+      expect(validateManualBancoDocenteForm({
+        documento_identidad: campo('DOCUMENTO_IDENTIDAD'), tipo_identificacion: campo('TIPO_DOCUMENTO'),
+        nombreCompleto: campo('NOMBRE_COMPLETO'), periodoCarga: '2027-2', territorialNombre: campo('TERRITORIAL'),
+        tipoVinculacion, dedicacion: 'TC', horasPta: campo('HORAS_PTA'), dedicacionHorasSemana: campo('DEDICACION_HORAS_SEMANA'),
+        escalafon: campo('CATEGORIA_ESCALAFON'), fechaInicioVinculacion: campo('INICIO_VINCULACION'),
+        fechaFinVinculacion: campo('FIN_VINCULACION'), actoAdministrativoVinculacion: campo('ACTO_ADMINISTRATIVO'),
+        puntajeSalarial: campo('PUNTAJE_SALARIAL'), nivelFormacion: campo('NIVEL_FORMACION'),
+        pregrado: campo('TITULO_PREGRADO'), nucleoTematico: campo('NUCLEO_TEMATICO'), perfilAcademico: campo('PERFIL_ACADEMICO'),
+        correoInstitucional: campo('CORREO_INSTITUCIONAL'), correoAlternativo: campo('CORREO_PERSONAL'),
+        telefono: campo('TELEFONO'), genero: campo('GENERO'), fechaNacimiento: campo('FECHA_NACIMIENTO'),
+      })).toEqual({});
+      expect(sample('ID_RUND', row).value).toBeNull();
+      expect(sample('TITULO_POSDOCTORADO', row).value).toBeNull();
+    }
+    expect(sample('PUNTAJE_SALARIAL').value).toBe(125.5);
+    expect(sample('PUNTAJE_SALARIAL', 4).value).toBe(175.25);
+    expect(sample('FIN_VINCULACION').value).toBe('2027-12-15');
+    expect(sample('FIN_VINCULACION', 4).value).toBeNull();
+    expect(sheet.getCell('A2').note).toBeUndefined();
+    expect(sheet.getCell('A5').value).toBeNull();
     await expect(parseBancoDocentesFile(asFile(buffer))).rejects.toThrow('no contiene registros');
+
+    sheet.getRow(5).values = sheet.getRow(3).values;
+    sheet.getCell('A5').value = '1020304050';
+    sheet.getCell('C5').value = 'DOCENTE DE PRUEBA';
+    sheet.getCell('I5').value = 'docente.prueba@esap.edu.co';
+    const filled = await roundTrip(reloaded);
+    const preview = await parseBancoDocentesFile(asFile(filled.buffer));
+    expect(preview).toHaveLength(1);
+    expect(preview[0]).toMatchObject({ fila: 5, identificador: '1020304050', datos: { __sourceRowNumber: 5 } });
+  });
+
+  it('el Excel de exportación conserva sus filas sin presentar el ejemplo de la plantilla', async () => {
+    const { reloaded } = await roundTrip(await buildBancoDocentesWorkbook({
+      rows: [{ DOCUMENTO_IDENTIDAD: '90000012' }], periodo: '2027-1',
+    }));
+    const sheet = reloaded.getWorksheet(BANCO_DOCENTES_SHEET_NAME)!;
+    expect(sheet.getCell('A1').value).toMatch(/^ESAP .*Período 2027-1/);
+    expect(sheet.getCell('A2').note).toBeUndefined();
+    expect(sheet.getCell('A3').value).toBe('90000012');
   });
 
   it('una fila diligenciada en la plantilla se lee completa y válida', async () => {
@@ -158,6 +228,7 @@ describe('ciclo plantilla → carga (parser de previsualización)', () => {
       VINCULACION: 'Periodo de Prueba',
       TERRITORIAL: 'SEDE_CENTRAL',
       DEDICACION: 'Tiempo Completo',
+      HORAS_PTA: 800,
       CATEGORIA_ESCALAFON: 'Asistente',
       INICIO_VINCULACION: '20/01/2026',
       FIN_VINCULACION: 'Indefinido',
