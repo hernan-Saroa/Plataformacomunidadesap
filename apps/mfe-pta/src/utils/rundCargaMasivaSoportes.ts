@@ -13,8 +13,8 @@ export type GrupoCarga = {
   nombresArchivo: string[];
   /** Títulos registrados (solo diplomas de nivel), precargado primero. */
   titulos?: string[];
-  /** El usuario puede cargar en este soporte (permiso y dato previo, igual que la tabla). */
-  puedeCargar: boolean;
+  /** Motivo que impide agregar un archivo a este soporte. */
+  motivoBloqueo?: string;
 };
 
 export type EstadoPlan = 'valido' | 'rechazado' | 'advertencia';
@@ -68,7 +68,7 @@ const anioValido = (valor: string) => {
 
 const CONCEPTOS_NOVEDAD: Array<{ patron: RegExp; tipoSoporte: string; soporte: string }> = [
   { patron: /ESCALAFON|ASCENSO|RECATEGORIZ|CATEGORIA/, tipoSoporte: 'resolucion_escalafon', soporte: 'Resolución de escalafón' },
-  { patron: /PUNTO|SALARIAL|SALARIO|BONIFIC/, tipoSoporte: 'resolucion_puntaje_salarial', soporte: 'Resolución de puntaje salarial' },
+  { patron: /PUNTO|PUNTAJE|SALARIAL|SALARIO|BONIFIC/, tipoSoporte: 'resolucion_puntaje_salarial', soporte: 'Resolución de puntaje salarial' },
   { patron: /DEDICACION/, tipoSoporte: 'acto_administrativo_dedicacion', soporte: 'Acto administrativo de dedicación' },
   { patron: /CONVOCATORIA/, tipoSoporte: 'resolucion_convocatoria', soporte: 'Resolución de convocatoria' },
   { patron: /CONTRATO/, tipoSoporte: 'contrato', soporte: 'Contrato' },
@@ -183,9 +183,9 @@ export function planificarCarga(bloque: string, archivos: File[], grupos: GrupoC
     if (!analisis.ok) return { ...base, estado: 'rechazado' as const, motivo: analisis.motivo };
     const estado = porTipo.get(analisis.tipoSoporte);
     if (!estado) return { ...base, estado: 'rechazado' as const, soporte: analisis.soporte, motivo: `Esta carpeta no tiene espacio para «${analisis.soporte}».` };
-    if (!estado.grupo.puedeCargar) return { ...base, estado: 'rechazado' as const, soporte: analisis.soporte, motivo: `No se puede cargar en «${analisis.soporte}»: registra primero el dato en Editar datos o solicita el permiso.` };
     const comun = { ...base, tipoSoporte: analisis.tipoSoporte, soporte: analisis.soporte, numero: analisis.numero, datos: analisis.datos };
     if (estado.nombres.has(clave)) return { ...comun, estado: 'advertencia' as const, motivo: 'Ya existe un documento con ese nombre; no se duplica.' };
+    if (estado.grupo.motivoBloqueo) return { ...comun, estado: 'rechazado' as const, motivo: estado.grupo.motivoBloqueo };
 
     if (analisis.numero !== undefined && analisis.nivelNombre && analisis.tipoSoporte !== 'diploma_bachiller') {
       const codigo = `1.${Object.entries(NIVELES).find(([, nivel]) => nivel.tipoSoporte === analisis.tipoSoporte)?.[0]}`;

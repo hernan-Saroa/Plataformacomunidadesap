@@ -24,7 +24,7 @@ const elegir = (archivos: File[]) => fireEvent.change(screen.getByLabelText(/Doc
 describe('Carga masiva de soportes — botón y simulación', () => {
   it('abre el diálogo con la nomenclatura obligatoria de la carpeta y permite elegir varios archivos', () => {
     const { dialogo } = abrir();
-    expect(within(dialogo).getByText(/Carga masiva · 01 Títulos de formación/)).toBeTruthy();
+    expect(within(dialogo).getByRole('heading', { name: 'Carga masiva · Títulos de formación' })).toBeTruthy();
     expect(within(dialogo).getByText('1.1.1_PREGRADO_UNIVERSIDAD')).toBeTruthy();
     expect((screen.getByLabelText(/Documentos \(PDF/) as HTMLInputElement).multiple).toBe(true);
     expect((screen.getByRole('button', { name: /Cargar 0 archivos/ }) as HTMLButtonElement).disabled).toBe(true);
@@ -50,6 +50,25 @@ describe('Carga masiva de soportes — botón y simulación', () => {
     abrir();
     elegir(Array.from({ length: 301 }, (_, i) => pdf(`2002_${i}_ESAP.pdf`)));
     expect(screen.getByRole('alert').textContent).toContain('máximo 300');
+  });
+
+  it('explica el dato requerido, el permiso y el archivo ya existente en Novedades talento humano', () => {
+    const existing = '2006_2_NOMBRAMIENTO_PRUEBA.pdf';
+    const { dialogo, onSubir } = abrir({ bloque: 'VINCULACION', etiquetaCarpeta: '10 Novedades talento humano', grupos: [
+      grupo('resolucion_puntaje_salarial', 'Puntaje salarial'),
+      grupo('acto_administrativo_situacion', 'Situación administrativa', { canUpload: false }),
+      grupo('acto_administrativo_vinculacion', 'Vinculación (tipo)', { canUpload: false, evidences: [{ nombre_archivo: existing }] }),
+      grupo('contrato', 'Acto administrativo', { canManage: false }),
+    ] });
+    elegir([pdf('2006_1_PUNTAJES_DEFINITIVOS_PRUEBA.pdf'), pdf(existing), pdf('2006_3_RESUELVEN_RECURSOS_PRUEBA.pdf'), pdf('2006_4_CONTRATO_PRUEBA.pdf')]);
+
+    expect(within(dialogo).getByRole('heading', { name: 'Carga masiva · Novedades talento humano' })).toBeTruthy();
+    expect(screen.getByRole('row', { name: /PUNTAJES_DEFINITIVOS/ }).textContent).toContain('Resolución de puntaje salarial');
+    expect(screen.getByRole('row', { name: /NOMBRAMIENTO/ }).textContent).toContain('Advertencia: Ya existe un documento con ese nombre');
+    expect(screen.getByRole('row', { name: /RESUELVEN_RECURSOS/ }).textContent).toContain('Este soporte requiere un dato disponible en «Situación administrativa».');
+    expect(screen.getByRole('row', { name: /CONTRATO_PRUEBA/ }).textContent).toContain('Tu rol no tiene permiso para cargar este soporte.');
+    expect(screen.getByRole('button', { name: 'Cargar 1 archivo' })).toBeTruthy();
+    expect(onSubir).not.toHaveBeenCalled();
   });
 });
 

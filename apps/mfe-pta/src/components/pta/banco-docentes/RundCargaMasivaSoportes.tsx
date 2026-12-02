@@ -7,6 +7,7 @@ import {
   CARPETAS_SIN_NOMENCLATURA_OBLIGATORIA, descripcionCargaMasiva, planificarCarga, resumenPlan, type GrupoCarga,
 } from '../../../utils/rundCargaMasivaSoportes';
 import { RUND_MAX_ARCHIVO_MB } from '../../../utils/rundEvidenceRules';
+import { rundCarpeta } from '../../../utils/rundCarpetas';
 import './RundSoportesCodificacion.css';
 import './RundCargaMasivaSoportes.css';
 
@@ -29,6 +30,13 @@ type Resultado = 'pendiente' | 'cargando' | 'cargado' | { error: string };
 
 const nombreDe = (evidencia: any): string => String(evidencia?.nombre_archivo || evidencia?.nombreArchivo || '');
 
+function motivoBloqueo(grupo: RundSupportGroup) {
+  if (!grupo.canManage) return 'Tu rol no tiene permiso para cargar este soporte.';
+  if (grupo.canUpload || esSoporteDeTitulo(grupo.field.tipoSoporte)) return undefined;
+  const campos = grupo.fields.map(field => `«${field.campo}»`).join(' o ');
+  return `Este soporte requiere un dato disponible en ${campos}. Revísalo en Editar datos.`;
+}
+
 export function RundCargaMasivaSoportes({ bloque, etiquetaCarpeta, grupos, disabled, onSubir, onTerminado }: Props) {
   const [abierto, setAbierto] = useState(false);
   const [archivos, setArchivos] = useState<File[]>([]);
@@ -38,12 +46,13 @@ export function RundCargaMasivaSoportes({ bloque, etiquetaCarpeta, grupos, disab
   const [resultados, setResultados] = useState<Record<string, Resultado>>({});
   const boton = useRef<HTMLButtonElement>(null);
   const cerrarRef = useRef<() => void>(() => undefined);
+  const nombreCarpeta = rundCarpeta(bloque)?.nombre ?? etiquetaCarpeta;
 
   const gruposCarga: GrupoCarga[] = useMemo(() => grupos.map(grupo => ({
     tipoSoporte: grupo.field.tipoSoporte,
     nombresArchivo: grupo.evidences.map(nombreDe).filter(Boolean),
     titulos: grupo.titulos,
-    puedeCargar: grupo.canManage && (esSoporteDeTitulo(grupo.field.tipoSoporte) || grupo.canUpload),
+    motivoBloqueo: motivoBloqueo(grupo),
   })), [grupos]);
 
   const planActual = useMemo(() => planificarCarga(bloque, archivos, gruposCarga), [bloque, archivos, gruposCarga]);
@@ -135,9 +144,9 @@ export function RundCargaMasivaSoportes({ bloque, etiquetaCarpeta, grupos, disab
         <FolderUp size={15} aria-hidden="true" /> Carga masiva
       </button>
       {abierto && createPortal(
-        <div className="rund-soportes-modal" role="dialog" aria-modal="true" aria-label={`Carga masiva de ${etiquetaCarpeta}`}>
+        <div className="rund-soportes-modal" role="dialog" aria-modal="true" aria-label={`Carga masiva de ${nombreCarpeta}`}>
           <div className="rund-soportes-modal__caja rund-carga-masiva">
-            <h3>Carga masiva · {etiquetaCarpeta}</h3>
+            <h3>Carga masiva · {nombreCarpeta}</h3>
             <p>
               Elija varios PDF de esta carpeta. Antes de cargar verá qué hará el sistema con cada archivo; nada se carga hasta que confirme.
               {nomenclaturaObligatoria
