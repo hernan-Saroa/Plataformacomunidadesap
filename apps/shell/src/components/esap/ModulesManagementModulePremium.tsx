@@ -62,6 +62,8 @@ export const ModulesManagementModulePremium: React.FC<ModulesManagementProps> = 
     color: '#003DA5',
     is_active: true
   });
+  // Módulo que se va a ocultar del menú, a la espera de confirmación
+  const [moduloPorDesactivar, setModuloPorDesactivar] = useState<ModuleWithPermissions | null>(null);
 
   // Notificaciones de cada módulo (EFDS-2406): solo con el permiso de la consola.
   const consola = useConsolaNotificaciones();
@@ -384,8 +386,10 @@ export const ModulesManagementModulePremium: React.FC<ModulesManagementProps> = 
 
                     <td className="py-4 px-4 text-center">
                       <button
-                        onClick={() => handleToggleActive(mod)}
+                        // Apagar un módulo lo saca del menú de todos: se confirma antes (EFDS-2406, devolución 01/12)
+                        onClick={() => (mod.is_active ? setModuloPorDesactivar(mod) : handleToggleActive(mod))}
                         disabled={togglingId === mod.id}
+                        title={mod.is_active ? 'Ocultar el módulo del menú' : 'Mostrar el módulo en el menú'}
                         className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-all shadow-sm ${
                           mod.is_active
                             ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200 border border-emerald-300'
@@ -447,6 +451,59 @@ export const ModulesManagementModulePremium: React.FC<ModulesManagementProps> = 
           onModulo={mezclarAbierto}
           onRecargar={consola.recargar}
         />
+      )}
+
+      {/* Confirmación antes de desactivar un módulo: no es lo mismo que apagar sus notificaciones */}
+      {moduloPorDesactivar && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: 'rgba(17, 24, 39, 0.6)' }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="titulo-desactivar-modulo"
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-gray-100 overflow-hidden">
+            <div className="p-6 space-y-4">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-6 h-6 text-amber-600 flex-shrink-0" />
+                <div>
+                  <h3 id="titulo-desactivar-modulo" className="font-bold text-lg text-gray-900">
+                    ¿Desactivar el módulo «{moduloPorDesactivar.name}»?
+                  </h3>
+                  <p className="text-sm text-gray-600 leading-relaxed mt-1">
+                    El módulo desaparece del menú para todos los usuarios y nadie podrá entrar a él hasta que se vuelva a activar.
+                  </p>
+                </div>
+              </div>
+              {consola.puede && (
+                <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">
+                  Esto no cambia las notificaciones. Para apagar los avisos del módulo use la columna «Notificaciones».
+                </p>
+              )}
+              <div className="flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setModuloPorDesactivar(null)}
+                  className="px-5 py-2 bg-gray-100 text-gray-700 rounded-xl text-sm font-semibold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const mod = moduloPorDesactivar;
+                    setModuloPorDesactivar(null);
+                    handleToggleActive(mod);
+                  }}
+                  className="px-5 py-2 text-white rounded-xl text-sm font-semibold"
+                  style={{ backgroundColor: '#DC2626' }}
+                >
+                  Desactivar módulo
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modal de Edición */}
