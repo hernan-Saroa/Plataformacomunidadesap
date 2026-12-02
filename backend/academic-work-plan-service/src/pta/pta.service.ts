@@ -12,6 +12,7 @@ import { AsignaturaEntity } from './entities/asignatura.entity';
 import { TerritorialEntity } from './entities/territorial.entity';
 import { SedeEntity } from './entities/sede.entity';
 import { DocenteEntity } from './entities/docente.entity';
+import { resolveDedicacionDisplay } from './banco-docentes/rund-dedicacion';
 import { PersonaEntity } from './entities/persona.entity';
 import { UsuarioEntity } from './entities/usuario.entity';
 import { AprobacionJefaturaEntity } from './entities/aprobacion-jefatura.entity';
@@ -4456,10 +4457,11 @@ export class PtaService {
 
     // La inactivación RUND es por período: bloquea nuevos borradores del período
     // afectado, pero no elimina la cuenta ni impide consultar los PTA históricos.
+    let perfilRundPeriodo: DocenteEntity | null = null;
     if (!id) {
-      const perfilRundPeriodo = await this.docenteRepo.findOne({ where: { id: docenteId } as any });
-      const mismoPeriodo = String(perfilRundPeriodo?.periodoCarga || '') === String(periodo || '');
-      if (mismoPeriodo && String(perfilRundPeriodo?.estado || '').toUpperCase() === 'INACTIVO') {
+      const perfil = await this.docenteRepo.findOne({ where: { id: docenteId } as any });
+      if (perfil?.periodoCarga === periodo) perfilRundPeriodo = perfil;
+      if (String(perfilRundPeriodo?.estado || '').toUpperCase() === 'INACTIVO') {
         throw new BadRequestException(
           `El perfil RUND del docente está inactivo para el período ${periodo}. Debe reactivarse con soporte antes de crear o guardar un nuevo PTA.`,
         );
@@ -4559,6 +4561,14 @@ export class PtaService {
       }
     }
 
+    // En una creación desde el portal prevalece el perfil oficial del periodo.
+    if (!id && !isAdminEdit && perfilRundPeriodo?.idRund && !perfilRundPeriodo.eliminadoRund) {
+      const dedicacion = coalesceString(
+        resolveDedicacionDisplay(perfilRundPeriodo.dedicacion, null, perfilRundPeriodo.dedicacionDisplay),
+        perfilRundPeriodo.dedicacion,
+      );
+      if (dedicacion) input = { ...input, dedicacion };
+    }
     const horasAProgramar = await this.resolveHorasAProgramar(docenteId, input);
     // Mantener sincronizados la columna tipada y el JSON estructurado. El cliente
     // no puede imponer una bolsa distinta a la registrada en Banco de Docentes.
@@ -5013,22 +5023,6 @@ export class PtaService {
       nuevoEstado = parallelApprovalResult.nuevoEstado;
     }
 
-    if (nuevoEstado === 'Aprobado' && existing.estado !== 'Aprobado') {
-      const validation = await this.getRUNDDocente(existing.docenteId);
-      const criticos = ['DOCUMENTO_IDENTIDAD', 'VINCULACION', 'DEDICACION', 'ACTO_ADMINISTRATIVO'];
-      const noValidados = validation.validaciones.filter(v =>
-        criticos.includes(v.campo_rund) && v.estado_documento !== 'Aceptado'
-      );
-
-      if (noValidados.length > 0) {
-        const nombresFaltantes = noValidados.map(v => v.campo_rund).join(', ');
-        // Temporarily deactivated - not blocking PTA approval
-        console.warn(
-          `[RUND] Aprobación permitida de forma no bloqueante. Faltan validar soportes críticos: ${nombresFaltantes}`
-        );
-      }
-    }
-
     // ── Lógica multi-jefatura territorial ──────────────────────────────────────
     if (body?.flujoSecuencial === true && existing.estado === 'Pendiente Jefatura' && (a === 'aprobar' || a === 'devolver')) {
       const aprobaciones = await this.aprobacionJefaturaRepo.find({ where: { ptaId } });
@@ -5346,12 +5340,31 @@ export class PtaService {
 
     const updatedDto = this.toPtaDto(updated, await this.getExtMultiplicadores());
     await this.enrichHorasDesdeBanco([updatedDto]);
+    if (estadoResultado === 'Aprobado' && estadoAnterior !== 'Aprobado') {
+      void this.informarValidacionRund(ptaId, existing.docenteId);
+    }
     return {
       ...(parallelApprovalResult || {}),
       version: updated.version,
       nuevoEstado: estadoResultado,
       pta: updatedDto,
     };
+  }
+
+  private async informarValidacionRund(ptaId: string, docenteId: string): Promise<void> {
+    const criticos = ['DOCUMENTO_IDENTIDAD', 'VINCULACION', 'DEDICACION', 'ACTO_ADMINISTRATIVO'];
+    try {
+      // Consulta informativa. La aprobación ya fue guardada con su historial.
+      const aceptados: Array<{ campo_rund: string }> = await this.ptaRepo.manager.query(
+        `SELECT campo_rund FROM academic_work_plan.validacion_documental
+         WHERE docente_id = $1 AND campo_rund = ANY($2::text[]) AND estado_documento = 'Aceptado'`,
+        [docenteId, criticos],
+      );
+      const faltantes = criticos.filter(campo => !aceptados.some(row => row.campo_rund === campo));
+      if (faltantes.length) this.logger.warn(`[RUND] Soportes pendientes del PTA ${ptaId}: ${faltantes.join(', ')}`);
+    } catch {
+      this.logger.warn(`[RUND] Validación documental informativa no disponible para el PTA ${ptaId}.`);
+    }
   }
 
   async getAprobacionesJefatura(ptaId: string) {
