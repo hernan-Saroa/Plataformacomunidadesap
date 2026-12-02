@@ -10,7 +10,7 @@ const auth=vi.hoisted(()=>({canUpload:true}));
 vi.mock('../../../contexts/AuthContext',()=>({useAuth:()=>({isSuperUser:false,userPersonId:'SYNTHETIC_OPERATOR',hasAnyPermission:(codes:string[])=>auth.canUpload && codes.includes('banco-docentes.rund.photos.manage')})}));
 vi.mock('../../../services/api/ptaApi',()=>({createBancoDocente:vi.fn(),updateBancoDocente:vi.fn(),vincularRundSoporte:vi.fn()}));
 vi.mock('../../../../../shell/src/services/api',()=>({apiClient:{upload:vi.fn()}}));
-vi.mock('../../../../../shared/profile-photos',()=>({PHOTO_ACCEPT:'image/png,image/jpeg',PHOTO_API:'/pta/api/v1/pta/fotos-perfil',PHOTO_HELP:'PNG o JPEG, máximo 2 MB.',PHOTO_MANAGE:'banco-docentes.rund.photos.manage',photoChanged:vi.fn(),validatePhotoFile:vi.fn()}));
+vi.mock('../../../../../shared/profile-photos',()=>({PHOTO_ACCEPT:'image/png,image/jpeg',PHOTO_API:'/pta/api/v1/pta/fotos-perfil',profilePhotoHelp:()=> 'PNG o JPEG, máximo 25 MB.',PHOTO_MANAGE:'banco-docentes.rund.photos.manage',photoChanged:vi.fn(),validatePhotoFile:vi.fn()}));
 vi.mock('./RundPhotoPanel',()=>({RundPhotoPanel:({docenteId}:any)=><div data-testid="photo-retry" data-docente={docenteId}>Panel de foto del docente registrado</div>}));
 
 beforeEach(()=>{

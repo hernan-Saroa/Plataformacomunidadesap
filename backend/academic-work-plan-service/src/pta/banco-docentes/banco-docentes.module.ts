@@ -27,6 +27,7 @@ import { RundNucleosService } from './rund-nucleos.service';
 import { RundCarpetasConfigService } from './rund-carpetas-config';
 import { RundPhotosService } from './rund-photos.service';
 import { RundPhotosController } from './rund-photos.controller';
+import { RundHistoricalImportService } from './rund-historical-import.service';
 
 @Module({
   imports: [
@@ -35,6 +36,7 @@ import { RundPhotosController } from './rund-photos.controller';
   controllers: [RundPhotosController, RundNucleosController, BancoDocentesController, RundPtaConsultaController, RundHistorialAcademicoController, RundExtraccionController],
   providers: [
     RundPhotosService,
+    RundHistoricalImportService,
     BancoDocentesService,
     DocumentTypeValidatorService,
     BancoDocentesRolesGuard,

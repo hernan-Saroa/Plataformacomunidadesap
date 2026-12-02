@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { PlanTrabajoAcademicoEntity } from './entities/plan-trabajo-academico.entity';
@@ -13,6 +13,7 @@ import { TerritorialEntity } from './entities/territorial.entity';
 import { SedeEntity } from './entities/sede.entity';
 import { DocenteEntity } from './entities/docente.entity';
 import { resolveDedicacionDisplay } from './banco-docentes/rund-dedicacion';
+import { claseDesdeDedicacionYHoras, HORAS_PTA_PLANTA } from './banco-docentes/rund-clase-docente';
 import { PersonaEntity } from './entities/persona.entity';
 import { UsuarioEntity } from './entities/usuario.entity';
 import { AprobacionJefaturaEntity } from './entities/aprobacion-jefatura.entity';
@@ -54,6 +55,7 @@ import { etapasComplementaria, tipoAprobacionComplementaria, complementariasHist
   COMPLEMENTARIAS_FLUJO_SECUENCIAL, COMPLEMENTARIAS_FLUJO_LEGACY } from './utils/complementarias-flujo';
 
 type SavePtaInput = Record<string, any>;
+type DocenteResolutionOptions = { fallbackTerritorial?: string; adminEdit?: boolean; periodo?: string; paraCreacion?: boolean };
 type ComponentResponseMap = Record<string, string>;
 
 /** Estados que el cierre por nuevo periodo no toca. */
@@ -1237,7 +1239,7 @@ export class PtaService {
     return { personId, email, fullName };
   }
 
-  private async resolveDocenteCompleto(docenteKey: string, options?: { fallbackTerritorial?: string; adminEdit?: boolean; periodo?: string }): Promise<{ personId: string, email: string | null, fullName: string }> {
+  private async resolveDocenteCompleto(docenteKey: string, options?: DocenteResolutionOptions): Promise<{ personId: string, email: string | null, fullName: string }> {
     // Los llamadores históricos no siempre usan el mismo identificador: el portal
     // envía id_person/id_user, mientras que un PTA ya persistido guarda el id de la
     // fila academic_work_plan."Docente". Antes, al editar un PTA existente, ese id
@@ -1265,6 +1267,9 @@ export class PtaService {
         .setParameter('periodo', options.periodo);
     } else {
       byPersonaQb.orderBy('CASE WHEN d."periodoCarga" IS NOT NULL THEN 0 ELSE 1 END', 'ASC');
+    }
+    if (options?.paraCreacion) {
+      byPersonaQb.addOrderBy('d."eliminadoRund"', 'ASC');
     }
     const byPersonaId = await byPersonaQb
       .addOrderBy('CASE WHEN d."idRund" IS NOT NULL THEN 0 ELSE 1 END', 'ASC')
@@ -1320,6 +1325,7 @@ export class PtaService {
     }
 
     // Si no existe, auto-aprovisionamos el docente para no violar la FK al guardar el PTA
+    if (options?.paraCreacion) return { personId, email, fullName };
     const fallbackTerritorial = options?.fallbackTerritorial || (await this.ptaRepo.manager.query(`SELECT id_seccional::text AS id FROM auth.seccionales LIMIT 1`))?.[0]?.id;
 
     if (fallbackTerritorial) {
@@ -1365,7 +1371,8 @@ export class PtaService {
   // Cache de resolución de docente (TTL 30s) para evitar queries repetidas en la misma sesión
   private readonly docenteCache = new Map<string, { result: { personId: string; email: string | null; fullName: string }; expiresAt: number }>();
 
-  private async resolveDocenteIdCached(docenteKey: string, options?: { fallbackTerritorial?: string; adminEdit?: boolean; periodo?: string }): Promise<{ personId: string; email: string | null; fullName: string }> {
+  private async resolveDocenteIdCached(docenteKey: string, options?: DocenteResolutionOptions): Promise<{ personId: string; email: string | null; fullName: string }> {
+    if (options?.paraCreacion) return this.resolveDocenteCompleto(docenteKey, options);
     const cacheKey = `${docenteKey}:${options?.adminEdit ? 'admin' : 'normal'}:${options?.periodo || ''}`;
     const cached = this.docenteCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return cached.result;
@@ -1375,7 +1382,7 @@ export class PtaService {
     return result;
   }
 
-  private async resolveDocenteId(docenteKey: string, options?: { fallbackTerritorial?: string; periodo?: string }): Promise<string> {
+  private async resolveDocenteId(docenteKey: string, options?: DocenteResolutionOptions): Promise<string> {
     const res = await this.resolveDocenteIdCached(docenteKey, options);
     return res.personId;
   }
@@ -1405,14 +1412,15 @@ export class PtaService {
     docenteId: string,
     input: any,
     legacyFallback?: number,
+    perfilVerificado?: DocenteEntity,
   ): Promise<number> {
-    let docente = docenteId
+    let docente = perfilVerificado ?? (docenteId
       ? await this.docenteRepo.findOne({ where: { id: docenteId } as any })
-      : null;
+      : null);
     // Un PTA legacy puede seguir apuntando al registro dummy de 800h aunque la
     // misma persona ya tenga una vinculacion RUND oficial para el periodo. Se usa
     // la misma precedencia deterministica aplicada al crear/guardar el PTA.
-    if (docente?.personaId) {
+    if (!perfilVerificado && docente?.personaId) {
       const preferredQb = this.docenteRepo
         .createQueryBuilder('d')
         .where('d."personaId"::text = :personId', { personId: docente.personaId });
@@ -4339,6 +4347,37 @@ export class PtaService {
     return merged;
   }
 
+  private exigirPerfilRundParaNuevoPTA(perfil: DocenteEntity | null, periodo: string): asserts perfil is DocenteEntity {
+    if (!perfil || perfil.periodoCarga !== periodo || perfil.eliminadoRund) {
+      throw new ForbiddenException(`Se requiere un perfil RUND vigente para crear un PTA del período ${periodo}.`);
+    }
+    if (String(perfil.estado || '').toUpperCase() === 'INACTIVO') {
+      throw new BadRequestException(
+        `El perfil RUND del docente está inactivo para el período ${periodo}. Debe reactivarse con soporte antes de crear un PTA.`,
+      );
+    }
+    if (claseDesdeDedicacionYHoras(perfil.dedicacion, perfil.horasAsignables) !== 'PLANTA') {
+      throw new ForbiddenException('Solo los docentes de planta pueden crear un PTA. Se requiere dedicación de tiempo completo y 720 u 800 horas PTA asignadas.');
+    }
+  }
+
+  private async crearPTAValidado(
+    patch: Partial<PlanTrabajoAcademicoEntity> & { periodo: string },
+    perfilVerificado: DocenteEntity,
+  ) {
+    return this.ptaRepo.manager.transaction(async manager => {
+      const perfil = await manager.getRepository(DocenteEntity).findOne({
+        where: { id: perfilVerificado.id }, lock: { mode: 'pessimistic_read' },
+      });
+      this.exigirPerfilRundParaNuevoPTA(perfil, patch.periodo);
+      if (perfil.horasAsignables !== perfilVerificado.horasAsignables) {
+        throw new ConflictException('Las horas asignadas en el RUND cambiaron. Actualiza el formulario antes de guardar el PTA.');
+      }
+      const repo = manager.getRepository(PlanTrabajoAcademicoEntity);
+      return repo.save(repo.create({ ...patch, version: 1 }));
+    });
+  }
+
   async savePTA(input: SavePtaInput, auth?: PtaAuthenticatedUser) {
     let id = coalesceString(input?.id);
     let periodo = coalesceString(input?.periodo) || '2026-1';
@@ -4360,13 +4399,13 @@ export class PtaService {
         .map((key: unknown) => String(key))
         .filter((key: string) => COMPONENT_APPROVAL_KEY_SET.has(key))
       : [];
+    const existingForAdminEdit = isAdminEdit && id ? await this.ptaRepo.findOne({ where: { id } }) : null;
     if (isAdminEdit && id && allowedComponentKeys.length > 0) {
-      const existingForRestrictedEdit = await this.ptaRepo.findOne({ where: { id } });
-      if (!existingForRestrictedEdit) {
+      if (!existingForAdminEdit) {
         throw new NotFoundException('PTA no encontrado');
       }
-      input = await this.mergeRestrictedAdminEditInput(input, existingForRestrictedEdit, allowedComponentKeys);
-      id = existingForRestrictedEdit.id;
+      input = await this.mergeRestrictedAdminEditInput(input, existingForAdminEdit, allowedComponentKeys);
+      id = existingForAdminEdit.id;
     }
     if (!isAdminEdit && id) {
       existingForDocenteEdit = await this.ptaRepo.findOne({ where: { id } });
@@ -4439,33 +4478,27 @@ export class PtaService {
       input?.docente?.personaId,
     );
     const fallbackTerritorial = Array.isArray(input?.asignaturas) && input.asignaturas.length > 0 ? input.asignaturas[0].territorial_id : undefined;
+    const paraCreacion = !id || (isAdminEdit && !existingForAdminEdit);
     const { personId: docenteId, fullName: dbName } = await this.resolveDocenteIdCached(docenteKey || '', {
       fallbackTerritorial,
       adminEdit: isAdminEdit,
       periodo,
+      paraCreacion,
     });
     if (existingForDocenteEdit && existingForDocenteEdit.docenteId !== docenteId) {
       throw new ForbiddenException('No puedes editar un PTA perteneciente a otro docente.');
     }
     if (auth && !isAdminEdit) {
       if (!auth.userId) throw new ForbiddenException('No fue posible identificar al docente autenticado.');
-      const docenteAutenticado = await this.resolveDocenteId(auth.userId, { periodo });
+      const docenteAutenticado = await this.resolveDocenteId(auth.userId, { periodo, paraCreacion });
       if (docenteAutenticado !== docenteId) {
         throw new ForbiddenException('No puedes guardar un PTA perteneciente a otro docente.');
       }
     }
 
-    // La inactivación RUND es por período: bloquea nuevos borradores del período
-    // afectado, pero no elimina la cuenta ni impide consultar los PTA históricos.
-    let perfilRundPeriodo: DocenteEntity | null = null;
-    if (!id) {
-      const perfil = await this.docenteRepo.findOne({ where: { id: docenteId } as any });
-      if (perfil?.periodoCarga === periodo) perfilRundPeriodo = perfil;
-      if (String(perfilRundPeriodo?.estado || '').toUpperCase() === 'INACTIVO') {
-        throw new BadRequestException(
-          `El perfil RUND del docente está inactivo para el período ${periodo}. Debe reactivarse con soporte antes de crear o guardar un nuevo PTA.`,
-        );
-      }
+    const perfilCandidato = paraCreacion ? await this.docenteRepo.findOne({ where: { id: docenteId } }) : null;
+    if (perfilCandidato?.periodoCarga === periodo && String(perfilCandidato.estado).toUpperCase() === 'INACTIVO') {
+      this.exigirPerfilRundParaNuevoPTA(perfilCandidato, periodo);
     }
 
     // Enrich identity if missing
@@ -4561,15 +4594,17 @@ export class PtaService {
       }
     }
 
-    // En una creación desde el portal prevalece el perfil oficial del periodo.
-    if (!id && !isAdminEdit && perfilRundPeriodo?.idRund && !perfilRundPeriodo.eliminadoRund) {
+    let perfilCreacion: DocenteEntity | undefined;
+    if (paraCreacion && (!id || isAdminEdit)) {
+      this.exigirPerfilRundParaNuevoPTA(perfilCandidato, periodo);
+      perfilCreacion = perfilCandidato;
       const dedicacion = coalesceString(
-        resolveDedicacionDisplay(perfilRundPeriodo.dedicacion, null, perfilRundPeriodo.dedicacionDisplay),
-        perfilRundPeriodo.dedicacion,
+        resolveDedicacionDisplay(perfilCreacion.dedicacion, null, perfilCreacion.dedicacionDisplay),
+        perfilCreacion.dedicacion,
       );
       if (dedicacion) input = { ...input, dedicacion };
     }
-    const horasAProgramar = await this.resolveHorasAProgramar(docenteId, input);
+    const horasAProgramar = await this.resolveHorasAProgramar(docenteId, input, undefined, perfilCreacion);
     // Mantener sincronizados la columna tipada y el JSON estructurado. El cliente
     // no puede imponer una bolsa distinta a la registrada en Banco de Docentes.
     input = {
@@ -4612,7 +4647,7 @@ export class PtaService {
     }
 
     input = { ...input, ...this.annotateDocenciaDateOverlaps(Array.isArray(input.asignaturas) ? input.asignaturas : []) };
-    const patch: Partial<PlanTrabajoAcademicoEntity> = {
+    const patch: Partial<PlanTrabajoAcademicoEntity> & { periodo: string } = {
       docenteId,
       periodo,
       estado,
@@ -4630,23 +4665,21 @@ export class PtaService {
     let saved: PlanTrabajoAcademicoEntity;
     let estadoAnteriorSave: string | null = null;
 
-    if (id) {
-      const existing = await this.ptaRepo.findOne({ where: { id } });
-      if (!existing) {
-        saved = await this.ptaRepo.save(this.ptaRepo.create({ ...patch, id, version: 1 }));
-      } else {
-        estadoAnteriorSave = existing.estado;
-        (patch.datosEstructurados as any).complementarias_flujo_version =
-          (existing.datosEstructurados as any)?.complementarias_flujo_version
-          || (complementariasHistoricas(existing) ? COMPLEMENTARIAS_FLUJO_LEGACY : COMPLEMENTARIAS_FLUJO_SECUENCIAL);
-        (patch.datosEstructurados as any).complementarias_edicion_sin_contenido =
-          (existing.datosEstructurados as any)?.complementarias_edicion_sin_contenido;
-        (patch.datosEstructurados as any).complementarias_filas_corregidas =
-          await this.filasComplementariasTrasCorreccion(existing, patch.datosEstructurados);
-        saved = await this.ptaRepo.save({ ...existing, ...patch });
-      }
+    if (perfilCreacion) {
+      saved = await this.crearPTAValidado({ ...patch, ...(id ? { id } : {}) }, perfilCreacion);
     } else {
-      saved = await this.ptaRepo.save(this.ptaRepo.create({ ...patch, version: 1 }));
+      if (!id) throw new NotFoundException('PTA no encontrado');
+      const existing = await this.ptaRepo.findOne({ where: { id } });
+      if (!existing) throw new NotFoundException('PTA no encontrado');
+      estadoAnteriorSave = existing.estado;
+      (patch.datosEstructurados as any).complementarias_flujo_version =
+        (existing.datosEstructurados as any)?.complementarias_flujo_version
+        || (complementariasHistoricas(existing) ? COMPLEMENTARIAS_FLUJO_LEGACY : COMPLEMENTARIAS_FLUJO_SECUENCIAL);
+      (patch.datosEstructurados as any).complementarias_edicion_sin_contenido =
+        (existing.datosEstructurados as any)?.complementarias_edicion_sin_contenido;
+      (patch.datosEstructurados as any).complementarias_filas_corregidas =
+        await this.filasComplementariasTrasCorreccion(existing, patch.datosEstructurados);
+      saved = await this.ptaRepo.save({ ...existing, ...patch });
     }
 
     if (!estadoAnteriorSave && (await habilitadaLocal())) {
@@ -7895,14 +7928,17 @@ export class PtaService {
   }
 
   async seedPTAs() {
-    const docentes = await this.docenteRepo.find({ take: 3, order: { createdAt: 'DESC' } });
     const periodo = '2026-1';
+    const docentes = await this.docenteRepo.find({
+      where: { periodoCarga: periodo, eliminadoRund: false, estado: 'ACTIVO', horasAsignables: In([...HORAS_PTA_PLANTA]) },
+      order: { createdAt: 'DESC' },
+    });
+    const elegibles = docentes.filter(d => claseDesdeDedicacionYHoras(d.dedicacion, d.horasAsignables) === 'PLANTA').slice(0, 3);
     const estados = ['BORRADOR', 'Pendiente Jefatura', 'Aprobado'];
     let created = 0;
 
-    for (let i = 0; i < docentes.length; i++) {
-      const docenteId = docentes[i]?.id;
-      if (!docenteId) continue;
+    for (let i = 0; i < elegibles.length; i++) {
+      const docenteId = elegibles[i].id;
       const estado = estados[i % estados.length];
       await this.savePTA({
         docente_id: docenteId,
