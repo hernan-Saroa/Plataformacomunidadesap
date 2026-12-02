@@ -3119,7 +3119,7 @@ export class TravelExpensesService implements OnModuleInit {
       }
     }
 
-    return {
+    const respuesta = {
       ...solicitud,
       documentosSoporte: documentos,
       resumenPresupuestal,
@@ -3131,6 +3131,8 @@ export class TravelExpensesService implements OnModuleInit {
       validacionTiquete,
       tarifaEstimada,
     };
+    await this.enriquecerTrazabilidadDevolucion([respuesta as any]);
+    return respuesta;
   }
 
   /**
@@ -4825,11 +4827,19 @@ if (dto.costoEstimadoTiquete !== undefined) {
       throw new BadRequestException('Solicitud no encontrada.');
     }
 
-    this.verificarExpedienteModificable(
-      solicitud,
-      'subir documentos de soporte',
-      dto?.isSuperAdmin ?? false,
-    );
+    const tipoDocUpper = String(dto.tipoDocumento || '').trim().toUpperCase();
+    const esFacturaEnVerificacion =
+      (tipoDocUpper === 'FACTURA' || tipoDocUpper === 'FACTURA_ELECTRONICA') &&
+      (solicitud.estadoSolicitud === EstadoSolicitud.SOLICITADO ||
+        solicitud.estadoSolicitud === EstadoSolicitud.EN_VERIFICACION);
+
+    if (!esFacturaEnVerificacion) {
+      this.verificarExpedienteModificable(
+        solicitud,
+        'subir documentos de soporte',
+        dto?.isSuperAdmin ?? false,
+      );
+    }
 
     const file = dto.file;
     const nombreArchivoOriginal =
@@ -9840,11 +9850,157 @@ if (itinerarioGeneral) {
       estadoSolicitud: In(estadosActivosAnalista),
     };
 
-    return this.solicitudRepo.find({
+    const solicitudes = await this.solicitudRepo.find({
       where: whereCondition,
       order: { creadoEn: 'DESC' },
       relations: ['comisionado', 'revisorControl', 'documentosSoporte'],
     });
+    await this.enriquecerTrazabilidadDevolucion(solicitudes);
+    return solicitudes;
+  }
+
+  /**
+   * Resuelve con trazabilidad exacta el origen, tipo, responsable y fecha de la
+   * última devolución registrada en `solicitudes_historial_estados` (Subdirección
+   * de Gestión Corporativa, Control Viáticos, Dirección Nacional o Analista -> Enlace),
+   * evitando atribuir erróneamente devoluciones de Subdirección al revisor previo de Control Viáticos.
+   */
+  private async enriquecerTrazabilidadDevolucion(
+    solicitudes: Array<SolicitudComisionEntity & Record<string, any>>,
+  ): Promise<void> {
+    if (!Array.isArray(solicitudes) || solicitudes.length === 0) return;
+
+    const devueltas = solicitudes.filter(
+      (s) =>
+        s &&
+        (s.estadoSolicitud === EstadoSolicitud.DEVUELTA ||
+          (s.estadoSolicitud === EstadoSolicitud.EN_VERIFICACION &&
+            Boolean(
+              s.motivoDevolucion ||
+                s.observacionesAutorizacion ||
+                s.observacionesSegundaRevision,
+            ))),
+    );
+    if (devueltas.length === 0) return;
+
+    const historialPorSolicitud = new Map<string, any>();
+    const ids = devueltas.map((s) => s.id).filter(Boolean);
+
+    if (ids.length > 0 && typeof this.dataSource?.query === 'function') {
+      try {
+        const rows: any[] = await this.dataSource.query(
+          `SELECT DISTINCT ON (h.solicitud_id)
+                  h.solicitud_id,
+                  h.estado_anterior,
+                  h.estado_nuevo,
+                  h.comentarios,
+                  h.creado_en,
+                  h.usuario_id::text AS usuario_id,
+                  COALESCE(
+                    NULLIF(p.nom_largo, ''),
+                    NULLIF(TRIM(CONCAT_WS(' ', p.nom_tercero, p.pri_apellido)), ''),
+                    NULLIF(u.email, ''),
+                    u.username
+                  ) AS usuario_nombre,
+                  u.email AS usuario_email,
+                  u.username AS usuario_username
+             FROM travel_expenses.solicitudes_historial_estados h
+             LEFT JOIN auth."user" u ON u.id_user = h.usuario_id
+             LEFT JOIN auth.personas p ON p.id_person = u.id_person
+            WHERE h.solicitud_id = ANY($1::uuid[])
+              AND h.estado_nuevo IN ('DEVUELTA', 'EN_VERIFICACION')
+            ORDER BY h.solicitud_id, h.creado_en DESC`,
+          [ids],
+        );
+        for (const r of rows || []) {
+          if (r?.solicitud_id) {
+            historialPorSolicitud.set(String(r.solicitud_id), r);
+          }
+        }
+      } catch (err: any) {
+        this.logger.debug?.(
+          `[enriquecerTrazabilidadDevolucion] No se pudo consultar historial de devoluciones: ${err?.message}`,
+        );
+      }
+    }
+
+    for (const s of devueltas) {
+      const hist = historialPorSolicitud.get(String(s.id));
+      const estadoAnt = String(hist?.estado_anterior || '').toUpperCase();
+      const comentariosHist = String(hist?.comentarios || '');
+
+      let origenDevolucion:
+        | 'ANALISTA'
+        | 'CONTROL_VIATICOS'
+        | 'SUBDIRECCION'
+        | 'DIRECCION_NACIONAL';
+      let tipoDevolucion: string;
+
+      if (s.estadoSolicitud === EstadoSolicitud.DEVUELTA) {
+        origenDevolucion = 'ANALISTA';
+        tipoDevolucion = 'Devuelta a Enlace';
+      } else if (
+        estadoAnt === EstadoSolicitud.EN_AUTORIZACION ||
+        estadoAnt === EstadoSolicitud.VERIFICADA ||
+        /subdirecci[oó]n/i.test(comentariosHist)
+      ) {
+        origenDevolucion = 'SUBDIRECCION';
+        tipoDevolucion = 'Devuelta por Subdirección de Gestión Corporativa';
+      } else if (
+        estadoAnt === EstadoSolicitud.AUTORIZACION_DIRECCION ||
+        /direcci[oó]n\s+nacional/i.test(comentariosHist)
+      ) {
+        origenDevolucion = 'DIRECCION_NACIONAL';
+        tipoDevolucion = 'Devuelta por Dirección Nacional';
+      } else if (hist) {
+        origenDevolucion = 'CONTROL_VIATICOS';
+        tipoDevolucion = 'Devuelta por Control Viáticos';
+      } else {
+        const tsAut = s.fechaAutorizacion ? new Date(s.fechaAutorizacion).getTime() : 0;
+        const tsRev = s.fechaSegundaRevision ? new Date(s.fechaSegundaRevision).getTime() : 0;
+        if (s.observacionesAutorizacion && (!tsRev || tsAut >= tsRev)) {
+          origenDevolucion = 'SUBDIRECCION';
+          tipoDevolucion = 'Devuelta por Subdirección de Gestión Corporativa';
+        } else {
+          origenDevolucion = 'CONTROL_VIATICOS';
+          tipoDevolucion = 'Devuelta por Control Viáticos';
+        }
+      }
+
+      const responsableHist =
+        (hist?.usuario_nombre && String(hist.usuario_nombre).trim()) ||
+        (hist?.usuario_email && String(hist.usuario_email).trim()) ||
+        (hist?.usuario_username && String(hist.usuario_username).trim()) ||
+        null;
+
+      let responsableDevolucionNombre = responsableHist;
+      if (!responsableDevolucionNombre) {
+        if (origenDevolucion === 'SUBDIRECCION') {
+          responsableDevolucionNombre = 'Subdirección de Gestión Corporativa';
+        } else if (origenDevolucion === 'DIRECCION_NACIONAL') {
+          responsableDevolucionNombre = 'Dirección Nacional';
+        } else if (origenDevolucion === 'ANALISTA') {
+          responsableDevolucionNombre = 'Analista de Viáticos';
+        } else {
+          responsableDevolucionNombre =
+            s.revisorControlNombre ||
+            s.revisorControl?.username ||
+            'Revisor de Control Viáticos';
+        }
+      }
+
+      const fechaDevolucion =
+        hist?.creado_en ||
+        (origenDevolucion === 'SUBDIRECCION' ? s.fechaAutorizacion : null) ||
+        s.fechaSegundaRevision ||
+        s.actualizadoEn ||
+        null;
+
+      s.origenDevolucion = origenDevolucion;
+      s.tipoDevolucion = tipoDevolucion;
+      s.responsableDevolucionNombre = responsableDevolucionNombre;
+      s.fechaDevolucion = fechaDevolucion;
+    }
   }
 
   /**

@@ -200,4 +200,54 @@ describe('NuevaSolicitudModal — Validación visual de ruta corta restringida (
     });
     expect(viaticosService.actualizarSolicitud).not.toHaveBeenCalled();
   });
+
+  it('en el Paso 3 exige Factura Electrónica (FACTURA) cuando el comisionado es CONTRATISTA facturador electrónico', async () => {
+    const contratistaFacturador: Comisionado = {
+      ...mockComisionado,
+      id: 'com-contratista-fe',
+      tipoComisionado: 'CONTRATISTA',
+      esFacturadorElectronico: true,
+    };
+    vi.mocked(viaticosService.consultarComisionado).mockResolvedValue(contratistaFacturador);
+    vi.mocked(viaticosService.obtenerChecklistDocumentos).mockResolvedValue({
+      obligatorios: [
+        { codigo: 'RUT', nombre: 'RUT', descripcion: 'Registro Único Tributario' },
+      ],
+      opcionales: [],
+    });
+
+    const borradorContratista: SolicitudComisionResponse = {
+      id: 'sol-contratista-fe',
+      comisionadoId: 'com-contratista-fe',
+      comisionado: contratistaFacturador,
+      idDependencia: 1,
+      estadoSolicitud: 'BORRADOR' as any,
+      objetoComision: 'Mesa técnica contratista facturador electrónico',
+      destinoCiudad: 'Medellín',
+      destinoDepartamento: 'Antioquia',
+      fechaInicio: '2027-02-15',
+      fechaFin: '2027-02-16',
+      diasComision: 1.5,
+      requiereTiquetes: false,
+      montoViaticos: 400000,
+      montoGastosViaje: 0,
+      salarioBasico: 4500000,
+      itinerario: [],
+    } as any;
+
+    render(
+      <NuevaSolicitudModal
+        abierta={true}
+        onCerrar={vi.fn()}
+        onSolicitudCreada={vi.fn()}
+        solicitudAResumir={borradorContratista}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/3\. Documentos de la Comisión/i)).toBeDefined();
+      expect(screen.getByText('Factura Electrónica')).toBeDefined();
+      expect(screen.getByText('FACTURA')).toBeDefined();
+    });
+  });
 });

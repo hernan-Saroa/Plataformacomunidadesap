@@ -1719,13 +1719,71 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
   ]);
 
 
+  const esContratistaFacturadorElectronico = useMemo(() => {
+    const tipo = (comisionado?.tipoComisionado || (form as any).tipoComisionado || '').toUpperCase();
+    const esFact = Boolean(
+      comisionado?.esFacturadorElectronico ||
+        form.camposAdicionales?.obligacion_tributaria ||
+        form.camposAdicionales?.esFacturadorElectronico,
+    );
+    return tipo === 'CONTRATISTA' && esFact;
+  }, [
+    comisionado?.tipoComisionado,
+    comisionado?.esFacturadorElectronico,
+    (form as any).tipoComisionado,
+    form.camposAdicionales?.obligacion_tributaria,
+    form.camposAdicionales?.esFacturadorElectronico,
+  ]);
+
+  const checklistEfectivo = useMemo(() => {
+    if (!checklist) return null;
+    if (!esContratistaFacturadorElectronico) return checklist;
+    const yaTieneFactura = checklist.obligatorios.some((d) => {
+      const cod = (d.codigo || '').toUpperCase();
+      return cod === 'FACTURA' || cod === 'FACTURA_ELECTRONICA';
+    });
+    if (yaTieneFactura) return checklist;
+    const facturaOpcional = checklist.opcionales.find((d) => {
+      const cod = (d.codigo || '').toUpperCase();
+      return cod === 'FACTURA' || cod === 'FACTURA_ELECTRONICA';
+    });
+    const itemFactura = facturaOpcional || {
+      codigo: 'FACTURA',
+      nombre: 'Factura Electrónica',
+      descripcion:
+        'Obligatoria para contratistas facturadores electrónicos (requisito para verificación y exportación en SIIF Nación).',
+      instruccionesValidacion:
+        'Verifique que la Factura Electrónica en formato PDF corresponda al contratista comisionado y esté vigente.',
+      camposAValidar: ['nombreComisionado', 'documentoComisionado'],
+    };
+    return {
+      ...checklist,
+      obligatorios: [...checklist.obligatorios, itemFactura],
+      opcionales: checklist.opcionales.filter((d) => {
+        const cod = (d.codigo || '').toUpperCase();
+        return cod !== 'FACTURA' && cod !== 'FACTURA_ELECTRONICA';
+      }),
+    };
+  }, [checklist, esContratistaFacturadorElectronico]);
+
   const documentosObligatoriosActuales = (): string[] => {
-    if (checklist?.obligatorios) return checklist.obligatorios.map((d) => d.codigo);
+    if (checklistEfectivo?.obligatorios) return checklistEfectivo.obligatorios.map((d) => d.codigo);
     return documentosObligatoriosLista;
   };
 
   const documentosCargados = (codigo: string): DocumentoFormItem[] =>
-    (form.documentos || []).filter((d) => d.tipoDocumento === codigo);
+    (form.documentos || []).filter((d) => {
+      if (d.tipoDocumento === codigo) return true;
+      const codUp = (codigo || '').toUpperCase();
+      const docUp = (d.tipoDocumento || '').toUpperCase();
+      if (
+        (codUp === 'FACTURA' || codUp === 'FACTURA_ELECTRONICA') &&
+        (docUp === 'FACTURA' || docUp === 'FACTURA_ELECTRONICA')
+      ) {
+        return true;
+      }
+      return false;
+    });
 
   const documentosFaltantesActuales = (): string[] =>
     documentosObligatoriosActuales().filter((codigo) => documentosCargados(codigo).length === 0);
@@ -4828,12 +4886,12 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
                   <AlertCircle className="w-3.5 h-3.5" /> Cargando checklist de documentos...
                 </p>
               )}
-              {checklist && checklist.obligatorios.length > 0 && (
+              {checklistEfectivo && checklistEfectivo.obligatorios.length > 0 && (
                 <div className="space-y-3">
                   <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                     Soportes obligatorios (PDF)
                   </p>
-                  {checklist.obligatorios.map((doc) => {
+                  {checklistEfectivo.obligatorios.map((doc) => {
                     const cargados = documentosCargados(doc.codigo);
                     const faltan = cargados.length === 0;
                     const noPdf = cargados.some((d) => !esPdfMime(d.tipoMime || ''));
@@ -4983,12 +5041,12 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
                   })}
                 </div>
               )}
-              {checklist && checklist.opcionales.length > 0 && (
+              {checklistEfectivo && checklistEfectivo.opcionales.length > 0 && (
                 <div className="space-y-3">
                   <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                     Soportes opcionales
                   </p>
-                  {checklist.opcionales.map((doc) => {
+                  {checklistEfectivo.opcionales.map((doc) => {
                     const cargados = documentosCargados(doc.codigo);
                     const faltan = cargados.length === 0;
                     const ayuda = obtenerAyudaValidacionDocumento(doc.codigo, doc.instruccionesValidacion, {

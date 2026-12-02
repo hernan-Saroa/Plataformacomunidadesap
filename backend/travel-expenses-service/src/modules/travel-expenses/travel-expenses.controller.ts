@@ -645,7 +645,12 @@ export class TravelExpensesController {
   }
 
   @Post('requests/:id/documentos')
-  @Permissions('travel_expenses:create_request')
+  @Permissions(
+    'travel_expenses:create_request',
+    'travel_expenses:verify_request',
+    'travel_expenses:export_siif',
+    'travel_expenses:read_assigned',
+  )
   @UseInterceptors(
     FileInterceptor('archivo', {
       storage: multer.diskStorage({

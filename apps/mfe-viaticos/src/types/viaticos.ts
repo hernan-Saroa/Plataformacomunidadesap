@@ -285,7 +285,13 @@ export interface SolicitudComisionResponse {
   motivoDevolucion?: string | null;
   observacionesSegundaRevision?: string | null;
   fechaSegundaRevision?: string | null;
+  observacionesAutorizacion?: string | null;
+  fechaAutorizacion?: string | null;
   revisorControlNombre?: string | null;
+  origenDevolucion?: 'ANALISTA' | 'CONTROL_VIATICOS' | 'SUBDIRECCION' | 'DIRECCION_NACIONAL' | null;
+  tipoDevolucion?: string | null;
+  responsableDevolucionNombre?: string | null;
+  fechaDevolucion?: string | null;
   motivoCancelacion?: string | null;
   fechaCancelacion?: string | null;
   responsableCancelacion?: string | null;
@@ -418,6 +424,12 @@ export interface SolicitudListaResponse {
   revisorControlId?: string | null;
   revisorControl?: { id: string; username: string } | null;
   revisorControlNombre?: string | null;
+  observacionesAutorizacion?: string | null;
+  fechaAutorizacion?: string | null;
+  origenDevolucion?: 'ANALISTA' | 'CONTROL_VIATICOS' | 'SUBDIRECCION' | 'DIRECCION_NACIONAL' | null;
+  tipoDevolucion?: string | null;
+  responsableDevolucionNombre?: string | null;
+  fechaDevolucion?: string | null;
   consultaRutFacturador?: boolean;
   documentosSoporte?: DocumentoSoporte[];
   fechaRevision?: string | null;
