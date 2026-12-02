@@ -109,10 +109,10 @@ describe('Respuestas tardías del visualizador de soportes', () => {
 });
 
 it.each([
-  ['IDENTIDAD', '00 Datos básicos', 'documento_identidad'],
-  ['FORMACION', '01 Títulos de formación', 'diploma_pregrado'],
-  ['VINCULACION', '10 Novedades talento humano', 'contrato'],
-  ['ACADEMICO', '04 Experiencia investigativa', 'acto_asignacion_nucleo'],
+  ['IDENTIDAD', 'Datos básicos', 'documento_identidad'],
+  ['FORMACION', 'Títulos de formación', 'diploma_pregrado'],
+  ['VINCULACION', 'Novedades talento humano', 'contrato'],
+  ['ACADEMICO', 'Experiencia investigativa', 'acto_asignacion_nucleo'],
   ['TRANSVERSAL', 'Transversal', 'autorizacion_habeas_data'],
 ])('actualiza la devolución de %s al cargar o retirar su soporte', async (code, label, type) => {
   const block=blocks.find(b=>b.bloque===code);
@@ -153,7 +153,7 @@ async function approveDataRows(){
 
 
 describe('Revisión centralizada de documentos compartidos', () => {
-  it.each([['IDENTIDAD','00 Datos básicos','documento_identidad',5],['VINCULACION','10 Novedades talento humano','contrato',2],['VINCULACION','10 Novedades talento humano','acto_administrativo_dedicacion',2]])('una decisión revisa todos los datos acreditados por %s / %s', async (code,label,type,count) => {
+  it.each([['IDENTIDAD','Datos básicos','documento_identidad',5],['VINCULACION','Novedades talento humano','contrato',2],['VINCULACION','Novedades talento humano','acto_administrativo_dedicacion',2]])('una decisión revisa todos los datos acreditados por %s / %s', async (code,label,type,count) => {
     const block=blocks.find(b=>b.bloque===code);
     block.soportes=[{id:'shared',tipo_soporte:type,estado:'Pendiente',documento_perfil_id:'v1',documento_carpeta_id:'/file'}];
     render(<RundValidationPanel docenteId="docente-1"/>);await screen.findByText('RUND-PRUEBA');
@@ -307,7 +307,7 @@ describe('Carga por fila con datos', () => {
     const panel = screen.getByRole('tabpanel');
     expect(panel.contains(guide)).toBe(true);
     expect(panel.contains(data)).toBe(true);
-    expect(panel.querySelector('.rund-review-section-intro h4')?.textContent).toBe('00 · Datos básicos');
+    expect(panel.querySelector('.rund-review-section-intro h4')?.textContent).toBe('Datos básicos');
     data.scrollIntoView = scroll;
     fireEvent.click(within(guide).getByRole('button', { name: /Revisar datos/ }));
     expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
