@@ -204,7 +204,7 @@ interface DocumentoExpediente {
   id: string;
   nombre: string;
   tipo: 'Oficio' | 'Carta' | 'Acta' | 'Informe' | 'Evidencia' | 'Lista-Chequeo' | 'Plantilla' | 'Otro';
-  fase: 'planeacion' | 'ejecucion' | 'comunicacion';
+  fase: 'planeacion' | 'ejecucion' | 'comunicacion' | 'documentos_trabajo';
   fechaCarga: Date;
   cargadoPor: string;
   size: string;
@@ -390,6 +390,20 @@ const TAB_REQUIERE_FASE: Partial<Record<TabActiva, EstadoAuditoria>> = {
   comunicacion: 'comunicacion',
   seguimiento: 'seguimiento',
   finalizada: 'finalizada',
+};
+
+/** Etiqueta y colores de la fase de un documento del expediente (EFDS-2508 agrega «Documentos de trabajo») */
+const ETIQUETA_FASE_DOCUMENTO: Record<DocumentoExpediente['fase'], string> = {
+  planeacion: 'Planeación',
+  ejecucion: 'Ejecución',
+  comunicacion: 'Comunicación',
+  documentos_trabajo: 'Documentos de trabajo',
+};
+const COLOR_FASE_DOCUMENTO: Record<DocumentoExpediente['fase'], { fondo: string; texto: string; borde: string }> = {
+  planeacion: { fondo: '#EDE9FE', texto: '#6D28D9', borde: '#C4B5FD' },
+  ejecucion: { fondo: '#DBEAFE', texto: '#1D4ED8', borde: '#93C5FD' },
+  comunicacion: { fondo: '#D1FAE5', texto: '#047857', borde: '#6EE7B7' },
+  documentos_trabajo: { fondo: '#F1F5F9', texto: '#334155', borde: '#CBD5E1' },
 };
 
 function indiceFaseExpediente(estado: EstadoAuditoria): number {
@@ -1137,6 +1151,8 @@ export function ExpedienteAuditoriaCompleto({
       'Ejecución': 'ejecucion',
       'comunicacion': 'comunicacion',
       'Comunicación': 'comunicacion',
+      // Soportes de la auditoría entregados en .zip (EFDS-2508)
+      'documentos_trabajo': 'documentos_trabajo',
     };
     return mapeo[fase] || 'planeacion';
   }
@@ -3824,7 +3840,7 @@ function ModalVistaPreviaExpediente({ documento, onClose }: ModalVistaPreviaExpe
               <div className="flex items-center gap-2 text-xs text-blue-100 mt-0.5 flex-wrap">
                 <span>Tipo: {documento.tipo}</span>
                 <span>•</span>
-                <span>Fase: {documento.fase === 'planeacion' ? 'Planeación' : documento.fase === 'ejecucion' ? 'Ejecución' : 'Comunicación'}</span>
+                <span>Fase: {ETIQUETA_FASE_DOCUMENTO[documento.fase] ?? 'Planeación'}</span>
                 {documento.size && (
                   <>
                     <span>•</span>
@@ -4067,6 +4083,7 @@ function TabDocumentacion({
               <option value="planeacion">Planeación</option>
               <option value="ejecucion">Ejecución</option>
               <option value="comunicacion">Comunicación</option>
+              <option value="documentos_trabajo">Documentos de trabajo</option>
             </select>
             {/* Botón refrescar */}
             <Button
@@ -4124,11 +4141,11 @@ function TabDocumentacion({
                       <Badge className="text-xs">{doc.tipo}</Badge>
                       {/* Badge de Fase con color */}
                       <Badge className="text-[10px] font-bold" style={{
-                        background: doc.fase === 'planeacion' ? '#EDE9FE' : doc.fase === 'ejecucion' ? '#DBEAFE' : '#D1FAE5',
-                        color: doc.fase === 'planeacion' ? '#6D28D9' : doc.fase === 'ejecucion' ? '#1D4ED8' : '#047857',
-                        border: `1px solid ${doc.fase === 'planeacion' ? '#C4B5FD' : doc.fase === 'ejecucion' ? '#93C5FD' : '#6EE7B7'}`,
+                        background: (COLOR_FASE_DOCUMENTO[doc.fase] ?? COLOR_FASE_DOCUMENTO.planeacion).fondo,
+                        color: (COLOR_FASE_DOCUMENTO[doc.fase] ?? COLOR_FASE_DOCUMENTO.planeacion).texto,
+                        border: `1px solid ${(COLOR_FASE_DOCUMENTO[doc.fase] ?? COLOR_FASE_DOCUMENTO.planeacion).borde}`,
                       }}>
-                        {doc.fase === 'planeacion' ? 'Planeación' : doc.fase === 'ejecucion' ? 'Ejecución' : 'Comunicación'}
+                        {ETIQUETA_FASE_DOCUMENTO[doc.fase] ?? 'Planeación'}
                       </Badge>
                       {/* Indicador Lista de Chequeo */}
                       {doc.origenListaChequeo && (
