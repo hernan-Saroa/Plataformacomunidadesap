@@ -474,4 +474,39 @@ describe('AnalystInbox', () => {
       expect(screen.queryByText('COM-2026-0051')).toBeNull();
     });
   });
+
+  it('muestra tipo y responsable de Subdirección de Gestión Corporativa cuando devuelve la Subdirección (no Control Viáticos)', async () => {
+    (viaticosService.obtenerSolicitudesAsignadasAnalista as any).mockResolvedValue([
+      solMock({
+        id: 'sol-dev-subdir',
+        consecutivoUnico: 'COM-2026-SUBDIR',
+        estadoSolicitud: 'EN_VERIFICACION',
+        revisorControlNombre: 'control.qa.viaticos@esap.edu.co',
+        fechaSegundaRevision: '2026-11-30T10:00:00Z',
+        observacionesAutorizacion: 'Prueba QA Subdirección: ajustar destino.',
+        fechaAutorizacion: '2026-12-01T15:00:00Z',
+        motivoDevolucion: 'Prueba QA Subdirección: ajustar destino.',
+        origenDevolucion: 'SUBDIRECCION',
+        tipoDevolucion: 'Devuelta por Subdirección de Gestión Corporativa',
+        responsableDevolucionNombre: 'subdireccion.qa@esap.edu.co',
+        fechaDevolucion: '2026-12-01T15:00:00Z',
+      }),
+    ]);
+
+    render(<AnalystInbox />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Bandeja de Devoluciones')).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Bandeja de Devoluciones/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText('COM-2026-SUBDIR')).toBeDefined();
+      expect(screen.getByText('Devuelta por Subdirección de Gestión Corporativa')).toBeDefined();
+      expect(screen.getByText('subdireccion.qa@esap.edu.co')).toBeDefined();
+      expect(screen.queryByText('Devuelta por Control Viáticos')).toBeNull();
+      expect(screen.queryByText('control.qa.viaticos@esap.edu.co')).toBeNull();
+    });
+  });
 });

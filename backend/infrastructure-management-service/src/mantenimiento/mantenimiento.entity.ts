@@ -404,6 +404,22 @@ export class SolicitudMantenimiento {
   })
   notasConfirmacionEmergencia?: string | null;
 
+  @Column({
+    type: 'varchar',
+    length: 30,
+    name: 'origen_radicacion',
+    default: 'INTERNO',
+  })
+  origenRadicacion?: 'INTERNO' | 'PORTAL_PUBLICO';
+
+  @Column({
+    type: 'varchar',
+    length: 45,
+    name: 'ip_origen_radicacion',
+    nullable: true,
+  })
+  ipOrigenRadicacion?: string | null;
+
   @CreateDateColumn({ type: 'timestamptz', name: 'created_at' })
   createdAt: Date;
 

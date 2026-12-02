@@ -1,5 +1,7 @@
 import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
 
+import type { AlCorregir } from './cadena-aprobacion.entity';
+import type { EscalonDeTramite } from '../modules/tramites-cadena/motor';
 import type { TipoModificacion } from './modificacion-contrato.entity';
 
 /**
@@ -255,48 +257,15 @@ export class DocumentoTramiteModificacion {
 }
 
 export type FaseCadenaModificacion = 'REVISION' | 'VISTO_BUENO';
-export type PapelModificacion = 'ABOGADO' | 'REVISOR';
 export type AccionModificacion = 'APROBAR' | 'DEVOLVER' | 'NEGAR';
-
-/** Un escalón de una de las dos cadenas. */
-export interface EscalonModificacion {
-  nombre: string;
-  /** El abogado o el revisor asignados al trámite. */
-  papel: PapelModificacion | null;
-  /** O cualquiera que tenga alguno de estos roles. */
-  roles: string[];
-  acciones: AccionModificacion[];
-}
-
-@Entity('cadenas_modificacion', { schema: 'hiring' })
-export class CadenaModificacion {
-  @PrimaryColumn({ length: 12 })
-  fase: FaseCadenaModificacion;
-
-  @Column({ type: 'jsonb' })
-  escalones: EscalonModificacion[];
-
-  @Column({ default: false })
-  confirmado: boolean;
-
-  @Column({ name: 'updated_by', type: 'varchar', length: 200, nullable: true })
-  updatedBy: string | null;
-
-  @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
-  updatedAt: Date;
-}
 
 export type EstadoRondaModificacion = 'EN_CURSO' | 'APROBADA' | 'DEVUELTA' | 'NEGADA' | 'CANCELADA';
 
-/** El estado de cada escalón dentro de una ronda. */
-export interface EscalonEnRonda extends EscalonModificacion {
-  orden: number;
-  estado: 'BLOQUEADO' | 'PENDIENTE' | 'APROBADO' | 'DEVUELTO' | 'NEGADO' | 'ANULADO';
-  decididoPor?: string | null;
-  decididoPorId?: string | null;
-  decididoAt?: string | null;
-}
-
+/**
+ * Una ronda de la revisión o del visto bueno. Desde la 157 los escalones son
+ * la copia de una plantilla de Configuración › Cadenas de aprobación, con las
+ * decisiones de cada uno dentro.
+ */
 @Entity('rondas_modificacion', { schema: 'hiring' })
 export class RondaModificacion {
   @PrimaryGeneratedColumn('uuid')
@@ -319,7 +288,23 @@ export class RondaModificacion {
 
   /** Copia de la cadena el día que se abrió: cambiar la configuración no la mueve. */
   @Column({ type: 'jsonb' })
-  escalones: EscalonEnRonda[];
+  escalones: EscalonDeTramite[];
+
+  @Column({ name: 'cadena_id', type: 'uuid', nullable: true })
+  cadenaId: string | null;
+
+  @Column({ name: 'cadena_nombre', type: 'varchar', length: 160, nullable: true })
+  cadenaNombre: string | null;
+
+  @Column({ name: 'permite_mismo_aprobador', default: false })
+  permiteMismoAprobador: boolean;
+
+  @Column({ name: 'al_corregir', length: 10, default: 'DIRECTO' })
+  alCorregir: AlCorregir;
+
+  /** Los escalones que devolvieron dentro de la cadena y esperan, el último al final. */
+  @Column({ name: 'vuelve_a', type: 'int', array: true, default: () => "'{}'" })
+  vuelveA: number[];
 
   @Column({ name: 'iniciada_por', type: 'varchar', length: 200, nullable: true })
   iniciadaPor: string | null;
@@ -369,7 +354,6 @@ export const ENTIDADES_TRAMITE_MODIFICACION = [
   CampoContratoPasado,
   TramiteModificacion,
   DocumentoTramiteModificacion,
-  CadenaModificacion,
   RondaModificacion,
   EventoTramiteModificacion,
 ];

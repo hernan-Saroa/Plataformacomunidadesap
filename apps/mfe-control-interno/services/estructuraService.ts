@@ -276,6 +276,14 @@ export const estructuraService = {
   },
 
   /**
+   * Dependencias activas del catálogo transversal (auth.dependencias).
+   * La respuesta viene envuelta: { data: { data: Dependencia[] } } o { data: Dependencia[] }.
+   */
+  async listarDependencias(): Promise<unknown> {
+    return apiClient.get<unknown>(`${SERVICE_PREFIX}/estructura-organizacional/dependencias`);
+  },
+
+  /**
    * Obtener sedes por seccional (alias para uso en formularios)
    * Retorna array con { id, nombre, geopolitica }
    */

@@ -28,10 +28,7 @@ import { Puede } from '../../auth/puede.guard';
 import { MIME_DOCUMENTOS, MIME_IMAGENES, opcionesDeCarga, sha256Archivo, STORAGE_PATH } from '../archivos';
 import { ConfiguracionModificacionesService } from './configuracion-modificaciones.service';
 import {
-  AsignarModificacionDto,
   CerrarModificacionDto,
-  DecidirModificacionDto,
-  GuardarCadenaModificacionDto,
   GuardarCampoContratoPasadoDto,
   GuardarTipoModificacionDto,
   PerfeccionarModificacionDto,
@@ -40,6 +37,7 @@ import {
   RecibirNotificacionDto,
   ReenviarModificacionDto,
 } from './dto/tramites-modificacion.dto';
+import { AsignarPuestosDto, DecidirEnTramiteDto } from '../tramites-cadena/dto';
 import { ArchivoSubido, TramitesModificacionService } from './tramites-modificacion.service';
 
 const CARGA = opcionesDeCarga(MIME_DOCUMENTOS, 'Los documentos se cargan en PDF, Word o Excel');
@@ -185,15 +183,36 @@ export class TramitesModificacionController {
 
   @Post(':id/asignar')
   @Puede('decidir', 'MOD')
-  @ApiOperation({ summary: 'Asignar abogado y revisor; abre la revisión' })
-  asignar(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AsignarModificacionDto, @Req() req: any) {
+  @ApiOperation({ summary: 'Ocupar los puestos de la modificación; abre la revisión' })
+  asignar(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AsignarPuestosDto, @Req() req: any) {
     return this.service.asignar(id, dto, getHiringAccess(req));
   }
 
   @Post(':id/decidir')
-  @ApiOperation({ summary: 'Aprobar, devolver o negar el escalón pendiente' })
-  decidir(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DecidirModificacionDto, @Req() req: any) {
+  @ApiOperation({ summary: 'Aprobar, devolver (al que envió o a un escalón anterior) o negar el escalón pendiente' })
+  decidir(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DecidirEnTramiteDto, @Req() req: any) {
     return this.service.decidir(id, dto, getHiringAccess(req));
+  }
+
+  @Post(':id/correccion')
+  @UseInterceptors(FileInterceptor('file', CARGA))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'El escalón que revisa corrige un documento',
+    description: 'Solo si su escalón corrige. Sin requisitoId se corrige la minuta. La nota se le cuenta al área.',
+  })
+  async corregir(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body('nota') nota: string | undefined,
+    @Body('requisitoId') requisitoId: string | undefined,
+    @UploadedFile() file: any,
+    @Req() req: any,
+  ) {
+    exigirArchivo(file, 'el documento corregido');
+    return conArchivos([file], async ([archivo]) => {
+      if (!nota?.trim()) throw new BadRequestException('Di qué corregiste');
+      return this.service.corregir(id, { nota, requisitoId: requisitoId?.trim() || undefined }, archivo, getHiringAccess(req));
+    });
   }
 
   @Post(':id/reenviar')
@@ -295,20 +314,5 @@ export class ConfiguracionModificacionesController {
   @ApiOperation({ summary: 'Crear o ajustar un dato de los contratos pasados', description: 'Se retira con activo=false; no se borra.' })
   guardarCampoContratoPasado(@Body() dto: GuardarCampoContratoPasadoDto) {
     return this.service.guardarCampoContratoPasado(dto);
-  }
-
-  @Get('cadenas-modificacion')
-  @Puede('ver', undefined, { oPermiso: 'contratacion.config.manage' })
-  @ApiOperation({ summary: 'Las cadenas de revisión y de visto bueno de las modificaciones' })
-  cadenas() {
-    return this.service.cadenas();
-  }
-
-  @Put('cadenas-modificacion/:fase')
-  @UseGuards(PermisosGuard)
-  @Permisos('contratacion.config.manage')
-  @ApiOperation({ summary: 'Ajustar una de las dos cadenas', description: 'Las rondas abiertas conservan la de antes.' })
-  guardarCadena(@Param('fase') fase: string, @Body() dto: GuardarCadenaModificacionDto, @Req() req: any) {
-    return this.service.guardarCadena(fase, dto, getHiringAccess(req).userName);
   }
 }

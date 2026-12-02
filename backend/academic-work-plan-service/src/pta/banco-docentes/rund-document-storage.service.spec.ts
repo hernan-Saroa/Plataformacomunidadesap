@@ -187,6 +187,19 @@ describe('RundDocumentStorageService - contrato REST OpenKM', () => {
     expect(mkdir).not.toHaveBeenCalled();
   });
 
+  it('informa configuración inválida sin conexiones ni valores privados', async () => {
+    process.env.RUND_DOCUMENT_PROVIDER = 'OPENKM';
+    process.env.OPENKM_BASE_URL = 'https://host.test/OpenKM?token=private';
+    process.env.OPENKM_TIMEOUT_MS = '65000';
+    const storage = new RundDocumentStorageService();
+    const status = storage.configurationStatus();
+    expect(status).toMatchObject({ escrituraConfigurada: false, conexionVerificada: false,
+      pendientes: ['OPENKM_BASE_URL', 'OPENKM_TIMEOUT_MS'] });
+    expect(JSON.stringify(status)).not.toMatch(/host\.test|token|private|65000/);
+    await expect(storage.ensureExpediente('persona')).rejects.toThrow('inválidos');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it.each(['ftp://example.test', 'http://user:password@example.test', 'http://example.test?key=secret'])('rechaza URL insegura %s antes de enviar credenciales', async url => {
     process.env.OPENKM_BASE_URL = url;
     await expect(new RundDocumentStorageService().ensureExpediente('persona')).rejects.toThrow('inválidos');

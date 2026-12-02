@@ -14,13 +14,14 @@ import { RUND_STANDARD_FOLDERS } from './rund-expediente';
 describe('Almacenamiento documental a través de HTTP y multipart reales', () => {
   let server: Server;
   let baseUrl: string;
-  let mode: 'normal' | 'unavailable' | 'redirect' | 'lost-create-response' = 'normal';
+  let mode: 'normal' | 'unavailable' | 'redirect' | 'lost-create-response' | 'lost-create-body' | 'create-unavailable' | 'create-forbidden' = 'normal';
   const folders = new Set<string>();
   const documents = new Map<string, { content: Buffer; mime: string; fileName: string }>();
   const requests: Array<{ method: string; path: string }> = [];
   const errors: Error[] = [];
   let missingStatus = 500;
-  const keys = ['OPENKM_BASE_URL', 'OPENKM_USERNAME', 'OPENKM_PASSWORD', 'OPENKM_TIMEOUT_MS', 'RUND_DOCUMENT_ALLOW_LOCAL'];
+  let conflictStatus = 409;
+  const keys = ['OPENKM_BASE_URL', 'OPENKM_USERNAME', 'OPENKM_PASSWORD', 'OPENKM_TIMEOUT_MS', 'RUND_DOCUMENT_ALLOW_LOCAL', 'RUND_DOCUMENT_PROVIDER'];
   let saved: Record<string, string | undefined>;
 
   beforeAll(async () => {
@@ -53,15 +54,23 @@ describe('Almacenamiento documental a través de HTTP y multipart reales', () =>
         }
         if (url.pathname.endsWith('/document/createSimple')) {
           expect(req.method).toBe('POST');
+          if (mode === 'create-unavailable') { res.writeHead(503); res.end('private-internal-detail'); return; }
+          if (mode === 'create-forbidden') { res.writeHead(403); res.end('private-internal-detail'); return; }
           const multipart = new Request('http://127.0.0.1/upload', { method: 'POST',
             headers: { 'Content-Type': req.headers['content-type']! }, body: new Uint8Array(body) });
           const form = await multipart.formData();
           const docPath = String(form.get('docPath'));
           const content = form.get('content') as File;
-          if (documents.has(docPath)) { res.writeHead(409); res.end('ItemExistsException'); return; }
+          if (documents.has(docPath)) { res.writeHead(conflictStatus); res.end('ItemExistsException'); return; }
           expect(folders.has(docPath.slice(0, docPath.lastIndexOf('/')))).toBe(true);
           documents.set(docPath, { content: Buffer.from(await content.arrayBuffer()), mime: content.type, fileName: content.name });
           if (mode === 'lost-create-response') { mode = 'normal'; req.socket.destroy(); return; }
+          if (mode === 'lost-create-body') {
+            mode = 'normal';
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': '1024' });
+            res.write('{"path":', () => req.socket.destroy());
+            return;
+          }
           res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ path: docPath, uuid: 'test-document' })); return;
         }
         if (url.pathname.endsWith('/document/getContent')) {
@@ -86,7 +95,8 @@ describe('Almacenamiento documental a través de HTTP y multipart reales', () =>
     process.env.OPENKM_PASSWORD = 'test-password';
     process.env.OPENKM_TIMEOUT_MS = '2000';
     process.env.RUND_DOCUMENT_ALLOW_LOCAL = 'false';
-    folders.clear(); folders.add('/okm:root'); documents.clear(); requests.length = 0; errors.length = 0; mode = 'normal'; missingStatus = 500;
+    process.env.RUND_DOCUMENT_PROVIDER = 'OPENKM';
+    folders.clear(); folders.add('/okm:root'); documents.clear(); requests.length = 0; errors.length = 0; mode = 'normal'; missingStatus = 500; conflictStatus = 409;
   });
   afterEach(() => {
     for (const key of keys) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; }
@@ -141,6 +151,46 @@ describe('Almacenamiento documental a través de HTTP y multipart reales', () =>
     const result = await storage.copyVerifiedToOpenKm(input);
     expect(documents.get(result.storagePath)?.content).toEqual(input.content);
     expect(requests.filter(r => r.path.endsWith('/document/createSimple'))).toHaveLength(1);
+    expect(requests.some(r => r.method === 'DELETE')).toBe(false);
+  });
+
+  it.each(['lost-create-response', 'lost-create-body'] as const)('recupera la escritura normal si se pierde la confirmación: %s', async failure => {
+    const storage = new RundDocumentStorageService();
+    const input = { expedienteId: 'persona', logicalId: 'documento', category: 'TITULOS', content: Buffer.from('%PDF-nueva-version') };
+    const previous = await storage.store({ ...input, version: 1, content: Buffer.from('%PDF-original') });
+    mode = failure;
+    const replacement = await storage.store({ ...input, version: 2 });
+    expect(replacement).toMatchObject({ provider: 'OPENKM', reused: true });
+    expect(documents.get(replacement.storagePath)?.content).toEqual(input.content);
+    expect(documents.get(previous.storagePath)?.content).toEqual(Buffer.from('%PDF-original'));
+    expect(requests.filter(r => r.path.endsWith('/document/createSimple'))).toHaveLength(2);
+    expect(requests.filter(r => r.path.endsWith('/document/getContent'))).toHaveLength(1);
+    expect(requests.some(r => r.method === 'DELETE')).toBe(false);
+  });
+
+  it.each([409, 500])('reutiliza el destino con bytes idénticos en un reintento (HTTP %s)', async status => {
+    conflictStatus = status;
+    const storage = new RundDocumentStorageService();
+    const input = { expedienteId: 'persona', logicalId: 'documento', category: 'TITULOS', version: 2, content: Buffer.from('%PDF-documento') };
+    const stored = await storage.store(input);
+    expect(await storage.store(input)).toEqual({ ...stored, reused: true });
+    await expect(storage.store({ ...input, content: input.content.subarray(0, -1) })).rejects.toThrow('contenido diferente');
+    await expect(storage.store({ ...input, content: Buffer.concat([input.content, Buffer.from('x')]) })).rejects.toThrow('contenido diferente');
+    expect(documents.size).toBe(1);
+    expect(documents.get(stored.storagePath)?.content).toEqual(input.content);
+    expect(requests.some(r => r.method === 'DELETE')).toBe(false);
+  });
+
+  it.each([
+    ['create-unavailable', 1],
+    ['create-forbidden', 0],
+  ] as const)('mantiene el fallo si OpenKM no escribió el documento: %s', async (failure, verificationReads) => {
+    mode = failure;
+    const storage = new RundDocumentStorageService();
+    const input = { expedienteId: 'persona', logicalId: 'documento', category: 'TITULOS', version: 1, content: Buffer.from('%PDF-documento') };
+    await expect(storage.store(input)).rejects.toThrow('No fue posible completar la operación en OpenKM.');
+    expect(documents.size).toBe(0);
+    expect(requests.filter(r => r.path.endsWith('/document/getContent'))).toHaveLength(verificationReads);
     expect(requests.some(r => r.method === 'DELETE')).toBe(false);
   });
 

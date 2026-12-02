@@ -341,6 +341,7 @@ export function PanelRegistroActividad({
                 </Boton>
               ) : (
                 <BotonSecundario
+                  peligro
                   icono={<CircleSlash className="w-3.5 h-3.5" />}
                   onClick={() => setAnulando(true)}
                 >

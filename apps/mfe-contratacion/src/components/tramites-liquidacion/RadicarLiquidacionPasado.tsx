@@ -24,7 +24,8 @@ export function RadicarLiquidacionPasado({
   onVolver,
   onRadicada,
 }: {
-  onVolver: () => void;
+  /** Sin él no pinta «Volver»: lo pone quien lo contiene. */
+  onVolver?: () => void;
   onRadicada: (t: TramiteLiquidacionDetalle) => void;
 }) {
   const [clase, setClase] = useState<ClaseTramiteLiquidacion>('LIQUIDACION');
@@ -76,9 +77,11 @@ export function RadicarLiquidacionPasado({
 
   return (
     <div className="space-y-4">
-      <button type="button" onClick={onVolver} className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#003DA5] hover:underline">
-        <ArrowLeft className="w-3.5 h-3.5" /> Volver a la bandeja
-      </button>
+      {onVolver && (
+        <button type="button" onClick={onVolver} className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#003DA5] hover:underline">
+          <ArrowLeft className="w-3.5 h-3.5" /> Volver a la bandeja
+        </button>
+      )}
 
       {clase === 'CIERRE' ? (
         <Aviso tono="aviso" titulo="Cierre de un contrato pasado">

@@ -97,8 +97,9 @@ describe('Expediente estándar y soportes de gestión RUND', () => {
     expect(runner.connect).not.toHaveBeenCalled();
   });
 
-  it('revierte metadatos y compensa únicamente el archivo nuevo si falla la transacción', async () => {
+  it.each([false, true])('revierte metadatos y compensa solo una carga nueva (reutilizada: %s)', async reused => {
     const { service, runner, storage } = setup();
+    if (reused) storage.store.mockResolvedValue({ provider: 'OPENKM', storagePath: '/okm:root/RUND/nuevo.pdf', reused });
     const original = runner.query.getMockImplementation()!;
     runner.query.mockImplementation(async (sql, params) => {
       if (sql.includes('INSERT INTO academic_work_plan."RundDocumentoPerfil"')) throw new Error('DB failure');
@@ -106,8 +107,28 @@ describe('Expediente estándar y soportes de gestión RUND', () => {
     });
     await expect(service.create(docente.id, { categoria: 'OTROS' }, pdf, 'ggp')).rejects.toThrow('DB failure');
     expect(runner.rollbackTransaction).toHaveBeenCalled();
-    expect(storage.remove).toHaveBeenCalledWith('OPENKM', '/okm:root/RUND/nuevo.pdf');
+    if (reused) expect(storage.remove).not.toHaveBeenCalled();
+    else expect(storage.remove).toHaveBeenCalledWith('OPENKM', '/okm:root/RUND/nuevo.pdf');
     expect(runner.release).toHaveBeenCalled();
+  });
+
+  it.each(['OPENKM', 'LOCAL'])('revierte el reemplazo y conserva el destino que puede reutilizarse en %s', async provider => {
+    const { service, db, runner, storage } = setup();
+    const current = { id: 'document-1', documento_logico_id: 'versioned-document', estado: 'ACTIVO', version: 1, categoria_codigo: 'TITULOS' };
+    const query = db.query.getMockImplementation()!;
+    db.query.mockImplementation(async sql => sql.includes('FROM academic_work_plan."RundDocumentoPerfil"') ? [current] : query(sql));
+    const transact = runner.query.getMockImplementation()!;
+    runner.query.mockImplementation(async (sql, params) => {
+      if (sql.startsWith('SELECT id FROM academic_work_plan."RundDocumentoPerfil"')) return [current];
+      if (sql.includes('INSERT INTO academic_work_plan."RundAprobacionLog"')) throw new Error('Audit unavailable');
+      return transact(sql, params);
+    });
+    storage.store.mockResolvedValue({ provider, storagePath: 'versioned-document/v2.pdf' });
+    await expect(service.replace(docente.id, current.id, pdf, 'ggp')).rejects.toThrow('Audit unavailable');
+    expect(runner.rollbackTransaction).toHaveBeenCalled();
+    expect(runner.commitTransaction).not.toHaveBeenCalled();
+    if (provider === 'OPENKM') expect(storage.remove).not.toHaveBeenCalled();
+    else expect(storage.remove).toHaveBeenCalledWith('LOCAL', 'versioned-document/v2.pdf');
   });
 
   it('no escribe en OpenKM si falla la conexión a la transacción', async () => {
