@@ -71,17 +71,16 @@ describe('ContratacionModulePremium · menú según el alcance', () => {
     conAlcance(GESTOR);
     render(<ContratacionModulePremium />);
 
-    for (const tab of ['Salario mínimo', 'Plazos', 'MIPYME', 'Plantillas']) {
-      expect(screen.queryByText(tab)).toBeNull();
-    }
+    expect(screen.queryByText('Configuración')).toBeNull();
   });
 
   it('se la ofrece a quien sí', () => {
     conAlcance([['ver', 'E3']], [CONFIGURAR]);
     render(<ContratacionModulePremium />);
 
-    expect(screen.getByText('Salario mínimo')).toBeInTheDocument();
-    expect(screen.getByText('Plantillas')).toBeInTheDocument();
+    // Una sola entrada: salario mínimo, plazos, MIPYME y plantillas son pestañas suyas.
+    expect(screen.getByText('Configuración')).toBeInTheDocument();
+    expect(screen.queryByText('Salario mínimo')).toBeNull();
   });
 
   it('mientras el alcance no llega no esconde nada', () => {
@@ -90,7 +89,7 @@ describe('ContratacionModulePremium · menú según el alcance', () => {
     render(<ContratacionModulePremium />);
 
     expect(screen.getByText('Expedientes')).toBeInTheDocument();
-    expect(screen.getByText('Salario mínimo')).toBeInTheDocument();
+    expect(screen.getByText('Configuración')).toBeInTheDocument();
   });
 
   it('ofrece Alertas a quien trabaja procesos, no solo a quien configura', () => {
@@ -98,7 +97,7 @@ describe('ContratacionModulePremium · menú según el alcance', () => {
     render(<ContratacionModulePremium />);
 
     expect(screen.getByText('Alertas')).toBeInTheDocument();
-    expect(screen.queryByText('Salario mínimo')).toBeNull();
+    expect(screen.queryByText('Configuración')).toBeNull();
   });
 
   it('no se la ofrece a quien no ve ningún proceso', () => {

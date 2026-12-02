@@ -7,6 +7,7 @@ import { VistaPorRevisar } from '../revision/VistaPorRevisar';
 import { ChipPlazo } from '../proceso/ChipPlazo';
 import { RASGOS_DEL_MOMENTO, verboDeLaSituacion } from '../proceso/rasgosDelMomento';
 import { ElementoDeTrabajo } from './miTrabajo';
+import { ModuleHeader } from '../shared/ModuleHeader';
 
 export type PestanaTrabajo = 'hacer' | 'revisar' | 'asignar' | 'espera';
 
@@ -19,6 +20,8 @@ interface Props {
   onTrabajar: (procesoId: string, numeral: string | null) => void;
   /** Abre la ficha del proceso, para seguirlo. */
   onConsultar: (procesoId: string) => void;
+  /** Lleva a la bandeja de Modificaciones o de Liquidaciones. */
+  onIrABandeja?: (bandeja: 'modificaciones' | 'liquidaciones') => void;
 }
 
 /** «hoy», «ayer», «hace 5 días». */
@@ -39,8 +42,36 @@ function haceCuanto(iso: string | null): string | null {
  * repartido entre Alertas, la bandeja de CDP y el propio listado queda en un
  * solo sitio.
  */
-export function VistaMiTrabajo({ estado, pestana, onPestana, onRevisar, onTrabajar, onConsultar }: Props) {
+export function VistaMiTrabajo({
+  estado,
+  pestana,
+  onPestana,
+  onRevisar,
+  onTrabajar,
+  onConsultar,
+  onIrABandeja,
+}: Props) {
   const { trabajo, porRevisar } = estado;
+  const tramites = estado.tramites ?? { modificaciones: 0, liquidaciones: 0 };
+  /*
+   * Los trámites tienen su propia bandeja y su propio detalle: aquí no se
+   * repiten, se cuentan y se lleva a ellos. Sin esto el número del menú no
+   * cuadraba con lo que la pantalla enseñaba.
+   */
+  const enOtrasBandejas = [
+    tramites.modificaciones
+      ? {
+          bandeja: 'modificaciones' as const,
+          texto: `${tramites.modificaciones} ${tramites.modificaciones === 1 ? 'modificación' : 'modificaciones'}`,
+        }
+      : null,
+    tramites.liquidaciones
+      ? {
+          bandeja: 'liquidaciones' as const,
+          texto: `${tramites.liquidaciones} ${tramites.liquidaciones === 1 ? 'liquidación o cierre' : 'liquidaciones o cierres'}`,
+        }
+      : null,
+  ].filter((x): x is { bandeja: 'modificaciones' | 'liquidaciones'; texto: string } => x !== null);
 
   const pestanas: { id: PestanaTrabajo; etiqueta: string; n: number; Icono: typeof Inbox; ayuda: string }[] = [
     {
@@ -79,13 +110,14 @@ export function VistaMiTrabajo({ estado, pestana, onPestana, onRevisar, onTrabaj
 
   return (
     <div className="space-y-3 md:space-y-4">
-      <div className="bg-white border border-gray-200 rounded-xl p-4">
-        <h2 className="text-[15px] font-bold text-slate-900 m-0">Mi trabajo</h2>
-        <p className="text-[13px] text-slate-500 m-0 mt-0.5">
-          Lo que te toca hoy, y lo que espera a otros en tus procesos.
-        </p>
+      <ModuleHeader
+        title="Mi trabajo"
+        subtitle="Lo que te toca hoy, y lo que espera a otros en tus procesos"
+        icon={<Inbox className="w-5 h-5" />}
+      />
 
-        <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2" role="tablist" aria-label="Mi trabajo">
+      <div className="bg-white border border-gray-200 rounded-xl p-3">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2" role="tablist" aria-label="Mi trabajo">
           {pestanas.map(({ id, etiqueta, n, Icono }) => {
             const activa = pestana === id;
             return (
@@ -114,6 +146,34 @@ export function VistaMiTrabajo({ estado, pestana, onPestana, onRevisar, onTrabaj
             );
           })}
         </div>
+
+        {enOtrasBandejas.length > 0 && (
+          <p className="m-0 mt-3 pt-3 border-t border-gray-100 text-[12px] text-slate-600 flex items-center gap-1.5 flex-wrap">
+            <Inbox className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+            {/* En un solo span: como hijos sueltos del flex, el hueco entre
+                ellos dejaba un espacio antes del punto final. */}
+            <span>
+              También te tocan{' '}
+              {enOtrasBandejas.map((x, i) => (
+                <React.Fragment key={x.bandeja}>
+                  {i > 0 && ' y '}
+                  {onIrABandeja ? (
+                    <button
+                      type="button"
+                      onClick={() => onIrABandeja(x.bandeja)}
+                      className="font-bold text-[#003DA5] hover:underline"
+                    >
+                      {x.texto}
+                    </button>
+                  ) : (
+                    <strong>{x.texto}</strong>
+                  )}
+                </React.Fragment>
+              ))}
+              .
+            </span>
+          </p>
+        )}
       </div>
 
       {pestana === 'revisar' ? (

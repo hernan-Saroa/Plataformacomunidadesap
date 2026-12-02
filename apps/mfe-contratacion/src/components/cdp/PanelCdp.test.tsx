@@ -153,7 +153,9 @@ describe('PanelCdp · ya cargado', () => {
     pintar(respaldo({ cdp: cdp(), expedido: true, soporteAdjunto: true, puedeAbrirse: true }));
 
     expect(await screen.findByText('CDP CDP-12 cargado')).toBeInTheDocument();
-    expect(screen.getByText(/Cargado por ana\.area@esap\.edu\.co/)).toBeInTheDocument();
+    // Con el nombre de la persona si la cuenta tiene uno; aquí no hay, y queda el correo.
+    expect(screen.getByText(/Cargado por/).textContent).toMatch(/Cargado por ana\.area@esap\.edu\.co/);
+    expect(screen.getByText('5 de octubre de 2026', { exact: false })).toBeInTheDocument();
     expect(screen.queryByLabelText('Número del CDP')).toBeNull();
   });
 

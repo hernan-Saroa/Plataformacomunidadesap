@@ -754,17 +754,24 @@ describe('Trámite de modificaciones (150)', () => {
     hash: 'm'.repeat(64),
   });
 
-  /** Los dos primeros que pueden revisar modificaciones: abogado y revisor. */
-  const abogadoYRevisor = async () => {
-    const candidatos = await tramites.candidatos();
-    expect(candidatos.length).toBeGreaterThanOrEqual(2);
-    const [a, r] = candidatos;
+  /**
+   * Quién ocupa cada puesto que pide la asignación (157): uno distinto por
+   * puesto. Con la configuración sembrada son el abogado estructurador, que
+   * elabora, y el abogado revisor.
+   */
+  const ocupantes = async () => {
+    const { elaboraId, puestos, candidatos } = await tramites.candidatos();
+    expect(candidatos.length).toBeGreaterThanOrEqual(puestos.length);
     const como = (c: { id: string; nombre: string }): HiringAccess => ({
       userId: c.id,
       userName: c.nombre,
       roles: ['ABOGADO_REVISOR'],
     });
-    return { abogado: como(a), revisor: como(r) };
+    const asignaciones = puestos.map((p, i) => ({ puestoId: p.id, usuarioId: candidatos[i].id }));
+    const abogado = como(candidatos[puestos.findIndex((p) => p.id === elaboraId)]);
+    const otro = puestos.findIndex((p) => p.id !== elaboraId);
+    const revisor = otro >= 0 ? como(candidatos[otro]) : abogado;
+    return { asignaciones, abogado, revisor };
   };
 
   /** Un archivo por cada documento obligatorio que piden estos tipos, al contrato de la plataforma o a uno pasado. */
@@ -820,7 +827,7 @@ describe('Trámite de modificaciones (150)', () => {
       expect(radicada.acciones.asignar).toBe(false);
 
       await expect(
-        tramites.asignar(radicada.id, { abogadoId: 'x', revisorId: 'y' }, asignador),
+        tramites.asignar(radicada.id, { asignaciones: [] }, asignador),
       ).rejects.toThrow(/notificación no se asigna/);
 
       const recibida = await tramites.recibir(radicada.id, { nota: 'Se tramita por fuera' }, asignador);
@@ -925,20 +932,28 @@ describe('Trámite de modificaciones (150)', () => {
       expect(radicada.cambios).toHaveLength(2);
       expect(radicada.estado).toBe('RADICADA');
 
-      const { abogado, revisor } = await abogadoYRevisor();
-      let t = await tramites.asignar(
-        radicada.id,
-        { abogadoId: abogado.userId, revisorId: revisor.userId },
-        asignador,
-      );
+      const { asignaciones, abogado, revisor } = await ocupantes();
+      let t = await tramites.asignar(radicada.id, { asignaciones }, asignador);
       expect(t.estado).toBe('EN_REVISION');
+      expect(t.puestos).toHaveLength(asignaciones.length);
 
       // El revisor no decide el escalón del abogado.
-      await expect(tramites.decidir(t.id, { accion: 'APROBAR' }, revisor)).rejects.toThrow(/abogado asignado/);
+      await expect(tramites.decidir(t.id, { accion: 'APROBAR' }, revisor)).rejects.toThrow(/No estás entre quienes deciden/);
 
-      // El revisor devuelve: va al área, y al reenviar empieza otra vez desde el abogado.
+      // El abogado corrige un documento mientras revisa (su escalón corrige documentos).
+      const requisito = t.requisitos.find((r: any) => r.documento)!;
+      t = await tramites.corregir(t.id, { nota: 'Se ajustó la fecha del concepto', requisitoId: requisito.id }, subido('file'), abogado);
+      expect(t.eventos.some((e: any) => e.accion === 'CORREGIR_EN_REVISION')).toBe(true);
+
+      // El revisor no devuelve al área: le devuelve al abogado, que unifica y devuelve al área.
       await tramites.decidir(t.id, { accion: 'APROBAR' }, abogado);
-      t = await tramites.decidir(t.id, { accion: 'DEVOLVER', observaciones: 'Falta el concepto firmado' }, revisor);
+      await expect(
+        tramites.decidir(t.id, { accion: 'DEVOLVER', observaciones: 'Falta el concepto firmado' }, revisor),
+      ).rejects.toThrow(/no devuelve al área/);
+      t = await tramites.decidir(t.id, { accion: 'DEVOLVER', observaciones: 'Falta el concepto firmado', devolverA: 1 }, revisor);
+      expect(t.estado).toBe('EN_REVISION');
+      expect(t.acciones.escalonPendiente?.nombre).toBe('Abogado');
+      t = await tramites.decidir(t.id, { accion: 'DEVOLVER', observaciones: 'Unificado: falta el concepto firmado' }, abogado);
       expect(t.estado).toBe('DEVUELTA');
       t = await tramites.reenviar(t.id, { observaciones: 'Corregido' }, area);
       expect(t.estado).toBe('EN_REVISION');
@@ -947,13 +962,20 @@ describe('Trámite de modificaciones (150)', () => {
       t = await tramites.decidir(t.id, { accion: 'APROBAR' }, revisor);
       expect(t.estado).toBe('MINUTA');
 
-      // El visto bueno devuelve al abogado, que vuelve a mandar la minuta.
+      // El visto bueno devuelve la minuta al abogado, que la vuelve a mandar.
       t = await tramites.enviarMinuta(t.id, subido('file', 'minuta.docx'), null, abogado);
       expect(t.estado).toBe('EN_VISTO_BUENO');
       t = await tramites.decidir(t.id, { accion: 'DEVOLVER', observaciones: 'Ajustar la cláusula de valor' }, revisor);
       expect(t.estado).toBe('MINUTA');
       t = await tramites.enviarMinuta(t.id, subido('file', 'minuta-v2.docx'), null, abogado);
       await tramites.decidir(t.id, { accion: 'APROBAR' }, revisor);
+
+      // La jefe le devuelve al revisor; al aprobar él, vuelve directo a la jefe.
+      t = await tramites.decidir(t.id, { accion: 'DEVOLVER', observaciones: 'Revisar la forma de pago', devolverA: 1 }, jefe);
+      expect(t.estado).toBe('EN_VISTO_BUENO');
+      t = await tramites.corregir(t.id, { nota: 'Forma de pago ajustada' }, subido('file', 'minuta-v3.docx'), revisor);
+      t = await tramites.decidir(t.id, { accion: 'APROBAR' }, revisor);
+      expect(t.acciones.escalonPendiente?.nombre).toBe('Jefe');
       t = await tramites.decidir(t.id, { accion: 'APROBAR' }, jefe);
       expect(t.estado).toBe('EN_FIRMA');
 

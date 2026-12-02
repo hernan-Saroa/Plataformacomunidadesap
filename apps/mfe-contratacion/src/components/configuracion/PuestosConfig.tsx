@@ -27,6 +27,8 @@ export function PuestosConfig({ onCambio }: { onCambio?: () => void } = {}) {
   const [descripcion, setDescripcion] = useState('');
   const [obligatorio, setObligatorio] = useState(false);
   const [rolId, setRolId] = useState('');
+  const [enProcesos, setEnProcesos] = useState(true);
+  const [enTramites, setEnTramites] = useState(false);
   const [roles, setRoles] = useState<RolConAlcance[]>([]);
   const dialogo = useDialogo();
 
@@ -58,12 +60,21 @@ export function PuestosConfig({ onCambio }: { onCambio?: () => void } = {}) {
     setDescripcion(p?.descripcion ?? '');
     setObligatorio(p?.obligatorio ?? false);
     setRolId(p?.rolId ?? '');
+    setEnProcesos(p?.enProcesos ?? true);
+    setEnTramites(p?.enTramites ?? false);
   };
 
   const guardar = async () => {
     setGuardando(true);
     try {
-      const datos = { nombre: nombre.trim(), descripcion: descripcion.trim() || null, obligatorio, rolId: rolId || null };
+      const datos = {
+        nombre: nombre.trim(),
+        descripcion: descripcion.trim() || null,
+        obligatorio,
+        rolId: rolId || null,
+        enProcesos,
+        enTramites,
+      };
       if (editando === 'nuevo') await contratacionService.crearPuesto(datos);
       else if (editando) await contratacionService.actualizarPuesto(editando, datos);
       toast.success(editando === 'nuevo' ? `Se creó el puesto ${datos.nombre}` : 'Se guardó el puesto');
@@ -151,6 +162,20 @@ export function PuestosConfig({ onCambio }: { onCambio?: () => void } = {}) {
         <input type="checkbox" checked={obligatorio} onChange={(e) => setObligatorio(e.target.checked)} />
         Obligatorio: si un proceso recibido lo tiene vacío, sale una alerta
       </label>
+      <fieldset className="m-0 p-0 border-0 space-y-1">
+        <legend className="text-xs font-bold text-slate-700 mb-1">Dónde se ocupa</legend>
+        <label className="flex items-center gap-2 text-xs text-slate-700">
+          <input type="checkbox" checked={enProcesos} onChange={(e) => setEnProcesos(e.target.checked)} />
+          En los procesos: se asigna al recibir el proceso (3.3)
+        </label>
+        <label className="flex items-center gap-2 text-xs text-slate-700">
+          <input type="checkbox" checked={enTramites} onChange={(e) => setEnTramites(e.target.checked)} />
+          En los trámites de modificación, liquidación y cierre: lo asigna quien asigna el trámite
+        </label>
+        {!enProcesos && !enTramites && (
+          <span className="block text-[11px] text-red-700">Marca al menos uno.</span>
+        )}
+      </fieldset>
       <label className="block text-xs text-slate-700 space-y-1">
         <span className="font-bold">Rol que lo ocupa</span>
         <select value={rolId} onChange={(e) => setRolId(e.target.value)} aria-label="Rol del puesto" className={campo}>
@@ -169,7 +194,7 @@ export function PuestosConfig({ onCambio }: { onCambio?: () => void } = {}) {
       <div className="flex items-center gap-2">
         <button
           type="button"
-          disabled={guardando || nombre.trim().length < 3}
+          disabled={guardando || nombre.trim().length < 3 || (!enProcesos && !enTramites)}
           onClick={guardar}
           className="px-3 py-1.5 text-xs font-bold rounded-md bg-[#003DA5] text-white hover:bg-blue-800 disabled:opacity-50"
         >
@@ -227,6 +252,11 @@ export function PuestosConfig({ onCambio }: { onCambio?: () => void } = {}) {
                   <p className="m-0 text-[12.5px] font-bold text-slate-800 break-words">
                     {p.nombre}
                     {p.obligatorio ? <span className="font-normal text-slate-400"> · obligatorio</span> : null}
+                    {p.enTramites ? (
+                      <span className="font-normal text-slate-400">
+                        {p.enProcesos === false ? ' · solo en los trámites' : ' · también en los trámites'}
+                      </span>
+                    ) : null}
                   </p>
                   {p.descripcion ? <p className="m-0 text-[11.5px] text-slate-500">{p.descripcion}</p> : null}
                   <p className="m-0 mt-1 text-[11px] text-slate-400">

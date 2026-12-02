@@ -149,7 +149,7 @@ export class DocumentosRequeridosService {
         activo: true,
         // Lo configura el área: es decisión suya, no lectura del equipo.
         confirmado: true,
-        notaFuente: 'Configurado desde Configuración de etapas (EFDS-2066).',
+        notaFuente: 'Configurado desde Configuración de etapas.',
       } as Partial<DocumentoRequerido>);
 
       return em.save(fila);
@@ -229,7 +229,7 @@ export class DocumentosRequeridosService {
           orden: Math.max(0, ...existentes.map((e) => e.orden)) + 10,
           activo: true,
           confirmado: true,
-          notaFuente: `Copiado de la actividad ${origen.numeral} (EFDS-2066).`,
+          notaFuente: `Copiado de la actividad ${origen.numeral}.`,
         } as Partial<DocumentoRequerido>),
       );
     });
