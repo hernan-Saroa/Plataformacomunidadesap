@@ -78,6 +78,13 @@ Los errores al cliente no incluyen respuestas internas de OpenKM. No se siguen
 redirecciones HTTP de la integración. Si OpenKM está configurado pero falla, no
 hay fallback a disco local.
 
+En la ampliación activa, una carga que pierde la confirmación de OpenKM consulta
+la ruta de esa versión. Si el contenido coincide byte por byte, RUND reutiliza
+la copia y completa el registro y la auditoría. Un destino con contenido
+distinto se conserva y la API informa el conflicto. Si PostgreSQL revierte un
+reemplazo, la versión vigente conserva su referencia y el destino OpenKM queda
+disponible para un reintento con el mismo archivo.
+
 Configurar `OPENKM_BASE_URL` (incluido el contexto `/OpenKM` si corresponde),
 `OPENKM_USERNAME`, `OPENKM_PASSWORD`, `OPENKM_TIMEOUT_MS` y
 `RUND_DOCUMENT_ALLOW_LOCAL=false` en ambientes integrados. El proveedor local
@@ -87,6 +94,11 @@ requiere almacenamiento persistente y no satisface F011 en producción. Los comp
 base de producción/QA/pre lo deshabilitan por defecto; existe un overlay optativo
 para una transición controlada. `RUND_DOCUMENT_PROVIDER` permite elegir el modo
 explícitamente sin depender solo de la presencia de una URL.
+
+DEV, QA, PRE y PROD usan el mismo código y reciben la configuración del
+ambiente al arrancar. El estado de configuración de RUND identifica los
+parámetros ausentes o inválidos por nombre de variable. La conectividad y
+los permisos se verifican contra la instancia correspondiente.
 
 La cuenta de servicio, ACL y acceso de red privado de OpenKM se deben comprobar
 en el ambiente real. Este cambio de aplicación no configura el servidor OpenKM,
