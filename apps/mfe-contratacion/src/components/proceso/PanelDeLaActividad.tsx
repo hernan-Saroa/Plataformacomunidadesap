@@ -17,7 +17,7 @@ import { PanelTraslado } from '../traslado/PanelTraslado';
 import { PanelAdjudicacion } from '../adjudicacion/PanelAdjudicacion';
 import { PanelPagos } from '../pagos/PanelPagos';
 import { PanelInformeFinal } from '../informe-final/PanelInformeFinal';
-import { PanelLiquidacion } from '../liquidacion/PanelLiquidacion';
+import { PanelDeLaLiquidacion } from '../tramites-liquidacion/PanelDeLaLiquidacion';
 import { PanelCierreFinanciero } from '../cierre-financiero/PanelCierreFinanciero';
 import { PanelArchivoExpediente } from '../archivo-expediente/PanelArchivoExpediente';
 import { PanelModificaciones } from '../modificaciones/PanelModificaciones';
@@ -92,6 +92,11 @@ interface Props {
   onRevisar?: (numeral: string) => void;
   /** Abre otra actividad del proceso; sin él, el panel no ofrece el salto. */
   onIrA?: (numeral: string) => void;
+  /**
+   * Si la modalidad tiene adendas (5.13). Sin ellas la 6.1 no ofrece ir a
+   * extender el cierre, aunque el salto a otras actividades sí exista.
+   */
+  hayAdendas?: boolean;
 }
 
 /**
@@ -114,6 +119,7 @@ export function PanelDeLaActividad({
   recargarToken,
   onRevisar,
   onIrA,
+  hayAdendas = true,
 }: Props) {
   return (
     <>
@@ -140,6 +146,7 @@ export function PanelDeLaActividad({
           procesoId={procesoId}
           valorEstimado={valorEstimado}
           onCambio={onCambio}
+          recargarToken={recargarToken}
         />
       ) : numeral === NUMERAL_ADENDAS ? (
         <PanelAdendas procesoId={procesoId} onCambio={onCambio} />
@@ -147,14 +154,14 @@ export function PanelDeLaActividad({
         <PanelOfertas
           procesoId={procesoId}
           onCambio={onCambio}
-          onIrAAdendas={onIrA ? () => onIrA(NUMERAL_ADENDAS) : undefined}
+          onIrAAdendas={onIrA && hayAdendas ? () => onIrA(NUMERAL_ADENDAS) : undefined}
         />
       ) : numeral === NUMERAL_COMITE ? (
         <PanelComite procesoId={procesoId} onCambio={onCambio} />
       ) : numeral === NUMERAL_EVALUACION ? (
         <PanelEvaluacion procesoId={procesoId} onCambio={onCambio} />
       ) : numeral && NUMERALES_TRASLADO.includes(numeral) ? (
-        <PanelTraslado procesoId={procesoId} onCambio={onCambio} />
+        <PanelTraslado procesoId={procesoId} onCambio={onCambio} numeral={numeral} onIrA={onIrA} />
       ) : numeral && NUMERALES_ADJUDICACION.includes(numeral) ? (
         <PanelAdjudicacion procesoId={procesoId} onCambio={onCambio} />
       ) : numeral === NUMERAL_ARCHIVO_EXPEDIENTE ? (
@@ -165,10 +172,7 @@ export function PanelDeLaActividad({
         /* El balance financiero y el cierre del saldo van con la liquidación,
            no en la etapa de cierre, que queda solo para publicar y archivar
            (revisión de QA de EFDS-1172). La 10.3 sigue guardando el cierre. */
-        <div className="space-y-3">
-          <PanelLiquidacion procesoId={procesoId} onCambio={onCambio} />
-          <PanelCierreFinanciero procesoId={procesoId} onCambio={onCambio} />
-        </div>
+        <PanelDeLaLiquidacion procesoId={procesoId} onCambio={onCambio} />
       ) : numeral === NUMERAL_INFORME_FINAL ? (
         <PanelInformeFinal procesoId={procesoId} onCambio={onCambio} />
       ) : numeral === NUMERAL_MODIFICACIONES ? (

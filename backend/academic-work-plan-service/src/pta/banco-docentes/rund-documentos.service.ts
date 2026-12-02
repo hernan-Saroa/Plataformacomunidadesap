@@ -257,7 +257,9 @@ export class RundDocumentosService {
       return this.toResponse({ ...created, categoria_nombre: category.nombre, total_versiones: 1 }, names);
     } catch (error) {
       if (runner.isTransactionActive) await runner.rollbackTransaction();
-      if (stored && !commitAttempted) await this.storage.remove(stored.provider, stored.storagePath).catch(() => undefined);
+      if (stored && !stored.reused && !commitAttempted) {
+        await this.storage.remove(stored.provider, stored.storagePath).catch(() => undefined);
+      }
       throw error;
     } finally {
       await runner.release();
@@ -284,9 +286,9 @@ export class RundDocumentosService {
     let commitAttempted = false;
     let stored: Awaited<ReturnType<RundDocumentStorageService['store']>> | undefined;
     const runner = this.dataSource.createQueryRunner();
-    await runner.connect();
-    await runner.startTransaction();
     try {
+      await runner.connect();
+      await runner.startTransaction();
       await lockEvidenceProfile(runner, docente.id);
       await assertRundEvidenceData(runner, docente.id, current.tipo_soporte, campo);
       const [active] = await runner.query(`SELECT id FROM academic_work_plan."RundDocumentoPerfil" WHERE id = $1 AND estado = 'ACTIVO'`, [current.id]);
@@ -355,7 +357,10 @@ export class RundDocumentosService {
       return this.toResponse({ ...created, categoria_nombre: category.nombre, total_versiones: nextVersion }, names);
     } catch (error) {
       if (runner.isTransactionActive) await runner.rollbackTransaction();
-      if (stored && !commitAttempted) await this.storage.remove(stored.provider, stored.storagePath).catch(() => undefined);
+      // Una vez liberado el bloqueo, otro reemplazo puede reconciliar esta misma ruta OpenKM.
+      if (stored && !commitAttempted && !(rundDocumentalEnabled() && stored.provider === 'OPENKM')) {
+        await this.storage.remove(stored.provider, stored.storagePath).catch(() => undefined);
+      }
       throw error;
     } finally {
       await runner.release();

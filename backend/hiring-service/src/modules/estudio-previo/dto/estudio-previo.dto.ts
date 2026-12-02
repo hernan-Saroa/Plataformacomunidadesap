@@ -1,17 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import {
-  IsInt,
-  IsNotEmpty,
-  IsNumber,
-  IsObject,
-  IsOptional,
-  IsString,
-  IsUUID,
-  MaxLength,
-  Min,
-  ValidateNested,
-} from 'class-validator';
+import { IsInt, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min, ValidateNested } from 'class-validator';
 
 import { FirmaOtpDto } from '../../cierre-actividad/dto/firma-otp.dto';
 
@@ -124,6 +113,20 @@ export class RevisarDto {
   @ValidateNested()
   @Type(() => FirmaOtpDto)
   firma?: FirmaOtpDto;
+
+  /**
+   * Al devolver: a qué escalón de la cadena (149). Sin él, vuelve a quien la
+   * envió, como siempre. Solo los escalones que el escalón que devuelve tiene
+   * configurados.
+   */
+  @ApiPropertyOptional({
+    description: 'Al devolver, el orden del escalón de la cadena al que se devuelve. Sin él, vuelve a quien envió.',
+    example: 3,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  devolverA?: number;
 }
 
 /** Lo que acompaña el envío del estudio previo a revisión. */
@@ -169,4 +172,9 @@ export class RetirarCdpDto {
   @IsString()
   @MaxLength(500)
   motivo?: string;
+
+  @ApiPropertyOptional({ description: 'El CDP que se retira; sin él, el primero (152)' })
+  @IsOptional()
+  @IsUUID()
+  cdpId?: string;
 }

@@ -10,6 +10,7 @@ import { RundAccesoExternoEntity } from '../entities/rund-acceso-externo.entity'
 import { RundMacroDocenteConsultaLogEntity } from '../entities/rund-macro-docente-consulta-log.entity';
 import { PtaNotificationsService } from '../notifications/pta-notifications.service';
 import { cargarPersonasDocentes } from './macro-docente-personas';
+import { normalizarFiltroMacroDocente, opcionesHistorialPeriodo, paginarHistorialPeriodo } from './macro-docente-historial';
 
 /** Ruta pública (a través del API Gateway) del endpoint de consulta externa. */
 const RUTA_PUBLICA_MACRO_DOCENTE = '/pta/api/v1/pta/macro-docente';
@@ -93,16 +94,6 @@ function coalesceString(...values: Array<unknown>): string | null {
   return null;
 }
 
-const DIACRITICS_REGEX = new RegExp(String.fromCharCode(0x5b, 0x300, 0x2d, 0x36f, 0x5d), 'g');
-
-function normalizeForCompare(value: string | null | undefined): string {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(DIACRITICS_REGEX, '')
-    .trim()
-    .toUpperCase();
-}
-
 @Injectable()
 export class MacroDocenteService {
   private readonly logger = new Logger(MacroDocenteService.name);
@@ -146,16 +137,27 @@ export class MacroDocenteService {
       );
     }
 
+    const page = Math.max(1, Number.isSafeInteger(filters.page) ? filters.page! : 1);
+    const limit = Math.min(MAX_LIMIT, Math.max(1, Number.isSafeInteger(filters.limit) ? filters.limit || DEFAULT_LIMIT : DEFAULT_LIMIT));
+    const offset = (page - 1) * limit;
+    if (this.dataSource && filters.periodo && !filters.docenteId) {
+      const { filas, total } = await paginarHistorialPeriodo(this.dataSource, ESTADOS_PTA_FIRMES, filters, limit, offset);
+      const docentes = await this.resolveDocentes(filas.map(fila => fila.docente_id));
+      const items = filas.map(({ horas_original, ...fila }) => {
+        const docente = docentes.get(fila.docente_id);
+        const horas = horas_original == null ? NaN : Number(horas_original);
+        return {
+          ...fila,
+          docente_nombre: docente?.nombreCompleto ?? null,
+          documento_identidad: docente?.documento ?? null,
+          horas: Number.isFinite(horas) ? horas : null,
+        };
+      });
+      return { items, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) };
+    }
     const rows = await this.buildHistorialRows(filters);
-
-    const page = Math.max(1, filters.page || 1);
-    const limit = Math.min(MAX_LIMIT, Math.max(1, filters.limit || DEFAULT_LIMIT));
-    const total = rows.length;
-    const pages = Math.max(1, Math.ceil(total / limit));
-    const start = (page - 1) * limit;
-    const items = rows.slice(start, start + limit);
-
-    return { items, total, page, limit, pages };
+    return { items: rows.slice(offset, offset + limit), total: rows.length, page, limit,
+      pages: Math.max(1, Math.ceil(rows.length / limit)) };
   }
 
   /**
@@ -198,6 +200,16 @@ export class MacroDocenteService {
     if (!filters.docenteId && !filters.periodo) {
       return { periodos, territoriales: [], cetaps: [], programas: [], nucleosTematicos: [] };
     }
+    if (this.dataSource && filters.periodo && !filters.docenteId) {
+      const opciones = await opcionesHistorialPeriodo(this.dataSource, ESTADOS_PTA_FIRMES, filters.periodo);
+      return {
+        periodos,
+        territoriales: ordenar(opciones.territoriales ?? []),
+        cetaps: ordenar(opciones.cetaps ?? []),
+        programas: ordenar(opciones.programas ?? []),
+        nucleosTematicos: ordenar(opciones.nucleosTematicos ?? []),
+      };
+    }
     const rows = await this.buildHistorialRows({ docenteId: filters.docenteId, periodo: filters.periodo });
     return {
       periodos,
@@ -208,18 +220,8 @@ export class MacroDocenteService {
     };
   }
 
-  private async buildHistorialRows(filters: MacroDocenteFilters): Promise<HistorialAsignaturaRow[]> {
-    const qb = this.ptaRepo
-      .createQueryBuilder('pta')
-      .where('pta.estado IN (:...estados)', { estados: ESTADOS_PTA_FIRMES });
-    if (filters.periodo) qb.andWhere('pta.periodo = :periodo', { periodo: filters.periodo });
-    if (filters.docenteId) qb.andWhere('pta.docenteId = :docenteId', { docenteId: filters.docenteId });
-    qb.orderBy('pta.periodo', 'DESC');
-
-    const ptas = await qb.getMany();
-    if (ptas.length === 0) return [];
-
-    const docenteIds = [...new Set(ptas.map((p) => p.docenteId).filter(Boolean))];
+  private async resolveDocentes(ids: string[]) {
+    const docenteIds = [...new Set(ids.filter(Boolean))];
     const docentes = docenteIds.length
       ? await this.docenteRepo.find({ where: { id: In(docenteIds) } })
       : [];
@@ -251,6 +253,20 @@ export class MacroDocenteService {
         nucleoTematico: coalesceString(docente.nucleoTematico),
       });
     }
+    return docenteMap;
+  }
+
+  private async buildHistorialRows(filters: MacroDocenteFilters): Promise<HistorialAsignaturaRow[]> {
+    const qb = this.ptaRepo
+      .createQueryBuilder('pta')
+      .where('pta.estado IN (:...estados)', { estados: ESTADOS_PTA_FIRMES });
+    if (filters.periodo) qb.andWhere('pta.periodo = :periodo', { periodo: filters.periodo });
+    if (filters.docenteId) qb.andWhere('pta.docenteId = :docenteId', { docenteId: filters.docenteId });
+    qb.orderBy('pta.periodo', 'DESC');
+
+    const ptas = await qb.getMany();
+    if (ptas.length === 0) return [];
+    const docenteMap = await this.resolveDocentes(ptas.map(pta => pta.docenteId));
 
     // Resolución de programa por id solo quedan como respaldo cuando el PTA
     // no trae el nombre embebido (PTAs legacy). Territorial/CETAP se toman
@@ -305,16 +321,16 @@ export class MacroDocenteService {
   }
 
   private applyPostFilters(rows: HistorialAsignaturaRow[], filters: MacroDocenteFilters): HistorialAsignaturaRow[] {
-    const territorial = normalizeForCompare(filters.territorial);
-    const cetap = normalizeForCompare(filters.cetap);
-    const programa = normalizeForCompare(filters.programa);
-    const nucleoTematico = normalizeForCompare(filters.nucleoTematico);
+    const territorial = normalizarFiltroMacroDocente(filters.territorial);
+    const cetap = normalizarFiltroMacroDocente(filters.cetap);
+    const programa = normalizarFiltroMacroDocente(filters.programa);
+    const nucleoTematico = normalizarFiltroMacroDocente(filters.nucleoTematico);
 
     return rows.filter((row) => {
-      if (territorial && normalizeForCompare(row.territorial) !== territorial) return false;
-      if (cetap && normalizeForCompare(row.cetap) !== cetap) return false;
-      if (programa && normalizeForCompare(row.programa) !== programa) return false;
-      if (nucleoTematico && normalizeForCompare(row.nucleo_tematico) !== nucleoTematico) return false;
+      if (territorial && normalizarFiltroMacroDocente(row.territorial) !== territorial) return false;
+      if (cetap && normalizarFiltroMacroDocente(row.cetap) !== cetap) return false;
+      if (programa && normalizarFiltroMacroDocente(row.programa) !== programa) return false;
+      if (nucleoTematico && normalizarFiltroMacroDocente(row.nucleo_tematico) !== nucleoTematico) return false;
       return true;
     });
   }

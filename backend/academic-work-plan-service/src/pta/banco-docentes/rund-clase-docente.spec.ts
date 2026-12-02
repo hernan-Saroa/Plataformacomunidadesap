@@ -1,5 +1,5 @@
 import { normalizeBancoDocentePayload } from './banco-docentes.service';
-import { claseDesdeHoras, normalizarClaseDocente, resolverClaseDocente } from './rund-clase-docente';
+import { claseDesdeDedicacionYHoras, normalizarClaseDocente, resolverClaseDocente } from './rund-clase-docente';
 import { buildRundPerfilCabezote } from './rund-perfil-cabezote';
 
 const FILA_BASE = {
@@ -8,12 +8,14 @@ const FILA_BASE = {
   territorialNombre: 'Sede Central', periodoCarga: '2026-2',
 };
 
-describe('claseDesdeHoras: horas PTA mayores que 0 = Planta; 0 o sin horas = Cátedra', () => {
+describe('Planta exige Tiempo Completo y 720 u 800 horas PTA', () => {
   it.each([
-    [800, 'PLANTA'], [720, 'PLANTA'], [400, 'PLANTA'], [1, 'PLANTA'], ['800', 'PLANTA'], ['720,5', 'PLANTA'],
-    [0, 'CATEDRA'], ['0', 'CATEDRA'], [-5, 'CATEDRA'], ['', 'CATEDRA'], [null, 'CATEDRA'], [undefined, 'CATEDRA'], ['abc', 'CATEDRA'],
-  ])('horas %p → %s', (horas, esperado) => {
-    expect(claseDesdeHoras(horas)).toBe(esperado);
+    ['TC', 800, 'PLANTA'], ['Tiempo Completo', 720, 'PLANTA'], ['TC', '800,0', 'PLANTA'],
+    ['MT', 800, 'CATEDRA'], ['HC', 720, 'CATEDRA'], [null, 720, 'CATEDRA'],
+    ['TC', 400, 'CATEDRA'], ['TC', 900, 'CATEDRA'], ['TC', '720,5', 'CATEDRA'], ['TC', 0, 'CATEDRA'],
+    ['TC', '', 'CATEDRA'], ['TC', 'abc', 'CATEDRA'],
+  ])('dedicación %p y horas %p → %s', (dedicacion, horas, esperado) => {
+    expect(claseDesdeDedicacionYHoras(dedicacion, horas)).toBe(esperado);
   });
 });
 
@@ -26,8 +28,8 @@ describe('resolverClaseDocente / normalizarClaseDocente', () => {
     expect(normalizarClaseDocente('HC')).toBeNull();
   });
 
-  it('en registros anteriores (sin clase guardada) la deduce de sus horas PTA', () => {
-    expect(resolverClaseDocente(null, 800)).toBe('PLANTA');
+  it('deduce la clase de la dedicación y las horas cuando no viene en la proyección', () => {
+    expect(resolverClaseDocente(null, 800, 'TC')).toBe('PLANTA');
     expect(resolverClaseDocente(undefined, 0)).toBe('CATEDRA');
   });
 
@@ -38,13 +40,16 @@ describe('resolverClaseDocente / normalizarClaseDocente', () => {
   });
 });
 
-describe('carga masiva: la clase sale de las horas PTA que trae la fila, sin importar vinculación ni dedicación', () => {
-  const clase = (extra: Record<string, unknown>) => normalizeBancoDocentePayload({ ...FILA_BASE, ...extra }).claseDocente;
+describe('normalización para carga masiva', () => {
+  const carga = (extra: Record<string, unknown>) => normalizeBancoDocentePayload({ ...FILA_BASE, ...extra }, true);
+  const clase = (extra: Record<string, unknown>) => carga(extra).claseDocente;
 
-  it('HORAS_PTA mayor que 0 → Planta (800, 720 y cualquier otro número positivo)', () => {
+  it('Solo Tiempo Completo con 720 u 800 horas PTA es Planta', () => {
     expect(clase({ HORAS_PTA: 800 })).toBe('PLANTA');
     expect(clase({ HORAS_PTA: 720, tipoVinculacion: 'CARRERA1' })).toBe('PLANTA');
-    expect(clase({ HORAS_PTA: '400', dedicacion: 'MT' })).toBe('PLANTA');
+    expect(clase({ HORAS_PTA: '400', dedicacion: 'MT' })).toBe('CATEDRA');
+    expect(clase({ HORAS_PTA: '800', dedicacion: 'MT' })).toBe('CATEDRA');
+    expect(clase({ HORAS_PTA: '900' })).toBe('CATEDRA');
   });
 
   it('un Ocasional de tiempo completo con 800 horas es de planta, independiente de su vinculación', () => {
@@ -56,12 +61,23 @@ describe('carga masiva: la clase sale de las horas PTA que trae la fila, sin imp
     expect(clase({ HORAS_PTA: '0', tipoVinculacion: 'CARRERA2' })).toBe('CATEDRA');
   });
 
-  it('sin la columna HORAS_PTA (o vacía) → Cátedra, aunque el sistema complete las horas por defecto', () => {
-    const payload = normalizeBancoDocentePayload({ ...FILA_BASE });
-    expect(payload.claseDocente).toBe('CATEDRA');
-    // Las horas por defecto no cambian: el comportamiento de PTA con la fórmula anterior se conserva.
-    expect(payload.horasAsignables).toBe(800);
-    expect(clase({ HORAS_PTA: '' })).toBe('CATEDRA');
+  it.each([
+    [undefined, undefined, 'HC', 0, 'CATEDRA'], [null, 0, 'HC', 0, 'CATEDRA'], ['', '0,00', 'HC', 0, 'CATEDRA'],
+    [' ', '720', 'TC', 720, 'PLANTA'], [null, 800, 'TC', 800, 'PLANTA'],
+    [null, 400, 'HC', 400, 'CATEDRA'], ['Hora Cátedra', 0, 'HC', 0, 'CATEDRA'],
+    ['HC', 720, 'HC', 720, 'CATEDRA'], ['TC', '', 'TC', 0, 'CATEDRA'], ['MT', 400, 'MT', 400, 'CATEDRA'],
+  ])('dedicación %p y horas %p producen %s, %i, %s', (dedicacion, HORAS_PTA, codigo, horas, claseDocente) => {
+    expect(carga({ dedicacion, HORAS_PTA, tipoVinculacion: 'CARRERA2' })).toMatchObject({
+      dedicacion: codigo, horasAsignables: horas, claseDocente,
+    });
+  });
+
+  it.each(['sin dato', '-5', '720h', '720,5', '2001', false])('identifica como inválidas las horas %p', (HORAS_PTA) => {
+    expect(() => carga({ HORAS_PTA })).toThrow('Las horas PTA deben ser un número entero entre 0 y 2000.');
+  });
+
+  it('rechaza una dedicación no reconocida aunque tenga horas de Planta', () => {
+    expect(() => carga({ dedicacion: 'Pendiente', HORAS_PTA: 800 })).toThrow('La dedicación no corresponde al catálogo RUND.');
   });
 
   it('reconoce los encabezados alternos de la columna de horas', () => {
@@ -71,9 +87,10 @@ describe('carga masiva: la clase sale de las horas PTA que trae la fila, sin imp
   });
 
   it('al editar horas a 0 el docente se reclasifica a cátedra; con horas vuelve a planta', () => {
-    expect(clase({ horasPta: 800 })).toBe('PLANTA');
-    expect(clase({ horasPta: 0 })).toBe('CATEDRA');
-    expect(clase({ horasPta: 720 })).toBe('PLANTA');
+    const manual = (horasPta: number) => normalizeBancoDocentePayload({ ...FILA_BASE, horasPta }).claseDocente;
+    expect(manual(800)).toBe('PLANTA');
+    expect(manual(0)).toBe('CATEDRA');
+    expect(manual(720)).toBe('PLANTA');
   });
 });
 

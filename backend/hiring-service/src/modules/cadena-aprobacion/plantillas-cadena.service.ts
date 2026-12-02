@@ -3,7 +3,7 @@ import { DataSource } from 'typeorm';
 
 import { HiringAccess } from '../../auth/hiring-access';
 import { CadenaAprobacion } from '../../entities/cadena-aprobacion.entity';
-import { validarEscalones } from './cadena';
+import { leerAlCorregir, validarEscalones } from './cadena';
 import { CadenaAprobacionService, NOMBRE_PAPEL } from './cadena-aprobacion.service';
 import { GuardarCadenaDto } from './dto/cadena.dto';
 
@@ -70,8 +70,13 @@ export class PlantillasCadenaService {
       nombre: p.nombre,
       descripcion: p.descripcion,
       permiteMismoAprobador: p.permiteMismoAprobador,
+      alCorregir: leerAlCorregir(p.alCorregir),
       escalones: p.escalones.map((e) => ({
         ...e,
+        // Las guardadas antes de la 149 no lo traen: no corrigen y devuelven al área.
+        edicion: e.edicion ?? 'NO',
+        devuelveAlArea: e.devuelveAlArea !== false,
+        devuelveAEscalones: e.devuelveAEscalones ?? [],
         // Lo que la pantalla muestra; lo que guarda siguen siendo los códigos.
         nombresRoles: e.roles.map((r) => roles.get(r) ?? r),
         nombresPersonas: e.personas.map((id) => personas.get(id) ?? id),
@@ -117,17 +122,49 @@ export class PlantillasCadenaService {
   }
 
   /**
-   * Cambia la plantilla. Las rondas en curso no se enteran: trabajan sobre la
-   * copia que se guardó al enviarlas.
+   * Cambia la plantilla. Las rondas en curso siguen con la copia de quién
+   * decide cada escalón que se guardó al enviarlas, pero sí reciben **qué
+   * puede hacer** cada escalón que aún no decidió (BUG-006 de QA, 17/11): si
+   * la Dirección le da «Devolver» al abogado revisor, lo espera en la revisión
+   * que tiene abierta, no en el próximo envío.
    */
   async actualizar(id: string, dto: GuardarCadenaDto, acceso: HiringAccess) {
-    const repo = this.dataSource.getRepository(CadenaAprobacion);
-    const plantilla = await repo.findOne({ where: { id, activa: true } });
-    if (!plantilla) throw new NotFoundException('La cadena no existe o ya se archivó');
+    return this.dataSource.transaction(async (em) => {
+      const repo = em.getRepository(CadenaAprobacion);
+      const plantilla = await repo.findOne({ where: { id, activa: true } });
+      if (!plantilla) throw new NotFoundException('La cadena no existe o ya se archivó');
 
-    Object.assign(plantilla, this.validar(dto), { updatedBy: acceso.userName });
-    await repo.save(plantilla);
-    return { id };
+      Object.assign(plantilla, this.validar(dto), { updatedBy: acceso.userName });
+      await repo.save(plantilla);
+
+      // Por orden: el escalón N de la ronda es el N de la plantilla. Los que
+      // ya decidieron no cambian, y si la plantilla perdió escalones los que
+      // sobran se quedan con lo que tenían. Desde la 149 también les llega si
+      // corrigen y a quién devuelven: es parte de lo que el escalón puede hacer.
+      await em.query(
+        `UPDATE hiring.aprobacion_escalones e
+            SET acciones = ARRAY(SELECT jsonb_array_elements_text(c.escalones -> (e.orden - 1) -> 'acciones')),
+                edicion = COALESCE(c.escalones -> (e.orden - 1) ->> 'edicion', 'NO'),
+                devuelve_al_area = COALESCE((c.escalones -> (e.orden - 1) ->> 'devuelveAlArea')::boolean, true),
+                devuelve_a_escalones = COALESCE(
+                  ARRAY(SELECT jsonb_array_elements_text(c.escalones -> (e.orden - 1) -> 'devuelveAEscalones')::int),
+                  '{}'
+                )
+           FROM hiring.aprobaciones r, hiring.cadenas_aprobacion c
+          WHERE e.aprobacion_id = r.id
+            AND r.cadena_id = c.id
+            AND c.id = $1
+            AND r.estado = 'EN_CURSO'
+            AND e.estado IN ('PENDIENTE', 'BLOQUEADO')
+            AND e.orden <= jsonb_array_length(c.escalones)`,
+        [id],
+      );
+      await em.query(
+        `UPDATE hiring.aprobaciones SET al_corregir = $2 WHERE cadena_id = $1 AND estado = 'EN_CURSO'`,
+        [id, plantilla.alCorregir],
+      );
+      return { id };
+    });
   }
 
   /**
@@ -173,6 +210,7 @@ export class PlantillasCadenaService {
       descripcion: dto.descripcion?.trim() || null,
       escalones,
       permiteMismoAprobador: dto.permiteMismoAprobador === true,
+      alCorregir: leerAlCorregir(dto.alCorregir),
     };
   }
 }

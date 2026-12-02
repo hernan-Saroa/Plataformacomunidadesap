@@ -37,6 +37,7 @@ import {
 import { MantenimientoService } from './mantenimiento.service.js';
 import {
   CreateMantenimientoDto,
+  CreateMantenimientoPublicoDto,
   UpdateMantenimientoEstadoDto,
   RemitirATIDto,
   IniciarValoracionDto,
@@ -1276,6 +1277,27 @@ export class MantenimientoController {
     res.redirect(HttpStatus.FOUND, info.redirectUrl);
   }
 
+  @Post('publico')
+  @Public()
+  @ApiOperation({
+    summary:
+      'Radicación pública de una solicitud de mantenimiento sin inicio de sesión (Portal Institucional ESAP). Exige nombre completo y correo institucional @esap.edu.co.',
+  })
+  @ApiResponse({ status: 201, description: 'Solicitud radicada públicamente con consecutivo y estado RECIBIDA' })
+  @ApiResponse({ status: 400, description: 'Datos inválidos, correo no institucional o sede inactiva' })
+  @ApiResponse({ status: 429, description: 'Límite temporal de radicaciones excedido' })
+  createPublico(@Body() dto: CreateMantenimientoPublicoDto, @Req() req: any) {
+    const xff = req?.headers?.['x-forwarded-for'];
+    const rawIp =
+      (Array.isArray(xff) ? xff[0] : typeof xff === 'string' ? xff.split(',')[0] : undefined) ||
+      req?.headers?.['x-real-ip'] ||
+      req?.ip ||
+      req?.socket?.remoteAddress ||
+      '';
+    const ipOrigen = String(rawIp || '').trim().slice(0, 45) || undefined;
+    return this.mantenimientoService.createPublico(dto, ipOrigen);
+  }
+
   @Post()
   @ApiOperation({ summary: 'Radicación oficial de una solicitud de mantenimiento (EFDS-1730)' })
   @ApiResponse({ status: 201, description: 'Solicitud radicada con consecutivo y estado RECIBIDA' })
@@ -1329,6 +1351,7 @@ export class MantenimientoController {
   // Evidencias / Upload
   // ---------------------------------------------------------------------------
   @Post('evidencias/upload')
+  @Public()
   @ApiOperation({
     summary:
       'Subir un archivo evidencia al storage local (uploads/). Se pueden subir antes de radicar y luego ligar por uploadedEvidenciaIds, o después con idSolicitud opcional.',

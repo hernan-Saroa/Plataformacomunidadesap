@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 
+import { CadenaAprobacionModule } from '../cadena-aprobacion/cadena-aprobacion.module';
+
 import { DocumentosActividadController } from './documentos-actividad.controller';
 import { DocumentosActividadService } from './documentos-actividad.service';
 
@@ -11,6 +13,8 @@ import { DocumentosActividadService } from './documentos-actividad.service';
  * trazabilidad, y las dos deben confirmarse juntas.
  */
 @Module({
+  // Quién corrige mientras revisa (149): lo responde la cadena.
+  imports: [CadenaAprobacionModule],
   controllers: [DocumentosActividadController],
   providers: [DocumentosActividadService],
   exports: [DocumentosActividadService],

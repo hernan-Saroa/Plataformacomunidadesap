@@ -165,3 +165,12 @@ export class RegistrarSegundaSesionDto {
   @Type(() => FirmaOtpDto)
   firma?: FirmaOtpDto;
 }
+
+/** Dar por atendidos los ajustes del Comité (155). */
+export class AtenderAjustesComiteDto {
+  @ApiPropertyOptional({ description: 'Cómo se atendieron los ajustes' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  nota?: string;
+}
