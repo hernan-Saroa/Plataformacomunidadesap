@@ -3463,6 +3463,7 @@ function TabEjecucion({
             <SeccionHallazgosExpediente
               auditoriaId={auditoria.id}
               auditoriaNombre={auditoria.nombre || auditoria.codigo}
+              territorial={auditoria.territorial}
               permitirTipoPreliminar
               onEvidenciasActualizadas={onRecargarDocumentos}
               onHallazgosActualizados={onRecargarAuditoria}
