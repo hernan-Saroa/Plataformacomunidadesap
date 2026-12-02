@@ -462,8 +462,12 @@ export class TravelExpensesController {
     } catch {
       // Si la consulta en auth falla o no está disponible, continuar con los datos del comisionado
     }
+    const comisionadoPayload =
+      comisionado && typeof (comisionado as any).toJSON === 'function'
+        ? (comisionado as any).toJSON()
+        : comisionado;
     return {
-      ...comisionado,
+      ...comisionadoPayload,
       ...estadoUsuario,
     };
   }

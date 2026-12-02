@@ -208,6 +208,9 @@ export interface Comisionado {
   fechaAutorizacionHabeasData?: Date;
   ipRegistroHabeasData?: string;
   idDependencia?: number | null;
+  nomDependencia?: string | null;
+  codDependencia?: string | null;
+  dependencia?: string | null;
   fechaInicioContrato?: string | Date | null;
   fechaFinContrato?: string | Date | null;
   salarioBasico?: number | null;

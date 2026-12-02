@@ -1224,6 +1224,19 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
     setSolicitudesPendientes023([]);
     setHabeasPendiente(false);
     setHabeasMarcado(false);
+    setAsignacionesBasicas([]);
+    setAsignacionesBasicasText('');
+    setCargoActualSeleccionado('');
+    setCuentaBancariaSeleccionadaId('');
+    setForm((prev) => ({
+      ...prev,
+      nombreComisionado: '',
+      comisionadoId: '',
+      salarioBasico: 0,
+      cargoSeleccionado: undefined,
+      cuentaBancariaSeleccionada: null,
+      aceptaHabeasData: false,
+    }));
 
     const esAdmin = puedeElegirDependencia() || esSuperAdminViaticos || Boolean(esSuperAdmin);
     const idDepFiltro = !esAdmin ? idDependenciaUsuario : undefined;
@@ -1337,16 +1350,37 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
           ? Number(resultado.salarioBasico)
           : 0;
 
-      if (cargoObj && cargoObj.salario > 0) {
+      if (cargoObj && Number(cargoObj.salario) > 0) {
         salarioInicial = Number(cargoObj.salario);
       }
 
-      if (salarioInicial > 0) {
-        setAsignacionesBasicas([salarioInicial]);
-      }
+      setAsignacionesBasicas(salarioInicial > 0 ? [salarioInicial] : []);
 
       setForm((prev) => {
         const nuevosCamposAdicionales = { ...(prev.camposAdicionales || {}) };
+        // Limpiar campos heredados de un comisionado consultado previamente para evitar arrastre entre consultas
+        const clavesComisionado = [
+          'num_cuenta',
+          'numeroCuenta',
+          'numCuenta',
+          'cuentaBancaria',
+          'entidad_bancaria',
+          'entidadBancaria',
+          'banco',
+          'tipo_cuenta',
+          'tipoCuenta',
+          'urlCertificadoBancario',
+          'numeroContrato',
+          'cargoEsap',
+          'cargo',
+          'cargoInstitucional',
+          'cargoComisionado',
+          'idCargo',
+        ];
+        clavesComisionado.forEach((clave) => {
+          delete nuevosCamposAdicionales[clave];
+        });
+
         if (ctaInicial) {
           nuevosCamposAdicionales.num_cuenta = ctaInicial.numeroCuenta;
           nuevosCamposAdicionales.numeroCuenta = ctaInicial.numeroCuenta;
@@ -1377,8 +1411,7 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
         }
 
         if (resAny.numeroContrato || resAny.contrato) {
-          nuevosCamposAdicionales.numeroContrato =
-            nuevosCamposAdicionales.numeroContrato || resAny.numeroContrato || resAny.contrato;
+          nuevosCamposAdicionales.numeroContrato = resAny.numeroContrato || resAny.contrato;
         }
 
         if (cargoComisionado) {
@@ -1412,7 +1445,9 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
           }
         });
 
-        const docsActualizados = [...(prev.documentos || [])];
+        const docsActualizados = (prev.documentos || []).filter(
+          (d) => !(d.tipoDocumento === 'CERT_BANCARIA' && d.id?.startsWith('doc-cert-')),
+        );
         if (ctaInicial?.urlCertificadoBancario) {
           const tieneDocCert = docsActualizados.some((d) => d.tipoDocumento === 'CERT_BANCARIA');
           if (!tieneDocCert) {
@@ -1431,26 +1466,25 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
           ...prev,
           documentoComisionado: documento,
           nombreComisionado: formatearNombreComisionado(resultado),
-          tipoComisionado: resultado.tipoComisionado || prev.tipoComisionado || 'FUNCIONARIO',
+          tipoComisionado: resultado.tipoComisionado || 'FUNCIONARIO',
           comisionadoId: resultado.id,
           idDependencia: !esAdmin && idDependenciaUsuario != null ? idDependenciaUsuario : (resultado.idDependencia ?? prev.idDependencia),
-          salarioBasico: salarioInicial > 0 ? salarioInicial : prev.salarioBasico,
+          salarioBasico: salarioInicial,
           cargoSeleccionado: cargoComisionado
             ? {
                 idCargo: cargoObj?.idCargo,
                 cargo: cargoComisionado,
                 salario: salarioInicial,
               }
-            : prev.cargoSeleccionado,
+            : undefined,
           cuentaBancariaSeleccionada: ctaInicial,
+          aceptaHabeasData: Boolean(resultado.autorizacionHabeasData),
           camposAdicionales: nuevosCamposAdicionales,
           documentos: docsActualizados,
         };
       });
 
-      if (cargoComisionado) {
-        setCargoActualSeleccionado(cargoComisionado);
-      }
+      setCargoActualSeleccionado(cargoComisionado || '');
       if (resultado.idDependencia != null && esAdmin) {
         const depEncontrada = dependencias.find((d) => Number(d.idDependencia) === Number(resultado.idDependencia));
         if (depEncontrada?.codDependencia) {
@@ -2494,18 +2528,39 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
       comisionado?.autorizacionHabeasData || form.aceptaHabeasData
     );
 
-    // Búsqueda de dependencia
-    const depMatch =
-      dependencias.find(
-        (d) =>
-          (idDependenciaActual != null && Number(d.idDependencia) === Number(idDependenciaActual)) ||
-          (dependenciaId &&
-            (d.codDependencia === dependenciaId ||
-              String(d.idDependencia) === String(dependenciaId))) ||
-          (comisionado?.idDependencia &&
-            Number(d.idDependencia) === Number(comisionado.idDependencia))
-      ) ||
-      (usuarioActual?.dependencia
+    // Búsqueda de dependencia: priorizar siempre la dependencia real del comisionado consultado.
+    // Solo si un administrador cambia explícitamente la dependencia en el formulario, o si el
+    // comisionado no tiene dependencia registrada, se utiliza la dependencia activa/del enlace.
+    const idDepObjetivo: number | null = (() => {
+      if (puedeElegirDependencia() && form.idDependencia != null && Number(form.idDependencia) > 0) {
+        return Number(form.idDependencia);
+      }
+      if (comisionado?.idDependencia != null && Number(comisionado.idDependencia) > 0) {
+        return Number(comisionado.idDependencia);
+      }
+      if (idDependenciaActual != null && Number(idDependenciaActual) > 0) {
+        return Number(idDependenciaActual);
+      }
+      return null;
+    })();
+
+    const depEnCatalogo =
+      (idDepObjetivo != null
+        ? dependencias.find((d) => Number(d.idDependencia) === Number(idDepObjetivo))
+        : null) ||
+      (comisionado?.idDependencia == null && dependenciaId
+        ? dependencias.find(
+            (d) =>
+              d.codDependencia === dependenciaId ||
+              String(d.idDependencia) === String(dependenciaId),
+          )
+        : null) ||
+      null;
+
+    const depUsuarioCoincide =
+      usuarioActual?.dependencia &&
+      (idDepObjetivo == null ||
+        Number(usuarioActual.dependencia.idDependencia) === Number(idDepObjetivo))
         ? {
             codDependencia: usuarioActual.dependencia.codDependencia,
             nomDependencia: usuarioActual.dependencia.nomDependencia,
@@ -2513,22 +2568,30 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
             dirDependencia: null,
             dirEmail: null,
           }
-        : null);
+        : null;
+
+    const depMatch = depEnCatalogo || depUsuarioCoincide;
+
+    const depNombreComisionadoDirecto =
+      comisionado?.nomDependencia ||
+      comisionado?.dependencia ||
+      '';
 
     const depNombre =
       depMatch?.nomDependencia ||
-      (comisionado as any)?.dependencia ||
-      (comisionado as any)?.nomDependencia ||
+      depNombreComisionadoDirecto ||
+      (idDepObjetivo != null ? `Dependencia ${idDepObjetivo}` : '') ||
       (typeof viaticosService?.resolverNombreDependencia === 'function'
         ? viaticosService.resolverNombreDependencia(comisionado)
         : '') ||
       'Sede Central';
     const depCodigo =
       depMatch?.codDependencia ||
-      (dependenciaId
+      comisionado?.codDependencia ||
+      (idDepObjetivo != null
+        ? String(idDepObjetivo)
+        : dependenciaId
         ? String(dependenciaId)
-        : comisionado?.idDependencia
-        ? String(comisionado.idDependencia)
         : '');
     const depUbicacion = (depMatch as any)?.dirDependencia || null;
     const depEmail = (depMatch as any)?.dirEmail || null;
@@ -3514,11 +3577,15 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
                         disabled={!puedeElegirDependencia()}
                         emptyText="No hay dependencias registradas"
                       />
-                      {infoComisionadoCompleta.depNombre && (
-                        <p className="text-[11px] text-slate-500 mt-1">
-                          {infoComisionadoCompleta.depNombre}
-                        </p>
-                      )}
+                      {(() => {
+                        const depSel = dependencias.find((d) => Number(d.idDependencia) === Number(idDependenciaActual));
+                        const nombreSel = depSel?.nomDependencia || depEnlaceActual?.nomDependencia || infoComisionadoCompleta.depNombre;
+                        return nombreSel ? (
+                          <p className="text-[11px] text-slate-500 mt-1">
+                            {nombreSel}
+                          </p>
+                        ) : null;
+                      })()}
                       <p className="text-[11px] text-slate-500 mt-1">
                         Los cargos disponibles se actualizarán según la dependencia seleccionada.
                       </p>

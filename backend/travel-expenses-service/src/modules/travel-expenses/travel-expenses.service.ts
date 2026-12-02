@@ -1644,21 +1644,45 @@ export class TravelExpensesService implements OnModuleInit {
     let alertaDependencia: string | null = null;
     let nombreDepEnlace: string | null = null;
     let codDepEnlace: string | null = null;
-    if (depEsperada != null && !isNaN(depEsperada) && depEsperada > 0) {
+    const cacheDependencias = new Map<
+      number,
+      { nomDependencia: string | null; codDependencia: string | null }
+    >();
+    const obtenerInfoDependencia = async (
+      idDep: number | null | undefined,
+    ): Promise<{ nomDependencia: string | null; codDependencia: string | null }> => {
+      const idNum = idDep != null ? Number(idDep) : NaN;
+      if (isNaN(idNum) || idNum <= 0) {
+        return { nomDependencia: null, codDependencia: null };
+      }
+      if (cacheDependencias.has(idNum)) {
+        return cacheDependencias.get(idNum)!;
+      }
       try {
         const depRow = await this.dataSource.query(
           `SELECT nom_dependencia, cod_dependencia FROM auth.dependencias WHERE id_dependencia = $1 LIMIT 1`,
-          [depEsperada],
+          [idNum],
         );
-        if (depRow?.[0]) {
-          nombreDepEnlace = depRow[0].nom_dependencia || null;
-          codDepEnlace = depRow[0].cod_dependencia || null;
-        }
+        const info = {
+          nomDependencia: depRow?.[0]?.nom_dependencia || null,
+          codDependencia: depRow?.[0]?.cod_dependencia || null,
+        };
+        cacheDependencias.set(idNum, info);
+        return info;
       } catch (err: any) {
         this.logger.debug?.(
-          `[consultarComisionado] Error buscando dependencia ${depEsperada}: ${err?.message}`,
+          `[consultarComisionado] Error buscando dependencia ${idNum}: ${err?.message}`,
         );
+        const empty = { nomDependencia: null, codDependencia: null };
+        cacheDependencias.set(idNum, empty);
+        return empty;
       }
+    };
+
+    if (depEsperada != null && !isNaN(depEsperada) && depEsperada > 0) {
+      const infoDepEnlace = await obtenerInfoDependencia(depEsperada);
+      nombreDepEnlace = infoDepEnlace.nomDependencia;
+      codDepEnlace = infoDepEnlace.codDependencia;
     }
 
     const adjuntarSolicitudesPendientes = async (com: ComisionadoEntity) => {
@@ -1684,6 +1708,15 @@ export class TravelExpensesService implements OnModuleInit {
             esPrincipal: true,
           },
         ];
+      }
+      if (com.idDependencia != null && Number(com.idDependencia) > 0) {
+        const infoDepCom = await obtenerInfoDependencia(com.idDependencia);
+        if (infoDepCom.nomDependencia) {
+          com.nomDependencia = infoDepCom.nomDependencia;
+        }
+        if (infoDepCom.codDependencia) {
+          com.codDependencia = infoDepCom.codDependencia;
+        }
       }
       if (alertaDependencia) {
         (com as any).alertaDependencia = alertaDependencia;
@@ -1734,7 +1767,11 @@ export class TravelExpensesService implements OnModuleInit {
       if (!estaVencido) {
         if (depEsperada != null && !isNaN(depEsperada) && depEsperada > 0) {
           if (comisionadoLocal.idDependencia != null && Number(comisionadoLocal.idDependencia) !== depEsperada) {
-            alertaDependencia = `El comisionado con documento ${doc} está registrado con dependencia ${comisionadoLocal.idDependencia}, la cual difiere de la dependencia del enlace (${nombreDepEnlace || depEsperada}). Los aprobadores y validadores verificarán la pertinencia de la comisión.`;
+            const infoDepCom = await obtenerInfoDependencia(comisionadoLocal.idDependencia);
+            const etiquetaDepCom = infoDepCom.nomDependencia
+              ? `${comisionadoLocal.idDependencia} (${infoDepCom.nomDependencia})`
+              : `${comisionadoLocal.idDependencia}`;
+            alertaDependencia = `El comisionado con documento ${doc} está registrado con dependencia ${etiquetaDepCom}, la cual difiere de la dependencia del enlace (${nombreDepEnlace || depEsperada}). Los aprobadores y validadores verificarán la pertinencia de la comisión.`;
             this.logger.warn(`[consultarComisionado] ${alertaDependencia}`);
           } else if (comisionadoLocal.idDependencia == null) {
             comisionadoLocal.idDependencia = depEsperada;
@@ -1875,7 +1912,11 @@ export class TravelExpensesService implements OnModuleInit {
         idDepPersona != null &&
         Number(idDepPersona) !== depEsperada
       ) {
-        alertaDependencia = `El comisionado con documento ${doc} está asignado en auth.personas a la dependencia ${idDepPersona}, la cual difiere de la del enlace (${nombreDepEnlace || depEsperada}). Los aprobadores y validadores verificarán la pertinencia de la comisión.`;
+        const infoDepPersona = await obtenerInfoDependencia(idDepPersona);
+        const etiquetaDepPersona = infoDepPersona.nomDependencia
+          ? `${idDepPersona} (${infoDepPersona.nomDependencia})`
+          : `${idDepPersona}`;
+        alertaDependencia = `El comisionado con documento ${doc} está asignado en auth.personas a la dependencia ${etiquetaDepPersona}, la cual difiere de la del enlace (${nombreDepEnlace || depEsperada}). Los aprobadores y validadores verificarán la pertinencia de la comisión.`;
         this.logger.warn(`[consultarComisionado] ${alertaDependencia}`);
       }
 
