@@ -22,8 +22,6 @@ import { join } from 'path';
 import { getHiringAccess } from '../../auth/hiring-access';
 import { MIME_DOCUMENTOS, MIME_IMAGENES, opcionesDeCarga, sha256Archivo, STORAGE_PATH } from '../archivos';
 import {
-  AsignarLiquidacionDto,
-  DecidirLiquidacionDto,
   DesistirLiquidacionDto,
   DevolverAlAreaDto,
   EvidenciaSecopDto,
@@ -32,6 +30,7 @@ import {
   RecibirLiquidacionPasadoDto,
   ReenviarLiquidacionDto,
 } from './dto/tramites-liquidacion.dto';
+import { AsignarPuestosDto, DecidirEnTramiteDto } from '../tramites-cadena/dto';
 import { ArchivoSubido, TramitesLiquidacionService } from './tramites-liquidacion.service';
 
 const CARGA = opcionesDeCarga(MIME_DOCUMENTOS, 'Los documentos se cargan en PDF, Word o Excel');
@@ -114,6 +113,15 @@ export class TramitesLiquidacionController {
     return this.service.bandeja(getHiringAccess(req));
   }
 
+  @Get('tramites-liquidacion/contrato')
+  @ApiOperation({
+    summary: 'Buscar un contrato de la plataforma por número',
+    description: 'Para radicar su liquidación o su cierre desde la bandeja; lo demás lo dice la situación del proceso.',
+  })
+  buscarContrato(@Query('numero') numero: string) {
+    return this.service.buscarContrato(numero);
+  }
+
   @Get('tramites-liquidacion/contrato-pasado')
   @ApiOperation({ summary: 'Datos y documentos que se piden para la liquidación o el cierre de un contrato pasado' })
   paraRadicarPasado(@Query('clase') clase: string) {
@@ -187,8 +195,8 @@ export class TramitesLiquidacionController {
   }
 
   @Post('tramites-liquidacion/:id/asignar')
-  @ApiOperation({ summary: 'El asignador líder elige al abogado; queda como la líder del trámite' })
-  asignar(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AsignarLiquidacionDto, @Req() req: any) {
+  @ApiOperation({ summary: 'El asignador líder ocupa los puestos del trámite; en la liquidación abre la revisión' })
+  asignar(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AsignarPuestosDto, @Req() req: any) {
     return this.service.asignar(id, dto, getHiringAccess(req));
   }
 
@@ -199,9 +207,30 @@ export class TramitesLiquidacionController {
   }
 
   @Post('tramites-liquidacion/:id/decidir')
-  @ApiOperation({ summary: 'Aprobar o devolver el escalón pendiente (liquidación)' })
-  decidir(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DecidirLiquidacionDto, @Req() req: any) {
+  @ApiOperation({ summary: 'Aprobar o devolver (al que envió o a un escalón anterior) el escalón pendiente (liquidación)' })
+  decidir(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DecidirEnTramiteDto, @Req() req: any) {
     return this.service.decidir(id, dto, getHiringAccess(req));
+  }
+
+  @Post('tramites-liquidacion/:id/correccion')
+  @UseInterceptors(FileInterceptor('file', CARGA))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'El escalón que revisa corrige un documento',
+    description: 'Solo si su escalón corrige. Sin requisitoId se corrige el acta. La nota se le cuenta al área.',
+  })
+  corregir(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body('nota') nota: string | undefined,
+    @Body('requisitoId') requisitoId: string | undefined,
+    @UploadedFile() file: any,
+    @Req() req: any,
+  ) {
+    exigirArchivo(file, 'el documento corregido');
+    return conArchivos([file], async ([archivo]) => {
+      if (!nota?.trim()) throw new BadRequestException('Di qué corregiste');
+      return this.service.corregir(id, { nota, requisitoId: requisitoId?.trim() || undefined }, archivo, getHiringAccess(req));
+    });
   }
 
   @Post('tramites-liquidacion/:id/reenviar')

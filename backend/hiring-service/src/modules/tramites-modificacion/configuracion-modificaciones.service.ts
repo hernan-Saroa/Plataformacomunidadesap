@@ -1,21 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
-import {
-  CadenaModificacion,
-  CampoContratoPasado,
-  FaseCadenaModificacion,
-  TipoDeModificacion,
-} from '../../entities/tramite-modificacion.entity';
+import { CampoContratoPasado, TipoDeModificacion } from '../../entities/tramite-modificacion.entity';
 import { codigoDeCampo } from './contrato-pasado';
-import {
-  GuardarCadenaModificacionDto,
-  GuardarCampoContratoPasadoDto,
-  GuardarTipoModificacionDto,
-} from './dto/tramites-modificacion.dto';
-import { validarCadena } from './reglas';
-
-const FASES: FaseCadenaModificacion[] = ['REVISION', 'VISTO_BUENO'];
+import { GuardarCampoContratoPasadoDto, GuardarTipoModificacionDto } from './dto/tramites-modificacion.dto';
 
 /** MAYÚSCULAS, sin tildes y con guiones bajos: el código de un tipo nuevo. */
 export function normalizarCodigo(codigo: string): string {
@@ -29,8 +17,8 @@ export function normalizarCodigo(codigo: string): string {
 }
 
 /**
- * Configuración del módulo de Modificaciones (150): el catálogo de tipos y las
- * dos cadenas.
+ * Configuración del módulo de Modificaciones (150): el catálogo de tipos. Las
+ * cadenas se eligen en Configuración › Trámites (157).
  *
  * Los tipos se crean sin migración, pero su efecto sale de una lista cerrada:
  * es lo que el código sabe aplicarle al contrato. Un tipo nuevo como
@@ -85,28 +73,6 @@ export class ConfiguracionModificacionesService {
     if (!tipo) throw new NotFoundException('El tipo de modificación no existe');
     tipo.activo = false;
     return repo.save(tipo);
-  }
-
-  cadenas() {
-    return this.dataSource.getRepository(CadenaModificacion).find({ order: { fase: 'DESC' } });
-  }
-
-  async guardarCadena(fase: string, dto: GuardarCadenaModificacionDto, quien: string) {
-    if (!FASES.includes(fase as FaseCadenaModificacion)) {
-      throw new NotFoundException('La cadena es la de revisión o la de visto bueno');
-    }
-    const { escalones, problemas } = validarCadena(dto.escalones);
-    if (problemas.length) throw new BadRequestException(problemas.join('. '));
-
-    const repo = this.dataSource.getRepository(CadenaModificacion);
-    const cadena = (await repo.findOne({ where: { fase: fase as FaseCadenaModificacion } })) ??
-      repo.create({ fase: fase as FaseCadenaModificacion });
-    cadena.escalones = escalones;
-    cadena.confirmado = true;
-    cadena.updatedBy = quien;
-    cadena.updatedAt = new Date();
-    // Las rondas abiertas conservan la copia con la que empezaron.
-    return repo.save(cadena);
   }
 
   // ------------------------------------------------ contratos pasados (156) --

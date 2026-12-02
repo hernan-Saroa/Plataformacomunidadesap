@@ -497,6 +497,7 @@ export function PanelAdjudicacion({ procesoId, onCambio }: Props) {
 
           {laAudiencia && (
             <BotonSecundario
+              peligro
               icono={<Undo2 className="w-3.5 h-3.5" />}
               onClick={anularAudiencia}
               disabled={guardando}
