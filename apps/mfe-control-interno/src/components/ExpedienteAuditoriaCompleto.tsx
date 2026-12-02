@@ -3102,7 +3102,7 @@ function TabGeneral({
       </div>
 
       {/* â•â•â•â•â•â•â• FILA 3: Objetivos + Criterios + Normatividad (3 cols) â•â•â•â•â•â•â• */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
         {/* Objetivos */}
         <Card className="p-5">
@@ -3113,14 +3113,8 @@ function TabGeneral({
           {renderEditableArray('Objetivos de la Auditoría', 'objetivos', isEditing ? editData.objetivos : auditoria.objetivos || [], 'bg-blue-50 text-blue-700')}
         </Card>
 
-        {/* Criterios */}
-        <Card className="p-5">
-          <h4 className="text-xs font-black text-gray-500 mb-3 flex items-center gap-2 tracking-wider uppercase">
-            <CheckSquare className="w-4 h-4 text-purple-600" />
-            Criterios ({(isEditing ? editData.criteriosAuditoria : auditoria.criteriosAuditoria)?.length || 0})
-          </h4>
-          {renderEditableArray('Criterios de Auditoría', 'criteriosAuditoria', isEditing ? editData.criteriosAuditoria : auditoria.criteriosAuditoria || [], 'bg-purple-50 text-purple-700')}
-        </Card>
+        {/* Sin "Criterios": se quitaron de la programación (EFDS-2454) y tampoco se editan aquí (EFDS-2506).
+            Los criterios guardados antes del cambio se conservan: editData los sigue enviando al guardar. */}
 
         {/* Normatividad */}
         <Card className="p-5">
