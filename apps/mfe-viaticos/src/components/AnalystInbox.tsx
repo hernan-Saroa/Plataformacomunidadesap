@@ -266,17 +266,40 @@ export default function AnalystInbox() {
     return tipo === 'CONTRATISTA' && facturador;
   };
 
+  const esDevolucionSubdireccion = (s: SolicitudListaResponse): boolean => {
+    if (s.origenDevolucion === 'SUBDIRECCION') return true;
+    if (s.tipoDevolucion && /subdirecci[oó]n/i.test(s.tipoDevolucion)) return true;
+    if (s.estadoSolicitud === 'DEVUELTA') return false;
+    const obsAut = s.observacionesAutorizacion;
+    if (!obsAut) return false;
+    const tsAut = s.fechaAutorizacion ? new Date(s.fechaAutorizacion).getTime() : 0;
+    const tsRev = s.fechaSegundaRevision ? new Date(s.fechaSegundaRevision).getTime() : 0;
+    return !tsRev || tsAut >= tsRev;
+  };
+
+  const obtenerTipoDevolucion = (s: SolicitudListaResponse): string => {
+    if (s.tipoDevolucion) return s.tipoDevolucion;
+    if (s.estadoSolicitud === 'DEVUELTA') return 'Devuelta a Enlace';
+    if (esDevolucionSubdireccion(s)) return 'Devuelta por Subdirección de Gestión Corporativa';
+    if (s.origenDevolucion === 'DIRECCION_NACIONAL') return 'Devuelta por Dirección Nacional';
+    return 'Devuelta por Control Viáticos';
+  };
+
   const obtenerResponsableDevolucion = (s: SolicitudListaResponse): string => {
+    if (s.responsableDevolucionNombre) return s.responsableDevolucionNombre;
+    if (s.estadoSolicitud === 'DEVUELTA') return 'Analista de Viáticos';
+    if (esDevolucionSubdireccion(s)) return 'Subdirección de Gestión Corporativa';
+    if (s.origenDevolucion === 'DIRECCION_NACIONAL') return 'Dirección Nacional';
     if (s.revisorControlNombre) return s.revisorControlNombre;
     if (s.revisorControl?.username) return s.revisorControl.username;
     if (s.estadoSolicitud === 'EN_VERIFICACION') return 'Revisor de Control Viáticos';
-    if (s.estadoSolicitud === 'DEVUELTA') return 'Analista de Viáticos';
     return 'Equipo de Viáticos';
   };
 
   const obtenerMotivoDevolucion = (s: SolicitudListaResponse): string => {
     return (
       s.motivoDevolucion ||
+      s.observacionesAutorizacion ||
       (s as any).observacionesSegundaRevision ||
       'Devolución registrada para subsanación de observaciones.'
     );
@@ -304,6 +327,14 @@ export default function AnalystInbox() {
 
   const handleRefrescar = () => {
     void cargarSolicitudes();
+    if (modalAbierta && solicitudModal?.id) {
+      void viaticosService
+        .obtenerSolicitudCompleta(solicitudModal.id)
+        .then((full) => {
+          if (full) setSolicitudModal(full);
+        })
+        .catch(() => {});
+    }
     setMensajeExito('Expediente actualizado y sincronizado correctamente.');
     setTimeout(() => setMensajeExito(null), 4000);
   };
@@ -613,11 +644,12 @@ export default function AnalystInbox() {
                 const responsable = obtenerResponsableDevolucion(s);
                 const motivo = obtenerMotivoDevolucion(s);
                 const esFacturador = esContratistaFacturador(s);
-                const tipoPaso =
-                  s.estadoSolicitud === 'DEVUELTA'
-                    ? 'Devuelta a Enlace'
-                    : 'Devuelta por Control Viáticos';
-                const fechaDev = s.fechaSegundaRevision || s.actualizadoEn;
+                const tipoPaso = obtenerTipoDevolucion(s);
+                const esSubdir = esDevolucionSubdireccion(s);
+                const fechaDev =
+                  s.fechaDevolucion ||
+                  (esSubdir ? s.fechaAutorizacion : s.fechaSegundaRevision) ||
+                  s.actualizadoEn;
 
                 return (
                   <tr key={s.id} className="border-b border-slate-100 hover:bg-rose-50/30 transition-colors">
@@ -713,7 +745,7 @@ export default function AnalystInbox() {
                             type="button"
                             onClick={() => handleIniciarAuditoria(s)}
                             className="inline-flex items-center gap-1 px-3 py-1.5 bg-rose-600 text-white rounded-lg hover:bg-rose-700 transition-colors text-[11px] font-semibold shadow-xs"
-                            title="Devuelta por Control Viáticos al analista para subsanar observaciones"
+                            title={`${tipoPaso} al analista para subsanar observaciones`}
                           >
                             <FileText className="w-3.5 h-3.5" />
                             <span>Subsanar / Auditar</span>

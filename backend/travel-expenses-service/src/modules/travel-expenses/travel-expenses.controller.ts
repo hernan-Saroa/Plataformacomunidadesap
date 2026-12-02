@@ -462,8 +462,12 @@ export class TravelExpensesController {
     } catch {
       // Si la consulta en auth falla o no está disponible, continuar con los datos del comisionado
     }
+    const comisionadoPayload =
+      comisionado && typeof (comisionado as any).toJSON === 'function'
+        ? (comisionado as any).toJSON()
+        : comisionado;
     return {
-      ...comisionado,
+      ...comisionadoPayload,
       ...estadoUsuario,
     };
   }
@@ -641,7 +645,12 @@ export class TravelExpensesController {
   }
 
   @Post('requests/:id/documentos')
-  @Permissions('travel_expenses:create_request')
+  @Permissions(
+    'travel_expenses:create_request',
+    'travel_expenses:verify_request',
+    'travel_expenses:export_siif',
+    'travel_expenses:read_assigned',
+  )
   @UseInterceptors(
     FileInterceptor('archivo', {
       storage: multer.diskStorage({
