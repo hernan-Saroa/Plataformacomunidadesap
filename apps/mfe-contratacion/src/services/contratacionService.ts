@@ -197,6 +197,7 @@ import {
   TramiteModificacionDetalle,
   TramiteLiquidacionDetalle,
   TramiteLiquidacionResumen,
+  ProcesoPorLiquidar,
   SituacionTramiteLiquidacion,
   EvidenciaSecop,
   TramiteModificacionResumen,
@@ -2606,6 +2607,9 @@ export const contratacionService = {
   },
 
   bandejaLiquidaciones: () => pedir<TramiteLiquidacionResumen[]>('/tramites-liquidacion'),
+
+  /** Procesos en la etapa 9 sin liquidación ni cierre radicados: se radican desde la bandeja. */
+  procesosPorLiquidar: () => pedir<ProcesoPorLiquidar[]>('/tramites-liquidacion/por-radicar'),
 
   /** Datos y documentos que se piden para la liquidación o el cierre de un contrato pasado (156). */
   paraRadicarLiquidacionPasado: (clase: 'LIQUIDACION' | 'CIERRE') =>
