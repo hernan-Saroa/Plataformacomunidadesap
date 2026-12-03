@@ -18,7 +18,7 @@ import { RundConfirmarEliminacion, type ConfirmacionEliminar } from './RundConfi
 import { RundExtractionPanel } from './RundExtractionPanel';
 import { RundDatosCargaOriginal } from './RundDatosCargaOriginal';
 import { RundSoportesCodificacion } from './RundSoportesCodificacion';
-import { canUploadRundField, groupRundEvidenceOptions, hasRundData, RUND_STANDALONE_SUPPORTS } from '../../../utils/rundEvidenceData';
+import { canUploadRundField, estadoDatoSoporte, groupRundEvidenceOptions, hasRundData, RUND_STANDALONE_SUPPORTS } from '../../../utils/rundEvidenceData';
 import { rundActorName } from '../../../utils/rundActorName';
 import { rundReviewStatus } from '../../../utils/rundReviewStatus';
 import { canReturnRundBlock } from '../../../utils/rundReturnEligibility';
@@ -35,7 +35,7 @@ import { RUND_CARPETA_ORDEN, rundCarpeta } from '../../../utils/rundCarpetas';
 import { RUND_MAX_ARCHIVO_BYTES, RUND_MAX_ARCHIVO_MB, rundCheckpointEvidences, rundDocumentDecision, rundEvidenceDecision } from '../../../utils/rundEvidenceRules';
 import { auditCambiosOf, formatAuditValue } from './rundAuditCambios';
 import { formatFechaPrueba } from '../../../utils/rundPeriodoPrueba';
-import { esSoporteDeTitulo, NIVEL_TITULO_POR_SOPORTE } from '../../../utils/rundSoportesTabla';
+import { esSoporteDeTitulo, motivoDatoSoporte, NIVEL_TITULO_POR_SOPORTE } from '../../../utils/rundSoportesTabla';
 
 // ============================================================================
 // CATALOGO BR-039 / RUND CONSTANTS
@@ -600,15 +600,24 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
 
   /** Without a target the file is added as another evidence; with one, that exact evidence gets a new version. */
   const handleUploadFile = async (file: File, tipoSoporte: string, campo: string, replaceTarget?: any, titulo?: string) => {
-    if (!canManageSupport(tipoSoporte) || rundActionLoading || loadingRund || loadError) return;
+    if (rundActionLoading || loadingRund || loadError) return;
+    if (!canManageSupport(tipoSoporte)) {
+      toast.error('Tu rol no tiene permiso para cargar este soporte.');
+      return;
+    }
     // Legacy evidences only have a folder file: they are replaced through their review row.
     const replaceDocumentId = replaceTarget?.documento_perfil_id;
     const replaceLegacySupportId = replaceTarget && !replaceDocumentId ? replaceTarget.id : undefined;
     const field = CATALOGO_BR039[selectedRundBloque]?.campos.find(item => item.campo === campo && item.tipoSoporte === tipoSoporte);
+    if (!field) {
+      toast.error('El soporte seleccionado no está disponible en esta sección.');
+      return;
+    }
     // Con título escrito en el formulario el backend registra el dato antes del soporte.
     const tituloEscrito = esSoporteDeTitulo(tipoSoporte) ? titulo?.trim() : '';
-    if (!field || (!tituloEscrito && !canUploadRundField(selectedRundBloque, field, tarjetaRund))) {
-      toast.error('Registre primero el dato de la fila antes de cargar su soporte.');
+    const estadoDato = estadoDatoSoporte(selectedRundBloque, field, tarjetaRund);
+    if (!tituloEscrito && estadoDato !== 'disponible') {
+      toast.error(motivoDatoSoporte([field.campo], estadoDato === 'restringido'));
       return;
     }
     if (!file.name.toLowerCase().endsWith('.pdf') || file.type !== 'application/pdf' || file.size > RUND_MAX_ARCHIVO_BYTES) {
@@ -860,14 +869,16 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
     .filter((field, index, all) => field.tipoSoporte && all.findIndex(item => item.tipoSoporte === field.tipoSoporte) === index)
     .map(field => {
       const fields = activeConfig.campos.filter(item => item.tipoSoporte === field.tipoSoporte);
-      const uploadField = fields.find(item => canUploadRundField(selectedRundBloque, item, tarjetaRund));
+      const datos = fields.map(item => ({ campo: item, estado: estadoDatoSoporte(selectedRundBloque, item, tarjetaRund) }));
+      const uploadField = datos.find(item => item.estado === 'disponible')?.campo;
+      const camposRestringidos = datos.filter(item => item.estado === 'restringido').map(item => item.campo.campo);
       // Diplomas de nivel: cada título registrado (precargado y adicionales) es una fila de la tabla.
       const nivelTitulo = selectedRundBloque === 'FORMACION' ? NIVEL_TITULO_POR_SOPORTE[field.tipoSoporte] : undefined;
       const precargado = nivelTitulo ? getDatoExtraido('FORMACION', field.campo, tarjetaRund) : null;
       const titulos = nivelTitulo
         ? [...(hasRundData(precargado) ? [String(precargado)] : []), ...titulosAdicionalesDeCampos(tarjetaRund?.bloques?.FORMACION?.campos, nivelTitulo)]
         : undefined;
-      return { field, fields, uploadField: uploadField || field, canUpload: !!uploadField, titulos,
+      return { field, fields, uploadField: uploadField || field, canUpload: !!uploadField, camposRestringidos, titulos,
         dataSummary: fields.map(item => getDatoExtraido(selectedRundBloque, item.campo, tarjetaRund))
           .filter(value => hasRundData(value)).join(' · '),
         canManage: canManageSupport(field.tipoSoporte),

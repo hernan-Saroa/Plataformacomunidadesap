@@ -52,7 +52,7 @@ describe('Carga masiva de soportes — botón y simulación', () => {
     expect(screen.getByRole('alert').textContent).toContain('máximo 300');
   });
 
-  it('explica el dato requerido, el permiso y el archivo ya existente en Novedades talento humano', () => {
+  it('explica el destino, el dato, el permiso y el duplicado, y solo envía el soporte habilitado', async () => {
     const existing = '2006_2_NOMBRAMIENTO_PRUEBA.pdf';
     const { dialogo, onSubir } = abrir({ bloque: 'VINCULACION', etiquetaCarpeta: '10 Novedades talento humano', grupos: [
       grupo('resolucion_puntaje_salarial', 'Puntaje salarial'),
@@ -66,9 +66,14 @@ describe('Carga masiva de soportes — botón y simulación', () => {
     expect(screen.getByRole('row', { name: /PUNTAJES_DEFINITIVOS/ }).textContent).toContain('Resolución de puntaje salarial');
     expect(screen.getByRole('row', { name: /NOMBRAMIENTO/ }).textContent).toContain('Advertencia: Ya existe un documento con ese nombre');
     expect(screen.getByRole('row', { name: /RESUELVEN_RECURSOS/ }).textContent).toContain('Este soporte requiere un dato disponible en «Situación administrativa».');
+    expect(screen.getByRole('row', { name: /RESUELVEN_RECURSOS/ }).textContent).toContain('Asignado por defecto según el nombre.');
     expect(screen.getByRole('row', { name: /CONTRATO_PRUEBA/ }).textContent).toContain('Tu rol no tiene permiso para cargar este soporte.');
-    expect(screen.getByRole('button', { name: 'Cargar 1 archivo' })).toBeTruthy();
     expect(onSubir).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cargar 1 archivo' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('Resultado: 1 cargado'));
+    expect(onSubir).toHaveBeenCalledTimes(1);
+    expect(onSubir).toHaveBeenCalledWith(expect.objectContaining({ name: '2006_1_PUNTAJES_DEFINITIVOS_PRUEBA.pdf' }),
+      expect.objectContaining({ field: expect.objectContaining({ tipoSoporte: 'resolucion_puntaje_salarial' }) }), expect.anything());
   });
 });
 

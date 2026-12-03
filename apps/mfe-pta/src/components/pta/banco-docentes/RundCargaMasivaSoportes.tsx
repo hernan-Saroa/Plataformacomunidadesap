@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FolderUp } from 'lucide-react';
 import type { RundSupportGroup } from './RundSupportList';
-import { esSoporteDeTitulo, nomenclaturaSoporte } from '../../../utils/rundSoportesTabla';
+import { motivoCargaSoporte, nomenclaturaSoporte } from '../../../utils/rundSoportesTabla';
 import {
   CARPETAS_SIN_NOMENCLATURA_OBLIGATORIA, descripcionCargaMasiva, planificarCarga, resumenPlan, type GrupoCarga,
 } from '../../../utils/rundCargaMasivaSoportes';
@@ -30,13 +30,6 @@ type Resultado = 'pendiente' | 'cargando' | 'cargado' | { error: string };
 
 const nombreDe = (evidencia: any): string => String(evidencia?.nombre_archivo || evidencia?.nombreArchivo || '');
 
-function motivoBloqueo(grupo: RundSupportGroup) {
-  if (!grupo.canManage) return 'Tu rol no tiene permiso para cargar este soporte.';
-  if (grupo.canUpload || esSoporteDeTitulo(grupo.field.tipoSoporte)) return undefined;
-  const campos = grupo.fields.map(field => `«${field.campo}»`).join(' o ');
-  return `Este soporte requiere un dato disponible en ${campos}. Revísalo en Editar datos.`;
-}
-
 export function RundCargaMasivaSoportes({ bloque, etiquetaCarpeta, grupos, disabled, onSubir, onTerminado }: Props) {
   const [abierto, setAbierto] = useState(false);
   const [archivos, setArchivos] = useState<File[]>([]);
@@ -52,7 +45,7 @@ export function RundCargaMasivaSoportes({ bloque, etiquetaCarpeta, grupos, disab
     tipoSoporte: grupo.field.tipoSoporte,
     nombresArchivo: grupo.evidences.map(nombreDe).filter(Boolean),
     titulos: grupo.titulos,
-    motivoBloqueo: motivoBloqueo(grupo),
+    motivoBloqueo: motivoCargaSoporte(grupo),
   })), [grupos]);
 
   const planActual = useMemo(() => planificarCarga(bloque, archivos, gruposCarga), [bloque, archivos, gruposCarga]);
@@ -176,7 +169,7 @@ export function RundCargaMasivaSoportes({ bloque, etiquetaCarpeta, grupos, disab
                       return (
                         <tr key={item.nombre} data-estado={estado.clase}>
                           <td className="rund-carga-masiva__archivo">{item.nombre}</td>
-                          <td>{destino(item)}</td>
+                          <td>{destino(item)}{item.notaDestino && <small>{item.notaDestino}</small>}</td>
                           <td>
                             {item.tituloExistente && <span>Título: {item.tituloExistente}</span>}
                             {item.tituloNuevo && <span>Se registrará el título «{item.tituloNuevo}». Puede editarlo luego desde la tabla.</span>}

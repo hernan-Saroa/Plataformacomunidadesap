@@ -27,6 +27,7 @@ export type ArchivoPlan = {
   tipoSoporte?: string;
   /** Etiqueta legible del soporte destino. */
   soporte?: string;
+  notaDestino?: string;
   /** Posición dentro del soporte (1.1.2 → 2). */
   numero?: number;
   /** Título que se registra al cargar, cuando el docente aún no tiene el título de esa posición. */
@@ -38,7 +39,7 @@ export type ArchivoPlan = {
 };
 
 type Analisis =
-  | { ok: true; tipoSoporte: string; soporte: string; numero?: number; nivelNombre?: string; entidad?: string; datos: string[] }
+  | { ok: true; tipoSoporte: string; soporte: string; notaDestino?: string; numero?: number; nivelNombre?: string; entidad?: string; datos: string[] }
   | { ok: false; motivo: string };
 
 /** Carpetas cuya nomenclatura no se exige (08 y 09): se aceptan con cualquier nombre. */
@@ -145,8 +146,12 @@ function analizar(bloque: string, nombreArchivo: string): Analisis {
     const coincide = /^(\d{4})_(\d+)_(.+)$/.exec(nombreNormal);
     if (!coincide) return falla('No cumple la nomenclatura de 10. Use AÑO_FOLIO_CONCEPTO BREVE_APELLIDOS (2007_3_ASCENSO_A_TITULAR_MARIN_TABORDA).');
     if (!anioValido(coincide[1])) return falla(`El año ${coincide[1]} no es válido.`);
-    const concepto = CONCEPTOS_NOVEDAD.find(item => item.patron.test(coincide[3])) ?? { tipoSoporte: 'acto_administrativo_situacion', soporte: 'Acto administrativo de situación' };
-    return { ok: true, tipoSoporte: concepto.tipoSoporte, soporte: concepto.soporte, datos: [`Año ${coincide[1]}`, `Folio ${Number(coincide[2])}`, capitalizado(coincide[3])] };
+    const descripcion = coincide[3];
+    const especifico = CONCEPTOS_NOVEDAD.find(item => item.patron.test(descripcion));
+    const concepto = especifico ?? { tipoSoporte: 'acto_administrativo_situacion', soporte: 'Acto administrativo de situación' };
+    const notaDestino = !especifico && !/(?:^|[_ ])(?:SITUACION|ENCARGO|COMISION|LICENCIA)(?:[_ ]|$)/.test(descripcion)
+      ? 'Asignado por defecto según el nombre. Si corresponde a otro soporte, cárgalo desde su fila.' : undefined;
+    return { ok: true, tipoSoporte: concepto.tipoSoporte, soporte: concepto.soporte, notaDestino, datos: [`Año ${coincide[1]}`, `Folio ${Number(coincide[2])}`, capitalizado(descripcion)] };
   }
 
   return falla('Esta carpeta no admite carga masiva.');
@@ -183,7 +188,8 @@ export function planificarCarga(bloque: string, archivos: File[], grupos: GrupoC
     if (!analisis.ok) return { ...base, estado: 'rechazado' as const, motivo: analisis.motivo };
     const estado = porTipo.get(analisis.tipoSoporte);
     if (!estado) return { ...base, estado: 'rechazado' as const, soporte: analisis.soporte, motivo: `Esta carpeta no tiene espacio para «${analisis.soporte}».` };
-    const comun = { ...base, tipoSoporte: analisis.tipoSoporte, soporte: analisis.soporte, numero: analisis.numero, datos: analisis.datos };
+    const comun = { ...base, tipoSoporte: analisis.tipoSoporte, soporte: analisis.soporte, notaDestino: analisis.notaDestino,
+      numero: analisis.numero, datos: analisis.datos };
     if (estado.nombres.has(clave)) return { ...comun, estado: 'advertencia' as const, motivo: 'Ya existe un documento con ese nombre; no se duplica.' };
     if (estado.grupo.motivoBloqueo) return { ...comun, estado: 'rechazado' as const, motivo: estado.grupo.motivoBloqueo };
 
