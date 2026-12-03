@@ -105,6 +105,16 @@ export class TramitesModificacionController {
     return this.service.paraRadicar();
   }
 
+  @Get('contratos')
+  @Puede('ver', 'MOD')
+  @ApiOperation({
+    summary: 'Contratos que se pueden modificar',
+    description: 'Filtra por número del contrato, radicado del proceso, contratista u objeto.',
+  })
+  contratosModificables(@Query('q') q?: string) {
+    return this.service.contratosModificables(q);
+  }
+
   @Get('contrato')
   @Puede('ver', 'MOD')
   @ApiOperation({

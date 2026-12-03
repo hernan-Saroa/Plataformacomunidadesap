@@ -188,6 +188,7 @@ import {
   RondaDeAprobacion,
   CadenaModificacionConfig,
   ContratoBuscado,
+  ContratoModificable,
   EscalonModificacion,
   GuardarTipoModificacion,
   ParaRadicarModificacion,
@@ -2499,6 +2500,10 @@ export const contratacionService = {
 
   /** Tipos activos y documentos que se piden, para el formulario de radicación. */
   paraRadicarModificacion: () => pedir<ParaRadicarModificacion>('/modificaciones/para-radicar'),
+
+  /** Contratos que se pueden modificar; `q` filtra por número, radicado, contratista u objeto. */
+  contratosModificables: (q: string) =>
+    pedir<ContratoModificable[]>(`/modificaciones/contratos${q ? `?q=${encodeURIComponent(q)}` : ''}`),
 
   /** El contrato de la plataforma con ese número, si lo hay; si no, es una notificación. */
   buscarContratoParaModificar: (numero: string) =>

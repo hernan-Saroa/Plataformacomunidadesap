@@ -35,6 +35,7 @@ import {
   TramiteModificacion,
 } from '../../entities/tramite-modificacion.entity';
 import { ModificacionesService } from '../modificaciones/modificaciones.service';
+import { ESTADOS_QUE_ADMITEN_MODIFICACION } from '../modificaciones/reglas-por-tipo';
 import { Campana } from '../notificaciones/campana';
 import { camposPara, validarDatosPasado } from './contrato-pasado';
 import {
@@ -138,6 +139,37 @@ export class TramitesModificacionService {
         contratoPasado: r.contratoPasado ?? 'AMBOS',
       })),
     };
+  }
+
+  /**
+   * Los contratos de la plataforma que se pueden modificar, para elegir uno.
+   *
+   * Solo los firmados por las dos partes y todavía en ejecución (o suspendidos,
+   * que admiten la reanudación). `texto` filtra por número del contrato,
+   * radicado del proceso, contratista u objeto: la gente busca por lo que
+   * recuerda, no siempre por el número del contrato.
+   */
+  async contratosModificables(texto?: string) {
+    const limpio = (texto ?? '').trim();
+    const patron = limpio ? `%${limpio.replace(/[%_\\]/g, (m) => `\\${m}`)}%` : null;
+
+    const filas: Record<string, any>[] = await this.dataSource.query(
+      `SELECT c.id, c.numero, c.objeto, c.estado, c.valor,
+              c.contratista_nombre AS "contratistaNombre",
+              c.contratista_documento AS "contratistaDocumento",
+              p.radicado AS "radicadoProceso"
+         FROM hiring.contratos c
+         LEFT JOIN hiring.procesos p ON p.id = c.proceso_id
+        WHERE c.estado = ANY($1)
+          AND ($2::text IS NULL
+               OR c.numero ILIKE $2 OR p.radicado ILIKE $2
+               OR c.contratista_nombre ILIKE $2 OR c.contratista_documento ILIKE $2
+               OR c.objeto ILIKE $2)
+        ORDER BY c.generado_at DESC
+        LIMIT 50`,
+      [ESTADOS_QUE_ADMITEN_MODIFICACION, patron],
+    );
+    return filas.map((f) => ({ ...f, valor: Number(f.valor) }));
   }
 
   /**

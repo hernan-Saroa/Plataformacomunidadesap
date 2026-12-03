@@ -6,19 +6,35 @@ import { contratacionService } from '../../services/contratacionService';
 import {
   CambioARadicar,
   ContratoBuscado,
+  ContratoModificable,
   ParaRadicarModificacion,
   TramiteModificacionDetalle,
 } from '../../types';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { hoyEnBogota } from '../shared/fechas';
+import { faltantes, InfoAyuda, minimoCaracteres } from '../shared/InfoAyuda';
 import { CamposContratoPasado, camposQueFaltan, datosParaEnviar, seLePide } from './ContratoPasado';
 
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
-const Etiqueta = ({ htmlFor, children, obligatorio }: { htmlFor: string; children: React.ReactNode; obligatorio?: boolean }) => (
-  <label htmlFor={htmlFor} className="block text-xs font-bold text-gray-600 mb-1.5">
-    {children} {obligatorio && <span className="text-red-600">*</span>}
-  </label>
+const Etiqueta = ({
+  htmlFor,
+  children,
+  obligatorio,
+  ayuda,
+}: {
+  htmlFor: string;
+  children: React.ReactNode;
+  obligatorio?: boolean;
+  /** La explicación del campo, en el icono de información al lado. */
+  ayuda?: React.ReactNode;
+}) => (
+  <div className="flex items-center gap-1 mb-1.5">
+    <label htmlFor={htmlFor} className="block text-xs font-bold text-gray-600">
+      {children} {obligatorio && <span className="text-red-600">*</span>}
+    </label>
+    {ayuda && <InfoAyuda etiqueta={`Ayuda: ${typeof children === 'string' ? children : ''}`}>{ayuda}</InfoAyuda>}
+  </div>
 );
 
 /**
@@ -41,6 +57,8 @@ export function RadicarModificacion({
   const [numero, setNumero] = useState('');
   const [buscado, setBuscado] = useState<ContratoBuscado | null>(null);
   const [buscando, setBuscando] = useState(false);
+  const [filtro, setFiltro] = useState('');
+  const [lista, setLista] = useState<ContratoModificable[] | null>(null);
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [cambios, setCambios] = useState<Record<string, CambioARadicar>>({});
   const [justificacion, setJustificacion] = useState('');
@@ -57,6 +75,22 @@ export function RadicarModificacion({
   }, []);
 
   const pasado = origen === 'PASADO';
+
+  // La lista se pide de nuevo al escribir, con una pausa para no pedir por letra.
+  useEffect(() => {
+    if (pasado) return;
+    let vigente = true;
+    const t = setTimeout(() => {
+      contratacionService
+        .contratosModificables(filtro.trim())
+        .then((l) => vigente && setLista(l))
+        .catch((err: any) => vigente && toast.error('No se pudieron leer los contratos', { description: err.message }));
+    }, 250);
+    return () => {
+      vigente = false;
+      clearTimeout(t);
+    };
+  }, [filtro, pasado]);
   const vinculado = !pasado && buscado?.encontrado ? buscado : null;
   /** Ya se sabe cuál es el contrato: se puede seguir con el resto. */
   const contratoListo = pasado ? numero.trim().length > 0 : !!vinculado;
@@ -69,11 +103,11 @@ export function RadicarModificacion({
     setElegidos([]);
   };
 
-  const buscar = async () => {
-    if (!numero.trim()) return;
+  const elegirContrato = async (c: ContratoModificable) => {
+    setNumero(c.numero);
     setBuscando(true);
     try {
-      setBuscado(await contratacionService.buscarContratoParaModificar(numero.trim()));
+      setBuscado(await contratacionService.buscarContratoParaModificar(c.numero));
       setElegidos([]);
     } catch (err: any) {
       toast.error(err.message);
@@ -263,10 +297,18 @@ export function RadicarModificacion({
       </button>
 
       <section className="bg-white border border-gray-200 rounded-xl px-4 py-4 space-y-3">
-        <h2 className="text-[13px] font-extrabold text-slate-800 m-0">1. Contrato que se modifica</h2>
+        <h2 className="text-[13px] font-extrabold text-slate-800 m-0 flex items-center gap-1.5">
+          1. Contrato que se modifica
+          {pasado && (
+            <InfoAyuda titulo="Se radica como notificación" etiqueta="Cómo sigue la modificación de un contrato pasado">
+              Le llega a la Dirección de Contratación con los datos y los documentos, y el trámite se hace por fuera.
+              Contratación la da por recibida o la rechaza como proceso no válido.
+            </InfoAyuda>
+          )}
+        </h2>
         <div role="radiogroup" aria-label="De dónde es el contrato" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {([
-            ['PLATAFORMA', <Building2 key="p" className="w-4 h-4" />, 'Contrato de la plataforma', 'Se busca por número y la modificación lleva el flujo completo.'],
+            ['PLATAFORMA', <Building2 key="p" className="w-4 h-4" />, 'Contrato de la plataforma', 'Se elige de la lista y la modificación lleva el flujo completo.'],
             ['PASADO', <Archive key="a" className="w-4 h-4" />, 'Contrato pasado', 'Firmado antes de la plataforma: se radica como notificación a Contratación.'],
           ] as const).map(([valor, icono, titulo, ayuda]) => (
             <button
@@ -287,6 +329,71 @@ export function RadicarModificacion({
           ))}
         </div>
 
+        {!pasado && !vinculado && (
+          <>
+            <div>
+              <Etiqueta
+                htmlFor="mod-filtro"
+                ayuda={
+                  <>
+                    Escribe el <strong>número del contrato</strong> (el de la 8.1), el <strong>radicado del proceso</strong>{' '}
+                    (por ejemplo CTO-2026-19101), el nombre o documento del contratista, o parte del objeto.
+                    <p style={{ margin: '6px 0 0' }}>
+                      Solo salen los contratos firmados que siguen en ejecución o suspendidos: los liquidados, cerrados o
+                      terminados ya no se modifican.
+                    </p>
+                  </>
+                }
+              >
+                Buscar el contrato
+              </Etiqueta>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  id="mod-filtro"
+                  className={`${campo} pl-8`}
+                  placeholder="Número del contrato, radicado del proceso, contratista u objeto"
+                  value={filtro}
+                  onChange={(e) => setFiltro(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {lista === null ? (
+              <p className="text-[11.5px] text-slate-500 m-0">Cargando contratos…</p>
+            ) : lista.length === 0 ? (
+              <Aviso tono="aviso" titulo={filtro.trim() ? `Ningún contrato coincide con «${filtro.trim()}»` : 'No hay contratos para modificar'}>
+                Si el contrato se firmó antes de la plataforma, elige «Contrato pasado».
+              </Aviso>
+            ) : (
+              <ul className="border border-gray-200 rounded-lg divide-y divide-gray-100 overflow-y-auto m-0 p-0 list-none" style={{ maxHeight: 320 }}>
+                {lista.map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      disabled={buscando}
+                      onClick={() => elegirContrato(c)}
+                      className="w-full text-left px-3 py-2.5 hover:bg-slate-50 disabled:opacity-60"
+                    >
+                      <span className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="text-[12.5px] font-extrabold text-slate-800">Contrato {c.numero}</span>
+                        <span className="text-[11px] text-slate-500">
+                          {c.radicadoProceso ?? 'sin radicado'} · {c.estado === 'SUSPENDIDO' ? 'Suspendido' : pesos.format(c.valor)}
+                        </span>
+                      </span>
+                      <span className="block text-[11.5px] text-slate-600 mt-0.5">
+                        {c.contratistaNombre} · {c.contratistaDocumento}
+                      </span>
+                      <span className="block text-[11px] text-slate-500 mt-0.5 truncate">{c.objeto}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+
+        {pasado && (
         <div className="flex gap-2 items-end flex-wrap">
           <div className="flex-1" style={{ minWidth: 220 }}>
             <Etiqueta htmlFor="mod-numero" obligatorio>Número del contrato</Etiqueta>
@@ -298,34 +405,37 @@ export function RadicarModificacion({
                 setNumero(e.target.value);
                 setBuscado(null);
               }}
-              onKeyDown={(e) => !pasado && e.key === 'Enter' && buscar()}
             />
           </div>
-          {!pasado && (
-            <BotonSecundario icono={<Search className="w-3.5 h-3.5" />} onClick={buscar} disabled={buscando || !numero.trim()}>
-              Buscar
-            </BotonSecundario>
-          )}
         </div>
+        )}
 
         {vinculado && (
           <Aviso tono="ok" titulo={`Contrato ${vinculado.contrato.numero} en la plataforma: se vincula`}>
             {vinculado.contrato.contratistaNombre} · {pesos.format(vinculado.contrato.valor)} · {vinculado.contrato.objeto}. La
             modificación pasa por revisión, minuta, visto bueno y firma, y al perfeccionarse cambia el contrato. El vínculo
             no se puede hacer después.
+            <div className="mt-2">
+              <BotonSecundario
+                icono={<Search className="w-3.5 h-3.5" />}
+                onClick={() => {
+                  setBuscado(null);
+                  setNumero('');
+                  setElegidos([]);
+                }}
+              >
+                Elegir otro contrato
+              </BotonSecundario>
+            </div>
           </Aviso>
         )}
         {!pasado && buscado && !buscado.encontrado && (
-          <Aviso tono="error" titulo={`No hay un contrato ${buscado.numero} en la plataforma`}>
-            Revisa el número. Si el contrato se firmó antes de la plataforma, elige «Contrato pasado».
+          <Aviso tono="error" titulo={`El contrato ${buscado.numero} ya no está en la plataforma`}>
+            Vuelve a elegirlo de la lista.
           </Aviso>
         )}
         {pasado && (
           <>
-            <Aviso tono="aviso" titulo="Se radica como notificación">
-              Le llega a la Dirección de Contratación con los datos y los documentos, y el trámite se hace por fuera.
-              Contratación la da por recibida o la rechaza como proceso no válido.
-            </Aviso>
             <CamposContratoPasado
               prefijo="mod-pasado"
               campos={camposPasado}
@@ -338,10 +448,12 @@ export function RadicarModificacion({
 
       {contratoListo && (
         <section className="bg-white border border-gray-200 rounded-xl px-4 py-4 space-y-3">
-          <h2 className="text-[13px] font-extrabold text-slate-800 m-0">2. Qué se modifica</h2>
-          <p className="text-[11.5px] text-slate-500 m-0">
-            Puedes marcar varios cambios para una misma minuta. Los que van solos no se combinan.
-          </p>
+          <h2 className="text-[13px] font-extrabold text-slate-800 m-0 flex items-center gap-1.5">
+            2. Qué se modifica
+            <InfoAyuda etiqueta="Cómo se eligen los cambios">
+              Puedes marcar varios cambios para una misma minuta. Los marcados «va sola» no se combinan con otros.
+            </InfoAyuda>
+          </h2>
           <div className="space-y-2">
             {(catalogo?.tipos ?? []).map((t) => {
               const regla = admite(t.codigo);
@@ -372,7 +484,9 @@ export function RadicarModificacion({
           </div>
 
           <div>
-            <Etiqueta htmlFor="mod-justificacion" obligatorio>Justificación</Etiqueta>
+            <Etiqueta htmlFor="mod-justificacion" obligatorio ayuda="Explica por qué se necesita la modificación. Mínimo 10 caracteres.">
+              Justificación
+            </Etiqueta>
             <textarea
               id="mod-justificacion"
               rows={3}
@@ -407,22 +521,21 @@ export function RadicarModificacion({
 
       {contratoListo && (
         <div className="flex items-center gap-3 flex-wrap">
-          <Boton icono={<Send className="w-3.5 h-3.5" />} onClick={radicar} disabled={!listo || enviando}>
+          <Boton
+            icono={<Send className="w-3.5 h-3.5" />}
+            onClick={radicar}
+            disabled={!listo || enviando}
+            falta={[
+              ...faltanDatos.map((d) => `Llenar «${d}» del contrato`),
+              ...faltantes(
+                [elegidos.length > 0, 'Elegir al menos un tipo de modificación'],
+                minimoCaracteres('Escribir la justificación', justificacion, 10),
+              ),
+              ...faltan.map((d) => `Cargar «${d}»`),
+            ]}
+          >
             {enviando ? 'Radicando…' : vinculado ? 'Radicar la modificación' : 'Radicar la notificación'}
           </Boton>
-          {!listo && (
-            <p className="text-[11px] text-slate-500 m-0">
-              {faltanDatos.length
-                ? `Faltan datos del contrato: ${faltanDatos.join(', ')}.`
-                : elegidos.length === 0
-                ? 'Elige al menos un tipo de modificación.'
-                : justificacion.trim().length < 10
-                  ? 'Escribe la justificación.'
-                  : faltan.length
-                    ? `Faltan: ${faltan.join(', ')}.`
-                    : ''}
-            </p>
-          )}
         </div>
       )}
     </div>

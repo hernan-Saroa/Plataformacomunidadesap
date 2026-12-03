@@ -7,6 +7,7 @@ import { TramiteModificacionResumen } from '../../types';
 import { ModuleHeader } from '../shared/ModuleHeader';
 import { momento } from '../shared/fechas';
 import { useAlcance } from '../../auth/alcance';
+import { BuscadorBandeja, coincideBusqueda } from '../shared/BuscadorBandeja';
 import { COLOR_ESTADO, DetalleModificacion } from './DetalleModificacion';
 import { RadicarModificacion } from './RadicarModificacion';
 
@@ -26,6 +27,7 @@ export function VistaModificaciones({ onVerProceso }: { onVerProceso?: (procesoI
   const [abierta, setAbierta] = useState<string | null>(null);
   const [radicando, setRadicando] = useState(false);
   const [filtro, setFiltro] = useState<Filtro>('mias');
+  const [texto, setTexto] = useState('');
 
   const leer = () => {
     setCargando(true);
@@ -54,9 +56,9 @@ export function VistaModificaciones({ onVerProceso }: { onVerProceso?: (procesoI
 
   if (abierta) return <DetalleModificacion id={abierta} onVolver={() => setAbierta(null)} onVerProceso={onVerProceso} />;
 
-  const visibles = lista.filter((t) =>
-    filtro === 'mias' ? t.meToca : filtro === 'abiertas' ? !CERRADAS.includes(t.estado) : true,
-  );
+  const visibles = lista
+    .filter((t) => (filtro === 'mias' ? t.meToca : filtro === 'abiertas' ? !CERRADAS.includes(t.estado) : true))
+    .filter((t) => coincideBusqueda(texto, [t.radicado, t.contratoNumero, t.radicadaPor, ...t.tipos.map((x) => x.nombre)]));
   const pendientes = lista.filter((t) => t.meToca).length;
 
   return (
@@ -73,7 +75,7 @@ export function VistaModificaciones({ onVerProceso }: { onVerProceso?: (procesoI
         }
       />
 
-      <div className="flex gap-2 flex-wrap">
+      <div className="flex gap-2 flex-wrap items-center">
         {([
           ['mias', `Me tocan${pendientes ? ` (${pendientes})` : ''}`],
           ['abiertas', 'En curso'],
@@ -90,13 +92,23 @@ export function VistaModificaciones({ onVerProceso }: { onVerProceso?: (procesoI
             {etiqueta}
           </button>
         ))}
+        <BuscadorBandeja
+          id="mod-bandeja-buscar"
+          valor={texto}
+          onCambiar={setTexto}
+          placeholder="Buscar por radicado, contrato, tipo o quién radicó"
+        />
       </div>
 
       <div className="bg-white border border-gray-200 rounded-xl divide-y divide-gray-100">
         {cargando && <p className="text-[11.5px] text-slate-400 m-0 px-4 py-6">Cargando…</p>}
         {!cargando && visibles.length === 0 && (
           <p className="text-[12px] text-slate-500 m-0 px-4 py-8 text-center">
-            {filtro === 'mias' ? 'No tienes modificaciones pendientes.' : 'No hay modificaciones.'}
+            {texto.trim()
+              ? 'Ninguna modificación coincide con la búsqueda.'
+              : filtro === 'mias'
+                ? 'No tienes modificaciones pendientes.'
+                : 'No hay modificaciones.'}
           </p>
         )}
         {!cargando &&
