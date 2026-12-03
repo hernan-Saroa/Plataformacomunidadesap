@@ -42,6 +42,19 @@ export const NIVEL_TITULO_POR_SOPORTE: Record<string, NivelTitulo> = {
 };
 export const esSoporteDeTitulo = (tipoSoporte: string) => tipoSoporte in NIVEL_TITULO_POR_SOPORTE;
 
+export function motivoDatoSoporte(campos: string[], restringido = false): string {
+  const nombres = campos.map(campo => `«${campo}»`).join(' o ');
+  if (restringido) return `Tu rol no tiene acceso a ${nombres}. Se requiere consultar ese dato para cargar este soporte.`;
+  return `Este soporte requiere un dato disponible en ${nombres}. Revísalo en Editar datos.`;
+}
+
+export function motivoCargaSoporte(grupo: RundSupportGroup): string | undefined {
+  if (!grupo.canManage) return 'Tu rol no tiene permiso para cargar este soporte.';
+  if (grupo.canUpload || esSoporteDeTitulo(grupo.field.tipoSoporte)) return undefined;
+  if (grupo.camposRestringidos?.length) return motivoDatoSoporte(grupo.camposRestringidos, true);
+  return motivoDatoSoporte(grupo.fields.map(field => field.campo));
+}
+
 export type RundEstadoSoporte ='Sin cargar' | 'En revisión' | 'Aprobado' | 'Devuelto';
 
 export type RundFilaSoporte = {

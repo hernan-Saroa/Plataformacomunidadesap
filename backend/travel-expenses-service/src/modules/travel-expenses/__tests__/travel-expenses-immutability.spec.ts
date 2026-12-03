@@ -158,4 +158,75 @@ describe('TravelExpensesService — Inmutabilidad del expediente consolidado', (
       BadRequestException,
     );
   });
+
+  it('debe permitir al analista subir FACTURA (Factura Electrónica) cuando el expediente está SOLICITADO o EN_VERIFICACION (EFDS-1298)', async () => {
+    const solicitudRepo = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 'sol-001',
+        consecutivoUnico: 'COM-2026-0007',
+        estadoSolicitud: 'SOLICITADO',
+      }),
+    };
+    const documentoRepo = {
+      create: jest.fn().mockImplementation((ent) => ent),
+      save: jest.fn().mockImplementation(async (ent) => ({ id: 'doc-fac-1', ...ent })),
+    };
+    const module = await createModule({ solicitudRepo, documentoRepo });
+    const svc = module.get<TravelExpensesService>(TravelExpensesService);
+
+    const result = await svc.subirDocumento('sol-001', {
+      tipoDocumento: 'FACTURA',
+      file: {
+        originalname: 'factura_electronica_prueba.pdf',
+        mimetype: 'application/pdf',
+        filename: 'factura-123.pdf',
+      } as any,
+    });
+
+    expect(result.tipoDocumento).toBe('FACTURA');
+    expect(documentoRepo.save).toHaveBeenCalled();
+  });
+
+  it('debe atribuir tipo y responsable a Subdirección de Gestión Corporativa en obtenerSolicitudesAsignadasAnalista cuando la devolución proviene de Subdirección (EFDS-1298)', async () => {
+    const solicitudRepo = {
+      find: jest.fn().mockResolvedValue([
+        {
+          id: 'sol-dev-subdir',
+          consecutivoUnico: 'COM-2026-0010',
+          estadoSolicitud: 'EN_VERIFICACION',
+          revisorControlId: 'usr-control',
+          revisorControl: { id: 'usr-control', username: 'control.qa.viaticos@esap.edu.co' },
+          fechaSegundaRevision: new Date('2026-11-30T10:00:00Z'),
+          autorizadorId: 'usr-subdir',
+          fechaAutorizacion: new Date('2026-12-01T14:00:00Z'),
+          observacionesAutorizacion: 'Prueba QA Subdirección: corregir ruta',
+          motivoDevolucion: 'Prueba QA Subdirección: corregir ruta',
+        },
+      ]),
+    };
+    const dataSource = {
+      query: jest.fn().mockResolvedValue([
+        {
+          solicitud_id: 'sol-dev-subdir',
+          estado_anterior: 'EN_AUTORIZACION',
+          estado_nuevo: 'EN_VERIFICACION',
+          comentarios: 'Devuelta por Subdirección de Gestión Corporativa: Prueba QA Subdirección: corregir ruta',
+          creado_en: '2026-12-01T14:00:00.000Z',
+          usuario_id: 'usr-subdir',
+          usuario_nombre: 'Subdirección Gestión Corporativa',
+          usuario_email: 'subdireccion.qa@esap.edu.co',
+          usuario_username: 'subdireccion.qa@esap.edu.co',
+        },
+      ]),
+    };
+
+    const module = await createModule({ solicitudRepo, dataSource });
+    const svc = module.get<TravelExpensesService>(TravelExpensesService);
+
+    const res: any[] = await svc.obtenerSolicitudesAsignadasAnalista('usr-analista');
+    expect(res).toHaveLength(1);
+    expect(res[0].origenDevolucion).toBe('SUBDIRECCION');
+    expect(res[0].tipoDevolucion).toBe('Devuelta por Subdirección de Gestión Corporativa');
+    expect(res[0].responsableDevolucionNombre).toBe('Subdirección Gestión Corporativa');
+  });
 });

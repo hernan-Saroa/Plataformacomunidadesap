@@ -188,11 +188,36 @@ export class TicketsService implements OnModuleInit {
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .toUpperCase()
-        .replace(/\b(D\s*C|DISTRITO\s*CAPITAL|CIUDAD|MUNICIPIO)\b/g, ' ')
         .replace(/[^A-Z0-9\s]/g, ' ')
+        .replace(/\b(D\s*C|DISTRITO\s*CAPITAL|CIUDAD|MUNICIPIO)\b/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
     );
+  }
+
+  private async buscarRutaRestringidaActiva(
+    origenNorm: string,
+    destinoNorm: string,
+  ): Promise<RutaRestringidaEntity | null> {
+    const directa = await this.rutaRepo
+      .createQueryBuilder('r')
+      .where('UPPER(r.origen_ciudad) = :origen', { origen: origenNorm })
+      .andWhere('UPPER(r.destino_ciudad) = :destino', { destino: destinoNorm })
+      .andWhere('r.activo = TRUE')
+      .getOne();
+    if (directa) return directa;
+
+    if (typeof this.rutaRepo.find === 'function') {
+      const activas = await this.rutaRepo.find({ where: { activo: true } });
+      return (
+        activas.find(
+          (r) =>
+            this.normalizarCiudad(r.origenCiudad) === origenNorm &&
+            this.normalizarCiudad(r.destinoCiudad) === destinoNorm,
+        ) ?? null
+      );
+    }
+    return null;
   }
 
   private calcularNivelAlerta(
@@ -347,14 +372,12 @@ export class TicketsService implements OnModuleInit {
     const origenNorm = this.normalizarCiudad(dto.origenCiudad);
     const destinoNorm = this.normalizarCiudad(dto.destinoCiudad);
 
-    // La normalización NFD + remoción de diacríticos ya se hizo en JS
-    // (ver normalizarCiudad), por lo que basta una comparación UPPER simple.
-    const rutaRestringida = await this.rutaRepo
-      .createQueryBuilder('r')
-      .where('UPPER(r.origen_ciudad) = :origen', { origen: origenNorm })
-      .andWhere('UPPER(r.destino_ciudad) = :destino', { destino: destinoNorm })
-      .andWhere('r.activo = TRUE')
-      .getOne();
+    // La normalización NFD + remoción de diacríticos y sufijos (D.C., etc.) ya se hizo en JS
+    // (ver normalizarCiudad), con respaldo normalizado ante registros legados en BD.
+    const rutaRestringida = await this.buscarRutaRestringidaActiva(
+      origenNorm,
+      destinoNorm,
+    );
 
     const saldo = await this.buscarSaldoDependencia(dto.dependenciaId);
 

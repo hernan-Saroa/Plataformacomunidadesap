@@ -4,6 +4,8 @@ import { BancoDocentesBulkUpload } from './BancoDocentesBulkUpload';
 import { bulkUploadBancoDocentes, getRundConvocatorias } from '../../../services/api/ptaApi';
 import { downloadBancoDocentesTemplate } from '../../../utils/bancoDocentesExcel';
 import { downloadRundBulkErrorReport } from '../../../utils/rundBulkErrorReport';
+import { toast } from 'sonner';
+import * as XLSX from 'xlsx';
 
 vi.mock('../../../services/api/ptaApi', () => ({ getRundConvocatorias: vi.fn().mockResolvedValue([]), bulkUploadBancoDocentes: vi.fn() }));
 vi.mock('../../../utils/bancoDocentesExcel', () => ({ downloadBancoDocentesTemplate: vi.fn() }));
@@ -62,11 +64,44 @@ it('al subir el archivo lo valida en modo previsualización con el período y lu
   fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
 
   await waitFor(() => expect(bulkUploadBancoDocentes).toHaveBeenCalledWith(file, true, false, '2026-1', undefined));
-  const importar = await screen.findByRole('button', { name: /Importar ahora/ });
+  const importar = await screen.findByRole('button', { name: 'Importar filas válidas (2)' });
+  expect(screen.getByText('Se omitirá 1 fila con error.')).toBeTruthy();
   fireEvent.click(importar);
 
   await waitFor(() => expect(bulkUploadBancoDocentes).toHaveBeenLastCalledWith(file, false, true, '2026-1', undefined));
   await waitFor(() => expect(props.onSuccess).toHaveBeenCalled());
+  expect(toast.success).toHaveBeenCalledWith('2 creados · 0 actualizados · 1 fila omitida por error');
+});
+
+it.each([1, 0])('omite errores que aparecen al guardar después de una vista previa válida (%s creados)', async (created) => {
+  const errors = 2 - created;
+  const errorDetails = Array.from({ length: errors }, (_, index) => ({
+    fila: index + 5, columna: 'CORREO_INSTITUCIONAL', message: 'El correo ya está asociado a otro registro',
+  }));
+  vi.mocked(bulkUploadBancoDocentes)
+    .mockResolvedValueOnce({ success: true, data: {
+      total: 2, created: 2, updated: 0, unchanged: 0, errors: 0, results: [],
+    } } as any)
+    .mockResolvedValueOnce({ success: true, data: {
+      total: 2, created, updated: 0, unchanged: 0, errors, errorDetails, results: [],
+    } } as any);
+  const { container } = render(<BancoDocentesBulkUpload {...props} periodoSeleccionado="2026-2" />);
+  const file = archivo();
+  fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Importar ahora' }));
+
+  await screen.findByText('Resultado de la importación');
+  expect(bulkUploadBancoDocentes).toHaveBeenLastCalledWith(file, false, true, '2026-2', undefined);
+  expect(screen.queryByRole('button', { name: /Importar/ })).toBeNull();
+  if (created) {
+    expect(props.onSuccess).toHaveBeenCalledOnce();
+    expect(toast.success).toHaveBeenCalledWith('1 creado · 0 actualizados · 1 fila omitida por error');
+  } else {
+    expect(props.onSuccess).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar reporte de errores' }));
+    expect(downloadRundBulkErrorReport).toHaveBeenCalledWith(errorDetails, file.name);
+  }
 });
 
 it('rechaza archivos que no sean xlsx, xls o csv sin llamar al backend', () => {
@@ -91,8 +126,77 @@ it('permite buscar y reutilizar una convocatoria del período y asociar docentes
   fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
   await waitFor(() => expect(bulkUploadBancoDocentes).toHaveBeenCalledWith(file, true, false, '2026-2', 'Convocatoria Pública 2026'));
   fireEvent.click(await screen.findByRole('button', { name: 'Asociar a convocatoria' }));
-  await waitFor(() => expect(bulkUploadBancoDocentes).toHaveBeenLastCalledWith(file, false, false, '2026-2', 'Convocatoria Pública 2026'));
+  await waitFor(() => expect(bulkUploadBancoDocentes).toHaveBeenLastCalledWith(file, false, true, '2026-2', 'Convocatoria Pública 2026'));
   expect(getRundConvocatorias).toHaveBeenCalledWith('2026-2');
+});
+
+it('ofrece Docencia Histórico en un botón aparte y conserva la selección al importar', async () => {
+  vi.mocked(getRundConvocatorias).mockRejectedValue(new Error('Sin conexión'));
+  vi.mocked(bulkUploadBancoDocentes).mockResolvedValue({ success: true, data: {
+    total: 1, created: 1, updated: 0, unchanged: 0, errors: 0, results: [], errorDetails: [],
+  } } as any);
+  const { container } = render(<BancoDocentesBulkUpload {...props} periodoSeleccionado="2026-2" />);
+  const historical = screen.getByRole('button', { name: 'Docencia Histórico', pressed: false });
+  fireEvent.click(historical);
+  expect(screen.getByRole('button', { name: 'Docencia Histórico', pressed: true })).toBe(historical);
+  expect((screen.getByRole('combobox', { name: /Convocatoria/ }) as HTMLInputElement).value).toBe('');
+  const file = archivo();
+  fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+  await waitFor(() => expect(bulkUploadBancoDocentes).toHaveBeenCalledWith(file, true, false, '2026-2', 'Docencia Histórico'));
+  fireEvent.click(await screen.findByRole('button', { name: /Importar ahora/ }));
+  await waitFor(() => expect(bulkUploadBancoDocentes).toHaveBeenLastCalledWith(file, false, true, '2026-2', 'Docencia Histórico'));
+});
+
+it('mantiene Docencia Histórico fuera de las sugerencias y permite reemplazarla con una opción guardada', async () => {
+  vi.mocked(getRundConvocatorias).mockResolvedValue([
+    { nombre: 'Docencia Hostorico', clave: 'docencia hostorico' },
+    { nombre: 'Docencia Histórico', clave: 'docencia historico' },
+    { nombre: 'Nueva convocatoria', clave: 'nueva convocatoria' },
+  ]);
+  render(<BancoDocentesBulkUpload {...props} periodoSeleccionado="2026-2" />);
+  const historical = screen.getByRole('button', { name: 'Docencia Histórico' });
+  const input = screen.getByRole('combobox', { name: /Convocatoria/ }) as HTMLInputElement;
+  fireEvent.click(historical);
+  fireEvent.focus(input);
+  const saved = await screen.findByRole('option', { name: 'Nueva convocatoria' });
+  expect(screen.getAllByRole('option')).toEqual([saved]);
+  fireEvent.click(saved);
+  expect(historical.getAttribute('aria-pressed')).toBe('false');
+  expect(input.value).toBe('Nueva convocatoria');
+  fireEvent.click(historical);
+  expect(input.value).toBe('');
+  fireEvent.click(historical);
+  expect(historical.getAttribute('aria-pressed')).toBe('false');
+});
+
+it('desmarca Docencia Histórico al escribir otra convocatoria y la usa al confirmar', async () => {
+  vi.mocked(getRundConvocatorias).mockResolvedValue([]);
+  vi.mocked(bulkUploadBancoDocentes).mockResolvedValue({ success: true, data: {
+    total: 1, created: 1, updated: 0, unchanged: 0, errors: 0, results: [], errorDetails: [],
+  } } as any);
+  const { container } = render(<BancoDocentesBulkUpload {...props} periodoSeleccionado="2026-2" />);
+  const historical = screen.getByRole('button', { name: 'Docencia Histórico' }) as HTMLButtonElement;
+  fireEvent.click(historical);
+  const file = archivo();
+  fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+  expect(historical.disabled).toBe(true);
+  const confirmar = await screen.findByRole('button', { name: /Importar ahora/ });
+  expect(historical.disabled).toBe(false);
+  fireEvent.change(screen.getByRole('combobox', { name: /Convocatoria/ }), { target: { value: 'Otra convocatoria' } });
+  expect(historical.getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(confirmar);
+  await waitFor(() => expect(bulkUploadBancoDocentes).toHaveBeenLastCalledWith(file, false, true, '2026-2', 'Otra convocatoria'));
+});
+
+it('limpia la selección histórica al cambiar de período y la deshabilita sin un período válido', async () => {
+  vi.mocked(getRundConvocatorias).mockResolvedValue([]);
+  const view = render(<BancoDocentesBulkUpload {...props} periodoSeleccionado="2026-2" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Docencia Histórico', pressed: false }));
+  expect(screen.getByRole('button', { name: 'Docencia Histórico', pressed: true })).toBeTruthy();
+  view.rerender(<BancoDocentesBulkUpload {...props} periodoSeleccionado="2026-1" />);
+  expect(screen.getByRole('button', { name: 'Docencia Histórico', pressed: false })).toBeTruthy();
+  view.rerender(<BancoDocentesBulkUpload {...props} periodoSeleccionado="Todos" />);
+  expect((screen.getByRole('button', { name: 'Docencia Histórico' }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('permite un nombre nuevo aunque fallen las sugerencias y limpia archivo y nombre al cambiar de período', async () => {
@@ -116,8 +220,10 @@ it('permite asociar filas sin cambios si se escribe la convocatoria después de 
   const file = archivo();
   fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
   await waitFor(() => expect(bulkUploadBancoDocentes).toHaveBeenCalledWith(file, true, false, '2026-2', undefined));
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Nueva convocatoria' } });
-  fireEvent.click(await screen.findByRole('button', { name: 'Importar ahora (1)' }));
+  const input = screen.getByRole('combobox') as HTMLInputElement;
+  await waitFor(() => expect(input.disabled).toBe(false));
+  fireEvent.change(input, { target: { value: 'Nueva convocatoria' } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Importar filas válidas (1)' }));
   await waitFor(() => expect(bulkUploadBancoDocentes).toHaveBeenLastCalledWith(file, false, true, '2026-2', 'Nueva convocatoria'));
 });
 
@@ -141,6 +247,48 @@ it('HU 1355: sin errores no aparece el botón del reporte', async () => {
   fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [archivo()] } });
   await screen.findByRole('button', { name: /Importar ahora/ });
   expect(screen.queryByRole('button', { name: /Descargar reporte de errores/ })).toBeNull();
+});
+
+it('muestra cómo quedarán la dedicación, las horas PTA y la clase antes de confirmar', async () => {
+  await subir({
+    results: [{ action: 'update', sourceRowNumber: 5, fullName: 'Docente Uno', dedicacion: 'Hora Cátedra',
+      horasProgramables: 0, claseDocente: 'CATEDRA' }],
+  });
+  const row = screen.getByText('Docente Uno').closest('tr');
+  expect(row?.textContent).toContain('Hora Cátedra0Cátedra');
+  expect(props.onSuccess).not.toHaveBeenCalled();
+});
+
+it('corrige en el CSV la fila indicada, conserva las demás y revalida como XLSX', async () => {
+  vi.mocked(bulkUploadBancoDocentes)
+    .mockResolvedValueOnce({ success: true, data: {
+      total: 2, created: 0, updated: 0, unchanged: 1, errors: 1, results: [],
+      errorDetails: [{ fila: 4, hoja: 'Sheet1', columna: 'HORAS_PTA', datoErrado: 'error', valorEsperado: 'Número entero', message: 'Horas inválidas' }],
+    } } as any)
+    .mockResolvedValueOnce({ success: true, data: { total: 2, created: 1, errors: 0, results: [] } } as any);
+  const csv = 'Documento,Nombre,Vinculacion,Horas Programables\n00010203040501234567,Uno,Ocasional,720\n\n1020304051,Dos,Visitante,error';
+  const file = new File([csv], 'Docentes.csv', { type: 'text/csv' });
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(csv).buffer });
+  const { container } = render(<BancoDocentesBulkUpload {...props} periodoSeleccionado="2026-2" />);
+  fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Corregir inline' }));
+  fireEvent.change(screen.getByPlaceholderText('Número entero'), { target: { value: '0' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Re-validar' }));
+  await waitFor(() => expect(bulkUploadBancoDocentes).toHaveBeenCalledTimes(2));
+  const [corrected, dryRun] = vi.mocked(bulkUploadBancoDocentes).mock.calls[1];
+  expect(dryRun).toBe(true);
+  expect((corrected as File).name).toBe('Docentes.xlsx');
+  const buffer = await new Promise<ArrayBuffer>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.readAsArrayBuffer(corrected as File);
+  });
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  expect(sheet.A2.v).toBe('00010203040501234567');
+  expect(sheet.D2.v).toBe('720');
+  expect(sheet.D3).toBeUndefined();
+  expect(sheet.D4.v).toBe('0');
 });
 
 const subir = async (data: object) => {
@@ -169,6 +317,8 @@ it('RUND-003: perfil con títulos nuevos informa cuántos se registran y lista l
 it('RUND-003: si todas las filas tienen errores avisa que no se analizaron sus títulos', async () => {
   await subir({ total: 1, updated: 0, errors: 1, errorDetails: [{ fila: 3, columna: 'INICIO_VINCULACION', message: 'Campo obligatorio vacío: INICIO_VINCULACION' }] });
   expect(screen.getByRole('note').textContent).toContain('1 fila con errores no se analizó');
+  expect(screen.getByText('No hay filas válidas para importar')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Importar/ })).toBeNull();
 });
 
 it('RUND-003: si el perfil no trae títulos reconocibles lo dice', async () => {

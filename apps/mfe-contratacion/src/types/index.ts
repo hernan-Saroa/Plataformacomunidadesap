@@ -96,24 +96,6 @@ export interface Modalidad {
 }
 
 /**
- * Modalidad que corresponde a una cuantía, según los umbrales vigentes.
- *
- * `modalidadesBloqueadas` la calcula el backend a propósito: si el formulario
- * dedujera por su cuenta cuáles vetar, habría dos versiones de la misma regla.
- */
-export interface SugerenciaModalidad {
-  valorEstimado: number | null;
-  modalidad: string | null;
-  nombre: string | null;
-  /** Solo la licitación pública ata; el resto orienta. */
-  forzosa: boolean;
-  umbral: { desde: number | null; hasta: number | null } | null;
-  modalidadesBloqueadas: string[];
-  motivo: string | null;
-  advertencia: string | null;
-}
-
-/**
  * Desde la 103 el CDP se carga ya EXPEDIDO. SOLICITADO, VERIFICADO y RECHAZADO
  * quedan de cuando el aplicativo lo tramitaba con la Financiera.
  */
@@ -132,6 +114,12 @@ export interface CdpDelEstudioPrevio {
    * verificado solo puede venir de antes, cuando el aplicativo lo tramitaba.
    */
   cdp: Cdp | null;
+  /** Todos los CDP en curso: el proceso puede llevar uno o más (152). */
+  cdps?: Cdp[];
+  /** Lo que suman los expedidos. */
+  valorTotal?: number | null;
+  cubreValorEstimado?: boolean;
+  advertencia?: string | null;
   permiteRadicar: boolean;
   motivo: string | null;
   /** Si quien mira puede cargar, corregir o retirar (lo decide el backend). */
@@ -172,12 +160,27 @@ export interface Cdp {
   /** Avisa si el CDP no alcanza a cubrir el valor estimado del proceso. */
   advertencia?: string | null;
   cubreValorEstimado?: boolean;
+  /** Lo que suman todos los CDP expedidos del proceso (152). */
+  valorTotal?: number | null;
 }
 
 export interface EstadoRespaldo {
   /** False en las modalidades que no comprometen gasto. */
   aplica: boolean;
+  /** El primero expedido, para quien todavía lee uno solo. */
   cdp: Cdp | null;
+  /** Todos los CDP en curso del proceso, del primero al último (152). */
+  cdps?: Cdp[];
+  /** Lo que suman los expedidos: es lo que respalda el gasto. */
+  valorTotal?: number | null;
+  cubreValorEstimado?: boolean;
+  advertencia?: string | null;
+  /** La 4.2 sigue en manos del área: se puede agregar otro CDP. */
+  puedeAgregar?: boolean;
+  /** Hay CDP cargados y la 4.2 sigue abierta: se puede enviar. */
+  puedeEnviar?: boolean;
+  /** Los CDP que se pueden corregir o quitar desde la 4.2 (también los de la 3.1 ya aprobada). */
+  corregibles?: string[];
   /** Existe el certificado: la partida quedó apartada para el proceso. */
   expedido: boolean;
   soporteAdjunto: boolean;
@@ -448,44 +451,17 @@ export interface RespondeElAsignado {
   seToma: boolean;
 }
 
-export type UnidadUmbral = 'SMMLV' | 'PESOS';
-
-/** Umbral vigente de una modalidad, con su equivalente en pesos ya resuelto. */
-export interface UmbralVigente {
-  id: string;
-  modalidad: string;
-  limiteInferior: number | null;
-  limiteSuperior: number | null;
-  unidad: UnidadUmbral;
-  enPesos: { inferior: number | null; superior: number | null } | null;
-  smmlvAplicado: { anio: number; valor: number; confirmado: boolean } | null;
-  vigenciaDesde: string;
-  vigenciaHasta: string | null;
-  vigente: boolean;
-  /** False mientras la Dirección de Contratación no confirme la cifra. */
-  confirmado: boolean;
-  advertencia: string | null;
-}
-
-export interface ModalidadConUmbral {
-  modalidad: string;
-  nombre: string;
-  orden: number;
-  /** False cuando se elige por causal: ningún monto la sugiere ni la descarta. */
-  determinadaPorCuantia: boolean;
-  umbral: UmbralVigente | null;
-}
-
-export interface UmbralesVigentes {
-  /** Lo decide el backend según los roles del token, no el cliente. */
-  puedeEditar: boolean;
-  modalidades: ModalidadConUmbral[];
-}
-
 export interface SmmlvAnual {
   anio: number;
   valor: number;
   confirmado: boolean;
+}
+
+export interface SalariosMinimos {
+  /** Lo decide el backend según los permisos del token, no el cliente. */
+  puedeEditar: boolean;
+  /** Del más reciente al más antiguo. */
+  salarios: SmmlvAnual[];
 }
 
 export interface ProcesoResumen {
@@ -629,6 +605,10 @@ export interface SesionComite {
   tieneActa: boolean;
   registradoPor: string | null;
   createdAt: string;
+  /** Cuándo y quién dio por atendidos los ajustes del Comité (155). */
+  ajustesAtendidosAt?: string | null;
+  ajustesAtendidosPor?: string | null;
+  ajustesNota?: string | null;
 }
 
 export interface EstadoComiteContratacion {
@@ -666,6 +646,13 @@ export interface EstadoComiteContratacion {
   responsable: { nombre: string; usuarioNombre: string | null } | null;
   /** El puesto que lo hace, si es de un puesto. */
   puesto: string | null;
+  /**
+   * La última sesión recomendó contratar sujeto a ajustes que siguen
+   * pendientes (155): los documentos de la 3.1 se pueden ajustar.
+   */
+  ajustesPendientes?: boolean;
+  /** Y quien mira puede darlos por atendidos. */
+  puedeAtenderAjustes?: boolean;
 }
 
 /** Un documento de la 5.1 visto desde el pliego definitivo (5.6.1, 113). */
@@ -804,6 +791,11 @@ export interface EstudioPrevio {
    * deja un instante en que ofrece decidir a quien no puede.
    */
   revision?: RevisionDelProceso | null;
+  /**
+   * Los ajustes a los que el Comité sujetó su recomendación, si siguen
+   * pendientes (155): mientras tanto los documentos se pueden sustituir.
+   */
+  ajustesDelComite?: { fecha: string; condiciones: string | null } | null;
 }
 
 /** Campo obligatorio sin diligenciar (criterio 2 del HU). */
@@ -1429,6 +1421,12 @@ export interface DocumentoRequeridoConfig {
   modalidades: string[];
   /** Tipologías contractuales (3.1) a las que se pide; vacío = todas. */
   tipologias: string[];
+  /** Solo en la 9.5: tipos de modificación a los que se pide (150); vacío = todos. */
+  tiposModificacion?: string[];
+  /** Solo en la 10.2: a cuál trámite se pide (151); null = a los dos. */
+  tramiteLiquidacion?: 'LIQUIDACION' | 'CIERRE' | null;
+  /** Solo en la 9.5 y la 10.2: a qué contratos se pide (156). */
+  contratoPasado?: AlcanceContratoPasado;
   orden: number;
   activo: boolean;
   confirmado: boolean;
@@ -1455,6 +1453,9 @@ export interface DatosDocumentoRequerido {
   informativo?: boolean;
   modalidades?: string[];
   tipologias?: string[];
+  tiposModificacion?: string[];
+  tramiteLiquidacion?: 'LIQUIDACION' | 'CIERRE' | null;
+  contratoPasado?: AlcanceContratoPasado;
   orden?: number;
   activo?: boolean;
 }
@@ -2229,6 +2230,15 @@ export interface DatosFirma {
   fechaFirma: string;
 }
 
+/** Las partes que firman con una sola evidencia (AJU-001): la que no se nombra no firma. */
+export interface DatosFirmas {
+  ordenadorNombre?: string;
+  ordenadorDocumento?: string;
+  contratistaNombre?: string;
+  contratistaDocumento?: string;
+  fechaFirma: string;
+}
+
 export interface TipologiaContrato {
   codigo: string;
   nombre: string;
@@ -2321,6 +2331,8 @@ export interface TipoPolizaCatalogo {
 
 export interface AmparoDeGarantia {
   tipo: string;
+  /** El nombre con que se registró, aunque el catálogo cambie después (AJU-002). */
+  tipoNombre?: string;
   valorAsegurado: number;
   vigenciaDesde: string;
   vigenciaHasta: string;
@@ -4415,6 +4427,41 @@ export interface EscalonConfigurado {
   puestos?: string[];
   reglaDecision: ReglaDecision;
   acciones: AccionEscalon[];
+  /** Qué puede corregir mientras revisa (149). Sin dato: nada. */
+  edicion?: EdicionEscalon;
+  /** Si puede devolver a quien envió (149). Sin dato: sí. */
+  devuelveAlArea?: boolean;
+  /** A qué escalones anteriores puede devolver, por orden (149). */
+  devuelveAEscalones?: number[];
+}
+
+/**
+ * Qué corrige un escalón mientras revisa (149). Los datos son los campos del
+ * formulario, que hoy solo tiene el estudio previo.
+ */
+export type EdicionEscalon = 'NO' | 'DOCUMENTOS' | 'DOCUMENTOS_Y_DATOS';
+
+/** Tras corregir lo devuelto dentro de la cadena (149). */
+export type AlCorregir = 'DIRECTO' | 'EN_ORDEN';
+
+/** Un cambio anotado en una corrección hecha en la revisión (149). */
+export interface CambioDeCorreccion {
+  accion: 'CARGAR' | 'ANULAR' | 'RETIRAR' | 'REEMPLAZAR' | 'DATOS';
+  documento?: string | null;
+  archivo?: string | null;
+  at: string;
+}
+
+/** Una corrección hecha por un escalón mientras revisaba (149). */
+export interface CorreccionDeLaRonda {
+  id: string;
+  escalon: number;
+  escalonNombre: string;
+  nota: string;
+  abiertaPor: string | null;
+  fecha: string;
+  cambios: CambioDeCorreccion[];
+  cerrada: boolean;
 }
 
 /** Una plantilla de cadena, como la lista Configuración. */
@@ -4423,6 +4470,8 @@ export interface CadenaDeAprobacion {
   nombre: string;
   descripcion: string | null;
   permiteMismoAprobador: boolean;
+  /** Tras corregir lo devuelto dentro de la cadena (149). */
+  alCorregir?: AlCorregir;
   escalones: (EscalonConfigurado & {
     nombresRoles: string[];
     nombresPersonas: string[];
@@ -4431,6 +4480,8 @@ export interface CadenaDeAprobacion {
   })[];
   /** Las actividades que la exigen hoy. */
   usadaEn: { numeral: string; nombre: string }[];
+  /** Los trámites que la usan (157): la revisión o el visto bueno de modificaciones o liquidación. */
+  usadaEnTramites?: { tramite: string; nombre: string }[];
   /** Escalones que nombran roles que ya no existen o están inactivos. */
   problemas?: string[];
   updatedAt: string;
@@ -4448,7 +4499,19 @@ export interface EscalonDeRonda {
   responsables: string[];
   activadoAt: string | null;
   resueltoAt: string | null;
-  decisiones: { decision: 'APROBADO' | 'DEVUELTO' | 'NEGADO'; revisadoPor: string; fecha: string }[];
+  /** Qué corrige mientras revisa (149). */
+  edicion?: EdicionEscalon;
+  /** Cuántas veces le ha tocado en la ronda: más de una si se lo devolvieron (149). */
+  vuelta?: number;
+  decisiones: {
+    decision: 'APROBADO' | 'DEVUELTO' | 'NEGADO';
+    revisadoPor: string;
+    fecha: string;
+    /** A qué escalón se devolvió dentro de la cadena (149); null: a quien envió. */
+    devueltoA?: number | null;
+    /** Si sigue valiendo, o una devolución interna la dejó atrás (149). */
+    vigente?: boolean;
+  }[];
 }
 
 /** La ronda en curso de una actividad, o la última si ya se cerró. */
@@ -4466,6 +4529,22 @@ export interface RondaDeAprobacion {
   /** Por qué no puede aprobar, cuando es responsable pero algo se lo impide. */
   motivo: string | null;
   escalones: EscalonDeRonda[];
+  alCorregir?: AlCorregir;
+  /** A dónde puede devolver quien mira (149); `escalon: null` es quien envió. */
+  destinos?: { escalon: number | null; nombre: string }[];
+  /**
+   * Quién decide si el escalón que espera aprueba (149): tras una devolución
+   * interna es quien la devolvió, no el siguiente por número. Null: aprobar
+   * ahí es la aprobación definitiva.
+   */
+  siguiente?: { orden: number; nombre: string } | null;
+  /** Qué puede corregir quien mira mientras revisa (149). */
+  corregir?: { documentos: boolean; datos: boolean };
+  /** La corrección que quien mira tiene abierta, si la tiene (149). */
+  correccionAbierta?: { id: string; nota: string; cambios: CambioDeCorreccion[] } | null;
+  /** Si al escalón que espera se la devolvió otro de la cadena (149). */
+  devueltaPor?: { escalon: number; revisadoPor: string; observaciones: string | null; fecha: string } | null;
+  correcciones?: CorreccionDeLaRonda[];
 }
 
 /**
@@ -4487,6 +4566,10 @@ export interface Puesto {
   rol?: { id: string; nombre: string } | null;
   /** Lo que le falta a ese rol para hacer lo que el puesto hace. */
   permisosDelRol?: PermisosDelRolDelPuesto | null;
+  /** Se ocupa en los procesos, en la 3.3 (157). */
+  enProcesos?: boolean;
+  /** Se ocupa en los trámites de modificación, liquidación y cierre (157). */
+  enTramites?: boolean;
 }
 
 /** Lo que el rol de un puesto no tiene de lo que el puesto pide (143). */
@@ -4675,4 +4758,501 @@ export interface ProblemaDePuestos {
   puestoId: string | null;
   numeral: string | null;
   mensaje: string;
+}
+
+// ------------------------------------------ módulo de Modificaciones (150) --
+
+export type EfectoModificacion =
+  | 'ADICION'
+  | 'PRORROGA'
+  | 'CESION'
+  | 'ACLARATORIO'
+  | 'SUSPENSION'
+  | 'REANUDACION'
+  | 'TERMINACION_ANTICIPADA'
+  | 'OTRO';
+
+/** Un tipo del catálogo de Configuración › Tipos de modificación. */
+export interface TipoModificacionConfigurable {
+  codigo: string;
+  nombre: string;
+  descripcion: string | null;
+  efecto: EfectoModificacion;
+  /** No se combina con otros cambios en la misma modificación. */
+  vaSola: boolean;
+  activo: boolean;
+  orden: number;
+  confirmado: boolean;
+}
+
+export interface GuardarTipoModificacion {
+  codigo: string;
+  nombre: string;
+  descripcion?: string;
+  efecto: EfectoModificacion;
+  vaSola?: boolean;
+  activo?: boolean;
+}
+
+export type FaseCadenaModificacion = 'REVISION' | 'VISTO_BUENO';
+export type AccionModificacion = 'APROBAR' | 'DEVOLVER' | 'NEGAR';
+
+// --------------------- cadenas en los trámites de modificación y liquidación (157) --
+
+/** Una decisión de un escalón dentro de una ronda de un trámite. */
+export interface DecisionEnTramite {
+  decision: 'APROBADO' | 'DEVUELTO' | 'NEGADO';
+  vuelta: number;
+  por: string;
+  at: string;
+  devueltoA?: number | null;
+  observaciones?: string | null;
+}
+
+/** Un escalón de una ronda de un trámite: la copia de la plantilla más lo que pasó. */
+export interface EscalonEnRondaTramite {
+  orden: number;
+  nombre: string;
+  roles: string[];
+  puestos: string[];
+  acciones: AccionModificacion[];
+  edicion?: 'NO' | 'DOCUMENTOS' | 'DOCUMENTOS_Y_DATOS';
+  devuelveAlArea?: boolean;
+  devuelveAEscalones?: number[];
+  estado: 'BLOQUEADO' | 'PENDIENTE' | 'APROBADO' | 'DEVUELTO' | 'NEGADO' | 'ANULADO';
+  vuelta?: number;
+  decisiones?: DecisionEnTramite[];
+}
+
+export interface RondaDeTramite {
+  id: string;
+  fase: 'REVISION' | 'VISTO_BUENO';
+  ronda: number;
+  estado: string;
+  escalonActual: number | null;
+  cadenaNombre?: string | null;
+  escalones: EscalonEnRondaTramite[];
+  iniciadaAt: string;
+  cerradaAt: string | null;
+}
+
+/** Quién ocupa un puesto en el trámite. */
+export interface PuestoOcupado {
+  puestoId: string;
+  puesto: string;
+  usuarioId: string;
+  nombre: string;
+}
+
+/** Lo que pide la asignación: los puestos del trámite y quiénes pueden ocuparlos. */
+export interface ParaAsignarTramite {
+  elaboraId: string;
+  puestos: { id: string; nombre: string }[];
+  candidatos: { id: string; nombre: string }[];
+}
+
+/** Lo que el escalón que espera puede hacer, además de sus acciones. */
+export interface AccionesDeCadena {
+  devuelveAlQueEnvio?: boolean;
+  devuelveAEscalones?: { orden: number; nombre: string }[];
+  corregirEnRevision?: boolean;
+}
+
+export type TramiteConCadenas = 'MOD' | 'LIQ' | 'CIE';
+
+/** Un escalón de una plantilla, en palabras, para ver el recorrido de un trámite. */
+export interface EscalonDePlantilla {
+  nombre: string;
+  /** Quién lo decide: puestos, roles o personas, por nombre. */
+  quien: string[];
+  /** Los puestos que nombra, por nombre. */
+  puestos: string[];
+  todos: boolean;
+  acciones: AccionModificacion[];
+  devuelveAlQueEnvio: boolean;
+  devuelveAEscalones: number[];
+  corrige: boolean;
+}
+
+/** Configuración › Trámites. */
+export interface ConfiguracionDeTramites {
+  tramites: {
+    tramite: TramiteConCadenas;
+    nombre: string;
+    conCadenas: boolean;
+    cadenaRevision: { id: string; nombre: string; activa: boolean } | null;
+    cadenaVistoBueno: { id: string; nombre: string; activa: boolean } | null;
+    puestoElabora: { id: string; nombre: string } | null;
+    puestosQuePide: { id: string; nombre: string }[];
+    confirmado: boolean;
+    problemas: string[];
+    updatedBy: string | null;
+    updatedAt: string | null;
+  }[];
+  plantillas: { id: string; nombre: string; escalones: EscalonDePlantilla[]; problemasPorTramite: Record<string, string[]> }[];
+  puestos: { id: string; nombre: string }[];
+}
+
+export interface RequisitoModificacion {
+  id: string;
+  nombre: string;
+  descripcion: string | null;
+  obligatorio: boolean;
+  plantillaCodigo: string | null;
+  tiposModificacion: string[];
+  contratoPasado?: AlcanceContratoPasado;
+}
+
+// ------------------------------------------------ contratos pasados (156) --
+
+/** A qué contratos se pide un documento de la 9.5 o la 10.2. */
+export type AlcanceContratoPasado = 'AMBOS' | 'PLATAFORMA' | 'PASADO';
+
+export type TipoCampoContratoPasado = 'TEXTO' | 'PARRAFO' | 'NUMERO' | 'MONEDA' | 'FECHA' | 'ENLACE';
+
+/** Un dato que se pide de un contrato anterior a la plataforma. */
+export interface CampoContratoPasado {
+  codigo: string;
+  etiqueta: string;
+  ayuda: string | null;
+  tipo: TipoCampoContratoPasado;
+  obligatorio: boolean;
+}
+
+/** Tal como se administra en Configuración › Contratos pasados. */
+export interface CampoContratoPasadoConfig extends CampoContratoPasado {
+  enModificacion: boolean;
+  enLiquidacion: boolean;
+  activo: boolean;
+  orden: number;
+  confirmado: boolean;
+}
+
+/** Un contrato de la plataforma buscado por número para liquidarlo o cerrarlo desde la bandeja. */
+export type ContratoBuscadoLiquidacion =
+  | { encontrado: false; numero: string }
+  | {
+      encontrado: true;
+      numero: string;
+      contrato: {
+        id: string;
+        numero: string;
+        objeto: string;
+        estado: string;
+        valor: number;
+        contratistaNombre: string;
+        procesoId: string;
+        radicadoProceso: string | null;
+      };
+    };
+
+export interface ParaRadicarLiquidacionPasado {
+  clase: ClaseTramiteLiquidacion;
+  campos: CampoContratoPasado[];
+  requisitos: RequisitoTramiteLiquidacion[];
+}
+
+export interface ParaRadicarModificacion {
+  /** Lo que se pide de un contrato pasado (156). */
+  campos: CampoContratoPasado[];
+  tipos: Pick<TipoModificacionConfigurable, 'codigo' | 'nombre' | 'descripcion' | 'efecto' | 'vaSola'>[];
+  requisitos: RequisitoModificacion[];
+}
+
+export type ContratoBuscado =
+  | { encontrado: false; numero: string }
+  | {
+      encontrado: true;
+      numero: string;
+      contrato: {
+        id: string;
+        numero: string;
+        objeto: string;
+        estado: string;
+        valor: number;
+        plazoDias: number | null;
+        contratistaNombre: string;
+        contratistaDocumento: string;
+        procesoId: string;
+        radicadoProceso: string | null;
+        suspendido: boolean;
+      };
+      tipos: { codigo: string; puede: boolean; motivo: string | null }[];
+    };
+
+export type EstadoTramiteModificacion =
+  | 'RADICADA'
+  | 'RECIBIDA'
+  | 'NO_VALIDA'
+  | 'EN_REVISION'
+  | 'DEVUELTA'
+  | 'MINUTA'
+  | 'EN_VISTO_BUENO'
+  | 'EN_FIRMA'
+  | 'PERFECCIONADA'
+  | 'PUBLICADA'
+  | 'DESISTIDA'
+  | 'NEGADA';
+
+export interface TramiteModificacionResumen {
+  id: string;
+  radicado: string;
+  contratoNumero: string;
+  vinculada: boolean;
+  procesoId: string | null;
+  tipos: { codigo: string; nombre: string }[];
+  estado: EstadoTramiteModificacion;
+  estadoNombre: string;
+  abogadoNombre: string | null;
+  revisorNombre: string | null;
+  numeroModificacion: string | null;
+  fechaSuscripcion: string | null;
+  fechaPublicacion: string | null;
+  secopNumero: string | null;
+  secopUrl: string | null;
+  notaRecibido: string | null;
+  motivoCierre: string | null;
+  radicadaPor: string | null;
+  radicadaAt: string;
+  updatedAt: string;
+  meToca?: boolean;
+}
+
+export interface DocumentoTramiteModificacion {
+  id: string;
+  clase: 'REQUISITO' | 'MINUTA' | 'MINUTA_FIRMADA' | 'EVIDENCIA_SECOP' | 'OTRO';
+  requisitoId: string | null;
+  nombre: string;
+  archivoUrl: string;
+  archivoNombreOriginal: string | null;
+  version: number;
+  vigente: boolean;
+  subidoPor: string | null;
+  createdAt: string;
+}
+
+
+export interface CambioDeTramite {
+  id: string;
+  tipoCodigo: string | null;
+  tipoNombre: string;
+  efecto: EfectoModificacion;
+  estado: string;
+  valorAdicionado: number | null;
+  cdp: { numero: string | null; valor: number | null; estado: string } | null;
+  diasProrroga: number | null;
+  cesionarioNombre: string | null;
+  cesionarioDocumento: string | null;
+  suspensionDesde: string | null;
+  suspensionHasta: string | null;
+  reanudadaEl: string | null;
+  terminacionCausal: string | null;
+  terminacionEl: string | null;
+  descripcion: string | null;
+  valorAntes: number | null;
+  valorDespues: number | null;
+  plazoAntes: number | null;
+  plazoDespues: number | null;
+}
+
+export interface TramiteModificacionDetalle extends TramiteModificacionResumen {
+  justificacion: string;
+  datosContrato: Record<string, string | number | undefined>;
+  /** Etiquetas de los datos de un contrato pasado. */
+  camposContrato?: { codigo: string; etiqueta: string; tipo: TipoCampoContratoPasado }[];
+  contrato: {
+    id: string;
+    numero: string;
+    objeto: string;
+    estado: string;
+    valor: number;
+    plazoDias: number | null;
+    contratistaNombre: string;
+    procesoId: string;
+  } | null;
+  cambios: CambioDeTramite[];
+  requisitos: (Omit<RequisitoModificacion, 'tiposModificacion'> & { documento: DocumentoTramiteModificacion | null })[];
+  documentos: DocumentoTramiteModificacion[];
+  puestos?: PuestoOcupado[];
+  rondas: RondaDeTramite[];
+  eventos: { id: string; accion: string; observaciones: string | null; detalle: Record<string, unknown>; por: string | null; at: string }[];
+  acciones: AccionesDeCadena & {
+    recibir: boolean;
+    /** Rechazar la de un contrato pasado: proceso no válido (156). */
+    rechazar?: boolean;
+    asignar: boolean;
+    decidir: AccionModificacion[];
+    escalonPendiente: { nombre: string; fase: FaseCadenaModificacion } | null;
+    corregirDocumentos: boolean;
+    reenviar: boolean;
+    enviarMinuta: boolean;
+    perfeccionar: boolean;
+    pideRp: boolean;
+    publicar: boolean;
+    desistir: boolean;
+  };
+}
+
+/** Un cambio tal como se radica. */
+export interface CambioARadicar {
+  tipo: string;
+  valorAdicionado?: number;
+  cdp?: { numero: string; valor: number; fechaExpedicion: string; rubro: string };
+  diasProrroga?: number;
+  cesionario?: { documento: string; nombre: string; tipo: 'NATURAL' | 'JURIDICA' };
+  suspensionDesde?: string;
+  suspensionHasta?: string;
+  reanudadaEl?: string;
+  terminacionCausal?: 'MUTUO_ACUERDO' | 'UNILATERAL';
+  terminacionEl?: string;
+  descripcion?: string;
+}
+
+export interface RadicarModificacion {
+  contratoNumero: string;
+  contratoId?: string;
+  cambios: CambioARadicar[];
+  justificacion: string;
+  /** Contrato anterior a la plataforma (156). */
+  contratoPasado?: boolean;
+  datosContrato?: Record<string, string | number>;
+}
+
+// ------------------------------------- trámite de liquidación y cierre (151) --
+
+export type ClaseTramiteLiquidacion = 'LIQUIDACION' | 'CIERRE';
+
+export type EstadoTramiteLiquidacion =
+  | 'RADICADA'
+  | 'RECIBIDA'
+  | 'NO_VALIDA'
+  | 'EN_REVISION'
+  | 'DEVUELTA'
+  | 'ACTA'
+  | 'EN_VISTO_BUENO'
+  | 'EN_FIRMA'
+  | 'PERFECCIONADA'
+  | 'PUBLICADA'
+  | 'CERRADA'
+  | 'DESISTIDA';
+
+export interface TramiteLiquidacionResumen {
+  id: string;
+  radicado: string;
+  clase: ClaseTramiteLiquidacion;
+  claseNombre: string;
+  /** null en un contrato pasado (156). */
+  procesoId: string | null;
+  contratoId: string | null;
+  contratoPasado?: boolean;
+  notaRecibido?: string | null;
+  estado: EstadoTramiteLiquidacion;
+  estadoNombre: string;
+  abogadoNombre: string | null;
+  liderNombre: string | null;
+  fechaPublicacion: string | null;
+  secopNumero: string | null;
+  secopUrl: string | null;
+  motivoCierre: string | null;
+  radicadaPor: string | null;
+  radicadaAt: string;
+  updatedAt: string;
+  /** Solo en la bandeja. */
+  radicadoProceso?: string | null;
+  contratoNumero?: string | null;
+  contratistaNombre?: string | null;
+  meToca?: boolean;
+}
+
+export interface DocumentoTramiteLiquidacion {
+  id: string;
+  clase: 'REQUISITO' | 'ACTA' | 'ACTA_FIRMADA' | 'PAZ_Y_SALVO' | 'EVIDENCIA_SECOP';
+  requisitoId: string | null;
+  nombre: string;
+  archivoUrl: string;
+  archivoNombreOriginal: string | null;
+  version: number;
+  vigente: boolean;
+  subidoPor: string | null;
+  createdAt: string;
+}
+
+export interface RequisitoTramiteLiquidacion {
+  id: string;
+  nombre: string;
+  descripcion: string | null;
+  obligatorio: boolean;
+  plantillaCodigo: string | null;
+  documento?: DocumentoTramiteLiquidacion | null;
+}
+
+/** Desde la 157 los escalones de la liquidación son los de cualquier trámite. */
+export type EscalonLiquidacionEnRonda = EscalonEnRondaTramite;
+
+export interface TramiteLiquidacionDetalle extends TramiteLiquidacionResumen {
+  observaciones: string | null;
+  tipoActa: 'BILATERAL' | 'UNILATERAL' | null;
+  fechaActa: string | null;
+  datosContrato?: Record<string, string | number | undefined>;
+  camposContrato?: { codigo: string; etiqueta: string; tipo: TipoCampoContratoPasado }[];
+  proceso: { id: string; radicado: string; objeto: string } | null;
+  contrato: {
+    id: string;
+    numero: string;
+    objeto: string;
+    estado: string;
+    valor: number;
+    contratistaNombre: string;
+  } | null;
+  requisitos: RequisitoTramiteLiquidacion[];
+  documentos: DocumentoTramiteLiquidacion[];
+  puestos?: PuestoOcupado[];
+  rondas: RondaDeTramite[];
+  eventos: { id: string; accion: string; observaciones: string | null; detalle: Record<string, unknown>; por: string | null; at: string }[];
+  acciones: AccionesDeCadena & {
+    /** Solo en un contrato pasado (156). */
+    recibir?: boolean;
+    rechazar?: boolean;
+    asignar: boolean;
+    devolverAlArea: boolean;
+    decidir: AccionModificacion[];
+    escalonPendiente: { nombre: string; fase: 'REVISION' | 'VISTO_BUENO' } | null;
+    corregirDocumentos: boolean;
+    reenviar: boolean;
+    enviarActa: boolean;
+    perfeccionar: boolean;
+    publicar: boolean;
+    cerrarEnSecop: boolean;
+    desistir: boolean;
+  };
+}
+
+/** Lo que el proceso sabe del trámite: qué clase le toca, si se puede radicar y el vivo. */
+export interface SituacionTramiteLiquidacion {
+  clase: ClaseTramiteLiquidacion | null;
+  claseNombre: string | null;
+  puedeRadicar: boolean;
+  motivoNoPuede: string | null;
+  faltan: string[];
+  requisitos: RequisitoTramiteLiquidacion[];
+  /** La etapa 10 se abre al radicar (151). */
+  etapa10Abierta: boolean;
+  tramite: TramiteLiquidacionDetalle | null;
+  anteriores: TramiteLiquidacionResumen[];
+}
+
+export interface EvidenciaSecop {
+  fecha: string;
+  secopNumero?: string;
+  secopUrl?: string;
+  observaciones?: string;
+}
+
+/** Una actividad que se puede reabrir, o cuya reapertura se puede deshacer (153). */
+export interface ActividadReabrible {
+  numeral: string;
+  nombre: string;
+  etapa: number;
+  estado: string;
+  reapertura: { motivo: string; por: string; porId: string | null; at: string } | null;
 }

@@ -33,6 +33,16 @@ describe('límites de la carga documental RUND', () => {
     expect(() => validar(pdf(25 * MB + 1), categoria(25 * MB))).toThrow(/tamaño máximo permitido de 25 MB/);
   });
 
+  it('los soportes individuales de imagen aceptan 25 MB y conservan el tope global aunque el catálogo sea mayor', () => {
+    const jpg = (size: number) => {
+      const buffer = Buffer.alloc(size);
+      buffer.set([255, 216, 255]);
+      return { ...pdf(32), buffer, size, originalname: 'soporte.jpg', mimetype: 'image/jpeg' };
+    };
+    expect(() => servicio.validateFile(jpg(25 * MB), categoria(40 * MB), true)).not.toThrow();
+    expect(() => servicio.validateFile(jpg(25 * MB + 1), categoria(40 * MB), true)).toThrow(/25 MB/);
+  });
+
   it('sin tope en la categoría usa el predeterminado de 25 MB', () => {
     expect(() => validar(pdf(20 * MB), categoria(undefined))).not.toThrow();
     expect(() => validar(pdf(26 * MB), categoria(undefined))).toThrow(BadRequestException);

@@ -8,7 +8,7 @@ import {
   Check, Globe, Building2, ArrowRight, Shield, Sparkles
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { RundConvocatoriaField } from '../../../../../shared/RundConvocatoriaField';
+import { RUND_HISTORICAL_CALL, RundConvocatoriaField } from '../../../../../shared/RundConvocatoriaField';
 import { bulkUploadBancoDocentes, getRundConvocatorias } from '../../../services/api/ptaApi';
 import { downloadBancoDocentesTemplate } from '../../../utils/bancoDocentesExcel';
 import * as XLSX from 'xlsx';
@@ -23,13 +23,21 @@ interface BancoDocentesBulkUploadProps {
   onPeriodoChange?: (periodo: string) => void;
 }
 
+function correctionHeader(value: unknown) {
+  const header = String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/gi, '').toUpperCase();
+  if (header === 'TIPODEDICACION') return 'DEDICACION';
+  if (!header.includes('SEMANA') && /^HORAS.*(?:PTA|PROGRAMABLE|ASIGNABLE)/.test(header)) return 'HORASPTA';
+  return header;
+}
+
 type WizardStep = 'upload' | 'validate' | 'importing';
 
 export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], periodoSeleccionado, onPeriodoChange }: BancoDocentesBulkUploadProps) {
   const [convocatoria, setConvocatoria] = useState('');
   const requestVersion = useRef(0);
   useEffect(() => {
-    requestVersion.current++; setConvocatoria(''); resetState(); setLoading(false);
+    setConvocatoria(''); resetState(); setLoading(false);
   }, [periodoSeleccionado]);
   useEffect(() => () => { requestVersion.current++; }, []);
   const [file, setFile] = useState<File | null>(null);
@@ -47,7 +55,6 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
   const [corrections, setCorrections] = useState<Record<string, string>>({});
   const [showCorrectionPanel, setShowCorrectionPanel] = useState(false);
   const [isErrorPanelExpanded, setIsErrorPanelExpanded] = useState(false);
-  const workbookRef = useRef<XLSX.WorkBook | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // ─── Derive wizard step ───
@@ -70,26 +77,13 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
     else if (e.type === 'dragleave') setDragActive(false);
   };
 
-  const analyzeFile = (selectedFile: File) => {
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      try {
-        const data = new Uint8Array(ev.target?.result as ArrayBuffer);
-        workbookRef.current = /\.csv$/i.test(selectedFile.name)
-          ? XLSX.read(decodeRundCsv(data), { type: 'string' })
-          : XLSX.read(data, { type: 'array' });
-      } catch (e) { console.warn('No se pudo parsear el workbook:', e); }
-    };
-    reader.readAsArrayBuffer(selectedFile);
-  };
-
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault(); e.stopPropagation(); setDragActive(false);
     if (e.dataTransfer.files?.[0]) {
       const f = e.dataTransfer.files[0];
       const ext = f.name.split('.').pop()?.toLowerCase();
       if (['xlsx', 'xls', 'csv'].includes(ext || '')) {
-        setFile(f); analyzeFile(f); handleImportar(true, f);
+        resetState(); setFile(f); handleImportar(true, f);
       } else { toast.error('Archivo no soportado. Use .xlsx, .xls o .csv'); }
     }
   };
@@ -97,7 +91,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files?.[0]) {
       const f = e.target.files[0];
-      setFile(f); analyzeFile(f); handleImportar(true, f);
+      resetState(); setFile(f); handleImportar(true, f);
     }
   };
 
@@ -106,16 +100,18 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
     downloadBancoDocentesTemplate(periodo).catch(() => toast.error('No se pudo generar la plantilla.'));
   };
 
-  const handleImportar = async (dryRun = true, fileToImport?: File, skipInvalid = false) => {
+  const handleImportar = async (dryRun: boolean, fileToImport?: File) => {
     const currentFile = fileToImport || file;
-    if (!currentFile) return;
+    if (!currentFile || loading) return;
     
     const version = ++requestVersion.current;
     setLoading(true); setError(null); setValidationErrors([]);
+    setIsSimulated(dryRun);
     if (!dryRun) setResult(null);
 
     try {
-      const response = await bulkUploadBancoDocentes(currentFile, dryRun, skipInvalid, periodoSeleccionado, convocatoria.trim() || undefined);
+      const convocatoriaSeleccionada = convocatoria.trim() || undefined;
+      const response = await bulkUploadBancoDocentes(currentFile, dryRun, !dryRun, periodoSeleccionado, convocatoriaSeleccionada);
       if (version !== requestVersion.current) return;
       
       if (response.success === false) {
@@ -124,27 +120,29 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
       
       const stats = response.data || {};
       const errorCount = Number(stats.errors || 0);
-      const importableCount = Number(stats.created || 0) + Number(stats.updated || 0) + (convocatoria.trim() ? Number(stats.unchanged || 0) : 0);
-      const hasImportableRows = importableCount > 0;
-      
-      setResult({
-        success: errorCount === 0 || hasImportableRows,
-        has_blocking_errors: errorCount > 0 && !hasImportableRows,
-        partial_import_available: errorCount > 0 && hasImportableRows,
-        errores: stats.errorDetails || [],
-        data: stats,
-      });
+      setResult({ errores: stats.errorDetails || [], data: stats });
+      if (dryRun) return;
 
-      setIsSimulated(dryRun);
-      if (!dryRun) {
-        const omitidos = stats.errors || 0;
-        if (stats.detalleNoDisponible) {
-          toast.warning(stats.message || 'La carga terminó. Consulte el listado antes de repetir la importación.', { duration: 12000 });
-        } else {
-          toast.success(omitidos > 0 ? `Importación parcial: ${omitidos} fila(s) omitidas por error.` : 'Datos de docentes cargados exitosamente');
-        }
-        onSuccess();
+      const created = Number(stats.created || 0);
+      const updated = Number(stats.updated || 0);
+      const unchanged = Number(stats.unchanged || 0);
+      if (stats.importacionBloqueada || (errorCount > 0 && !created && !updated && !(convocatoriaSeleccionada && unchanged))) {
+        toast.error('No se importó ninguna fila. Consulte el resultado de la carga.');
+        return;
       }
+
+      if (stats.detalleNoDisponible) {
+        toast.warning(stats.message || 'La carga terminó. Consulte el listado antes de repetir la importación.', { duration: 12000 });
+      } else {
+        const summary = [`${created} ${created === 1 ? 'creado' : 'creados'}`, `${updated} ${updated === 1 ? 'actualizado' : 'actualizados'}`];
+        if (unchanged > 0) {
+          const label = convocatoriaSeleccionada ? (unchanged === 1 ? 'asociado' : 'asociados') : 'sin cambios';
+          summary.push(`${unchanged} ${label}`);
+        }
+        if (errorCount > 0) summary.push(errorCount === 1 ? '1 fila omitida por error' : `${errorCount} filas omitidas por errores`);
+        toast.success(summary.join(' · '));
+      }
+      onSuccess();
     } catch (err: any) {
       if (version !== requestVersion.current) return;
       console.error(err);
@@ -156,9 +154,11 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
   };
 
   const resetState = () => {
+    requestVersion.current++;
+    if (fileInputRef.current) fileInputRef.current.value = '';
     setFile(null); setResult(null); setError(null); setValidationErrors([]);
     setIsSimulated(false); setSelectedDtCode(null); setSearchTerm('');
-    setCorrections({}); setShowCorrectionPanel(false); workbookRef.current = null;
+    setCorrections({}); setShowCorrectionPanel(false);
   };
 
   const handleCorrectionChange = useCallback((key: string, value: string) => {
@@ -166,41 +166,54 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
   }, []);
 
   const handleRevalidateWithCorrections = useCallback(async () => {
-    const wb = workbookRef.current;
-    if (!wb) { toast.error('No se pudo acceder al archivo original.'); return; }
-    const wbData = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
-    const newWb = XLSX.read(wbData, { type: 'array' });
+    if (!file) return;
+    const version = requestVersion.current;
+    let newWb: XLSX.WorkBook;
+    try {
+      const data = new Uint8Array(await file.arrayBuffer());
+      if (version !== requestVersion.current) return;
+      newWb = /\.csv$/i.test(file.name)
+        ? XLSX.read(decodeRundCsv(data), { type: 'string', raw: true })
+        : XLSX.read(data, { type: 'array' });
+    } catch {
+      if (version === requestVersion.current) toast.error('No se pudo leer el archivo para aplicar las correcciones.');
+      return;
+    }
 
+    let applied = 0;
     for (const [key, newValue] of Object.entries(corrections)) {
-      if (!newValue && newValue !== '0') continue;
       const [sheetName, rowStr, colName] = key.split('::');
-      const rowNum = parseInt(rowStr, 10);
+      const rowNum = Number(rowStr);
       const ws = newWb.Sheets[sheetName] || newWb.Sheets[newWb.SheetNames[0]];
-      if (!ws) continue;
+      if (!ws || !Number.isInteger(rowNum) || rowNum < 2 || colName === '-') continue;
       const range = XLSX.utils.decode_range(ws['!ref'] || 'A1');
       let colIdx = -1;
-      const maxHeaderRow = Math.min(range.e.r, range.s.r + 10);
+      const maxHeaderRow = Math.min(range.e.r, range.s.r + 10, rowNum - 2);
       for (let r = range.s.r; r <= maxHeaderRow && colIdx === -1; r++) {
         for (let c = range.s.c; c <= range.e.c; c++) {
           const cellAddr = XLSX.utils.encode_cell({ r, c });
           const cell = ws[cellAddr];
-          if (cell && String(cell.v).toLowerCase().trim() === colName.toLowerCase().trim()) { colIdx = c; break; }
+          if (cell && correctionHeader(cell.v) === correctionHeader(colName)) { colIdx = c; break; }
         }
       }
       if (colIdx === -1) continue;
-      const cellAddr = XLSX.utils.encode_cell({ r: Math.max(rowNum - 1, 0), c: colIdx });
-      if (!ws[cellAddr]) ws[cellAddr] = { t: 's', v: newValue };
-      else { ws[cellAddr].v = newValue; ws[cellAddr].t = 's'; }
+      const cellAddr = XLSX.utils.encode_cell({ r: rowNum - 1, c: colIdx });
+      ws[cellAddr] = { t: 's', v: newValue };
+      applied++;
+    }
+    if (!applied) {
+      toast.error('No se encontraron las columnas indicadas. Corrija el archivo y vuelva a cargarlo.');
+      return;
     }
 
     const correctedData = XLSX.write(newWb, { type: 'array', bookType: 'xlsx' });
-    const blob = new Blob([correctedData], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const correctedFile = new File([blob], file?.name || 'estructura_corregida.xlsx', { type: blob.type });
-    workbookRef.current = newWb; setFile(correctedFile);
+    const correctedFile = new File([correctedData], file.name.replace(/\.[^.]+$/, '.xlsx'),
+      { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    setFile(correctedFile);
     setCorrections({}); setShowCorrectionPanel(false);
     toast.info('Correcciones aplicadas. Re-validando...');
     await handleImportar(true, correctedFile);
-  }, [corrections, file, convocatoria, periodoSeleccionado]);
+  }, [corrections, file, convocatoria, periodoSeleccionado, loading]);
 
   // ─── Computed ───
   const totalDts = 0; // Not used anymore
@@ -214,9 +227,8 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
   const identicalCetaps = result?.data?.unchanged || 0;
 
   const isAllIdentical = totalCetaps > 0 && identicalCetaps === totalCetaps && newCetaps === 0 && updatedCetaps === 0;
-  const allDuplicates = totalCetaps > 0 && identicalCetaps === totalCetaps && newCetaps === 0 && updatedCetaps === 0;
-
   const hasValidToImport = totalCetaps > 0 && importableCetaps > 0;
+  const errorCount = Number(result?.data?.errors || 0);
   const resultErrors = Array.isArray(result?.errores) ? result.errores : [];
   const duplicateDocumentErrors = resultErrors.filter((err: any) =>
     err && typeof err === 'object' && (err.tipo === 'DUPLICADO_DOCUMENTO' || err.duplicado === true || err.columna === 'DOCUMENTO_IDENTIDAD' && /duplicad|ya existe/i.test(String(err.mensaje || err.message || '')))
@@ -252,7 +264,9 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
         <div className="px-6 py-4 flex items-center gap-4 border-b border-gray-50">
           <button
             onClick={onBack}
-            className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 transition-all"
+            disabled={loading && !isSimulated}
+            aria-label="Volver al listado"
+            className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-gray-100 transition-all disabled:opacity-50"
           >
             <ArrowLeft className="w-4 h-4 text-gray-500" />
           </button>
@@ -305,7 +319,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
       {/* ══════ STEP CONTENT ══════ */}
       <div className="bg-white border border-gray-100 rounded-2xl shadow-sm p-5 mb-5">
         <RundConvocatoriaField key={periodoSeleccionado || 'sin-periodo'} periodoCarga={periodoSeleccionado}
-          value={convocatoria} onChange={setConvocatoria} loadOptions={getRundConvocatorias}
+          value={convocatoria} onChange={setConvocatoria} loadOptions={getRundConvocatorias} fixedOption={RUND_HISTORICAL_CALL}
           allowCreate disabled={loading || (!isSimulated && !!result)} />
       </div>
       <AnimatePresence mode="wait">
@@ -377,10 +391,10 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                     </h3>
                     <div className="space-y-4">
                       {[
-                        { n: '1', t: 'Descargue la plantilla Excel', s: 'Hoja CARGA_DOCENTES con las 38 columnas oficiales, listas desplegables y el período en el título.' },
+                        { n: '1', t: 'Descargue la plantilla Excel', s: 'Hoja CARGA_DOCENTES con las 38 columnas oficiales. Los ejemplos están en las filas 3 y 4. Ingrese sus datos desde la fila 5.' },
                         { n: '2', t: 'Complete los datos', s: 'Una fila por docente. Las columnas naranja son obligatorias; las amarillas se calculan si las deja vacías.' },
                         { n: '3', t: 'Suba el archivo', s: 'Arrastre o seleccione — se valida automáticamente fila por fila antes de importar.' },
-                        { n: '4', t: 'Confirme la importación', s: 'Revise el preview y confirme. Puede corregir errores directamente.' },
+                        { n: '4', t: 'Confirme la importación', s: 'Revise la vista previa. Al confirmar, se guardan las filas válidas y se omiten las que tienen errores.' },
                       ].map(({ n, t, s }) => (
                         <div key={n} className="flex items-start gap-3">
                           <span className="w-6 h-6 rounded-lg bg-[#003DA5]/8 text-[#003DA5] flex items-center justify-center text-[11px] font-black shrink-0 mt-0.5">{n}</span>
@@ -515,16 +529,23 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                 </div>
               )}
               {/* Status banner */}
-              {isAllIdentical ? (
+              {!isSimulated ? (
+                <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-4">
+                  <h3 className="font-bold text-gray-900 text-sm">Resultado de la importación</h3>
+                  <button onClick={resetState} className="px-3 py-1.5 text-[11px] font-semibold text-gray-500 border border-gray-200 rounded-lg hover:bg-gray-50">
+                    Cambiar archivo
+                  </button>
+                </div>
+              ) : isAllIdentical ? (
                 <div className="px-8 py-5 flex items-center justify-between gap-4 flex-wrap bg-blue-50/40 border-b border-blue-100">
                   <div className="flex items-center gap-4">
                     <div className="w-10 h-10 rounded-xl bg-blue-100 flex items-center justify-center">
                       <Info className="w-5 h-5 text-[#003DA5]" />
                     </div>
                     <div>
-                      <h3 className="font-bold text-gray-900 text-sm">Datos ya cargados — Todos los registros están duplicados</h3>
+                      <h3 className="font-bold text-gray-900 text-sm">Docentes sin cambios</h3>
                       <p className="text-xs text-gray-500 mt-0.5">
-                        Los {totalCetaps} docentes del archivo ya existen en la plataforma con información idéntica. No hay datos nuevos ni actualizaciones por procesar.
+                        Los docentes del archivo ya tienen los mismos datos en RUND. Puede asociarlos a una convocatoria.
                       </p>
                     </div>
                   </div>
@@ -532,32 +553,25 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                     <button onClick={resetState} className="px-4 py-2 text-xs font-semibold text-gray-500 border border-gray-200 rounded-lg hover:bg-gray-50 transition-all">
                       Cambiar archivo
                     </button>
-                    <button
-                      disabled={!convocatoria.trim()}
+                    {convocatoria.trim() && <button
                       onClick={() => handleImportar(false)}
-                      className="px-5 py-2.5 text-xs font-bold text-white bg-[#003DA5] disabled:bg-gray-300 rounded-xl disabled:cursor-not-allowed flex items-center gap-2"
-                      title={convocatoria.trim() ? 'Asociar los registros existentes a esta convocatoria' : 'No hay datos nuevos para importar'}
+                      className="px-5 py-2.5 text-xs font-bold text-white bg-[#003DA5] rounded-xl flex items-center gap-2"
                     >
                       <ArrowRight className="w-4 h-4" />
-                      {convocatoria.trim() ? 'Asociar a convocatoria' : 'Importar ahora'}
-                    </button>
+                      Asociar a convocatoria
+                    </button>}
                   </div>
                 </div>
-              ) : result.success && (!result.errores || result.errores.length === 0) ? (
+              ) : errorCount === 0 ? (
                 <div className="px-8 py-5 flex items-center justify-between gap-4 flex-wrap bg-emerald-50/30 border-b border-emerald-100">
                   <div className="flex items-center gap-4">
                     <div className="w-10 h-10 rounded-xl bg-emerald-100 flex items-center justify-center">
                       <CheckCircle2 className="w-5 h-5 text-emerald-600" />
                     </div>
                     <div>
-                      <h3 className="font-bold text-gray-900 text-sm">
-                        {allDuplicates ? 'Datos ya existentes' : 'Validación exitosa'}
-                      </h3>
+                      <h3 className="font-bold text-gray-900 text-sm">Validación exitosa</h3>
                       <p className="text-xs text-gray-500 mt-0.5">
-                        {allDuplicates
-                          ? `${identicalCetaps} registros ya existen — sin cambios`
-                          : `${newCetaps} nuevos + ${updatedCetaps} actualizados + ${identicalCetaps} sin cambios`
-                        }
+                        {newCetaps} nuevos · {updatedCetaps} por actualizar · {identicalCetaps} sin cambios
                       </p>
                     </div>
                   </div>
@@ -574,7 +588,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                     </button>
                   </div>
                 </div>
-              ) : result.errores && result.errores.length > 0 && hasValidToImport ? (
+              ) : hasValidToImport ? (
                 <div className="px-6 py-4 bg-amber-50/30 border-b border-amber-100 space-y-3">
                   <div className="flex items-center justify-between gap-4 flex-wrap">
                     <div className="flex items-center gap-3">
@@ -582,36 +596,23 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                         <AlertTriangle className="w-4 h-4 text-amber-500" />
                       </div>
                       <div>
-                        <h3 className="font-bold text-gray-900 text-sm">Validación parcial</h3>
+                        <h3 className="font-bold text-gray-900 text-sm">Archivo listo para importación parcial</h3>
                         <p className="text-[11px] text-gray-500">
-                          {result.errores.length} error(es) encontrados. Se importarán solo los {importableCetaps} docente(s) válido(s).
+                          {errorCount === 1 ? 'Se omitirá 1 fila con error.' : `Se omitirán ${errorCount} filas con errores.`}
                         </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <button onClick={resetState} className="px-3 py-1.5 text-[11px] font-semibold text-gray-500 border border-gray-200 rounded-lg hover:bg-gray-50 transition-all">
-                        Reintentar
+                        Cambiar archivo
                       </button>
                       <button
-                        onClick={() => handleImportar(false, undefined, true)}
-                        disabled={!hasValidToImport}
-                        className={`px-4 py-2 text-xs font-bold text-white rounded-lg transition-all shadow-sm ${
-                          hasValidToImport ? 'bg-amber-500 hover:bg-amber-600' : 'bg-gray-300 cursor-not-allowed'
-                        }`}
+                        onClick={() => handleImportar(false)}
+                        className="px-4 py-2 text-xs font-bold text-white bg-[#003DA5] hover:bg-[#002d7a] rounded-lg transition-all shadow-sm"
                       >
-                        Importar ahora ({importableCetaps})
+                        Importar filas válidas ({importableCetaps})
                       </button>
                     </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[10px] font-semibold border border-emerald-100">
-                      <Check className="w-3 h-3" /> {importableCetaps} docentes válidos
-                    </span>
-                    {(result?.data?.errors || 0) > 0 && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50 text-red-600 text-[10px] font-semibold border border-red-100">
-                        {result.data.errors} docentes con error
-                      </span>
-                    )}
                   </div>
                 </div>
               ) : (
@@ -623,12 +624,12 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                       </div>
                       <div>
                         <h3 className="font-bold text-gray-900 text-sm">
-                          {hasDocumentDuplicateErrors ? 'Documentos duplicados detectados' : 'Errores bloqueantes'}
+                          {identicalCetaps ? 'No hay cambios para importar' : 'No hay filas válidas para importar'}
                         </h3>
                         <p className="text-[11px] text-gray-500">
-                          {hasDocumentDuplicateErrors
-                            ? 'No se importará ningún registro mientras existan documentos repetidos o ya registrados.'
-                            : 'No es posible importar. Corrija los datos en el archivo.'}
+                          {identicalCetaps
+                            ? 'Puede seleccionar una convocatoria para asociar los docentes sin cambios.'
+                            : 'Consulte el reporte para revisar los errores de cada fila.'}
                         </p>
                       </div>
                     </div>
@@ -646,7 +647,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                         <div className="min-w-0 flex-1">
                           <h4 className="text-sm font-bold text-red-900">Validación de unicidad por documento</h4>
                           <p className="text-[11px] text-red-700 mt-0.5">
-                            Cada docente debe tener un único número de documento. El archivo queda bloqueado hasta corregir estos registros.
+                            Las filas con el mismo documento dentro del archivo se omiten.
                           </p>
                           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2 mt-3">
                             {duplicateDocumentSummaries.slice(0, 6).map((item: any) => (
@@ -730,16 +731,6 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                 </div>
               )}
 
-              {/* Duplicate warning banner */}
-              {allDuplicates && (
-                <div className="px-6 py-3 bg-amber-50/30 border-b border-amber-100 flex items-center gap-3">
-                  <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
-                  <p className="text-[11px] text-amber-700 font-medium">
-                    <strong>Todos los registros ya existen en la base de datos.</strong> Si importa, se actualizarán los datos existentes con los valores del archivo. No se crearán duplicados.
-                  </p>
-                </div>
-              )}
-
               {/* Metrics row inside the card */}
               <div className="px-8 py-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 border-b border-gray-100">
                 {[
@@ -776,7 +767,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                   <div className="px-6 py-2.5 flex items-center justify-between bg-emerald-50/30">
                     <span className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      {previewValidos.length} docente(s) válido(s) — vista previa
+                      {previewValidos.length} docente(s) válido(s){isSimulated ? ' — vista previa' : ''}
                     </span>
                   </div>
                   <div className="overflow-x-auto overflow-y-auto max-h-[55vh] min-h-[200px]">
@@ -786,6 +777,9 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                           <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Fila</th>
                           <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Nombre</th>
                           <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Documento</th>
+                          <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Dedicación</th>
+                          <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Horas PTA</th>
+                          <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Clase</th>
                           <th className="px-4 py-2 font-semibold text-gray-400 uppercase text-[10px] tracking-wider">Estado</th>
                         </tr>
                       </thead>
@@ -801,6 +795,9 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                               <td className="px-4 py-2 text-[10px] font-mono text-gray-400">{r.sourceRowNumber ? `F${r.sourceRowNumber}` : idx + 1}</td>
                               <td className="px-4 py-2 text-gray-700 font-medium">{r.fullName || '—'}</td>
                               <td className="px-4 py-2 font-mono text-gray-600">{r.documentNumber || '—'}</td>
+                              <td className="px-4 py-2 text-gray-700">{r.dedicacion || '—'}</td>
+                              <td className="px-4 py-2 text-gray-700">{r.horasProgramables ?? '—'}</td>
+                              <td className="px-4 py-2 text-gray-700">{r.claseDocente === 'PLANTA' ? 'Planta' : r.claseDocente === 'CATEDRA' ? 'Cátedra' : '—'}</td>
                               <td className="px-4 py-2">
                                 <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold border ${estado.cls}`}>{estado.label}</span>
                               </td>
@@ -819,7 +816,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                   <div className="px-6 py-2.5 flex items-center justify-between bg-gray-50/30">
                     <span className="text-[11px] font-semibold text-gray-500 flex items-center gap-1.5">
                       <AlertTriangle className="w-3 h-3 text-amber-500" />
-                      {result.errores.length} error(es) de calidad
+                      {result.errores.length} {result.errores.length === 1 ? 'error de calidad' : 'errores de calidad'}
                     </span>
                     <div className="flex items-center gap-2 flex-wrap justify-end">
                     <button
@@ -830,7 +827,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                       <Download className="w-3 h-3" />
                       Descargar reporte de errores
                     </button>
-                    {result.errores.some((e: any) => e.fila) && workbookRef.current && (
+                    {result.errores.some((e: any) => (e.fila || e.row) && e.columna) && file && (
                       <button
                         onClick={() => setShowCorrectionPanel(!showCorrectionPanel)}
                         className={`px-3 py-1 rounded-md text-[10px] font-bold transition-all flex items-center gap-1 ${
@@ -897,17 +894,17 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-gray-50">
-                            {result.errores.filter((e: any) => (e.fila || e.row)).map((err: any, idx: number) => {
+                            {result.errores.filter((e: any) => (e.fila || e.row) && e.columna).map((err: any, idx: number) => {
                               const fila = err.fila || err.row;
                               const mensaje = err.mensaje || err.message;
                               const corrKey = `${err.hoja || 'Archivo'}::${fila}::${err.columna || '-'}`;
-                              const hasCorrected = corrections[corrKey] !== undefined && corrections[corrKey] !== '';
+                              const hasCorrected = corrections[corrKey] !== undefined;
                               return (
                                 <tr key={idx} className={hasCorrected ? 'bg-emerald-50/30' : 'bg-red-50/20'}>
                                   <td className="px-3 py-2 text-[10px] font-mono text-gray-400">{err.hoja || 'Archivo'}</td>
                                   <td className="px-3 py-2 font-mono text-gray-500">{fila}</td>
                                   <td className="px-3 py-2 font-mono text-gray-600 font-medium">{err.columna || '-'}</td>
-                                  <td className="px-3 py-2"><span className="text-red-500 font-medium line-through text-[11px]">{err.datoErrado || '(vacío)'}</span></td>
+                                  <td className="px-3 py-2"><span className="text-red-500 font-medium line-through text-[11px]">{err.datoErrado ?? '(vacío)'}</span></td>
                                   <td className="px-3 py-2">
                                     <input type="text" placeholder={err.valorEsperado || 'Nuevo valor...'} value={corrections[corrKey] || ''}
                                       onChange={(e) => handleCorrectionChange(corrKey, e.target.value)}
@@ -930,12 +927,12 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                         </table>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-[10px] text-gray-400">{Object.values(corrections).filter(v => v !== '').length} / {result.errores.filter((e: any) => e.fila && e.columna).length} corregido(s)</span>
+                        <span className="text-[10px] text-gray-400">{Object.keys(corrections).length} / {result.errores.filter((e: any) => (e.fila || e.row) && e.columna).length} corregido(s)</span>
                         <div className="flex gap-2">
                           <button onClick={() => { setCorrections({}); setShowCorrectionPanel(false); }} className="px-3 py-1.5 text-[10px] font-semibold text-gray-500 border border-gray-200 rounded-lg hover:bg-gray-50 transition-all">Cancelar</button>
                           <button onClick={handleRevalidateWithCorrections}
-                            disabled={Object.values(corrections).filter(v => v !== '').length === 0}
-                            className={`px-3 py-1.5 text-[10px] font-bold rounded-lg transition-all flex items-center gap-1 ${Object.values(corrections).filter(v => v !== '').length > 0 ? 'bg-[#003DA5] text-white hover:bg-[#002d7a]' : 'bg-gray-100 text-gray-400 cursor-not-allowed'}`}>
+                            disabled={Object.keys(corrections).length === 0}
+                            className={`px-3 py-1.5 text-[10px] font-bold rounded-lg transition-all flex items-center gap-1 ${Object.keys(corrections).length > 0 ? 'bg-[#003DA5] text-white hover:bg-[#002d7a]' : 'bg-gray-100 text-gray-400 cursor-not-allowed'}`}>
                             <RefreshCw className="w-3 h-3" /> Re-validar
                           </button>
                         </div>
@@ -967,7 +964,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                   {isSimulated ? 'Validando estructura...' : 'Procesando importación...'}
                 </h3>
                 <p className="text-[11px] text-gray-400 mt-1">
-                  {isSimulated ? 'Ejecutando reglas de validación G1-G7' : 'Sincronizando en base de datos'}
+                  {isSimulated ? 'Revisando los datos de cada fila' : 'Guardando las filas válidas'}
                 </p>
               </div>
             </div>

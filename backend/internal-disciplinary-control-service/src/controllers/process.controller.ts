@@ -1053,6 +1053,8 @@ export class ProcessController {
             estado: auto.estado,
             tipoAuto: auto.tipo, // Tipo específico para edición
             numero: auto.numero, // Número para pre-llenar título
+            rejectionDocumentUrl: auto.rejectionDocumentUrl || null,
+            rejectionDocumentName: auto.rejectionDocumentName || null,
             radicadorAsignadoId: auto.radicadorAsignadoId || null,
           },
         };
@@ -1061,27 +1063,47 @@ export class ProcessController {
       // Incluir archivos adjuntos originales de la noticia (para que aparezcan en el expediente electrónico)
       const documentosAdjuntosNoticia: any[] = [];
       if (proceso.news && Array.isArray((proceso.news as any).adjuntos) && (proceso.news as any).adjuntos.length > 0) {
+        const uploadRoot = getUploadRootDir();
         (proceso.news as any).adjuntos.forEach((adjPath: string, index: number) => {
           const filename = adjPath.includes('/') ? adjPath.split('/').pop()! : adjPath;
-          const tamaño = 'N/A';
+          let resolvedSizeBytes = 0;
+          try {
+            const candidatePaths = [
+              path.join(uploadRoot, filename),
+              path.join(uploadRoot, adjPath.replace(/^\/?(files|uploads)\//, '')),
+            ];
+            for (const cand of candidatePaths) {
+              if (fs.existsSync(cand)) {
+                resolvedSizeBytes = fs.statSync(cand).size || 0;
+                break;
+              }
+            }
+          } catch {
+            resolvedSizeBytes = 0;
+          }
+          const tamaño = resolvedSizeBytes > 0
+            ? `${Math.max(1, Math.round(resolvedSizeBytes / 1024))} KB`
+            : '0 KB';
           const fecha = (proceso.news as any).createdAt?.toISOString() || new Date().toISOString();
           documentosAdjuntosNoticia.push({
             id: `adj-noticia-${(proceso.news as any).id || id}-${index}`,
             nombre: filename,
             archivoNombre: filename,
-            tipo: 'otro',
+            tipo: index === 0 ? 'queja' : 'anexo',
             etapa: 'Recepción (Noticia Inicial)',
             version: 1,
             tamaño,
             fechaCarga: fecha,
             usuarioCarga: 'Radicador',
-            descripcion: 'Archivo adjunto a la noticia disciplinaria original',
+            descripcion: index === 0
+              ? 'Noticia disciplinaria / queja inicial'
+              : 'Anexo adjunto a la noticia disciplinaria original',
             url: null,
             urlExterna: null,
             downloadUrl: `/files/${filename}`,
             processId: id,
             fileType: 'application/octet-stream',
-            fileSize: 0,
+            fileSize: resolvedSizeBytes,
             versiones: [{
               numero: 1,
               fecha,
@@ -1094,6 +1116,8 @@ export class ProcessController {
               firmado: false,
               notificado: false,
               esAutoDigital: false,
+              esAdjuntoNoticia: true,
+              esAnexo: index > 0,
             },
           });
         });
@@ -1160,6 +1184,7 @@ export class ProcessController {
             trdVersion: expediente?.trdVersion || (proceso as any)?.trdVersion,
             fechaHechos: expediente?.fechaHechos || (proceso.news as any)?.fechaHechos || (proceso as any)?.fechaHechos,
             fechaRadicacion: expediente?.fechaRadicacion || (proceso as any)?.createdAt,
+            estado: expediente?.estado || proceso.estado,
           };
         }
       } catch (err) {
@@ -1356,9 +1381,18 @@ export class ProcessController {
           item = {
             ...item,
             radicado: proceso.radicadoProceso || id,
-            nombreDisciplinado: (proceso.news as any)?.disciplinable?.nombre || 'Sin nombre',
+            descriptorIdentificacion: proceso.radicadoProceso || id,
             asunto: (proceso.news as any)?.conductas?.[0] || 'Proceso Disciplinario',
-            notas: proceso.etapaActual || proceso.estado || 'En Proceso',
+            estado: proceso.etapaActual || proceso.estado || 'Valoración',
+            notas: proceso.etapaActual || proceso.estado || 'Valoración',
+            codigoDependencia: (proceso as any)?.codigoDependencia,
+            codigoSerie: (proceso as any)?.codigoSerie,
+            nombreSerie: (proceso as any)?.nombreSerie,
+            codigoSubserie: (proceso as any)?.codigoSubserie,
+            nombreSubserie: (proceso as any)?.nombreSubserie,
+            codigoIdentificacionExpediente: (proceso as any)?.codigoIdentificacionExpediente,
+            trdVersion: (proceso as any)?.trdVersion,
+            fechaHechos: (proceso.news as any)?.fechaHechos || (proceso as any)?.fechaHechos,
           };
         }
       } catch (err) {

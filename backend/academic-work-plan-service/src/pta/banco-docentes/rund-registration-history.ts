@@ -3,11 +3,11 @@ import { DataSource } from 'typeorm';
 import { capturarDatosCarga } from './rund-carga-original';
 import { resolveRundActorNames, rundActorName } from './rund-actor-names';
 import * as xlsx from 'xlsx';
-import { convocatoriaKey } from './rund-convocatorias';
+import { convocatoriaKey, CONVOCATORIA_KEY_SQL, CONVOCATORIA_NAME_SQL } from './rund-convocatorias';
 
 export type RegistrationRow = {
   fila: number | null; nombre: string; documento_identidad: string | null; correo: string | null;
-  periodo: string | null; resultado: string; docenteId?: string | null; fecha?: string | null; observacion?: string | null;
+  periodo: string | null; resultado: string; hoja?: string; docenteId?: string | null; fecha?: string | null; observacion?: string | null;
 };
 
 const clean = (value: unknown) => value == null ? null : String(value).trim() || null;
@@ -23,16 +23,19 @@ export function historicalRegistrationRows(content: Buffer, mimeType: string, su
       rows = Array.isArray(parsed) ? parsed : [];
     } else {
       const workbook = xlsx.read(content, { type: 'buffer' });
-      const name = workbook.SheetNames.find(sheet => /CARGA|DOCENTES|DATOS/i.test(sheet)) || workbook.SheetNames[0];
+      const name = workbook.SheetNames.find(sheet => /^CARGA_DOCENTES$/i.test(sheet))
+        || workbook.SheetNames.find(sheet => /CARGA|DOCENTES|DATOS/i.test(sheet)) || workbook.SheetNames[0];
       if (!name) return [];
       const matrix = xlsx.utils.sheet_to_json<any[]>(workbook.Sheets[name], { header: 1, defval: null, raw: false });
       const canonical = (value: any) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/gi, '').toUpperCase();
       const header = matrix.findIndex(row => row.some(value => ['DOCUMENTOIDENTIDAD','DOCUMENTODEIDENTIDAD','DOCUMENTO'].includes(canonical(value)))
         && row.some(value => ['NOMBRECOMPLETO','NOMBRE'].includes(canonical(value))));
       if (header < 0) return [];
+      const range = workbook.Sheets[name]['!ref'];
+      const firstSheetRow = range ? xlsx.utils.decode_range(range).s.r : 0;
       const columns = matrix[header];
       rows = matrix.slice(header + 1).map((row, index) => Object.fromEntries([
-        ['__sourceRowNumber', header + index + 2], ...columns.map((column, col) => [column, row[col]]),
+        ['__sourceRowNumber', firstSheetRow + header + index + 2], ['__sourceSheet', name], ...columns.map((column, col) => [column, row[col]]),
       ])).filter(row => Object.entries(row).some(([key, value]) =>
         ['DOCUMENTOIDENTIDAD','DOCUMENTODEIDENTIDAD','DOCUMENTO','NOMBRECOMPLETO','NOMBRE'].includes(canonical(key)) && clean(value)));
     }
@@ -42,8 +45,10 @@ export function historicalRegistrationRows(content: Buffer, mimeType: string, su
 }
 export function registrationSnapshot(raw: any, result?: any): RegistrationRow {
   const values = capturarDatosCarga(raw || {});
+  const hoja = clean(raw?.__sourceSheet);
   return {
     fila: Number(raw?.__sourceRowNumber) || null,
+    ...(hoja ? { hoja } : {}),
     nombre: clean(result?.fullName || values.NOMBRE_COMPLETO || raw?.fullName || raw?.nombreCompleto || raw?.NOMBRE || raw?.nombre) || 'Nombre no disponible',
     documento_identidad: clean(result?.documentNumber || values.DOCUMENTO_IDENTIDAD || raw?.documentNumber || raw?.DOCUMENTO || raw?.documento),
     correo: clean(result?.email || values.CORREO_INSTITUCIONAL || raw?.correoInstitucional),
@@ -84,6 +89,7 @@ export function bulkRegistrationTrace(rows: any[], results?: any[], errors: any[
     const snapshot = registrationSnapshot(error.data || {});
     return {
       fila: Number(error.fila || error.row) || null,
+      hoja: clean(error.hoja) || snapshot.hoja || null,
       documentoIdentidad: clean(error.documentoIdentidad) || snapshot.documento_identidad,
       nombre: clean(error.nombre) || snapshot.nombre,
       periodoCarga: clean(error.periodoCarga) || snapshot.periodo,
@@ -147,7 +153,7 @@ const EVENTS = `WITH bulk_rows AS (
         'actualizados',b.resumen->'updated','sinCambios',b.resumen->'unchanged','errores',b.resumen->'errors')) AS resumen,
     b.resumen ? 'trazabilidad' AS detalle_completo,
     CASE WHEN b.resumen->>'tipo'='RECUPERACION_INFORMATIVA' THEN 'RECUPERACION_INFORMATIVA' ELSE 'REGISTRO' END AS origen,
-    b.resumen->>'convocatoria' AS convocatoria,b.resumen->>'convocatoriaClave' AS convocatoria_clave
+    ${CONVOCATORIA_NAME_SQL} AS convocatoria,${CONVOCATORIA_KEY_SQL} AS convocatoria_clave
   FROM bulk_sources b CROSS JOIN LATERAL unnest(b.periodos) p(periodo)
   LEFT JOIN historical_counts h ON h.carga_id=b.id::text AND h.periodo IS NOT DISTINCT FROM p.periodo
   UNION ALL

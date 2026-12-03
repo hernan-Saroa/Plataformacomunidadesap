@@ -92,9 +92,9 @@ describe('BancoDocenteComiteIncorporacionModal (HU 2349 · CA-01)', () => {
     abrir();
     expect((screen.getByLabelText(/Fecha del comité/) as HTMLInputElement).max).toBe(hoyColombiaISO());
     adjuntar(new File(['x'], 'datos.xlsx', { type: 'application/vnd.ms-excel' }));
-    expect(await screen.findByText('Use un archivo PDF, JPG o PNG de máximo 10 MB.')).toBeTruthy();
-    adjuntar(new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'grande.pdf', { type: 'application/pdf' }));
-    expect(await screen.findByText('Use un archivo PDF, JPG o PNG de máximo 10 MB.')).toBeTruthy();
+    expect(await screen.findByText('Use un archivo PDF, JPG o PNG de máximo 25 MB.')).toBeTruthy();
+    adjuntar(new File([new Uint8Array(25 * 1024 * 1024 + 1)], 'grande.pdf', { type: 'application/pdf' }));
+    expect(await screen.findByText('Use un archivo PDF, JPG o PNG de máximo 25 MB.')).toBeTruthy();
   });
 
   it('si falla la carga del soporte no registra la decisión', async () => {

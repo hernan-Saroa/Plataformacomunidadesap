@@ -3,6 +3,7 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  Optional,
   SetMetadata,
   UseGuards,
   applyDecorators,
@@ -15,6 +16,7 @@ import { AlcanceService } from './alcance.service';
 import { getHiringAccess, normalizeRoles } from './hiring-access';
 import { permisosDelUsuario } from './permisos';
 import { PermisosService } from './permisos.service';
+import { CadenaAprobacionService } from '../modules/cadena-aprobacion/cadena-aprobacion.service';
 
 export const PUEDE_KEY = 'puede';
 
@@ -33,6 +35,13 @@ export interface OpcionesPuede {
    * leer lo que configura.
    */
   oPermiso?: string;
+  /**
+   * También deja pasar al escalón que está revisando la actividad, si su
+   * cadena le permite corregir eso mientras revisa (149): suele tener el
+   * permiso de aprobar y no el de editar. El servicio sigue exigiendo que
+   * abra la corrección con su nota.
+   */
+  oQuienCorrige?: 'DOCUMENTOS' | 'DATOS';
 }
 
 interface Exigencia {
@@ -82,6 +91,8 @@ export class PuedeGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly alcanceService: AlcanceService,
     private readonly permisosService: PermisosService,
+    /** Solo donde el módulo la provee: las rutas con `oQuienCorrige`. */
+    @Optional() private readonly cadenas?: CadenaAprobacionService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -102,9 +113,17 @@ export class PuedeGuard implements CanActivate {
     const acciones = Array.isArray(exigencia.accion) ? exigencia.accion : [exigencia.accion];
     const conPermiso = acciones.filter((accion) => puede(alcances, accion, destino));
     if (conPermiso.length) {
-      await this.exigirQueLaHaga(conPermiso, destino, request, roles);
+      try {
+        await this.exigirQueLaHaga(conPermiso, destino, request, roles);
+      } catch (e) {
+        // No la hace en este proceso, pero es el escalón que la corrige (149).
+        if (await this.laCorrige(exigencia, destino, request)) return true;
+        throw e;
+      }
       return true;
     }
+
+    if (await this.laCorrige(exigencia, destino, request)) return true;
 
     const alternativo = exigencia.opciones?.oPermiso;
     if (alternativo) {
@@ -150,6 +169,15 @@ export class PuedeGuard implements CanActivate {
           : `La ${destino} la hacen solo las personas que nombra Configuración`,
       );
     }
+  }
+
+  /** Si quien llama es el escalón que corrige la actividad mientras la revisa (149). */
+  private async laCorrige(exigencia: Exigencia, destino: Destino | undefined, request: any): Promise<boolean> {
+    const que = exigencia.opciones?.oQuienCorrige;
+    const procesoId = request.params?.id;
+    if (!que || !this.cadenas || !destino || typeof procesoId !== 'string' || !isUUID(procesoId)) return false;
+    if (!/^\d{1,2}\.\d{1,2}(\.\d{1,2})?$/.test(destino)) return false;
+    return this.cadenas.puedeCorregir(procesoId, destino, getHiringAccess(request), que);
   }
 
   private resolverDestino(

@@ -4,14 +4,11 @@ import {
   BellRing,
   Inbox,
   Handshake,
-  Coins,
   FolderOpen,
-  CalendarClock,
   FileSignature,
-  ClipboardCheck,
-  FileText,
-  Store,
   Settings,
+  FilePen,
+  FileCheck2,
 } from 'lucide-react';
 import { Toaster } from '@esap-mfe/shared-ui/sonner';
 
@@ -24,14 +21,12 @@ import '../styles/layout.css';
 import { ModuleLayout, MenuGroup } from '../shared/ModuleLayout';
 import { VistaProcesos } from './procesos/VistaProcesos';
 import { DetalleProceso } from './proceso/DetalleProceso';
-import { VistaUmbrales } from './umbrales/VistaUmbrales';
 import { VistaConfiguracion } from './configuracion/VistaConfiguracion';
-import { VistaPlantillas } from './plantillas/VistaPlantillas';
-import { VistaPlazosPublicacion } from './plazos/VistaPlazosPublicacion';
-import { VistaCondicionesMipyme } from './mipyme/VistaCondicionesMipyme';
 import { VistaExpedientes } from './expedientes/VistaExpedientes';
 import { VistaAlertas } from './alertas/VistaAlertas';
 import { VistaEstadisticas } from './estadisticas/VistaEstadisticas';
+import { VistaModificaciones } from './tramites-modificacion/VistaModificaciones';
+import { VistaLiquidaciones } from './tramites-liquidacion/VistaLiquidaciones';
 import { RevisionDeActividad } from './revision/RevisionDeActividad';
 import { RevisionDelPaa } from './paa/RevisionDelPaa';
 import { PestanaTrabajo, VistaMiTrabajo } from './trabajo/VistaMiTrabajo';
@@ -41,15 +36,13 @@ import { useAlcance } from '../auth/alcance';
 
 type Seccion =
   | 'estudios-previos'
+  | 'modificaciones'
+  | 'liquidaciones'
   | 'mi-trabajo'
   | 'revision'
   | 'alertas'
   | 'expedientes'
   | 'estadisticas'
-  | 'umbrales'
-  | 'plazos'
-  | 'mipyme'
-  | 'plantillas'
   | 'configuracion';
 
 /**
@@ -64,12 +57,40 @@ type Seccion =
  */
 /** Las que exigen `config.manage`: escriben parámetros, no trabajan un proceso. */
 const SECCIONES_DE_CONFIGURACION: Seccion[] = [
-  'umbrales',
-  'plazos',
-  'mipyme',
-  'plantillas',
   'configuracion',
 ];
+
+/**
+ * Lleva al principio el contenedor que hace scroll al montar una pantalla.
+ *
+ * Quien desplaza es el `<main>` del shell, que no se entera de que el módulo
+ * cambió de sección: sin esto la pantalla nueva abría a la altura en que
+ * quedó la anterior, a veces con el encabezado fuera de la vista.
+ *
+ * Va como ref de callback del nodo con `key={pantalla}`: React lo monta de
+ * nuevo solo cuando cambia de pantalla, no al elegir otra actividad dentro del
+ * mismo proceso.
+ */
+function alInicio(nodo: HTMLElement | null) {
+  for (let el = nodo?.parentElement; el; el = el.parentElement) {
+    if (el.scrollHeight > el.clientHeight && /(auto|scroll)/.test(getComputedStyle(el).overflowY)) {
+      el.scrollTop = 0;
+      return;
+    }
+  }
+  window.scrollTo(0, 0);
+}
+
+/**
+ * Un solo color para todo el módulo, el azul institucional.
+ *
+ * Cada sección tenía el suyo —verde, morado, rojo, cian, naranja— y en
+ * algunas el del menú no coincidía con el del encabezado. Con seis acentos el
+ * color dejó de decir nada; lo que distingue una sección es su nombre y su
+ * icono. El rojo, el ámbar y el verde quedan para lo que significan: vencido,
+ * por vencer, hecho.
+ */
+const COLOR_MODULO = '#003DA5';
 
 export default function ContratacionModulePremium() {
   // «Mi trabajo» y no el listado (reestructuración del flujo): quien entra
@@ -144,7 +165,7 @@ export default function ContratacionModulePremium() {
                 label: 'Mi trabajo',
                 subtitle: 'Lo que te toca hoy',
                 icon: <Inbox className="w-5 h-5" />,
-                color: '#059669',
+                color: COLOR_MODULO,
                 badge: miTrabajo.pendientes,
               },
             ]),
@@ -153,8 +174,34 @@ export default function ContratacionModulePremium() {
           label: 'Procesos',
           subtitle: 'Procesos contractuales',
           icon: <FileSignature className="w-5 h-5" />,
-          color: '#003DA5',
+          color: COLOR_MODULO,
         },
+        // Las modificaciones viven fuera del proceso (150): sirven también para
+        // contratos que nunca se cargaron en la plataforma.
+        ...(!puede('ver', 'MOD')
+          ? []
+          : [
+              {
+                id: 'modificaciones' as Seccion,
+                label: 'Modificaciones',
+                subtitle: 'Adiciones, prórrogas y más',
+                icon: <FilePen className="w-5 h-5" />,
+                color: COLOR_MODULO,
+              },
+            ]),
+        // La liquidación y el cierre se radican en la 10.2 (151); la bandeja es
+        // para quien los asigna, revisa y da visto bueno.
+        ...(!puede('ver', 'LIQ') && !puede('ver', 'CIE')
+          ? []
+          : [
+              {
+                id: 'liquidaciones' as Seccion,
+                label: 'Liquidaciones',
+                subtitle: 'Liquidación y cierre de contratos',
+                icon: <FileCheck2 className="w-5 h-5" />,
+                color: COLOR_MODULO,
+              },
+            ]),
         /*
          * Aquí había una sección «Revisión · Aprobación de documentos» marcada
          * como «Próx.». Se creó con la UI de aprobar y devolver del estudio
@@ -180,7 +227,7 @@ export default function ContratacionModulePremium() {
                 label: 'Alertas',
                 subtitle: 'Vencimientos y aprobaciones',
                 icon: <BellRing className="w-5 h-5" />,
-                color: '#DC2626',
+                color: COLOR_MODULO,
               },
             ]),
         ...(!puedeVerExpedientes
@@ -196,7 +243,7 @@ export default function ContratacionModulePremium() {
                 label: 'Expedientes',
                 subtitle: 'Consulta y auditoría',
                 icon: <FolderOpen className="w-5 h-5" />,
-                color: '#0891B2',
+                color: COLOR_MODULO,
               },
             ]),
         // Con Expedientes y no en Configuración: las dos se consultan sin estar
@@ -210,64 +257,29 @@ export default function ContratacionModulePremium() {
                 label: 'Estadísticas',
                 subtitle: 'Indicadores de gestión',
                 icon: <BarChart3 className="w-5 h-5" />,
-                color: '#0E7490',
+                color: COLOR_MODULO,
               },
             ]),
       ],
     },
     {
-      // Aparte del trabajo diario: no se administra un umbral mientras se
+      // Aparte del trabajo diario: no se administra un parámetro mientras se
       // diligencia un proceso.
       //
-      // El grupo entero exige `config.manage`: sus seis pantallas escriben
-      // parámetros que gobiernan todos los procesos futuros, y sin el permiso
-      // la API las rechaza. Quien no lo tenga no ve la sección.
-      title: 'Configuración',
+      // Una sola entrada: salario mínimo, plazos, MIPYME y plantillas eran
+      // cuatro entradas sueltas aquí y el resto de la configuración vivía en
+      // pestañas, así que había que saber en cuál de los dos sitios buscar.
+      // Ahora son pestañas de Configuración, como todo lo demás.
+      //
+      // Exige `config.manage`: sus pantallas escriben parámetros que gobiernan
+      // todos los procesos futuros, y sin el permiso la API las rechaza.
       items: !puedeConfigurar ? [] : [
-        // Un color por tab y no uno para el grupo: los tres primeros
-        // configuran cosas distintas —dinero, tiempo y quién puede
-        // participar— y con el mismo morado había que leer la etiqueta para
-        // distinguirlos.
-        {
-          id: 'umbrales',
-          label: 'Umbrales',
-          subtitle: 'Cuantías por modalidad',
-          // La balanza es de justicia; aquí lo que se configura son pesos.
-          icon: <Coins className="w-5 h-5" />,
-          color: '#7C3AED',
-        },
-        {
-          id: 'plazos',
-          label: 'Plazos',
-          subtitle: 'Publicidad del pliego',
-          icon: <CalendarClock className="w-5 h-5" />,
-          color: '#B45309',
-        },
-        {
-          id: 'mipyme',
-          label: 'MIPYME',
-          subtitle: 'Condiciones de limitación',
-          // Un edificio no dice «pequeña empresa»; la tienda sí.
-          icon: <Store className="w-5 h-5" />,
-          color: '#059669',
-        },
-        {
-          // Los formatos del SIG son un catálogo propio: un mismo formato
-          // sirve en varias actividades, así que no cuelga de ninguna.
-          id: 'plantillas',
-          label: 'Plantillas',
-          subtitle: 'Formatos del SIG',
-          icon: <FileText className="w-5 h-5" />,
-          // Rosa y no cian: el cian ya identifica a Expedientes, y dos tabs
-          // del mismo color obligan a leer la etiqueta para distinguirlos.
-          color: '#DB2777',
-        },
         {
           id: 'configuracion',
           label: 'Configuración',
-          subtitle: 'Etapas y reglas',
+          subtitle: 'Etapas, reglas y parámetros',
           icon: <Settings className="w-5 h-5" />,
-          color: '#64748B',
+          color: COLOR_MODULO,
         },
       ],
     },
@@ -340,6 +352,7 @@ export default function ContratacionModulePremium() {
             setProcesoId(id);
             setActividad(numeral);
           }}
+          onIrABandeja={(bandeja) => setSeccion(bandeja)}
           onConsultar={(id) => {
             setProcesoId(id);
             setActividad(null);
@@ -437,11 +450,27 @@ export default function ContratacionModulePremium() {
           }}
         />
       );
+    if (seccion === 'modificaciones')
+      return (
+        <VistaModificaciones
+          onVerProceso={(id) => {
+            setSeccion('estudios-previos');
+            setProcesoId(id);
+            setActividad('9.5');
+          }}
+        />
+      );
+    if (seccion === 'liquidaciones')
+      return (
+        <VistaLiquidaciones
+          onVerProceso={(id) => {
+            setSeccion('estudios-previos');
+            setProcesoId(id);
+            setActividad('10.2');
+          }}
+        />
+      );
     if (seccion === 'expedientes') return <VistaExpedientes />;
-    if (seccion === 'umbrales') return <VistaUmbrales />;
-    if (seccion === 'plazos') return <VistaPlazosPublicacion />;
-    if (seccion === 'mipyme') return <VistaCondicionesMipyme />;
-    if (seccion === 'plantillas') return <VistaPlantillas />;
     if (seccion === 'configuracion') return <VistaConfiguracion />;
     if (procesoId) {
       return (
@@ -494,6 +523,8 @@ export default function ContratacionModulePremium() {
     );
   };
 
+  const pantalla = `${seccion}-${procesoId ?? ''}-${revision ? `${revision.procesoId}-${revision.numeral}` : ''}`;
+
   return (
     <ModuleLayout
       moduleName="CONTRATACIÓN"
@@ -511,10 +542,7 @@ export default function ContratacionModulePremium() {
     >
       {/* La clave reinicia la animación al cambiar de sección: sin ella React
           reutiliza el nodo y el cambio es un corte seco. */}
-      <div
-        key={`${seccion}-${procesoId ?? ''}-${revision ? `${revision.procesoId}-${revision.numeral}` : ''}`}
-        className="anima-seccion"
-      >
+      <div key={pantalla} ref={alInicio} className="anima-seccion">
         {contenido()}
       </div>
       {/* Misma configuración que gestión legal y control interno, para que las

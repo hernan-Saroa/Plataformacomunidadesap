@@ -35,6 +35,8 @@ import {
   type EvidenciaHallazgo,
 } from './services/evidenciasHallazgo';
 import { VisorOnlyOffice } from './VisorOnlyOffice';
+import { estructuraService } from '../../services/estructuraService';
+import { nombresDependencias, opcionesAreaResponsable } from './utils/areasResponsables';
 import { onlyOfficePuedeAbrir } from './services/onlyofficeVisor';
 import { toast } from 'sonner';
 
@@ -42,7 +44,7 @@ import { toast } from 'sonner';
 type CategoriaHallazgo = 'borrador' | 'leve' | 'moderado' | 'grave' | 'critico' | 'controversia';
 type EstadoHallazgo = 'borrador' | 'notificado' | 'aceptado' | 'en-controversia' | 'ratificado' | 'modificado' | 'retirado' | 'cerrado';
 
-// Áreas/Dependencias de la ESAP
+// Respaldo de «Área responsable» solo si el catálogo de dependencias (Estructura Organizacional) no responde o está vacío
 const AREAS_ESAP = [
   'Rectoría Nacional',
   'Secretaría General',
@@ -101,6 +103,8 @@ interface Props {
   /** Datos ya cargados por el expediente (evita GET hallazgos + N×evidencias) */
   hallazgosPrecargados?: Hallazgo[];
   evidenciasPorHallazgoPrecargadas?: Record<string, any[]>;
+  /** Territorial de la auditoría: si no es Sede Central, el área responsable es su Dirección Territorial (EFDS-2507) */
+  territorial?: string;
 }
 
 // Tipo para personas disponibles
@@ -122,9 +126,23 @@ export function SeccionHallazgosExpediente({
   onHallazgosActualizados,
   hallazgosPrecargados,
   evidenciasPorHallazgoPrecargadas,
+  territorial,
 }: Props) {
   const precargaHallazgos = hallazgosPrecargados !== undefined;
   const precargaEvidencias = evidenciasPorHallazgoPrecargadas !== undefined;
+
+  // Dependencias de la ESAP desde Estructura Organizacional (EFDS-2507)
+  const [dependencias, setDependencias] = useState<string[]>([]);
+  useEffect(() => {
+    let vigente = true;
+    estructuraService
+      .listarDependencias()
+      .then((r) => vigente && setDependencias(nombresDependencias(r)))
+      .catch((err) => console.warn('[SeccionHallazgosExpediente] No se pudo cargar el catálogo de dependencias:', err));
+    return () => {
+      vigente = false;
+    };
+  }, []);
 
   // Estados para datos
   const [hallazgos, setHallazgos] = useState<Hallazgo[]>(hallazgosPrecargados ?? []);
@@ -789,7 +807,12 @@ export function SeccionHallazgosExpediente({
                     className="w-full px-3 py-2 text-sm border ${erroresCampos.area ? 'border-red-500 bg-red-50' : 'border-gray-300'} rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     <option value="">Seleccione un área</option>
-                    {AREAS_ESAP.map((area) => (
+                    {opcionesAreaResponsable({
+                      territorial,
+                      dependencias,
+                      respaldo: AREAS_ESAP,
+                      actual: nuevoHallazgo.area,
+                    }).map((area) => (
                       <option key={area} value={area}>
                         {area}
                       </option>
@@ -808,6 +831,20 @@ export function SeccionHallazgosExpediente({
                   placeholder="Describe el hallazgo identificado..."
                   rows={3}
                   className="w-full px-3 py-2 text-sm border ${erroresCampos.descripcion ? 'border-red-500 bg-red-50' : 'border-gray-300'} rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              {/* Orden de la OCI: condición, criterio, causa y efecto (EFDS-2507) */}
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Condición *
+                </label>
+                <textarea
+                  value={nuevoHallazgo.recomendacion}
+                  onChange={(e) => setNuevoHallazgo(prev => ({ ...prev, recomendacion: e.target.value }))}
+                  placeholder="Situación encontrada: lo que se evidenció en la auditoría..."
+                  rows={3}
+                  className={`w-full px-3 py-2 text-sm border ${erroresCampos.recomendacion ? 'border-red-500 bg-red-50' : 'border-gray-300'} rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500`}
                 />
               </div>
 
@@ -847,19 +884,6 @@ export function SeccionHallazgosExpediente({
                   placeholder="Consecuencia del hallazgo..."
                   rows={3}
                   className="w-full px-3 py-2 text-sm border ${erroresCampos.efecto ? 'border-red-500 bg-red-50' : 'border-gray-300'} rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  Condición *
-                </label>
-                <textarea
-                  value={nuevoHallazgo.recomendacion}
-                  onChange={(e) => setNuevoHallazgo(prev => ({ ...prev, recomendacion: e.target.value }))}
-                  placeholder="Acción correctiva recomendada..."
-                  rows={3}
-                  className="w-full px-3 py-2 text-sm border ${erroresCampos.recomendacion ? 'border-red-500 bg-red-50' : 'border-gray-300'} rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
 
@@ -1226,6 +1250,18 @@ export function SeccionHallazgosExpediente({
                     </p>
                   </div>
 
+                  {/* La Condición del formulario se guarda en recomendaciones[0]; va antes del criterio (orden OCI, EFDS-2507) */}
+                  {hallazgoSeleccionado.recomendaciones?.[0] && (
+                    <div className="pt-4 border-t border-gray-100">
+                      <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1.5">
+                        Condición
+                      </label>
+                      <p className="text-sm text-gray-800 leading-relaxed break-words">
+                        {hallazgoSeleccionado.recomendaciones[0]}
+                      </p>
+                    </div>
+                  )}
+
                   <div className="pt-4 border-t border-gray-100">
                     <label className="block text-[11px] font-bold text-gray-400 uppercase tracking-wider mb-1.5">
                       Criterio Incumplido
@@ -1337,13 +1373,13 @@ export function SeccionHallazgosExpediente({
                 })()}
 
                 {/* Recomendaciones */}
-                {hallazgoSeleccionado.recomendaciones && hallazgoSeleccionado.recomendaciones.length > 0 && (
+                {hallazgoSeleccionado.recomendaciones && hallazgoSeleccionado.recomendaciones.length > 1 && (
                   <div className="bg-emerald-50/50 rounded-xl border border-emerald-100 p-5 shadow-sm">
                     <label className="block text-[11px] font-bold text-emerald-600/70 uppercase tracking-wider mb-3">
                       Recomendaciones del Auditor
                     </label>
                     <ul className="space-y-3">
-                      {hallazgoSeleccionado.recomendaciones.map((rec, idx) => (
+                      {hallazgoSeleccionado.recomendaciones.slice(1).map((rec, idx) => (
                         <li key={idx} className="flex items-start gap-2.5 text-sm text-emerald-900">
                           <div className="w-5 h-5 rounded bg-emerald-100 text-emerald-600 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">
                             {idx + 1}

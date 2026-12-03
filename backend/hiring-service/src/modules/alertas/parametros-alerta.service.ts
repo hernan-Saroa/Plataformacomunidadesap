@@ -13,7 +13,9 @@ export type ClaveParametroAlerta =
   | 'plazo_memorando_comite'
   | 'anticipacion_cronograma'
   | 'hora_aviso'
-  | 'cuantia_minima_comite';
+  | 'cuantia_minima_comite'
+  | 'meses_aviso_liquidacion'
+  | 'meses_fin_aviso_liquidacion';
 
 export interface ParametroAlerta {
   clave: ClaveParametroAlerta;
@@ -40,6 +42,8 @@ export const PARAMETROS_POR_DEFECTO: ParametroAlerta[] = [
   { clave: 'anticipacion_cronograma', valor: 5, minimo: 1, maximo: 60, descripcion: 'Días antes del fin de una etapa del cronograma en que se empieza a alertar' },
   { clave: 'hora_aviso', valor: 7, minimo: 0, maximo: 23, descripcion: 'Hora de Bogotá a la que sale el aviso diario de vencimientos' },
   { clave: 'cuantia_minima_comite', valor: 1000, minimo: 1, maximo: 100000, descripcion: 'SMMLV que debe superar el valor del proceso para pasar por el Comité de Contratación, en las modalidades sin umbral propio' },
+  { clave: 'meses_aviso_liquidacion', valor: 6, minimo: 1, maximo: 24, descripcion: 'Cada cuántos meses, desde la terminación del contrato, se le recuerda al supervisor que inicie la liquidación' },
+  { clave: 'meses_fin_aviso_liquidacion', valor: 30, minimo: 1, maximo: 60, descripcion: 'Hasta cuántos meses después de la terminación se le sigue recordando al supervisor la liquidación' },
 ];
 
 /**

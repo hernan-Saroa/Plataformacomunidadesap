@@ -59,7 +59,14 @@ describe('PuestosConfig', () => {
     await usuario.click(screen.getByRole('button', { name: 'Guardar' }));
 
     await waitFor(() =>
-      expect(crear).toHaveBeenCalledWith({ nombre: 'Segundo abogado', descripcion: null, obligatorio: false, rolId: null }),
+      expect(crear).toHaveBeenCalledWith({
+        nombre: 'Segundo abogado',
+        descripcion: null,
+        obligatorio: false,
+        rolId: null,
+        enProcesos: true,
+        enTramites: false,
+      }),
     );
   });
 

@@ -15,6 +15,8 @@ import {
  * producen aviso y pliego, y esa correspondencia es justo lo que el Módulo de
  * Configuración de Etapas tendrá que dejar administrar (EFDS-1187).
  */
+export type AlcanceContratoPasado = 'AMBOS' | 'PLATAFORMA' | 'PASADO';
+
 @Entity('documentos_requeridos', { schema: 'hiring' })
 @Unique('uq_documento_requerido', ['numeral', 'codigo'])
 export class DocumentoRequerido {
@@ -55,6 +57,24 @@ export class DocumentoRequerido {
    * requisito tiene que ofrecer la versión vigente sin reconfigurarse cada vez
    * que el SIG publica una nueva.
    */
+  /** Solo en la 9.5: tipos de modificación a los que se pide (150). Vacío = todos. */
+  @Column({ name: 'tipos_modificacion', type: 'jsonb', default: () => "'[]'::jsonb" })
+  tiposModificacion: string[];
+
+  /**
+   * Solo en la 10.2 (151): a cuál trámite se pide —LIQUIDACION o CIERRE, que es
+   * el de los PSPAG—; NULL, a los dos.
+   */
+  @Column({ name: 'tramite_liquidacion', type: 'varchar', length: 12, nullable: true })
+  tramiteLiquidacion: 'LIQUIDACION' | 'CIERRE' | null;
+
+  /**
+   * Solo en la 9.5 y la 10.2 (156): a qué contratos se pide. PLATAFORMA, a los
+   * que tienen proceso en la plataforma; PASADO, a los anteriores a ella.
+   */
+  @Column({ name: 'contrato_pasado', type: 'varchar', length: 12, default: 'AMBOS' })
+  contratoPasado: AlcanceContratoPasado;
+
   @Column({ name: 'plantilla_codigo', type: 'varchar', length: 40, nullable: true })
   plantillaCodigo: string | null;
 

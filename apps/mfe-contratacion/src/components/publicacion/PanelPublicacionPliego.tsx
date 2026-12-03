@@ -301,6 +301,7 @@ export function PanelPublicacionPliego({ procesoId, onCambio }: Props) {
                 className={campo}
               />
               <BotonSecundario
+                peligro
                 disabled={trabajando || !motivo.trim()}
                 onClick={async () => {
                   // Solo se cierra el formulario si la anulación pasó: si falló,

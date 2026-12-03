@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { BancoDocentesController } from './banco-docentes.controller';
 import {
   BancoDocentesService,
   normalizeBancoDocentePayload,
@@ -109,6 +110,77 @@ describe('BancoDocentesService - validacion del Canal 2 manual', () => {
   ])('rechaza texto en el campo tipado %s', (field, value) => {
     expect(() => validate({ ...validManualPayload, [field]: value }))
       .toThrow(BadRequestException);
+  });
+
+  it.each([
+    ['horas_pta', '-5'],
+    ['Horas Programables (PTA)', '720h'],
+  ])('valida el mismo valor usado para guardar las horas con el encabezado %s', (field, value) => {
+    expect(() => validate({ ...validManualPayload, horasPta: undefined, [field]: value }))
+      .toThrow('Las horas PTA deben ser un numero entero.');
+  });
+});
+
+describe('Alta individual RUND desde el controlador', () => {
+  it.each([
+    ['HC', 0, 'Hora Cátedra', 'CATEDRA'],
+    ['TC', 720, 'Tiempo Completo', 'PLANTA'],
+    ['TC', 800, 'Tiempo Completo', 'PLANTA'],
+    ['TC', 900, 'Tiempo Completo', 'CATEDRA'],
+    ['MT', 800, 'Medio Tiempo', 'CATEDRA'],
+  ])('persiste, audita y consulta %s con %i horas para el período informado', async (dedicacion, horasPta, etiqueta, claseDocente) => {
+    const service = Object.create(BancoDocentesService.prototype) as BancoDocentesService;
+    const personaId = '11111111-1111-4111-8111-111111111111';
+    const docenteId = '22222222-2222-4222-8222-222222222222';
+    let saved: any;
+    const manager = {
+      query: jest.fn(async (sql: string) => {
+        if (sql.includes('FROM auth.seccionales')) return [{ id: '1', nombre: 'Sede Central' }];
+        if (sql.includes('SELECT *') && sql.includes('FROM auth.personas')) return [{ id_person: personaId }];
+        if (sql.includes('SELECT * FROM auth."user"')) return [{ id_user: 'usuario', username: validManualPayload.correoInstitucional }];
+        if (sql.includes('FROM auth.role')) return [{ id: 'rol' }];
+        if (sql.includes('nextval')) return [{ next_val: 1 }];
+        return [];
+      }),
+      findOne: jest.fn().mockResolvedValue(null),
+      create: jest.fn((_entity, record) => record),
+      save: jest.fn(async (_entity, record) => {
+        saved = { ...record, id: docenteId };
+        return saved;
+      }),
+    };
+    const audit = jest.fn().mockResolvedValue(undefined);
+    Object.assign(service, {
+      writeAuditWithManager: audit,
+      dataSource: {
+        query: jest.fn(async (sql: string) => sql.includes('FROM auth_docentes') ? [{
+          docente_id: saved.id, dedicacion_codigo: saved.dedicacion, dedicacion: saved.dedicacionDisplay,
+          horas_programables: saved.horasAsignables, periodo_carga: saved.periodoCarga,
+        }] : manager.query(sql)),
+        transaction: async (work: (tx: typeof manager) => Promise<unknown>) => work(manager),
+      },
+    });
+    const controller = Object.create(BancoDocentesController.prototype);
+    controller.service = service;
+    const response = await controller.create({
+      ...validManualPayload, dedicacion, horasPta, tipoVinculacion: 'CARRERA1', periodoCarga: '2027-1',
+      dedicacionHorasSemana: dedicacion === 'HC' ? 0 : dedicacion === 'MT' ? 20 : 40,
+    }, { user: { userId: 'operador', roles: ['SUPER_ADMIN'] }, headers: {} });
+
+    expect(saved).toMatchObject({
+      dedicacion, dedicacionDisplay: etiqueta, horasAsignables: horasPta, claseDocente, periodoCarga: '2027-1', canalOrigen: 'MODAL',
+    });
+    expect(response.data).toMatchObject({ dedicacion: etiqueta, horasProgramables: horasPta, claseDocente });
+    expect(audit).toHaveBeenCalledWith(manager, expect.objectContaining({
+      accion: 'CREAR', canalOrigen: 'MODAL', metadata: expect.objectContaining({
+        cambios: expect.objectContaining({
+          horasAsignables: { anterior: null, nuevo: horasPta }, claseDocente: { anterior: null, nuevo: claseDocente },
+        }),
+      }),
+    }));
+    await expect(service.getById(validManualPayload.documentNumber, '2027-1')).resolves.toMatchObject({
+      dedicacion: etiqueta, horas_programables: horasPta, clase_docente: claseDocente, periodo_carga: '2027-1',
+    });
   });
 });
 
