@@ -453,7 +453,15 @@ export class DocumentosActividadService {
        * CDP de la 5.1— no se reflejan aquí: esas las explica el servicio al
        * intentarlo, con su motivo.
        */
-      puedeCargar: acceso ? await this.alcance.puedeEn(acceso, 'editar', numeral) : true,
+      //
+      // También el escalón que corrige mientras revisa (149): los endpoints
+      // de cargar, sustituir y retirar ya lo dejan pasar (`oQuienCorrige`),
+      // pero el listado solo miraba «editar» y le escondía los botones a quien
+      // la pantalla acababa de decirle «Ya puedes corregir» (BUG-010 de QA, 03/12).
+      puedeCargar: acceso
+        ? (await this.alcance.puedeEn(acceso, 'editar', numeral)) ||
+          (await this.cadenas.puedeCorregir(procesoId, numeral, acceso, 'DOCUMENTOS'))
+        : true,
     };
   }
 
