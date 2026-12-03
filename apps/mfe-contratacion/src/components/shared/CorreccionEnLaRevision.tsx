@@ -115,7 +115,7 @@ export function CorreccionEnLaRevision({
                 </ul>
               ) : (
                 <p className="text-[11.5px] text-slate-500 m-0">
-                  Todavía no has cambiado nada. Corrige {queCorrige} en lo enviado, a la izquierda.
+                  Todavía no has cambiado nada. Corrige {queCorrige} en lo radicado, a la izquierda.
                 </p>
               )}
               <p className="text-[11px] text-slate-500 m-0">
@@ -176,7 +176,7 @@ export function CorreccionEnLaRevision({
                 className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12px] font-bold rounded-md border border-gray-300 bg-white text-slate-700 hover:bg-slate-50"
               >
                 <PenLine className="w-3.5 h-3.5" aria-hidden="true" />
-                Corregir lo enviado
+                Corregir lo radicado
               </button>
             </>
           )}

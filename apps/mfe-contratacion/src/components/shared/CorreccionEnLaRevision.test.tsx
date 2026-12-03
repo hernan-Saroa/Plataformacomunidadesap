@@ -98,7 +98,7 @@ describe('CorreccionEnLaRevision', () => {
       />,
     );
 
-    await userEvent.click(screen.getByRole('button', { name: /Corregir lo enviado/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Corregir lo radicado/ }));
     const empezar = screen.getByRole('button', { name: 'Empezar a corregir' });
     expect(empezar).toBeDisabled();
     await userEvent.type(screen.getByRole('textbox', { name: 'Qué vas a corregir' }), 'Ortografía del numeral 4');
