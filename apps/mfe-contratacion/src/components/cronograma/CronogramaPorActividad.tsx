@@ -201,6 +201,17 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
   const [adendaId, setAdendaId] = useState('');
   const [motivo, setMotivo] = useState('');
   const [verHistorial, setVerHistorial] = useState(false);
+  /**
+   * La actividad personalizada que se está armando (BUG-012 de QA, 03/12):
+   * un formulario a la vista en vez del desplegable de etapas, que nadie
+   * reconocía como la manera de agregarla.
+   */
+  const [personalizada, setPersonalizada] = useState<{
+    nombre: string;
+    etapa: number;
+    fechaInicio: string;
+    fechaFin: string;
+  } | null>(null);
   /** Las etapas desplegadas, en la vista y en el formulario. */
   const [abiertas, setAbiertas] = useState<Set<number> | null>(null);
 
@@ -285,10 +296,10 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
     abrir(fila.etapa);
   };
 
-  const agregarPropia = (etapa: number) => {
+  const agregarPropia = (etapa: number, datos: Partial<Pick<Fila, 'nombre' | 'fechaInicio' | 'fechaFin'>> = {}) => {
     const clave = `nueva-${nuevas + 1}`;
     setNuevas((n) => n + 1);
-    setBorrador((b) => ({ ...b, [clave]: propiaNueva('', etapa) }));
+    setBorrador((b) => ({ ...b, [clave]: { ...propiaNueva('', etapa), ...datos } }));
     setOrden((o) => [...o, clave]);
     abrir(etapa);
   };
@@ -655,21 +666,104 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
               ))}
             </select>
           ) : null}
-          <select
-            aria-label="Agregar una actividad propia al cronograma"
-            value=""
-            onChange={(e) => e.target.value && agregarPropia(Number(e.target.value))}
-            className={campo}
-            style={{ maxWidth: 300 }}
+          <button
+            type="button"
+            onClick={() =>
+              setPersonalizada({ nombre: '', etapa: ETAPAS_DEL_CRONOGRAMA[0], fechaInicio: '', fechaFin: '' })
+            }
+            disabled={!!personalizada}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md border border-[#003DA5]/40 bg-white text-[#003DA5] hover:bg-[#EFF5FF] disabled:opacity-50"
           >
-            <option value="">Agregar una actividad propia en la etapa…</option>
-            {ETAPAS_DEL_CRONOGRAMA.map((etapa) => (
-              <option key={etapa} value={etapa}>
-                Etapa {etapa} · {NOMBRE_ETAPA[etapa]}
-              </option>
-            ))}
-          </select>
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Añadir actividad personalizada
+          </button>
         </div>
+
+        {personalizada ? (
+          <div className="rounded-lg border border-[#003DA5]/30 bg-[#EFF5FF] px-3 py-2.5 space-y-2">
+            <p className="text-xs font-bold text-slate-800 m-0">Actividad personalizada</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                aria-label="Nombre de la actividad personalizada"
+                placeholder="Nombre de la actividad (ej.: Visita técnica al sitio)"
+                value={personalizada.nombre}
+                maxLength={200}
+                onChange={(e) => setPersonalizada({ ...personalizada, nombre: e.target.value })}
+                className={`${campo} flex-1`}
+                style={{ minWidth: 240 }}
+              />
+              <select
+                aria-label="Etapa de la actividad personalizada"
+                value={personalizada.etapa}
+                onChange={(e) => setPersonalizada({ ...personalizada, etapa: Number(e.target.value) })}
+                className={campo}
+                style={{ maxWidth: 280 }}
+              >
+                {ETAPAS_DEL_CRONOGRAMA.map((etapa) => (
+                  <option key={etapa} value={etapa}>
+                    Etapa {etapa} · {NOMBRE_ETAPA[etapa]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="text-xs text-slate-600 flex items-center gap-1.5">
+                Inicio
+                <input
+                  type="date"
+                  aria-label="Inicio de la actividad personalizada"
+                  value={personalizada.fechaInicio}
+                  onChange={(e) => setPersonalizada({ ...personalizada, fechaInicio: e.target.value })}
+                  className={campo}
+                  style={{ width: 150 }}
+                />
+              </label>
+              <label className="text-xs text-slate-600 flex items-center gap-1.5">
+                Fin
+                <input
+                  type="date"
+                  aria-label="Fin de la actividad personalizada"
+                  value={personalizada.fechaFin}
+                  onChange={(e) => setPersonalizada({ ...personalizada, fechaFin: e.target.value })}
+                  className={campo}
+                  style={{ width: 150 }}
+                />
+              </label>
+              <span className="flex-1" />
+              <button
+                type="button"
+                onClick={() => {
+                  agregarPropia(personalizada.etapa, {
+                    nombre: personalizada.nombre.trim(),
+                    fechaInicio: personalizada.fechaInicio,
+                    fechaFin: personalizada.fechaFin,
+                  });
+                  setPersonalizada(null);
+                }}
+                disabled={
+                  !personalizada.nombre.trim() ||
+                  !personalizada.fechaFin ||
+                  (!!personalizada.fechaInicio && personalizada.fechaInicio > personalizada.fechaFin)
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md bg-[#003DA5] text-white hover:bg-[#00307f] disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Añadir al cronograma
+              </button>
+              <button
+                type="button"
+                onClick={() => setPersonalizada(null)}
+                className="text-xs font-bold text-slate-500 hover:underline"
+              >
+                Cancelar
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500 m-0">
+              {personalizada.fechaInicio && personalizada.fechaFin && personalizada.fechaInicio > personalizada.fechaFin
+                ? 'El inicio va después del fin.'
+                : 'Queda en su etapa, con los avisos que le configures; se guarda con el cronograma.'}
+            </p>
+          </div>
+        ) : null}
 
         <div className="rounded-lg border border-gray-200 bg-slate-50 px-3 py-2 space-y-1.5">
           <p className="text-xs font-bold text-slate-700 m-0">Si cambian fechas ya programadas</p>
