@@ -28,11 +28,19 @@ export const RUND_STANDALONE_SUPPORTS = [
   'productividad_academica', 'dominio_segunda_lengua', 'formacion_no_formal', 'estudio_hoja_vida', 'documento_no_valido',
 ];
 
-export function canUploadRundField(block: string, field: { tipoSoporte: string; revisionId?: string }, tarjeta: any): boolean {
-  if (!tarjeta?.docenteId || !field.tipoSoporte) return false;
-  if (field.tipoSoporte === 'autorizacion_habeas_data' || RUND_STANDALONE_SUPPORTS.includes(field.tipoSoporte)) return true;
+type RundEvidenceFieldKey = { tipoSoporte: string; revisionId?: string };
+
+export function estadoDatoSoporte(block: string, field: RundEvidenceFieldKey, tarjeta: any): 'disponible' | 'restringido' | 'faltante' {
+  if (!tarjeta?.docenteId || !field.tipoSoporte) return 'faltante';
+  if (field.tipoSoporte === 'autorizacion_habeas_data' || RUND_STANDALONE_SUPPORTS.includes(field.tipoSoporte)) return 'disponible';
   const keys = fields[field.revisionId || field.tipoSoporte] || [];
-  return (tarjeta.bloques?.[block]?.campos || []).some((item: any) => keys.includes(item.campo) && !item.restringido && hasRundData(item.valor));
+  const matches = (tarjeta.bloques?.[block]?.campos || []).filter((item: any) => keys.includes(item.campo));
+  if (matches.some((item: any) => !item.restringido && hasRundData(item.valor))) return 'disponible';
+  return matches.some((item: any) => item.restringido) ? 'restringido' : 'faltante';
+}
+
+export function canUploadRundField(block: string, field: RundEvidenceFieldKey, tarjeta: any): boolean {
+  return estadoDatoSoporte(block, field, tarjeta) === 'disponible';
 }
 
 export type RundEvidenceOption = {

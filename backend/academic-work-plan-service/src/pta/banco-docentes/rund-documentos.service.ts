@@ -1,6 +1,6 @@
 import { assertRundEvidenceData } from './rund-evidence-data';
 import { resolveRundActorNames, rundActorName } from './rund-actor-names';
-import { RUND_MAX_ARCHIVO_BYTES } from './rund-limites';
+import { rundDocumentMaxBytes } from './rund-limites';
 import { evidenceGroup, isReviewableEvidence, lockEvidenceProfile, requiredEvidence, resetEvidenceBlock, RUND_MAX_EVIDENCES_PER_TYPE, validateEvidenceType } from './rund-evidence-workflow';
 import {
   BadRequestException,
@@ -21,6 +21,7 @@ import { rundPrivacyPolicy } from './rund-privacy-policy';
 import { requireRundDocumental, rundDocumentalEnabled } from './rund-documental-feature';
 import { RUND_INCORPORATION_SUPPORTS } from './rund-permission-policy';
 import { normalizeRundUpload, rundUnicodeText } from './rund-text-encoding';
+import { requireHistoricalEnrollment } from './rund-convocatorias';
 
 type DocumentUploadData = {
   categoria: string;
@@ -131,12 +132,13 @@ export class RundDocumentosService {
   }
 
   async listCategories() {
-    return this.dataSource.query(
+    const rows = await this.dataSource.query(
       `SELECT codigo, nombre, descripcion, mime_permitidos, tamano_maximo_bytes, orden
        FROM academic_work_plan."RundDocumentoCategoria"
        WHERE activo = TRUE
        ORDER BY orden, nombre`,
     );
+    return rows.map((row: { tamano_maximo_bytes: string | number }) => ({ ...row, tamano_maximo_bytes: rundDocumentMaxBytes(row.tamano_maximo_bytes) }));
   }
 
   async list(docenteId: string, categoria?: string, includeHistory = false) {
@@ -177,6 +179,7 @@ export class RundDocumentosService {
     file: Express.Multer.File | undefined,
     actorId: string,
     ip?: string,
+    rutaCarpetaHistorica?: string,
   ) {
     const docente = await this.requireDocente(docenteId);
     const category = await this.requireCategory(data.categoria);
@@ -188,9 +191,9 @@ export class RundDocumentosService {
       validateEvidenceType(data.bloque!, data.tipoSoporte!);
     }
 
-    if (data.tipoSoporte && !technical) await this.assertEvidenceCapacity(this.dataSource, docente.id, data.tipoSoporte);
+    if (data.tipoSoporte && !technical && !rutaCarpetaHistorica) await this.assertEvidenceCapacity(this.dataSource, docente.id, data.tipoSoporte);
 
-    await assertRundEvidenceData(this.dataSource, docente.id, data.tipoSoporte, data.campo);
+    if (!rutaCarpetaHistorica) await assertRundEvidenceData(this.dataSource, docente.id, data.tipoSoporte, data.campo);
     const id = randomUUID();
     const logicalId = randomUUID();
     const checksum = this.checksum(file!.buffer);
@@ -201,8 +204,21 @@ export class RundDocumentosService {
     try {
       await runner.connect();
       await runner.startTransaction();
-      await lockEvidenceProfile(runner, docente.id);
-      await assertRundEvidenceData(runner, docente.id, data.tipoSoporte, data.campo);
+      const profile = await lockEvidenceProfile(runner, docente.id);
+      if (rutaCarpetaHistorica) {
+        await requireHistoricalEnrollment(runner, docente.id, profile.periodoCarga);
+        const sameName = await runner.query(`SELECT * FROM academic_work_plan."RundDocumentoPerfil"
+          WHERE docente_id=$1 AND bloque=$2 AND LOWER(nombre_archivo)=LOWER($3) AND estado='ACTIVO'`,
+          [docente.id, data.bloque, file!.originalname]);
+        const existing = sameName.find(row => row.checksum_sha256 === checksum);
+        if (existing) {
+          await runner.commitTransaction();
+          return { ...this.toResponse(existing), omitido: true };
+        }
+        if (sameName.length) throw new ConflictException('Ya existe un documento vigente con este nombre en la carpeta.');
+      } else {
+        await assertRundEvidenceData(runner, docente.id, data.tipoSoporte, data.campo);
+      }
       // Rechecked under the profile lock so simultaneous uploads cannot exceed the limit.
       const previousEvidences = data.tipoSoporte && !technical
         ? await this.assertEvidenceCapacity(runner, docente.id, data.tipoSoporte) : 0;
@@ -238,7 +254,7 @@ export class RundDocumentosService {
           soporteId, actorId, file!.mimetype,
         ],
       );
-      if (soporteId && !technical) await resetEvidenceBlock(runner, docente.id, data.bloque!, actorId);
+      if (soporteId && !technical && !rutaCarpetaHistorica) await resetEvidenceBlock(runner, docente.id, data.bloque!, actorId);
       await this.insertAudit(runner, {
         docenteId: docente.id,
         bloque: data.bloque || 'DOCUMENTAL',
@@ -247,6 +263,7 @@ export class RundDocumentosService {
         soporteId: id,
         ip,
         metadata: { categoria: category.codigo, version: 1, nombreArchivo: file!.originalname, proveedor: stored.provider, trd,
+          ...(rutaCarpetaHistorica ? { origen: 'CARPETA_HISTORICA', rutaRelativa: rutaCarpetaHistorica } : {}),
           ...(data.tipoSoporte && !technical ? { tipoSoporte: data.tipoSoporte, campo: data.campo || null,
             evidencia: previousEvidences + 1, evidenciasVigentes: previousEvidences + 1, evidenciaAdicional: previousEvidences > 0,
             ...(data.soporteHistoricoId ? { reemplazaSoporteHistorico: data.soporteHistoricoId } : {}) } : {}) },
@@ -492,10 +509,9 @@ export class RundDocumentosService {
     if (extension !== '.pdf' || !allowedMimes.includes(file.mimetype) || !hasPdfSignature) {
       throw new BadRequestException('Archivo no permitido. Solo se aceptan documentos PDF válidos.');
     }
-    const configuredMax = Number(process.env.RUND_DOCUMENT_MAX_SIZE_BYTES || category.tamano_maximo_bytes || RUND_MAX_ARCHIVO_BYTES);
-    const categoryMax = Number(category.tamano_maximo_bytes || configuredMax);
-    const maxSize = Math.min(configuredMax, categoryMax);
-    if (!Number.isFinite(maxSize) || file.size > maxSize) {
+    const maxSize = rundDocumentMaxBytes(category.tamano_maximo_bytes);
+    if (!(maxSize > 0)) throw new BadRequestException('El límite de tamaño de esta categoría no está disponible.');
+    if (file.size > maxSize) {
       throw new BadRequestException(`El documento supera el tamaño máximo permitido de ${Math.floor(maxSize / 1024 / 1024)} MB.`);
     }
   }
@@ -515,9 +531,13 @@ export class RundDocumentosService {
       && content?.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
     const png = file?.mimetype === 'image/png' && extension === '.png'
       && content?.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-    const max = Math.min(10 * 1024 * 1024, Number(process.env.RUND_DOCUMENT_MAX_SIZE_BYTES || category.tamano_maximo_bytes || 10 * 1024 * 1024));
-    if ((!jpeg && !png) || !file || !Number.isFinite(max) || file.size > max) {
-      throw new BadRequestException('El soporte del perfil debe ser PDF, JPG o PNG válido y respetar el tamaño máximo permitido (hasta 10 MB).');
+    const max = rundDocumentMaxBytes(category.tamano_maximo_bytes);
+    if ((!jpeg && !png) || !file) {
+      throw new BadRequestException('El soporte del perfil debe ser PDF, JPG o PNG válido.');
+    }
+    if (!(max > 0)) throw new BadRequestException('El límite de tamaño de esta categoría no está disponible.');
+    if (file.size > max) {
+      throw new BadRequestException(`El soporte supera el tamaño máximo permitido de ${Math.floor(max / 1024 / 1024)} MB.`);
     }
   }
 

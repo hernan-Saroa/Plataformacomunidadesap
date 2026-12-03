@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { RundSoportesCodificacion } from './RundSoportesCodificacion';
 import type { RundSupportGroup } from './RundSupportList';
 
@@ -138,10 +138,14 @@ describe('Soportes documentales según codificación', () => {
     expect(screen.queryByText('Sin dato')).toBeNull();
   });
 
-  it('un soporte que no es título y no tiene dato sigue explicando por qué no se puede cargar', () => {
-    render(<RundSoportesCodificacion grupos={[grupo('resolucion_escalafon', 'Categoría', [], { canUpload: false })]} {...props()} />);
+  it('muestra el dato requerido o el permiso en la fila de carga individual', () => {
+    render(<RundSoportesCodificacion grupos={[
+      grupo('acto_administrativo_situacion', 'Situación administrativa', [], { canUpload: false }),
+      grupo('resolucion_puntaje_salarial', 'Puntaje salarial', [], { canManage: false }),
+    ]} {...props()} />);
     expect(screen.queryByRole('button', { name: /Cargar/ })).toBeNull();
-    expect(screen.getByText('Sin dato').getAttribute('title')).toContain('Registra primero el dato');
+    expect(within(screen.getByRole('row', { name: /Situación administrativa/ })).getByText(/requiere un dato disponible en «Situación administrativa»/)).toBeTruthy();
+    expect(within(screen.getByRole('row', { name: /Puntaje salarial/ })).getByText('Tu rol no tiene permiso para cargar este soporte.')).toBeTruthy();
   });
 
   it('cada título registrado aparece como fila, también los adicionales sin archivo', () => {

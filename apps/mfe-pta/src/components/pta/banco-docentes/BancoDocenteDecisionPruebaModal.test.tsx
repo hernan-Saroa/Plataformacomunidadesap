@@ -96,7 +96,7 @@ describe('BancoDocenteDecisionPruebaModal (HU 2424)', () => {
   it('rechaza archivos que no son PDF, JPG o PNG', async () => {
     abrir();
     adjuntar(new File(['x'], 'datos.xlsx', { type: 'application/vnd.ms-excel' }));
-    expect(await screen.findByText('Use un archivo PDF, JPG o PNG de máximo 10 MB.')).toBeTruthy();
+    expect(await screen.findByText('Use un archivo PDF, JPG o PNG de máximo 25 MB.')).toBeTruthy();
   });
 
   it('muestra el error del servidor y no cierra el modal', async () => {

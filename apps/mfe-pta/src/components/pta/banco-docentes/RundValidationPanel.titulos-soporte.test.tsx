@@ -30,7 +30,8 @@ beforeEach(() => {
     if (url.includes('/bloques')) return ['IDENTIDAD', 'CONTACTO', 'FORMACION', 'VINCULACION', 'ACADEMICO', 'TRANSVERSAL']
       .map(bloque => bloque === 'FORMACION' ? formacion() : { bloque, version: 1, estado: 'Soporte faltante', soportes: [], revisionDatos: {} });
     if (url.includes('/auditoria')) return [];
-    return { docenteId: 'docente-1', idRund: 'RUND-PRUEBA', proteccion_datos: { acceso_completo: true }, bloques: profileBlocks };
+    return { docenteId: 'docente-1', idRund: 'RUND-PRUEBA', convocatoriaHistorica: false,
+      proteccion_datos: { acceso_completo: true }, bloques: profileBlocks };
   });
   vi.mocked(apiClient.upload).mockResolvedValue({ id: 'nuevo' });
   vi.mocked(apiClient.post).mockResolvedValue({ success: true });
@@ -93,6 +94,36 @@ describe('Soportes de títulos en la ficha RUND: tabla y formulario del título'
     expect(fila.getByText('Sin dato')).toBeTruthy();
     expect(fila.queryByRole('button', { name: /Cargar/ })).toBeNull();
     expect(apiClient.upload).not.toHaveBeenCalled();
+  });
+
+  it('en convocatoria ordinaria explica los bloqueos de Novedades y carga por la fila elegida', async () => {
+    profileBlocks.VINCULACION = { campos: [
+      { campo: 'TIPO_VINCULACION', valor: 'Ocasional' },
+      { campo: 'SITUACION_ADMINISTRATIVA', valor: null },
+      { campo: 'PUNTAJE_SALARIAL', valor: null, restringido: true },
+    ] };
+    render(<RundValidationPanel docenteId="docente-1" />);
+    fireEvent.click(await screen.findByRole('tab', { name: /^Novedades talento humano/ }));
+    const tabla = within(await screen.findByRole('region', { name: 'Soportes documentales según codificación' }));
+    expect(tabla.getByText(/requiere un dato disponible en «Situación administrativa»/)).toBeTruthy();
+    expect(tabla.getByText(/Tu rol no tiene acceso a «Puntaje salarial»/)).toBeTruthy();
+    expect(tabla.queryByRole('button', { name: 'Cargar Puntaje salarial' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Carga de carpeta histórica' })).toBeNull();
+    expect(apiClient.upload).not.toHaveBeenCalled();
+
+    const input = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
+      Object.defineProperty(this, 'files', { value: [pdf()], configurable: true });
+      this.onchange?.(new Event('change') as any);
+    });
+    try {
+      fireEvent.click(tabla.getByRole('button', { name: 'Cargar Vinculación (tipo)' }));
+      await waitFor(() => expect(apiClient.upload).toHaveBeenCalledTimes(1));
+      const [url, form] = vi.mocked(apiClient.upload).mock.calls[0];
+      expect(url).toBe('/pta/api/v1/pta/banco-docentes/docente-1/bloques/VINCULACION/soportes');
+      expect(form.get('tipoSoporte')).toBe('acto_administrativo_vinculacion');
+    } finally {
+      input.mockRestore();
+    }
   });
 
   it('«Agregar otro pregrado» solo aparece cuando todos los títulos tienen archivo', async () => {

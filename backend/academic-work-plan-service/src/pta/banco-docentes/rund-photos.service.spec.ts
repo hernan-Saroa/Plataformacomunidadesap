@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { RundPhotosService } from './rund-photos.service';
 
 describe('Responsables del historial de fotos RUND',()=>{
@@ -31,5 +33,17 @@ describe('Responsables del historial de fotos RUND',()=>{
     const db={query:jest.fn().mockResolvedValue([])};
     expect(await new RundPhotosService(db as any).status('person')).toEqual({personaId:'person',publicada:null,solicitud:null,historial:[]});
     expect(db.query).toHaveBeenCalledTimes(1);
+  });
+  it('reutiliza la foto compartida si el archivo histórico trae la misma imagen', async () => {
+    const buffer = readFileSync(join(__dirname, '__fixtures__/profile-photo.png'));
+    const file = { buffer, originalname: 'foto.png', mimetype: 'image/png' } as Express.Multer.File;
+    const db = { query: jest.fn()
+      .mockResolvedValueOnce([{ id_person: 'person' }])
+      .mockResolvedValueOnce([{ id: 'published', contenido: buffer }]) };
+    const photos = new RundPhotosService(db as any);
+    await expect(photos.publishHistorical(db as any, 'person', file, author))
+      .resolves.toEqual({ id: 'published', omitido: true });
+    expect(db.query).toHaveBeenCalledTimes(2);
+    expect(db.query).toHaveBeenLastCalledWith(expect.stringContaining("persona_id=$1 AND estado='APROBADA'"), ['person']);
   });
 });

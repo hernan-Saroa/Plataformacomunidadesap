@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Eye, Pencil, Plus, Trash2, UploadCloud } from 'lucide-react';
 import type { RundSupportGroup } from './RundSupportList';
-import { esSoporteDeTitulo, filasSoportes, type RundFilaSoporte } from '../../../utils/rundSoportesTabla';
+import { esSoporteDeTitulo, filasSoportes, motivoCargaSoporte, type RundFilaSoporte } from '../../../utils/rundSoportesTabla';
 import { MAX_LONGITUD_TITULO } from '../../../utils/titulosFormacion';
 import { RUND_MAX_ARCHIVO_BYTES, RUND_MAX_ARCHIVO_MB } from '../../../utils/rundEvidenceRules';
 import './RundSoportesCodificacion.css';
@@ -186,8 +186,9 @@ export function RundSoportesCodificacion({ grupos, disabled, onUpload, onView, o
               {botonEliminarTitulo}
             </>
           ) : (
-            <span className="rund-soportes__bloqueado" title={item.grupo.canManage ? 'Registra primero el dato en Editar datos para habilitar la carga.' : 'No tienes permiso para cargar documentos.'}>
-              {item.grupo.canManage ? 'Sin dato' : 'Solo consulta'}
+            <span className="rund-soportes__bloqueado">
+              {!item.grupo.canManage ? 'Solo consulta' : item.grupo.camposRestringidos?.length ? 'Dato restringido' : 'Sin dato'}
+              <small>{motivoCargaSoporte(item.grupo)}</small>
             </span>
           )}
         </td>

@@ -20,6 +20,7 @@ vi.mock('./RundDocumentManager', () => ({ RundDocumentManager: vi.fn(({ onChange
 let blocks: any[];
 let authContext: any;
 let profileBlocks: Record<string, any>;
+let historical: boolean;
 let fixtureDataReviews:Record<string,any>;
 const fixtureBlocks=()=>JSON.parse(JSON.stringify(blocks.map(block=>({...block,revisionDatos:Object.fromEntries((RUND_DATA_FIELDS[block.bloque] || []).map(field=>{
   const admitted=block.soportes.filter((support:any)=>field.types.includes(support.tipo_soporte)&&support.estado==='Aprobado');
@@ -33,6 +34,7 @@ beforeEach(() => {
   authContext = { userRole: 'SUPER_ADMIN', isSuperUser: true, hasAnyPermission: () => true };
   vi.clearAllMocks();
   profileBlocks = {};
+  historical = false;
   fixtureDataReviews={};
   blocks = ['IDENTIDAD', 'CONTACTO', 'FORMACION', 'VINCULACION', 'ACADEMICO', 'TRANSVERSAL'].map(bloque => ({ bloque, version: 1, estado: 'Soporte faltante', soportes: [] }));
   blocks[0] = { bloque: 'IDENTIDAD', version: 1, estado: 'En revisión', soportes: [{ id: 'soporte-1', tipo_soporte: 'documento_identidad', documento_perfil_id: 'version-1', documento_carpeta_id: '/pta/documento-1', nombre_archivo: 'identidad.pdf', estado: 'Pendiente' }] };
@@ -40,7 +42,7 @@ beforeEach(() => {
     if (url.includes('/bloques')) return fixtureBlocks();
     if (url.includes('/auditoria')) return [{ id: 'log-1', accion: 'CARGAR_DOCUMENTO', bloque: 'IDENTIDAD', actorId: '770e8400-e29b-41d4-a716-446655440001', actorNombre: 'Gestor Documental', createdAt: '2026-09-08T12:00:00Z', metadata: { version: 1, nombreArchivo: 'identidad.pdf' } },
       { id: 'log-2', accion: 'EDITAR', bloque: 'GENERAL', actorId: 'u-2', actorNombre: 'Super User', createdAt: '2026-11-19T19:07:10Z', metadata: {}, cambios: [{ campo: 'dedicacion', anterior: 'MT', nuevo: 'TC' }, { campo: 'observaciones', anterior: null, nuevo: 'texto' }] }];
-    return { docenteId: 'docente-1', idRund: 'RUND-PRUEBA', proteccion_datos: { acceso_completo: true }, bloques: profileBlocks };
+    return { docenteId: 'docente-1', idRund: 'RUND-PRUEBA', proteccion_datos: { acceso_completo: true }, bloques: profileBlocks, convocatoriaHistorica: historical };
   });
   vi.mocked(apiClient.post).mockImplementation(async (url: string, body: any) => {
     const block = blocks.find(b => url.includes(`/bloques/${b.bloque}/`));
@@ -202,6 +204,29 @@ describe('Revisión documental persistida en el panel RUND', () => {
       expect(tabs[index].textContent?.replace(/\s+/g, ' ')).toBe(`${nombre} ${supportLabel}`);
       expect(tabs[index].getAttribute('aria-label')?.split(' · ').slice(0, 2)).toEqual([nombre, supportLabel]);
     });
+  });
+
+  it('habilita la carpeta completa y la aprobación directa únicamente en el expediente histórico', async () => {
+    historical = true;
+    blocks.find(block => block.bloque === 'ACADEMICO').aplica = false;
+    const view = render(<RundValidationPanel docenteId="docente-1" />);
+    expect(await screen.findByRole('region', { name: 'Carga de carpeta histórica' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: /Experiencia investigativa/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Validar dato' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Validar soporte' })).toBeNull();
+    expect(vi.mocked(RundDocumentManager).mock.calls.at(-1)?.[0].onSubirMasivo).toBeUndefined();
+    const approve = screen.getByRole('button', { name: 'Aprobar bloque' }) as HTMLButtonElement;
+    expect(approve.disabled).toBe(false);
+    fireEvent.click(approve);
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith(expect.stringContaining('/bloques/IDENTIDAD/aprobar'), { blockVersion: 1 }));
+
+    view.unmount();
+    historical = false;
+    blocks[0].estado = 'En revisión';
+    render(<RundValidationPanel docenteId="docente-1" />);
+    expect((await screen.findByRole('button', { name: 'Aprobar bloque' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('region', { name: 'Carga de carpeta histórica' })).toBeNull();
+    expect(vi.mocked(RundDocumentManager).mock.calls.at(-1)?.[0].onSubirMasivo).toBeTypeOf('function');
   });
 
   it('permite recorrer las cinco pestañas con el teclado y mantiene seleccionada la sección visible', async () => {
