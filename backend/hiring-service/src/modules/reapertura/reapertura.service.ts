@@ -12,6 +12,7 @@ import { ProcesoActividad } from '../../entities/proceso-actividad.entity';
 import { Revision } from '../../entities/revision.entity';
 import { AccionTraza, Trazabilidad } from '../../entities/trazabilidad.entity';
 import { CadenaAprobacionService } from '../cadena-aprobacion/cadena-aprobacion.service';
+import { AL_REABRIR } from './al-reabrir';
 
 /** Lo que queda en `datos` de la actividad mientras siga reabierta. */
 export interface Reapertura {
@@ -19,6 +20,11 @@ export interface Reapertura {
   por: string;
   porId: string | null;
   at: string;
+  /**
+   * Lo que la actividad tenía cerrado fuera de sí misma antes de reabrirla
+   * —la recepción de ofertas de la 6.1—, para deshacerlo (BUG-008).
+   */
+  estadoPrevio?: Record<string, unknown> | null;
 }
 
 /** Una actividad del proceso, como la lista la pantalla de reabrir. */
@@ -135,11 +141,14 @@ export class ReaperturaService {
           throw new ConflictException(`${numeral}: ${motivoNo}`);
         }
 
+        // Lo que la actividad cierra por su cuenta se abre con ella (BUG-008).
+        const estadoPrevio = (await AL_REABRIR[numeral]?.reabrir(em, procesoId)) ?? null;
         const reapertura: Reapertura = {
           motivo: texto,
           por: acceso.userName,
           porId: acceso.userId ?? null,
           at: new Date().toISOString(),
+          ...(estadoPrevio ? { estadoPrevio } : {}),
         };
         actividad.estado = 'DEVUELTO';
         actividad.revisadoPor = acceso.userName;
@@ -194,6 +203,9 @@ export class ReaperturaService {
       }
 
       const { reapertura, ...resto } = actividad.datos;
+      if (reapertura.estadoPrevio) {
+        await AL_REABRIR[numeral]?.deshacer(em, procesoId, reapertura.estadoPrevio);
+      }
       actividad.estado = 'APROBADO';
       actividad.revisadoPor = acceso.userName;
       actividad.revisadoAt = new Date();
