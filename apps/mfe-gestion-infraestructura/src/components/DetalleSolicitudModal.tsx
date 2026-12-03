@@ -3561,62 +3561,7 @@ const puedeCerrarTecnicamente = Boolean(
                   </div>
                   )}
 
-                  {/* ===== VoBo de Cierre Técnico por Dirección Territorial (RF-INF-013 / RF-INF-005) ===== */}
-                  {(esSolicitudTerritorial || Boolean(detalle.ejecucionTerritorial?.voboCierreDtFecha)) && (
-                    <div
-                      className="rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50/70 via-white to-amber-50/30 p-4 space-y-3 shadow-sm mt-5"
-                      style={{ marginTop: '1.25rem' }}
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center border border-amber-200 shadow-sm shrink-0">
-                            <ShieldCheck className="w-4 h-4" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-black uppercase tracking-wider text-slate-800">
-                                VoBo de Cierre Técnico Territorial (DT)
-                              </span>
-                              {detalle.ejecucionTerritorial?.voboCierreDtAprobado !== null && detalle.ejecucionTerritorial?.voboCierreDtAprobado !== undefined ? (
-                                <span className={`px-2 py-0.5 text-[10px] font-black rounded-full border ${
-                                  detalle.ejecucionTerritorial.voboCierreDtAprobado
-                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                                    : 'bg-amber-100 text-amber-800 border-amber-300'
-                                }`}>
-                                  {detalle.ejecucionTerritorial.voboCierreDtAprobado ? 'VoBo DT Aprobado' : 'VoBo DT con Observaciones'}
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                                  Pendiente de VoBo DT
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              {detalle.ejecucionTerritorial?.voboCierreDtFecha
-                                ? `Emitido el ${formatearFecha(detalle.ejecucionTerritorial.voboCierreDtFecha)} por ${detalle.ejecucionTerritorial.voboCierreDtUsuario || 'DT'}${detalle.ejecucionTerritorial.voboCierreDtObservaciones ? `: "${detalle.ejecucionTerritorial.voboCierreDtObservaciones}"` : ''}`
-                                : 'Conformidad técnica y visto bueno final de la Dirección Territorial / CETAP sobre los trabajos ejecutados.'}
-                            </p>
-                          </div>
-                        </div>
-                        {puedeEmitirVoBoCierreDt && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setVoboCierreDtDecision(true);
-                              setVoboCierreDtObservaciones(detalle.ejecucionTerritorial?.voboCierreDtObservaciones || '');
-                              setErrorVoBoCierreDt('');
-                              setMostrarModalVoBoCierreDt(true);
-                            }}
-                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm shadow-amber-500/20 transition-all shrink-0"
-                          >
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                            {detalle.ejecucionTerritorial?.voboCierreDtFecha ? 'Actualizar VoBo DT' : 'Emitir VoBo DT'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
+                  {/* VoBo de Cierre Técnico Territorial (DT) omitido por definición funcional vigente */}
                   
                   {/* ===== Trazabilidad y Registro de Gestión ===== */}
                   {esMantenimientoMayor && (detalle.voboAprobado === true || Boolean(ultimoTramiteContractual)) && (
