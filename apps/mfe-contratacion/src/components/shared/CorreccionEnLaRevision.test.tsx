@@ -55,9 +55,20 @@ describe('DestinoDeDevolucion', () => {
     expect(screen.getByText(/Sigue en revisión/)).toBeInTheDocument();
   });
 
-  it('arranca en quien envió si se puede; si no, en el primer escalón', () => {
-    expect(destinoInicial(ronda({ destinos: [{ escalon: 3, nombre: '3' }, { escalon: null, nombre: 'a' }] }))).toBeNull();
-    expect(destinoInicial(ronda({ destinos: [{ escalon: 3, nombre: '3' }] }))).toBe(3);
+  it('arranca en el primero de la lista: el escalón más cercano (MEJ-005 de QA, 03/12)', () => {
+    expect(
+      destinoInicial(
+        ronda({
+          destinos: [
+            { escalon: 3, nombre: '3. Abogado estructurador' },
+            { escalon: 2, nombre: '2. Abogado revisor' },
+            { escalon: null, nombre: 'Quien envió' },
+          ],
+        }),
+      ),
+    ).toBe(3);
+    expect(destinoInicial(ronda({ destinos: [{ escalon: null, nombre: 'Quien envió' }] }))).toBeNull();
+    expect(destinoInicial(ronda({ destinos: [] }))).toBeNull();
   });
 });
 

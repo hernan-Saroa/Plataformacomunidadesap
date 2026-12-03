@@ -5,11 +5,13 @@ import { RondaDeAprobacion } from '../../types';
 /** A dónde se devuelve: `null` es quien envió; un número, el escalón de la cadena (149). */
 export type Destino = number | null;
 
-/** El destino con el que arranca la devolución: quien envió, si se puede; si no, el primero. */
+/**
+ * El destino que se deja elegido al abrir la devolución: el primero de la
+ * lista. El servidor la ordena del escalón más cercano al más lejano y deja el
+ * área al final (MEJ-005 de QA, 03/12).
+ */
 export function destinoInicial(ronda: RondaDeAprobacion | null | undefined): Destino {
-  const destinos = ronda?.destinos ?? [];
-  if (!destinos.length || destinos.some((d) => d.escalon === null)) return null;
-  return destinos[0].escalon;
+  return ronda?.destinos?.[0]?.escalon ?? null;
 }
 
 /**
