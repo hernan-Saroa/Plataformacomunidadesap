@@ -23,12 +23,16 @@ vi.mock('./BancoDocenteEstadoModal', () => ({ BancoDocenteEstadoModal: () => nul
 vi.mock('./BancoDocenteDecisionPruebaModal', () => ({ BancoDocenteDecisionPruebaModal: ({ docente }: any) => <div role="dialog">Decisión del comité de {docente.nombre_completo}</div> }));
 vi.mock('./BancoDocenteComiteIncorporacionModal', () => ({ BancoDocenteComiteIncorporacionModal: ({ docente }: any) => <div role="dialog">Comité de incorporación de {docente.nombre_completo}</div> }));
 vi.mock('./BancoDocenteRecategorizacionModal', () => ({ BancoDocenteRecategorizacionModal: ({ docente }: any) => <div role="dialog">Recategorización de {docente.nombre_completo}</div> }));
-vi.mock('./BancoDocentesBulkUpload', () => ({ BancoDocentesBulkUpload: () => null }));
+vi.mock('./BancoDocentesBulkUpload', () => ({ BancoDocentesBulkUpload: ({ onSuccess }: { onSuccess: () => void }) => <button onClick={onSuccess}>Confirmar importación</button> }));
 vi.mock('./TableroInvitacionesRUND', () => ({ TableroInvitacionesRUND: () => null }));
 vi.mock('./RundConfiguracionCarpetas', () => ({ RundConfiguracionCarpetas: () => <div>Configuración de carpetas abierta</div> }));
 vi.mock('./RundRegistrationHistory', () => ({ RundRegistrationHistory: ({ periodoCarga }: any) => <div>Historial del periodo {periodoCarga}</div> }));
 afterEach(() => { cleanup(); localStorage.removeItem('esap_user'); sessionStorage.removeItem('esap_user'); });
-beforeEach(() => { vi.clearAllMocks(); grantedPermissions = null; });
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(getAlertasPeriodoPrueba).mockResolvedValue({ success: false, data: null } as any);
+  grantedPermissions = null;
+});
 
 it('distingue en todos los registros la revisión pendiente, la corrección solicitada y la aprobación',async()=>{
   const approved=Object.fromEntries(['IDENTIDAD','FORMACION','VINCULACION','ACADEMICO','TRANSVERSAL'].map(block=>[block,'Aprobado']));
@@ -103,6 +107,46 @@ it('selecciona todos los resultados del periodo, permite excluir filas y cancela
   fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(confirmRundDeletion).not.toHaveBeenCalled();
+});
+
+it('actualiza el aviso del periodo al eliminar y muestra solo pendientes del expediente reimportado', async () => {
+  let recordId: string | null = 'anterior';
+  vi.mocked(getBancoDocentes).mockImplementation(async () => ({ success: true, data: {
+    data: recordId ? [{ id: recordId, nombre_completo: 'DOCENTE DE PRUEBA' }] : [], total: recordId ? 1 : 0, pages: 1,
+  } }) as any);
+  vi.mocked(getAlertasPeriodoPrueba).mockImplementation(async periodo => {
+    const id = periodo === '2026-2' ? recordId : 'otro-periodo';
+    return { success: true, data: { total: id ? 1 : 0, items: id ? [{
+      docente_id: id, nombre_completo: id === 'otro-periodo' ? 'DOCENTE DE OTRO PERIODO' : 'DOCENTE DE PRUEBA',
+      periodo_carga: periodo || '2025-2', inicio: '2025-08-01', cumplimiento: '2026-08-01', dias_vencido: 30,
+    }] : [] } } as any;
+  });
+  const preview = { ids: ['anterior'], fingerprint: 'huella', total: 1,
+    registros: [{ id: 'anterior', nombre_completo: 'DOCENTE DE PRUEBA', documento_identidad: 'TEST', periodo_carga: '2026-2' }] };
+  vi.mocked(previewRundDeletion).mockResolvedValue(preview);
+  vi.mocked(confirmRundDeletion).mockImplementation(async () => {
+    recordId = null;
+    return { eliminados: 1, operacionId: 'operacion' };
+  });
+  render(<BancoDocentesPTA />);
+  const alert = await screen.findByTestId('alerta-periodo-prueba');
+  expect(alert.textContent).toContain('DOCENTE DE PRUEBA');
+  expect(alert.textContent).not.toContain('DOCENTE DE OTRO PERIODO');
+  await waitFor(() => expect(getAlertasPeriodoPrueba).toHaveBeenCalledWith('2026-2'));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar a DOCENTE DE PRUEBA' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Eliminar seleccionados (1)' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.change(await within(dialog).findByLabelText('Motivo de la eliminación'), { target: { value: 'Reemplazar expediente de prueba' } });
+  fireEvent.click(within(dialog).getByRole('checkbox'));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Eliminar 1 registro' }));
+  await waitFor(() => expect(screen.queryByTestId('alerta-periodo-prueba')).toBeNull());
+  expect(confirmRundDeletion).toHaveBeenCalledWith(preview, 'Reemplazar expediente de prueba');
+  await waitFor(() => expect(screen.queryByText('DOCENTE DE PRUEBA')).toBeNull());
+
+  recordId = 'nuevo';
+  fireEvent.click(screen.getByRole('button', { name: 'Carga Masiva' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmar importación' }));
+  expect((await screen.findByTestId('alerta-periodo-prueba')).textContent).toContain('DOCENTE DE PRUEBA');
 });
 
 it.each(['localStorage', 'sessionStorage'])('ignora un Super Admin anterior guardado en %s', async storage => {

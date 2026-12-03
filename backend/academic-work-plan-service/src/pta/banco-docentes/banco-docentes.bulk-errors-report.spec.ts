@@ -255,6 +255,15 @@ describe('HU 1355 - endpoint de lectura del log', () => {
     expect(await build([{ errores: [{ fila: 3 }] }]).getBulkErrors('11111111-1111-4111-8111-111111111111')).toEqual([{ fila: 3 }]);
   });
 
+  it('repara los textos de reportes anteriores al leerlos y conserva el Unicode válido', async () => {
+    const stored = { fila: 54, valorEsperado: 'Correo Ãºnico', mensaje: 'José MuÃƒÂ±oz — el correo ya estÃ¡ asociado a GÃ“MEZ.' };
+    const service = build([{ errores: [stored] }]);
+    await expect(service.getBulkErrors('11111111-1111-4111-8111-111111111111')).resolves.toEqual([
+      { fila: 54, valorEsperado: 'Correo único', mensaje: 'José Muñoz — el correo ya está asociado a GÓMEZ.' },
+    ]);
+    expect(stored.valorEsperado).toBe('Correo Ãºnico');
+  });
+
   it('sin acceso completo enmascara la cédula; con acceso completo la entrega tal cual', () => {
     const detalle = { errorDetails: [{ fila: 3, documentoIdentidad: '1020304050', columna: 'DOCUMENTO_IDENTIDAD', datoErrado: '1020304050', mensaje: 'x 1020304050' }] };
     const parcial: any = protectRundBulkResponse(detalle, false);
@@ -294,5 +303,19 @@ describe('HU 1355 - la validación está conectada en upsertDocente (sin mockear
 
   it('fuera de la carga masiva el formato NO se exige (el alcance es solo el masivo): llega a la base', async () => {
     await expect(build().upsertDocente(fila('ABC12345'), {})).rejects.toThrow(SENTINELA);
+  });
+
+  it('rechaza un correo asociado a otro registro y explica qué verificar con texto UTF-8', async () => {
+    const service = build();
+    jest.mocked(service.getTerritoriales).mockResolvedValue([{ id: '1', nombre: 'META' }] as any);
+    const query = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ owner_id: 'otro' }]);
+    await expect(service.upsertDocente(fila('990135502'), { bulkImport: true, outerManager: { query } as any })).rejects.toMatchObject({
+      response: expect.objectContaining({
+        columna: 'CORREO_INSTITUCIONAL', valorEsperado: 'Correo único',
+        message: expect.stringContaining('ya está asociado a otro registro de Personas o Usuarios'),
+      }),
+    });
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining('owner_id'), ['qa.e2e.cableado@esap.edu.co', null]);
+    expect(query).toHaveBeenCalledTimes(2);
   });
 });

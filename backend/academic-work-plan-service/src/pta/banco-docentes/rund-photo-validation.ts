@@ -3,7 +3,6 @@ import { extname } from 'path';
 import { inflateSync } from 'zlib';
 
 export const PHOTO_MAX_BYTES = 2 * 1024 * 1024;
-export const PHOTO_REQUIREMENTS = 'PNG o JPEG (.png, .jpg, .jpeg), máximo 2 MB; entre 200 × 200 y 4096 × 4096 píxeles. Recomendado: 600 × 600 píxeles, rostro centrado y fondo claro.';
 
 const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
   let value = index;
@@ -20,9 +19,11 @@ function pngCrc(buffer: Buffer) {
 const validDimensions = (width: number, height: number) => width >= 200 && height >= 200 && width <= 4096 && height <= 4096;
 
 /** Validate binary structure and dimensions even when the browser is bypassed. */
-export function validateProfilePhoto(file?: { buffer: Buffer; originalname: string; mimetype: string }) {
-  const fail = () => { throw new BadRequestException(`Imagen inválida. ${PHOTO_REQUIREMENTS}`); };
-  if (!file?.buffer?.length || file.buffer.length > PHOTO_MAX_BYTES) return fail();
+export function validateProfilePhoto(file?: { buffer: Buffer; originalname: string; mimetype: string }, maxBytes = PHOTO_MAX_BYTES) {
+  const fail = () => {
+    throw new BadRequestException(`Imagen inválida. Use PNG o JPEG, máximo ${maxBytes / (1024 * 1024)} MB y entre 200 × 200 y 4096 × 4096 píxeles.`);
+  };
+  if (!file?.buffer?.length || file.buffer.length > maxBytes) return fail();
   const b = file.buffer;
   const ext = extname(file.originalname || '').toLowerCase();
   let width = 0, height = 0, mime = '';

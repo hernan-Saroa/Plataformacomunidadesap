@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PortalDocentePTA } from './PortalDocentePTA';
-import { getPTAsByDocente, getPTAById, getComponentesAprobacion, getAprobacionTerritorial, getMisSolicitudesPTA } from '../../../services/api/ptaApi';
+import { getPTAsByDocente, getPTAById, getComponentesAprobacion, getAprobacionTerritorial, getMisSolicitudesPTA, getBancoDocenteById } from '../../../services/api/ptaApi';
 
 const sync = vi.hoisted(() => ({ options: null as any, solicitudModal: null as any }));
 vi.mock('./SolicitudPTAModal', () => ({
@@ -45,6 +45,7 @@ beforeEach(() => {
   vi.mocked(getComponentesAprobacion).mockResolvedValue({ success: true, data: [{ componente: 'academica_pregrado', estado: 'pendiente' }] });
   vi.mocked(getAprobacionTerritorial).mockResolvedValue({ success: true, data: [{ estado: 'pendiente' }] });
   vi.mocked(getMisSolicitudesPTA).mockResolvedValue({ success: true, data: [] });
+  vi.mocked(getBancoDocenteById).mockResolvedValue({ success: false, data: null } as any);
 });
 afterEach(cleanup);
 const mount = () => render(<PortalDocentePTA onBack={() => {}} userPersonId="docente-1" userName="Docente de prueba" userEmail="docente@example.test" />);
@@ -57,6 +58,29 @@ async function approveRemotely() {
 }
 
 describe('portal docente sin recarga manual', () => {
+  it('habilita Crear PTA a un docente de planta del período activo', async () => {
+    vi.mocked(getPTAsByDocente).mockResolvedValue({ success: true, data: [] });
+    vi.mocked(getBancoDocenteById).mockResolvedValue({ success: true, data: {
+      periodo_carga: '2026-1', clase_docente: 'PLANTA', estado: 'ACTIVO', dedicacion_codigo: 'TC', horas_programables: 720,
+    } } as any);
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Crear PTA' }));
+    expect(screen.getByRole('textbox', { name: 'Borrador local' })).toBeTruthy();
+  });
+
+  it('oculta Crear PTA a Cátedra aunque exista una solicitud de creación aprobada', async () => {
+    vi.mocked(getPTAsByDocente).mockResolvedValue({ success: true, data: [] });
+    vi.mocked(getBancoDocenteById).mockResolvedValue({ success: true, data: {
+      periodo_carga: '2026-1', clase_docente: 'CATEDRA', estado: 'ACTIVO', dedicacion_codigo: 'MT', horas_programables: 800,
+    } } as any);
+    vi.mocked(getMisSolicitudesPTA).mockResolvedValue({ success: true, data: [
+      { id: 'sol-1', tipoSolicitud: 'creacion', estado: 'aprobado' },
+    ] });
+    mount();
+    expect(await screen.findByText('La creación de PTA está habilitada para docentes de planta.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Crear PTA' })).toBeNull();
+  });
+
   it('conserva la solicitud de edición conocida ante un fallo y aplica su autorización sin recargar', async () => {
     const solicitud = { id: 'sol-edicion', ptaId: pta.id, tipoSolicitud: 'edicion_componentes',
       estado: 'pendiente', componentes: ['investigacion'], notificacionLeida: false };

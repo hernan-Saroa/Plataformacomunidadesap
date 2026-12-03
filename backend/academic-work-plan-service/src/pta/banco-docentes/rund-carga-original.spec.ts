@@ -73,6 +73,37 @@ describe('Información original de la carga RUND', () => {
     expect(birthUpdate[1][10]).toBeNull();
   });
 
+  it.each([
+    [null, 'TC', 0],
+    [{ dedicacion: 'MT', horasAsignables: 400 }, 'MT', 400],
+    [{ dedicacion: 'TC', horasAsignables: 600 }, 'TC', 600],
+  ])('la autogestión conserva la dedicación y horas asignadas: %p', async (asignacion, dedicacion, horasAsignables) => {
+    const service = Object.create(BancoDocentesService.prototype) as any;
+    service.getTerritoriales = jest.fn().mockResolvedValue([{ id: '31', nombre: 'Sede Central', codigo: 'SC' }]);
+    const manager = {
+      query: jest.fn(async (sql: string) => {
+        if (sql.includes('SELECT *') && sql.includes('FROM auth.personas')) return [{ id_person: 'persona-1' }];
+        if (sql.includes('SELECT * FROM auth."user"')) return [{ id_user: 'usuario-1', username: 'prueba@esap.edu.co' }];
+        if (sql.includes('FROM auth.role')) return [{ id: 'rol-1' }];
+        if (sql.includes('nextval')) return [{ next_val: 1 }];
+        return [];
+      }),
+      findOne: jest.fn().mockResolvedValue(asignacion && { id: 'docente-1', personaId: 'persona-1', periodoCarga: '2026-2', idRund: 'RUND-1', ...asignacion }),
+      create: jest.fn((_entity: any, value: any) => ({ ...value, id: 'docente-1' })),
+      save: jest.fn(async (_entity: any, value: any) => value),
+    };
+    await expect(service.upsertDocente({
+      documentNumber: '1020304050', nombreCompleto: 'DOCENTE DE PRUEBA', correoInstitucional: 'prueba@esap.edu.co',
+      tipoVinculacion: 'Ocasional', territorialNombre: 'Sede Central', periodoCarga: '2026-2',
+      dedicacion: 'TC', horasPta: 800, canal_origen: 'AUTOGESTION',
+    }, { relaxValidation: true, outerManager: manager })).resolves.toMatchObject({
+      claseDocente: 'CATEDRA', horasProgramables: horasAsignables,
+    });
+    expect(manager.save).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      dedicacion, horasAsignables, claseDocente: 'CATEDRA',
+    }));
+  });
+
   it('editar otro campo conserva la asignación operativa cuando no cambia la territorial reportada', async () => {
     const service = Object.create(BancoDocentesService.prototype) as any;
     service.resolveDocenteId = jest.fn().mockResolvedValue('docente-1');

@@ -88,7 +88,7 @@ describe('BancoDocenteRecategorizacionModal (HU 2349 · CA-03)', () => {
   it('rechaza archivos de tipo no permitido y permite quitar uno', async () => {
     abrir();
     fireEvent.change(await screen.findByLabelText(/Soportes nuevos/), { target: { files: [new File(['x'], 'x.exe', { type: 'application/x-msdownload' })] } });
-    expect(await screen.findByText('Use archivos PDF, JPG o PNG de máximo 10 MB.')).toBeTruthy();
+    expect(await screen.findByText('Use archivos PDF, JPG o PNG de máximo 25 MB.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/Soportes nuevos/), { target: { files: [pdf('a.pdf')] } });
     fireEvent.click(screen.getByRole('button', { name: 'Quitar a.pdf' }));
     expect(screen.getByTestId('recategorizacion-archivos').textContent).toBe('');
