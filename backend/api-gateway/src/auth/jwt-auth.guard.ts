@@ -105,6 +105,10 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       method: /^POST$/i,
       path: /^\/infraestructura\/api\/v\d+\/mantenimiento\/publico\/?(?:\?.*)?$/i,
     },
+    {
+      method: /^POST$/i,
+      path: /^\/infraestructura\/api\/v\d+\/mantenimiento\/publico\/evidencias\/upload\/?(?:\?.*)?$/i,
+    },
   ];
 
   constructor(private readonly reflector: Reflector) {
