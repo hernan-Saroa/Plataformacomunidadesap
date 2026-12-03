@@ -157,10 +157,19 @@ export function PanelAdendas({ procesoId, onCambio }: Props) {
     .find(Boolean);
   // Desde la 139 una de cronograma puede mover solo fechas del cronograma.
   const faltaVencimiento = pideVencimiento && !vencimiento && cambios.length === 0;
+  /*
+   * El nuevo cierre se compara con fecha y hora, como en el servidor: pasarlo
+   * de las 10:00 a las 18:00 del mismo día también es prorrogarlo. La hora
+   * arranca en la del cierre vigente y no vacía, para que se vea que cuenta
+   * (BUG-014 de QA, 03/12).
+   */
+  const cierreNoProrroga = pideHora
+    ? motivoParaNoProrrogar(vencimiento, hora, estado?.vencimientoVigente ?? null, estado?.horaVigente ?? null)
+    : null;
 
   const emitir = async () => {
     if (!objeto.trim() || !documento) return;
-    if (faltaVencimiento || (tipoElegido === 'CRONOGRAMA' && problemaCambios)) return;
+    if (faltaVencimiento || cierreNoProrroga || (tipoElegido === 'CRONOGRAMA' && problemaCambios)) return;
 
     setGuardando(true);
     try {
@@ -369,7 +378,10 @@ export function PanelAdendas({ procesoId, onCambio }: Props) {
                   id="adenda-vencimiento"
                   type="date"
                   value={vencimiento}
-                  onChange={(e) => setVencimiento(e.target.value)}
+                  onChange={(e) => {
+                    setVencimiento(e.target.value);
+                    if (pideHora && !hora && estado?.horaVigente) setHora(estado.horaVigente.slice(0, 5));
+                  }}
                   className={`${campo} flex-1`}
                   style={{ minWidth: 150 }}
                 />
@@ -392,10 +404,15 @@ export function PanelAdendas({ procesoId, onCambio }: Props) {
                   ? `Hoy vence el ${momento(estado.vencimientoVigente, estado.horaVigente)}. Una adenda de cronograma prorroga: ${pideHora ? 'el nuevo cierre' : 'la fecha nueva'} debe ser posterior.`
                   : 'Debe ser posterior al vencimiento vigente: una adenda de cronograma prorroga el plazo.'}
                 {pideHora
-                  ? ' Si dejas la hora vacía se conserva la del cronograma. Mientras la adenda no se publique, el cierre vigente sigue siendo el de hoy.'
+                  ? ' Cuenta la hora: el mismo día a una hora posterior también prorroga. Mientras la adenda no se publique, el cierre vigente sigue siendo el de hoy.'
                   : ''}
                 {' '}Si la adenda solo mueve otras fechas del cronograma, déjala vacía.
               </p>
+              {cierreNoProrroga ? (
+                <p role="alert" className="text-xs text-red-700 m-0 mt-1">
+                  {cierreNoProrroga}
+                </p>
+              ) : null}
             </div>
           ) : null}
 
@@ -488,6 +505,7 @@ export function PanelAdendas({ procesoId, onCambio }: Props) {
                 !objeto.trim() ||
                 !documento ||
                 faltaVencimiento ||
+                !!cierreNoProrroga ||
                 (tipoElegido === 'CRONOGRAMA' && !!problemaCambios)
               }
               onClick={emitir}
@@ -696,4 +714,23 @@ function SelectorArchivo({
       </button>
     </div>
   );
+}
+
+/**
+ * Por qué el nuevo cierre no prorroga el vigente, o `null` si lo prorroga.
+ *
+ * Compara fecha y hora: «AAAA-MM-DD» y «HH:MM» se ordenan como texto. Sin hora
+ * nueva vale la del cierre vigente, como hace el servidor.
+ */
+export function motivoParaNoProrrogar(
+  fecha: string,
+  hora: string,
+  fechaVigente: string | null,
+  horaVigente: string | null,
+): string | null {
+  if (!fecha || !fechaVigente) return null;
+  const vigente = `${fechaVigente} ${(horaVigente ?? '00:00').slice(0, 5)}`;
+  const nuevo = `${fecha} ${(hora || horaVigente || '00:00').slice(0, 5)}`;
+  if (nuevo > vigente) return null;
+  return `El nuevo cierre (${nuevo}) debe ser posterior al vigente (${vigente}): una adenda de cronograma prorroga el plazo. El mismo día sirve, a una hora posterior.`;
 }
