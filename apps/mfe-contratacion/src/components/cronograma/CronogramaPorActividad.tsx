@@ -672,14 +672,14 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
               setPersonalizada({ nombre: '', etapa: ETAPAS_DEL_CRONOGRAMA[0], fechaInicio: '', fechaFin: '' })
             }
             disabled={!!personalizada}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md border border-[#003DA5]/40 bg-white text-[#003DA5] hover:bg-[#EFF5FF] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md border border-blue-300 bg-white text-[#003DA5] hover:bg-blue-50 disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Añadir actividad personalizada
           </button>
         </div>
 
         {personalizada ? (
-          <div className="rounded-lg border border-[#003DA5]/30 bg-[#EFF5FF] px-3 py-2.5 space-y-2">
+          <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 space-y-2">
             <p className="text-xs font-bold text-slate-800 m-0">Actividad personalizada</p>
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -745,7 +745,7 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
                   !personalizada.fechaFin ||
                   (!!personalizada.fechaInicio && personalizada.fechaInicio > personalizada.fechaFin)
                 }
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md bg-[#003DA5] text-white hover:bg-[#00307f] disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md bg-[#003DA5] text-white hover:opacity-90 disabled:opacity-50"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Añadir al cronograma
               </button>
@@ -757,7 +757,7 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
                 Cancelar
               </button>
             </div>
-            <p className="text-[11px] text-slate-500 m-0">
+            <p className="text-xs text-slate-500 m-0">
               {personalizada.fechaInicio && personalizada.fechaFin && personalizada.fechaInicio > personalizada.fechaFin
                 ? 'El inicio va después del fin.'
                 : 'Queda en su etapa, con los avisos que le configures; se guarda con el cronograma.'}

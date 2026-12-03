@@ -171,13 +171,13 @@ export function DecisionEstudioPrevio({
   );
   /** La carga de correcciones, en la vista y no en la confirmación (MEJ-004). */
   const cargaDeCorrecciones = conCorrecciones ? (
-    <div className={variante === 'tarjeta' ? 'w-full' : 'w-full basis-full'}>
+    <div className={'w-full'}>
       <ElegirSoportes
         archivos={correcciones}
         onCambio={setCorrecciones}
         etiqueta="Correcciones de tu revisión"
       />
-      <p className="text-[11px] text-gray-500 mt-1 mb-0">
+      <p className="text-xs text-gray-500 mt-1 mb-0">
         Cárgalas antes de pasar. Si no corregiste nada, puedes pasar sin adjuntar.
       </p>
     </div>
@@ -317,7 +317,7 @@ export function DecisionEstudioPrevio({
             nada al aprobar (BUG-013); la aprobación definitiva sí, lo que la
             sustenta (113). */}
         {accion === 'aprobar' && conCorrecciones && (
-          <p className="text-[11.5px] text-slate-600 mt-3 mb-0">
+          <p className="text-xs text-slate-600 mt-3 mb-0">
             {soportes.length
               ? `Correcciones que pasan con el estudio: ${soportes.map((f) => f.name).join(', ')}.`
               : 'Pasa sin archivos de corrección.'}{' '}

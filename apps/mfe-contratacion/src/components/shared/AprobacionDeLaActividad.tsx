@@ -334,7 +334,7 @@ export function AprobacionDeLaActividad({
                     nada (AJU-006 del 14/11, BUG-013 del 03/12): corregir es
                     devolver, y la devolución sí lleva adjuntos. */}
                 {conCorrecciones ? (
-                  <p className="text-[11.5px] text-slate-600 m-0">
+                  <p className="text-xs text-slate-600 m-0">
                     {soportes.length
                       ? `Correcciones que pasan: ${soportes.map((f) => f.name).join(', ')}.`
                       : 'Pasa sin archivos de corrección.'}
@@ -449,7 +449,7 @@ export function AprobacionDeLaActividad({
                       onCambio={setSoportes}
                       etiqueta="Correcciones de tu revisión"
                     />
-                    <p className="text-[11px] text-slate-500 m-0 mt-1">
+                    <p className="text-xs text-slate-500 m-0 mt-1">
                       Cárgalas antes de pasar. Si no corregiste nada, puedes pasar sin adjuntar.
                     </p>
                   </div>
