@@ -327,7 +327,11 @@ export function PanelContrato({ procesoId, onCambio }: Props) {
       </Ayuda>
 
       {/* Por qué no se puede todavía, en vez de un botón apagado sin explicación. */}
-      {!estado.adjudicado && !contrato ? (
+      {estado.desierto && !contrato ? (
+        <Aviso tono="aviso" titulo="El proceso se declaró desierto">
+          {estado.motivoNoAdjudicado}. Si la declaratoria se revoca, el contrato se puede elaborar.
+        </Aviso>
+      ) : !estado.adjudicado && !contrato ? (
         <Pendiente
           falta="7.3"
           texto={`El contrato se elabora sobre un proceso ya adjudicado: ${

@@ -144,7 +144,9 @@ export function PanelDesierta({ procesoId, estado, onCambio }: Props) {
       {!vigente && estado.adjudicado && (
         <Aviso tono="aviso" titulo="El proceso ya está adjudicado">
           Adjudicado y desierto a la vez es una contradicción que el expediente no puede sostener.
-          Revoca el acto de adjudicación antes de declararlo desierto.
+          {estado.adjudicadoPorDefinitivo
+            ? 'En esta modalidad adjudica el informe definitivo publicado: anúlalo en la 7.2 antes de declararlo desierto.'
+            : 'Revoca el acto de adjudicación antes de declararlo desierto.'}
         </Aviso>
       )}
 

@@ -176,6 +176,22 @@ export function PanelOfertas({ procesoId, onCambio, onIrAAdendas }: Props) {
 
   const cerrar = async () => {
     setGuardando(true);
+    // Cerrar sin ofertas no tiene vuelta atrás y casi siempre es un olvido:
+    // las que llegaron a ventanilla todavía no se transcribieron. Se pregunta
+    // antes, y si hay una a medio registrar se dice, porque esa también se pierde.
+    if (estado && estado.oferentes.length === 0) {
+      const aMedias = registrando && (!!soporte || !!nombre.trim() || !!identificacion.trim());
+      const seguro = await dialogo.confirmar({
+        titulo: 'Cerrar la recepción sin ofertas',
+        descripcion: `No se ha registrado ninguna oferta. Si cierras ahora, la lista se publica vacía y ya no se podrán registrar las que hayan llegado a la entidad.${
+          aMedias ? ' La oferta que tienes a medio registrar no se guarda.' : ''
+        } ¿Confirmas que no se recibió ninguna?`,
+        confirmar: 'Cerrar sin ofertas',
+        tono: 'peligro',
+      });
+      if (!seguro) return;
+    }
+
     try {
       const tras = await contratacionService.cerrarRecepcion(procesoId);
       setEstado(tras);

@@ -2163,6 +2163,8 @@ export interface EstadoDeclaratoriaDesierta {
   /** Qué causal cabe según lo que el expediente muestra; la pantalla no ofrece otra. */
   causalesPosibles: CausalDesierta[];
   adjudicado: boolean;
+  /** Sin acto en la modalidad (TVEC), adjudica el definitivo publicado: se anula en la 7.2. */
+  adjudicadoPorDefinitivo?: boolean;
   /** Si el comité nombró una ganadora, declarar desierto se aparta de él. */
   ganadoraDelComite: { oferenteId: string; numero: number; nombre: string } | null;
   /** Con el informe preliminar de la 6.3 cargado, ese es el del comité (EFDS-1157). */
@@ -2291,6 +2293,8 @@ export interface EstadoContratoProceso {
   /** Las dos condiciones por separado, para poder decir cual falta. */
   adjudicado: boolean;
   motivoNoAdjudicado: string | null;
+  /** Hay declaratoria desierta vigente: el proceso terminó sin contrato. */
+  desierto?: boolean;
   /** Lo que fija el acto vigente de la 7.3: el contrato no puede apartarse. */
   adjudicacion: {
     /** De dónde sale: «el acto RES-1» o «el informe definitivo (7.2)» donde no hay acto. */

@@ -281,6 +281,34 @@ describe('situación del proceso · lo que sigue', () => {
   });
 });
 
+/**
+ * Declarado desierto, la etapa 7 queda en «No aplica» y eso cuenta como
+ * terminado: lo siguiente en el riel sería la 8.1, que el servidor no deja
+ * hacer sin acto de adjudicación.
+ */
+describe('situacionDelProceso · declarado desierto', () => {
+  const pasos = [
+    paso('3.1', { estado: 'APROBADO' }),
+    paso('7.1', { estado: 'NO_APLICA' }),
+    paso('7.2', { estado: 'NO_APLICA' }),
+    paso('7.3', { estado: 'NO_APLICA' }),
+    paso('8.1'),
+  ];
+
+  it('sin el desenlace, el riel ofrecería la 8.1', () => {
+    expect(situacionDelProceso({ pasos, puedo: () => true })).toMatchObject({
+      numeral: '8.1',
+      teToca: true,
+    });
+  });
+
+  it('desierto, terminó y no le toca a nadie aunque la 8.1 esté libre', () => {
+    const s = situacionDelProceso({ pasos, estadoProceso: 'DESIERTO', puedo: () => true });
+    expect(s).toMatchObject({ momento: 'desierto', numeral: null, quien: null, teToca: false });
+    expect(destinoDeLaSituacion(s)).toBe('El proceso termina');
+  });
+});
+
 describe('rolesQuePueden', () => {
   it('prefiere el alcance del punto al de la etapa y al de todo el módulo', () => {
     expect(rolesQuePueden(responsables, 'editar', '4.2')).toEqual(['Dirección Financiera']);

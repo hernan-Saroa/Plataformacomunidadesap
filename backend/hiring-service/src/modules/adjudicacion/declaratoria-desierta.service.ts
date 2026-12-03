@@ -14,10 +14,12 @@ import { ProcesoActividad } from '../../entities/proceso-actividad.entity';
 import { Proceso } from '../../entities/proceso.entity';
 import { Documento } from '../../entities/documento.entity';
 import { Oferente } from '../../entities/oferente.entity';
+import { InformeDefinitivo } from '../../entities/informe-definitivo.entity';
 import { HiringAccess } from '../../auth/hiring-access';
 import {
   AdjudicacionBase,
   ArchivoCargado,
+  NUMERAL_ACTO,
   NUMERALES_ETAPA_7,
   NUMERAL_RECEPCION,
 } from './adjudicacion.base';
@@ -64,6 +66,7 @@ export class DeclaratoriaDesiertaService extends AdjudicacionBase {
     const recepcion = await em.getRepository(RecepcionOfertas).findOne({ where: { procesoId } });
     const ofertas = await this.ofertasDe(em, procesoId);
     const acto = await this.actoVigente(em, procesoId);
+    const definitivo = await this.definitivoQueAdjudica(em, proceso);
     const resultado = await this.resultadoVigente(em, procesoId);
     // Solo los resultados de antes de la 120 nombran ganadora: desde entonces la
     // evaluación de la 6.3 es preliminar (EFDS-1157).
@@ -94,7 +97,10 @@ export class DeclaratoriaDesiertaService extends AdjudicacionBase {
           : [],
       // Un proceso adjudicado y desierto a la vez es una contradicción que el
       // expediente no puede sostener.
-      adjudicado: !!acto,
+      // Donde la modalidad no tiene acto (TVEC), adjudica el definitivo publicado.
+      adjudicado: !!acto || !!definitivo,
+      // Para decir qué hay que deshacer: revocar el acto o anular el definitivo.
+      adjudicadoPorDefinitivo: !acto && !!definitivo,
       // Si el comité nombró una ganadora, declarar desierto se aparta de él.
       // No se impide: se exige sustentarlo, y la pantalla lo pone delante.
       ganadoraDelComite: ganadora
@@ -104,7 +110,7 @@ export class DeclaratoriaDesiertaService extends AdjudicacionBase {
       // pide otra vez (EFDS-1157).
       informePreliminarCargado: !!resultado,
       puedeDeclarar:
-        !excluida && recepcion?.estado === 'CERRADA' && !acto && !vigente,
+        !excluida && recepcion?.estado === 'CERRADA' && !acto && !definitivo && !vigente,
       declaratoria: vigente ? this.presentar(vigente, documentos) : null,
       // Las revocadas se muestran: explican por qué el proceso siguió después
       // de haberse declarado desierto, y a un tercero le constó la primera.
@@ -146,6 +152,16 @@ export class DeclaratoriaDesiertaService extends AdjudicacionBase {
       if (adjudicado) {
         throw new ConflictException(
           `El proceso está adjudicado con la resolución ${adjudicado.numeroActo}: revócala antes de declararlo desierto`,
+        );
+      }
+
+      // Sin acto en la modalidad (TVEC), el definitivo publicado con ganadora es
+      // lo que adjudica y lo que la 8.1 toma para el contrato: declarar desierto
+      // encima dejaría el proceso desierto y con contrato posible a la vez.
+      const definitivo = await this.definitivoQueAdjudica(em, proceso);
+      if (definitivo) {
+        throw new ConflictException(
+          `El informe definitivo publicado adjudica a ${definitivo.resultado.ganadora.nombre}, y en esta modalidad hace las veces del acto: anúlalo (7.2) antes de declararlo desierto`,
         );
       }
 
@@ -409,6 +425,21 @@ export class DeclaratoriaDesiertaService extends AdjudicacionBase {
 
   private actoVigente(em: EntityManager, procesoId: string) {
     return em.getRepository(ActoAdjudicacion).findOne({ where: { procesoId, estado: 'VIGENTE' } });
+  }
+
+  /**
+   * El informe definitivo que adjudica donde la modalidad no tiene acto (7.3
+   * excluida, la TVEC): publicado y con ganadora. Es la misma regla con que la
+   * 8.1 decide de dónde sale el contratista; en el resto de modalidades
+   * adjudica el acto y esto devuelve nulo.
+   */
+  private async definitivoQueAdjudica(em: EntityManager, proceso: Proceso) {
+    if (!(await this.excluida(em, proceso, NUMERAL_ACTO))) return null;
+
+    const definitivo = await em
+      .getRepository(InformeDefinitivo)
+      .findOne({ where: { procesoId: proceso.id, estado: 'PUBLICADO' } });
+    return definitivo?.resultado?.ganadora ? definitivo : null;
   }
 
   private resultadoVigente(em: EntityManager, procesoId: string) {
