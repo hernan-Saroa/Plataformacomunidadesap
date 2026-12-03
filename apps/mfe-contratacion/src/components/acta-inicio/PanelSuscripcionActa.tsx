@@ -7,7 +7,7 @@ import { EstadoSuscripcionActa, EvidenciaFirmaOtp } from '../../types';
 import { Aviso, Ayuda, Boton, campo, Marco, Pendiente, SelectorArchivo, Titulo } from '../shared/PiezasPanel';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
-import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
+import { DocumentoVisible, VisorDocumento, verODescargar } from '../shared/VisorDocumento';
 
 interface Props {
   procesoId: string;
@@ -129,11 +129,14 @@ export function PanelSuscripcionActa({ procesoId, onCambio }: Props) {
                 <button
                   type="button"
                   onClick={() =>
-                    setViendo({
-                      nombre: suscrita.documento!.nombre,
-                      descargaUrl: suscrita.documento!.url,
-                      mimeType: suscrita.documento!.mimeType,
-                    })
+                    verODescargar(
+                      {
+                        nombre: suscrita.documento!.nombre,
+                        descargaUrl: suscrita.documento!.url,
+                        mimeType: suscrita.documento!.mimeType,
+                      },
+                      setViendo,
+                    )
                   }
                   className="inline-flex items-center gap-1.5 mt-1.5 text-[11.5px] font-bold text-[#003DA5] hover:underline"
                 >

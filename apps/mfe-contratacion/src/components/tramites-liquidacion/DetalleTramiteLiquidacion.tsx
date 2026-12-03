@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { contratacionService } from '../../services/contratacionService';
 import { DocumentoTramiteLiquidacion, TramiteLiquidacionDetalle } from '../../types';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
-import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
+import { DocumentoVisible, VisorDocumento, documentoSePuedeVer, verODescargar } from '../shared/VisorDocumento';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
 import { DatosContratoPasado } from '../tramites-modificacion/ContratoPasado';
@@ -119,8 +119,14 @@ export function DetalleTramiteLiquidacion({
 
   const a = t.acciones;
   const cierre = t.clase === 'CIERRE';
-  const ver = (d: DocumentoTramiteLiquidacion) =>
-    setVisto({ nombre: d.archivoNombreOriginal ?? d.nombre, descargaUrl: d.archivoUrl, detalle: `${d.subidoPor ?? ''} · ${momento(d.createdAt)}` });
+  const visible = (d: DocumentoTramiteLiquidacion): DocumentoVisible => ({
+    nombre: d.archivoNombreOriginal ?? d.nombre,
+    descargaUrl: d.archivoUrl,
+    detalle: `${d.subidoPor ?? ''} · ${momento(d.createdAt)}`,
+  });
+  // Un Excel se descarga directo: el visor no lo pinta (BUG-009 de QA, 03/12).
+  const ver = (d: DocumentoTramiteLiquidacion) => verODescargar(visible(d), setVisto);
+  const verbo = (d: DocumentoTramiteLiquidacion) => (documentoSePuedeVer(visible(d)) ? 'Ver' : 'Descargar');
 
   const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
     hacer(() => contratacionService.decidirLiquidacion(t.id, accion, observaciones, devolverA), accion === 'APROBAR' ? 'Aprobado' : 'Devuelta');
@@ -446,7 +452,7 @@ export function DetalleTramiteLiquidacion({
               {r.obligatorio && <span className="text-[10px] font-bold text-red-700">obligatorio</span>}
               {r.documento ? (
                 <button type="button" className="text-[11.5px] font-bold text-[#003DA5] hover:underline" onClick={() => ver(r.documento!)}>
-                  Ver{r.documento.version > 1 ? ` (versión ${r.documento.version})` : ''}
+                  {verbo(r.documento)}{r.documento.version > 1 ? ` (versión ${r.documento.version})` : ''}
                 </button>
               ) : (
                 <span className="text-[11px] text-slate-500">sin cargar</span>
@@ -466,7 +472,7 @@ export function DetalleTramiteLiquidacion({
             {otrosDocumentos.map((d) => (
               <div key={d.id} className={`flex items-center gap-2 ${d.vigente ? '' : 'opacity-60'}`}>
                 <span className="text-[12px] text-slate-700">{d.nombre}{d.version > 1 ? ` · versión ${d.version}` : ''}</span>
-                <button type="button" className="text-[11.5px] font-bold text-[#003DA5] hover:underline" onClick={() => ver(d)}>Ver</button>
+                <button type="button" className="text-[11.5px] font-bold text-[#003DA5] hover:underline" onClick={() => ver(d)}>{verbo(d)}</button>
               </div>
             ))}
           </div>

@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { contratacionService } from '../../services/contratacionService';
 import { DocumentoTramiteModificacion, TramiteModificacionDetalle } from '../../types';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
-import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
+import { DocumentoVisible, VisorDocumento, documentoSePuedeVer, verODescargar } from '../shared/VisorDocumento';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { DatosContratoPasado } from './ContratoPasado';
 import { useDialogo } from '../shared/useDialogo';
@@ -120,8 +120,14 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
   if (!t) return <p className="text-[11.5px] text-slate-400 m-0">Cargando la modificación…</p>;
 
   const a = t.acciones;
-  const ver = (d: DocumentoTramiteModificacion) =>
-    setVisto({ nombre: d.archivoNombreOriginal ?? d.nombre, descargaUrl: d.archivoUrl, detalle: `${d.subidoPor ?? ''} · ${momento(d.createdAt)}` });
+  const visible = (d: DocumentoTramiteModificacion): DocumentoVisible => ({
+    nombre: d.archivoNombreOriginal ?? d.nombre,
+    descargaUrl: d.archivoUrl,
+    detalle: `${d.subidoPor ?? ''} · ${momento(d.createdAt)}`,
+  });
+  // Un Excel se descarga directo: el visor no lo pinta (BUG-009 de QA, 03/12).
+  const ver = (d: DocumentoTramiteModificacion) => verODescargar(visible(d), setVisto);
+  const verbo = (d: DocumentoTramiteModificacion) => (documentoSePuedeVer(visible(d)) ? 'Ver' : 'Descargar');
 
   const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
     hacer(
@@ -419,7 +425,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
               {r.obligatorio && <span className="text-[10px] font-bold text-red-700">obligatorio</span>}
               {r.documento ? (
                 <button type="button" className="text-[11.5px] font-bold text-[#003DA5] hover:underline" onClick={() => ver(r.documento!)}>
-                  Ver{r.documento.version > 1 ? ` (versión ${r.documento.version})` : ''}
+                  {verbo(r.documento)}{r.documento.version > 1 ? ` (versión ${r.documento.version})` : ''}
                 </button>
               ) : (
                 <span className="text-[11px] text-slate-500">sin cargar</span>
@@ -439,7 +445,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
             {minutas.map((d) => (
               <div key={d.id} className={`flex items-center gap-2 ${d.vigente ? '' : 'opacity-60'}`}>
                 <span className="text-[12px] text-slate-700">{d.nombre}{d.version > 1 ? ` · versión ${d.version}` : ''}</span>
-                <button type="button" className="text-[11.5px] font-bold text-[#003DA5] hover:underline" onClick={() => ver(d)}>Ver</button>
+                <button type="button" className="text-[11.5px] font-bold text-[#003DA5] hover:underline" onClick={() => ver(d)}>{verbo(d)}</button>
               </div>
             ))}
           </div>
