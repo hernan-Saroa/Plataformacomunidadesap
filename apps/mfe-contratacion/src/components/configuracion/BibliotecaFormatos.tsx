@@ -16,6 +16,7 @@ import { PlantillaFormato } from '../../types';
 import { Modal } from '../shared/Modal';
 
 import { NOMBRE_ETAPA } from './simbolos';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 
 /** Word, PDF o Excel: es como el SIG publica sus formatos. */
@@ -677,21 +678,20 @@ function Formulario({
           >
             Cancelar
           </button>
-          <button
-            type="submit"
-            form="form-nuevo-formato"
-            disabled={guardando || !listo}
-            // Se dice qué falta: un botón apagado sin explicación deja a quien
-            // lo mira buscando el campo que se dejó vacío.
-            title={listo ? undefined : 'Completa el código, el nombre y el documento'}
-            className="rounded-lg bg-[#003DA5] px-4 py-2 text-sm font-semibold text-white transition-colors hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {guardando
-              ? 'Guardando…'
-              : editando
-                ? 'Guardar cambios'
-                : 'Subir formato'}
-          </button>
+          <ConFaltantes falta={faltantes([codigo.trim() !== '', 'Escribir el código del SIG'], [nombre.trim() !== '', 'Escribir el nombre'], [editando || archivo !== null, 'Adjuntar el documento'])}>
+            <button
+              type="submit"
+              form="form-nuevo-formato"
+              disabled={guardando || !listo}
+              className="rounded-lg bg-[#003DA5] px-4 py-2 text-sm font-semibold text-white transition-colors hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {guardando
+                ? 'Guardando…'
+                : editando
+                  ? 'Guardar cambios'
+                  : 'Subir formato'}
+            </button>
+          </ConFaltantes>
         </div>
       }
     >

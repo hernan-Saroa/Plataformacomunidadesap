@@ -42,6 +42,7 @@ import { fechaLarga, momentoConHora } from '../shared/fechas';
 import { PanelDesierta } from './PanelDesierta';
 import { useFirma } from '../shared/useFirma';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -475,6 +476,7 @@ export function PanelAdjudicacion({ procesoId, onCambio }: Props) {
                     icono={<Gavel className="w-3.5 h-3.5" />}
                     onClick={() => firmaAudiencia.conFirma(celebrar)}
                     disabled={guardando || !celebradaAt || !presididaPor.trim() || !actaArchivo}
+                    falta={faltantes([!!celebradaAt, 'Indicar cuándo se celebró la audiencia'], [!!presididaPor.trim(), 'Escribir quién la presidió'], [!!actaArchivo, 'Adjuntar el acta de la audiencia'])}
                   >
                     Registrar audiencia
                   </Boton>
@@ -551,6 +553,7 @@ export function PanelAdjudicacion({ procesoId, onCambio }: Props) {
                       disabled={
                         guardando || !sobreOferta || aNumero(sobreValor) == null || !sobreEvidencia
                       }
+                      falta={faltantes([!!sobreOferta, 'Elegir la oferta del proveedor'], [aNumero(sobreValor) != null, 'Escribir el valor que traía el sobre'], [!!sobreEvidencia, 'Adjuntar la evidencia del sobre'])}
                     >
                       Abrir sobre
                     </Boton>
@@ -692,6 +695,7 @@ export function PanelAdjudicacion({ procesoId, onCambio }: Props) {
                 (!elDefinitivo && !documentoDefinitivo) ||
                 (!elDefinitivo?.resultado.ganadora && !ganadoraDefinitivo)
               }
+              falta={faltantes([!!elDefinitivo || !!documentoDefinitivo, 'Adjuntar el informe definitivo'], [!!elDefinitivo?.resultado.ganadora || !!ganadoraDefinitivo, 'Elegir la oferta ganadora del informe definitivo'])}
             >
               {elDefinitivo ? 'Actualizar informe definitivo' : 'Generar informe definitivo'}
             </Boton>
@@ -726,6 +730,7 @@ export function PanelAdjudicacion({ procesoId, onCambio }: Props) {
               icono={<Megaphone className="w-3.5 h-3.5" />}
               onClick={() => firmaInformeDefinitivo.conFirma(publicarDefinitivo)}
               disabled={guardando || !evidenciaDefinitivo || !esEnlace(enlaceDefinitivo)}
+              falta={faltantes([esEnlace(enlaceDefinitivo), 'Pegar el enlace de la publicación en SECOP (https://…)'], [!!evidenciaDefinitivo, 'Adjuntar la evidencia de la publicación'])}
             >
               Publicar informe definitivo
             </Boton>
@@ -883,6 +888,7 @@ export function PanelAdjudicacion({ procesoId, onCambio }: Props) {
                     (correoContratista.trim() !== '' && !correoValido(correoContratista)) ||
                     (seApartaDelInforme && justificacion.trim().length === 0)
                   }
+                  falta={faltantes([!faltaAdjudicatario, sinConvocatoria ? 'Escribir el nombre y el documento del contratista' : 'Elegir a quién se adjudica'], [!!numeroActo.trim(), 'Escribir el número de la resolución'], [!!fechaActo, 'Indicar la fecha del acto'], [aNumero(valorAdjudicado) != null, 'Escribir el valor adjudicado'], [!!actoArchivo, 'Adjuntar la resolución firmada'], [correoContratista.trim() === '' || correoValido(correoContratista), 'Corregir el correo del contratista'], [!seApartaDelInforme || justificacion.trim().length > 0, 'Justificar por qué se adjudica a una oferta distinta de la que ganó la evaluación'])}
                 >
                   Adjudicar
                 </Boton>
@@ -921,6 +927,7 @@ export function PanelAdjudicacion({ procesoId, onCambio }: Props) {
               icono={<Megaphone className="w-3.5 h-3.5" />}
               onClick={publicarActo}
               disabled={guardando || !evidenciaActo || medioActo.trim().length < 10}
+              falta={faltantes(minimoCaracteres('Escribir dónde se publicó y cómo se notificó', medioActo, 10), [!!evidenciaActo, 'Adjuntar el soporte de la publicación'])}
             >
               Notificar y publicar
             </Boton>

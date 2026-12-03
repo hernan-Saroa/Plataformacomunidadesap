@@ -8,6 +8,7 @@ import { useFirma } from '../shared/useFirma';
 import { ElegirSoportes } from '../shared/ElegirSoportes';
 import { adjuntarSoportes } from '../shared/usarAprobacion';
 import { Destino, DestinoDeDevolucion, destinoInicial } from '../shared/DestinoDeDevolucion';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 type Accion = 'aprobar' | 'devolver' | 'negar';
 
@@ -205,30 +206,32 @@ export function DecisionEstudioPrevio({
         size="medium"
         footer={
           <>
-            <button
-              type="button"
-              // La firma es de la aprobación definitiva: una intermedia no la pide.
-              onClick={() => (accion === 'aprobar' && !siguiente ? firmaAprobacion.conFirma(decidir) : decidir())}
-              disabled={procesando || (accion !== 'aprobar' && !observaciones.trim())}
-              className={`px-3.5 py-2 text-xs font-extrabold rounded-lg text-white shadow-sm
-                active:scale-95 disabled:opacity-50 transition-all ${
-                  accion === 'aprobar'
-                    ? 'bg-emerald-600 hover:bg-emerald-700'
+            <ConFaltantes falta={faltantes([accion === 'aprobar' || !!observaciones.trim(), accion === 'negar' ? 'Escribir por qué se niega' : 'Escribir las observaciones de la devolución'])}>
+              <button
+                type="button"
+                // La firma es de la aprobación definitiva: una intermedia no la pide.
+                onClick={() => (accion === 'aprobar' && !siguiente ? firmaAprobacion.conFirma(decidir) : decidir())}
+                disabled={procesando || (accion !== 'aprobar' && !observaciones.trim())}
+                className={`px-3.5 py-2 text-xs font-extrabold rounded-lg text-white shadow-sm
+                  active:scale-95 disabled:opacity-50 transition-all ${
+                    accion === 'aprobar'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : accion === 'negar'
+                        ? 'bg-red-700 hover:bg-red-800'
+                        : 'bg-amber-600 hover:bg-amber-700'
+                  }`}
+              >
+                {procesando
+                  ? 'Procesando…'
+                  : accion === 'aprobar'
+                    ? siguiente
+                      ? 'Pasar al siguiente escalón'
+                      : 'Confirmar'
                     : accion === 'negar'
-                      ? 'bg-red-700 hover:bg-red-800'
-                      : 'bg-amber-600 hover:bg-amber-700'
-                }`}
-            >
-              {procesando
-                ? 'Procesando…'
-                : accion === 'aprobar'
-                  ? siguiente
-                    ? 'Pasar al siguiente escalón'
-                    : 'Confirmar'
-                  : accion === 'negar'
-                    ? 'Negar el proceso'
-                    : 'Devolver'}
-            </button>
+                      ? 'Negar el proceso'
+                      : 'Devolver'}
+              </button>
+            </ConFaltantes>
             <button
               type="button"
               onClick={() => setAccion(null)}

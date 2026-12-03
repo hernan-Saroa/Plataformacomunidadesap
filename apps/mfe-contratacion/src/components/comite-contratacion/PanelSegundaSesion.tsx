@@ -23,6 +23,7 @@ import { momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { DocumentoVisible, VisorDocumento, sePuedeVer } from '../shared/VisorDocumento';
 import { ActaDeLaSesion } from './ActaDeLaSesion';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -253,6 +254,7 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
           <Boton
             icono={<Send className="w-3.5 h-3.5" />}
             disabled={guardando || !estado.cdp.cumplido}
+            falta={faltantes([estado.cdp.cumplido, estado.cdp.motivo ?? 'Cargar el CDP del proceso'])}
             title={estado.cdp.cumplido ? undefined : 'Falta el CDP cargado'}
             onClick={() =>
               tramite(
@@ -426,6 +428,7 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
               <Boton
                 icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
                 disabled={!completo || guardando}
+                falta={faltantes([!!fecha, 'Indicar la fecha de la sesión'], pideTexto ? minimoCaracteres(decision === 'APROBADO_CON_CONDICIONES' ? 'Escribir qué ajustes solicitó el Comité' : decision === 'RECHAZADO' ? 'Escribir por qué no se recomienda la contratación' : 'Escribir las observaciones de fondo', texto, 10) : [true, ''])}
                 onClick={() =>
                   firma.conFirma((firmaOtp) =>
                     hacer(

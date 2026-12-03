@@ -3,6 +3,7 @@ import { AlertTriangle, Check, FileText, Lock, Paperclip } from 'lucide-react';
 
 import { useSoloLectura, useSoloVer } from './SoloLectura';
 import { useLugarDeDecision } from './LugarDeDecision';
+import { ConFaltantes } from './InfoAyuda';
 
 /**
  * El bloqueo que le aplica a una pieza que escribe.
@@ -165,23 +166,31 @@ export const Boton = ({
   children,
   icono,
   decision,
+  falta,
   ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & { icono: React.ReactNode; decision?: boolean }) => {
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  icono: React.ReactNode;
+  decision?: boolean;
+  /** Lo que falta para habilitarlo: con el botón apagado sale el icono de información que lo dice. */
+  falta?: string[];
+}) => {
   const soloLectura = useBloqueo(decision);
   // Sin permiso de editar no se ofrece: un botón apagado invita a pedir que lo enciendan.
   if (useOcultaPorPermiso(decision)) return null;
 
   return (
-    <button
-      type="button"
-      {...props}
-      disabled={props.disabled || !!soloLectura}
-      title={soloLectura ?? props.title}
-      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-    >
-      {icono}
-      {children}
-    </button>
+    <ConFaltantes falta={props.disabled && !soloLectura ? falta : null}>
+      <button
+        type="button"
+        {...props}
+        disabled={props.disabled || !!soloLectura}
+        title={soloLectura ?? props.title}
+        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+      >
+        {icono}
+        {children}
+      </button>
+    </ConFaltantes>
   );
 };
 
@@ -190,23 +199,31 @@ export const BotonSecundario = ({
   children,
   icono,
   decision,
+  falta,
   ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement> & { icono: React.ReactNode; decision?: boolean }) => {
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  icono: React.ReactNode;
+  decision?: boolean;
+  /** Lo que falta para habilitarlo: con el botón apagado sale el icono de información que lo dice. */
+  falta?: string[];
+}) => {
   const soloLectura = useBloqueo(decision);
   // Sin permiso de editar no se ofrece: un botón apagado invita a pedir que lo enciendan.
   if (useOcultaPorPermiso(decision)) return null;
 
   return (
-    <button
-      type="button"
-      {...props}
-      disabled={props.disabled || !!soloLectura}
-      title={soloLectura ?? props.title}
-      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11.5px] font-bold rounded-md border border-amber-300 bg-white text-amber-700 hover:bg-amber-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-    >
-      {icono}
-      {children}
-    </button>
+    <ConFaltantes falta={props.disabled && !soloLectura ? falta : null}>
+      <button
+        type="button"
+        {...props}
+        disabled={props.disabled || !!soloLectura}
+        title={soloLectura ?? props.title}
+        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11.5px] font-bold rounded-md border border-amber-300 bg-white text-amber-700 hover:bg-amber-50 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+      >
+        {icono}
+        {children}
+      </button>
+    </ConFaltantes>
   );
 };
 

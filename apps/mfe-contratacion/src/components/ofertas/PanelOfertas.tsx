@@ -19,6 +19,7 @@ import { useDialogo } from '../shared/useDialogo';
 import { LARGO_MAXIMO_NIT, problemaDelNit } from '../shared/nit';
 import { Carga, useCargaPorPartes } from '../shared/useCargaPorPartes';
 import { BarraDeCarga } from '../shared/BarraDeCarga';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -175,7 +176,6 @@ export function PanelOfertas({ procesoId, onCambio, onIrAAdendas }: Props) {
   };
 
   const cerrar = async () => {
-    setGuardando(true);
     // Cerrar sin ofertas no tiene vuelta atrás y casi siempre es un olvido:
     // las que llegaron a ventanilla todavía no se transcribieron. Se pregunta
     // antes, y si hay una a medio registrar se dice, porque esa también se pierde.
@@ -192,6 +192,7 @@ export function PanelOfertas({ procesoId, onCambio, onIrAAdendas }: Props) {
       if (!seguro) return;
     }
 
+    setGuardando(true);
     try {
       const tras = await contratacionService.cerrarRecepcion(procesoId);
       setEstado(tras);
@@ -519,6 +520,7 @@ export function PanelOfertas({ procesoId, onCambio, onIrAAdendas }: Props) {
                 !radicacion ||
                 !soporteListo
               }
+              falta={faltantes([!!nombre.trim(), 'Escribir el nombre del proponente'], [!!identificacion.trim(), 'Escribir el NIT o la cédula'], [!problemaNit, problemaNit ?? ''], [!!radicacion, 'Indicar la fecha y hora de radicación'], [soporteListo, soporte ? 'Esperar a que termine de subir el soporte' : 'Adjuntar el soporte de la oferta'])}
               onClick={registrar}
             >
               {guardando
@@ -644,6 +646,7 @@ function FormularioPlazo({
         <Boton
           icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
           disabled={!completo || sinCambio || guardando}
+          falta={faltantes([!!dia, 'Indicar el día'], [!!hora, 'Indicar la hora'], [!sinCambio, 'Elegir un vencimiento distinto del actual'])}
           onClick={onGuardar}
         >
           {guardando ? 'Guardando…' : 'Guardar el vencimiento'}

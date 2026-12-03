@@ -11,6 +11,7 @@ import {
 import { Aviso, Boton, BotonSecundario, campo } from '../shared/PiezasPanel';
 import { fechaLarga, momentoConHora } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -251,6 +252,7 @@ export function PanelDesierta({ procesoId, estado, onCambio }: Props) {
                   (exigeInforme && !informeComite) ||
                   (exigeJustificacion && justificacion.trim().length === 0)
                 }
+                falta={faltantes([!!causal, 'Elegir la causal'], minimoCaracteres('Escribir el motivo', motivo, 10), [!!numeroActo.trim(), 'Escribir el número de la resolución'], [!!fechaActo, 'Indicar la fecha del acto'], [!!actoArchivo, 'Adjuntar la resolución firmada'], [!exigeInforme || !!informeComite, 'Adjuntar el informe del comité'], [!exigeJustificacion || justificacion.trim().length > 0, 'Escribir la justificación'])}
               >
                 Declarar desierto
               </Boton>
@@ -293,6 +295,7 @@ export function PanelDesierta({ procesoId, estado, onCambio }: Props) {
             icono={<Megaphone className="w-3.5 h-3.5" />}
             onClick={publicar}
             disabled={guardando || !evidencia || medio.trim().length < 10}
+            falta={faltantes(minimoCaracteres('Escribir dónde se publicó y cómo se notificó', medio, 10), [!!evidencia, 'Adjuntar el soporte de la publicación'])}
           >
             Notificar y publicar
           </Boton>

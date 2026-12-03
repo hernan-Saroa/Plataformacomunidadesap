@@ -25,6 +25,7 @@ import {
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -412,6 +413,7 @@ export function PanelLiquidacion({ procesoId, onCambio }: Props) {
             <Boton
               icono={<FileCheck2 className="w-3.5 h-3.5" />}
               disabled={guardando || !completo}
+              falta={faltantes([!!tipo, 'Elegir el tipo de liquidación'], [!!acta, 'Adjuntar el acta de liquidación'], [!datos.pazYSalvo || !!soporte, 'Adjuntar el soporte del paz y salvo'])}
               onClick={() => firma.conFirma(liquidar)}
             >
               Liquidar

@@ -452,6 +452,7 @@ export function PanelContrato({ procesoId, onCambio }: Props) {
                 <Boton
                   icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
                   disabled={guardando || !aceptante.trim()}
+                  falta={!aceptante.trim() ? ['Escribir el nombre de quien acepta'] : []}
                   onClick={aceptar}
                 >
                   Registrar la aceptación
@@ -609,6 +610,7 @@ export function PanelContrato({ procesoId, onCambio }: Props) {
                 <Boton
                   icono={<PenLine className="w-3.5 h-3.5" />}
                   disabled={guardando || !firmaCompleta}
+                  falta={[...(firma.partes.length ? [] : ['Marcar al menos una parte que firma']), ...firma.partes.filter((p) => !firma.nombres[p].trim()).map((p) => `Escribir el nombre del firmante de ${ETIQUETA_PARTE[p].toLowerCase()}`), ...(firma.fechaFirma ? [] : ['Indicar la fecha de la firma']), ...(evidencia ? [] : ['Adjuntar la evidencia de la firma'])]}
                   onClick={() =>
                     // El registro que completa las firmas es el que cierra la
                     // 8.1: si la actividad exige firma OTP, se pide ahí.
@@ -875,17 +877,12 @@ export function PanelContrato({ procesoId, onCambio }: Props) {
             onElegir={setMinuta}
           />
 
-          {/* Qué falta, en vez de un botón gris que no explica nada. */}
-          {faltantes.length > 0 ? (
-            <p className="text-[11.5px] text-slate-600 m-0 leading-relaxed">
-              Para registrar el contrato, {faltantes.join('; ')}.
-            </p>
-          ) : null}
-
           <div className="flex flex-wrap gap-2">
             <Boton
               icono={<FileSignature className="w-3.5 h-3.5" />}
               disabled={guardando || !completo}
+              // Qué falta, en el icono de información, en vez de un botón gris que no explica nada.
+              falta={faltantes.map((f) => f.charAt(0).toUpperCase() + f.slice(1))}
               onClick={generar}
             >
               Registrar el contrato

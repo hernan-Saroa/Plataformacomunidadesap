@@ -26,6 +26,7 @@ import {
 } from '../shared/PiezasPanel';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -502,6 +503,7 @@ function FormularioManifestacion({
       <div className="flex items-center gap-2">
         <Boton
           disabled={trabajando || !nombre.trim() || !identificacion.trim() || !fecha}
+          falta={faltantes([!!nombre.trim(), 'Escribir la razón social'], [!!identificacion.trim(), 'Escribir el NIT'], [!!fecha, 'Indicar la fecha de la manifestación'])}
           onClick={() =>
             onRegistrar(
               {
@@ -645,6 +647,7 @@ function FormularioDecision({
       <div className="flex items-center gap-2">
         <Boton
           disabled={trabajando || limitado === null || faltaMotivo || faltaActo}
+          falta={faltantes([limitado !== null, 'Elegir si se limita o no a MIPYME'], [!faltaMotivo, 'Escribir por qué la decisión difiere de las condiciones'], [!faltaActo, 'Adjuntar el acto de la limitación'])}
           onClick={() =>
             onDecidir({ limitado: limitado!, motivo: motivo.trim() || undefined }, acto)
           }

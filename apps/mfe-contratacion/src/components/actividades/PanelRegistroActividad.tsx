@@ -18,6 +18,7 @@ import { Permitido } from '../shared/Permitido';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { FirmaOtpModal } from '../shared/FirmaOtpModal';
 import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -316,6 +317,7 @@ export function PanelRegistroActividad({
                   icono={<CircleSlash className="w-3.5 h-3.5" />}
                   onClick={anular}
                   disabled={guardando || motivo.trim().length < 10}
+                  falta={faltantes(minimoCaracteres('Escribir por qué se anula', motivo, 10))}
                 >
                   Anular el registro
                 </Boton>
@@ -435,6 +437,7 @@ export function PanelRegistroActividad({
                 icono={<FilePlus2 className="w-3.5 h-3.5" />}
                 onClick={alPulsarRegistrar}
                 disabled={guardando || nota.trim().length < 10 || faltaSoporte}
+                falta={faltantes(minimoCaracteres('Escribir la nota de trazabilidad', nota, 10), [!faltaSoporte, estado.tieneFormatos ? 'Entregar el soporte en los documentos de la actividad' : 'Adjuntar el soporte de la actividad'])}
               >
                 {corrigiendo
                   ? 'Guardar y volver a enviar'

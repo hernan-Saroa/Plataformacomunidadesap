@@ -33,6 +33,7 @@ import {
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -367,6 +368,7 @@ export function PanelInformeFinal({ procesoId, onCambio }: Props) {
                 <Boton
                   icono={<Plus className="w-3.5 h-3.5" />}
                   disabled={guardando || !entregable.descripcion.trim()}
+                  falta={faltantes([!!entregable.descripcion.trim(), 'Escribir la descripción del entregable'])}
                   onClick={agregarEntregable}
                 >
                   Sumar
@@ -473,6 +475,7 @@ export function PanelInformeFinal({ procesoId, onCambio }: Props) {
             <Boton
               icono={<ClipboardCheck className="w-3.5 h-3.5" />}
               disabled={guardando || !completo}
+              falta={faltantes([!!informe, 'Cargar el informe firmado del supervisor'], minimoCaracteres('Escribir la conclusión sobre la ejecución', datos.conclusion, 20))}
               onClick={() => firma.conFirma(elaborar)}
             >
               Elaborar

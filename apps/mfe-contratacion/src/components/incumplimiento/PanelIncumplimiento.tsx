@@ -16,6 +16,7 @@ import {
   Titulo,
 } from '../shared/PiezasPanel';
 import { fechaLarga, hoyEnBogota } from '../shared/fechas';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -256,6 +257,7 @@ export function PanelIncumplimiento({ procesoId, onCambio }: Props) {
             <Boton
               icono={<ShieldAlert className="w-3.5 h-3.5" />}
               disabled={!completo || guardando}
+              falta={faltantes(minimoCaracteres('Escribir el motivo', datos.motivo, 10), [!!datos.fechaHecho, 'Indicar la fecha del hecho'])}
               onClick={reportar}
             >
               {guardando ? 'Reportando…' : 'Reportar el caso'}

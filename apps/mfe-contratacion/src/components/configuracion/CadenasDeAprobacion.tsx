@@ -26,6 +26,7 @@ import { PERMISOS } from '../../auth/permisos';
 import { useAlcance } from '../../auth/alcance';
 import { useDialogo } from '../shared/useDialogo';
 import { campo } from '../shared/PiezasPanel';
+import { ConFaltantes } from '../shared/InfoAyuda';
 
 /**
  * Un escalón mientras se edita: los nombres van aparte de los ids que se
@@ -260,16 +261,17 @@ export function CadenasDeAprobacion() {
                     <Pencil className="w-3.5 h-3.5" />
                     Editar
                   </button>
-                  <button
-                    type="button"
-                    className={boton}
-                    onClick={() => archivar(c)}
-                    disabled={c.usadaEn.length > 0}
-                    title={c.usadaEn.length ? 'Primero quítala de las actividades que la usan' : undefined}
-                  >
-                    <Archive className="w-3.5 h-3.5" />
-                    Archivar
-                  </button>
+                  <ConFaltantes falta={c.usadaEn.length ? ['Quitarla de las actividades que la usan'] : null}>
+                    <button
+                      type="button"
+                      className={boton}
+                      onClick={() => archivar(c)}
+                      disabled={c.usadaEn.length > 0}
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                      Archivar
+                    </button>
+                  </ConFaltantes>
                 </>
               ) : null}
             </div>

@@ -11,6 +11,7 @@ import {
   EscalonModificacion,
   TipoModificacionConfigurable,
 } from '../../types';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 const campo =
   'w-full px-2.5 py-1.5 text-[12.5px] rounded-md border border-gray-300 bg-white focus:outline-none focus:border-[#003DA5] focus:ring-2 focus:ring-[#003DA5]/20 disabled:bg-slate-50 disabled:text-slate-500';
@@ -345,9 +346,11 @@ export function TiposDeModificacion() {
         </span>
       </label>
       <div className="flex gap-2">
-        <button type="button" className={botonPrimario} disabled={guardando || !borrador.codigo.trim() || !borrador.nombre.trim()} onClick={guardar}>
-          <Check className="w-3.5 h-3.5" /> Guardar
-        </button>
+        <ConFaltantes falta={faltantes([!!borrador.codigo.trim(), 'Escribir el código'], [!!borrador.nombre.trim(), 'Escribir el nombre'])}>
+          <button type="button" className={botonPrimario} disabled={guardando || !borrador.codigo.trim() || !borrador.nombre.trim()} onClick={guardar}>
+            <Check className="w-3.5 h-3.5" /> Guardar
+          </button>
+        </ConFaltantes>
         <button type="button" className={botonCancelar} onClick={() => setEditando(undefined)}>
           <X className="w-3.5 h-3.5" /> Cancelar
         </button>

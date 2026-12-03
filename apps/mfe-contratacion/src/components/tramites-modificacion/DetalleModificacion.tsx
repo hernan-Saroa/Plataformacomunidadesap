@@ -9,6 +9,7 @@ import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { DatosContratoPasado } from './ContratoPasado';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes } from '../shared/InfoAyuda';
 
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
@@ -284,6 +285,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
               <Boton
                 icono={<UserCheck className="w-3.5 h-3.5" />}
                 disabled={ocupado || !asignacion.abogadoId || !asignacion.revisorId || asignacion.abogadoId === asignacion.revisorId}
+                falta={faltantes([!!asignacion.abogadoId, 'Elegir el abogado'], [!!asignacion.revisorId, 'Elegir quién revisa'], [!asignacion.abogadoId || asignacion.abogadoId !== asignacion.revisorId, 'El abogado y quien revisa deben ser personas distintas'])}
                 onClick={() => hacer(() => contratacionService.asignarModificacion(t.id, asignacion.abogadoId, asignacion.revisorId), 'Asignada; pasa a revisión')}
               >
                 Asignar
@@ -320,7 +322,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
           {a.enviarMinuta && (
             <div className="space-y-2">
               <SelectorArchivo etiqueta="Minuta de la modificación" archivo={archivo} onElegir={setArchivo} id="mod-minuta" />
-              <Boton icono={<Send className="w-3.5 h-3.5" />} disabled={ocupado || !archivo} onClick={() => hacer(() => contratacionService.enviarMinutaModificacion(t.id, archivo!), 'Minuta enviada al visto bueno')}>
+              <Boton icono={<Send className="w-3.5 h-3.5" />} disabled={ocupado || !archivo} falta={faltantes([!!archivo, 'Cargar la minuta de la modificación'])} onClick={() => hacer(() => contratacionService.enviarMinutaModificacion(t.id, archivo!), 'Minuta enviada al visto bueno')}>
                 Enviar al visto bueno
               </Boton>
             </div>
@@ -355,6 +357,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
               <Boton
                 icono={<Stamp className="w-3.5 h-3.5" />}
                 disabled={ocupado || !archivo || !firma.numero.trim() || (a.pideRp && !firma.rpNumero.trim())}
+                falta={faltantes([!!firma.numero.trim(), 'Escribir el número de la modificación'], [!a.pideRp || !!firma.rpNumero.trim(), 'Escribir el número del RP de la adición'], [!!archivo, 'Cargar la minuta firmada'])}
                 onClick={() =>
                   hacer(
                     () =>
@@ -392,6 +395,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
               <Boton
                 icono={<Upload className="w-3.5 h-3.5" />}
                 disabled={ocupado || !archivo}
+                falta={faltantes([!!archivo, 'Cargar la evidencia de la publicación'])}
                 onClick={() =>
                   hacer(
                     () =>

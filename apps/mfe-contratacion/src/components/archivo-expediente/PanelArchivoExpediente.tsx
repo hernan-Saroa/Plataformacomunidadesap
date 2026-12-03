@@ -35,6 +35,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { PanelCierreDefinitivo } from './PanelCierreDefinitivo';
 import { useFirma } from '../shared/useFirma';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -371,6 +372,7 @@ export function PanelArchivoExpediente({ procesoId, onCambio }: Props) {
             <Boton
               icono={<Globe className="w-3.5 h-3.5" />}
               disabled={guardando || !evidencia}
+              falta={faltantes([!!evidencia, 'Adjuntar la evidencia de la publicación'])}
               onClick={publicar}
             >
               Registrar la publicación
@@ -445,6 +447,7 @@ export function PanelArchivoExpediente({ procesoId, onCambio }: Props) {
             <Boton
               icono={<Archive className="w-3.5 h-3.5" />}
               disabled={guardando || !datosArchivo.radicadoActiveDocument.trim()}
+              falta={faltantes([!!datosArchivo.radicadoActiveDocument.trim(), 'Escribir el radicado de Active Document'])}
               onClick={() => firma.conFirma(archivar)}
             >
               Archivar el expediente

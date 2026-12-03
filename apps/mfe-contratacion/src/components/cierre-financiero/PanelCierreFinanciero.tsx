@@ -23,6 +23,7 @@ import {
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -327,6 +328,7 @@ export function PanelCierreFinanciero({ procesoId, onCambio }: Props) {
             <Boton
               icono={<Landmark className="w-3.5 h-3.5" />}
               disabled={guardando || !datos.referenciaPagoFinal.trim()}
+              falta={faltantes([!!datos.referenciaPagoFinal.trim(), 'Escribir la referencia del pago'])}
               onClick={() => firma.conFirma(cerrar)}
             >
               Cerrar financieramente

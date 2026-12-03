@@ -6,6 +6,7 @@ import { contratacionService } from '../../services/contratacionService';
 import { ProblemaDePuestos, Puesto, RolConAlcance } from '../../types';
 import { campo } from '../shared/PiezasPanel';
 import { useDialogo } from '../shared/useDialogo';
+import { ConFaltantes, faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 /**
  * Los puestos del proceso (109), en la pestaña Flujo.
@@ -167,14 +168,16 @@ export function PuestosConfig({ onCambio }: { onCambio?: () => void } = {}) {
         </span>
       </label>
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          disabled={guardando || nombre.trim().length < 3}
-          onClick={guardar}
-          className="px-3 py-1.5 text-xs font-bold rounded-md bg-[#003DA5] text-white hover:bg-blue-800 disabled:opacity-50"
-        >
-          Guardar
-        </button>
+        <ConFaltantes falta={faltantes(minimoCaracteres('Escribir el nombre del puesto', nombre, 3))}>
+          <button
+            type="button"
+            disabled={guardando || nombre.trim().length < 3}
+            onClick={guardar}
+            className="px-3 py-1.5 text-xs font-bold rounded-md bg-[#003DA5] text-white hover:bg-blue-800 disabled:opacity-50"
+          >
+            Guardar
+          </button>
+        </ConFaltantes>
         <button
           type="button"
           onClick={() => setEditando(null)}

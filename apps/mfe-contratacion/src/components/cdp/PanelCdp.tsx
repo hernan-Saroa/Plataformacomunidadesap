@@ -17,6 +17,7 @@ import {
   SinPermiso,
   Titulo,
 } from '../shared/PiezasPanel';
+import { faltantes } from '../shared/InfoAyuda';
 
 /** La actividad en que se carga el CDP (migración 103). */
 const NUMERAL_CARGUE = '4.2';
@@ -229,6 +230,13 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
   const frente = frenteAlEstimado(valor, valorEstimado, otros);
   const completo =
     !!rubro.trim() && !!numero.trim() && valor !== null && !!fecha && (!!soporte || !!corrigiendo);
+  const faltaCdp = faltantes(
+    [!!rubro.trim(), 'Escribir el rubro presupuestal'],
+    [!!numero.trim(), 'Escribir el número del CDP'],
+    [valor !== null, 'Escribir el valor certificado'],
+    [!!fecha, 'Indicar la fecha de expedición'],
+    [!!soporte || !!corrigiendo, 'Cargar el certificado expedido'],
+  );
 
   /*
    * Confirmar antes de cargar, con la comparación a la vista.
@@ -413,6 +421,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
       <div className="flex items-center gap-2 flex-wrap">
         <Boton
           disabled={trabajando || !completo}
+          falta={faltaCdp}
           onClick={() => confirmarCargue(true)}
           icono={<FilePlus2 className="w-3.5 h-3.5" />}
         >
@@ -420,6 +429,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
         </Boton>
         <BotonSecundario
           disabled={trabajando || !completo}
+          falta={faltaCdp}
           onClick={() => confirmarCargue(false)}
           icono={corrigiendo ? <Pencil className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
         >
@@ -539,6 +549,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
                   />
                   <Boton
                     disabled={trabajando || !soportes[c.id]}
+                    falta={faltantes([!!soportes[c.id], 'Cargar el certificado firmado'])}
                     onClick={() =>
                       ejecutar(
                         () => contratacionService.adjuntarCdp(procesoId, soportes[c.id]!, c.id),
