@@ -10,6 +10,7 @@ import { useAlcance } from '../../auth/alcance';
 import { BuscadorBandeja, coincideBusqueda } from '../shared/BuscadorBandeja';
 import { COLOR_ESTADO, DetalleModificacion } from './DetalleModificacion';
 import { RadicarModificacion } from './RadicarModificacion';
+import { NombrePersona } from '../shared/NombrePersona';
 
 type Filtro = 'mias' | 'abiertas' | 'todas';
 const CERRADAS = ['RECIBIDA', 'NO_VALIDA', 'PUBLICADA', 'DESISTIDA', 'NEGADA'];
@@ -67,7 +68,6 @@ export function VistaModificaciones({ onVerProceso }: { onVerProceso?: (procesoI
         title="Modificaciones"
         subtitle="Adiciones, prórrogas, cesiones y demás cambios a los contratos, también a los contratos pasados"
         icon={<FilePen className="w-5 h-5" />}
-        color="#0F766E"
         buttons={
           puede('editar', 'MOD')
             ? [{ label: 'Radicar una modificación', icon: <Plus className="w-4 h-4" />, onClick: () => setRadicando(true) }]
@@ -125,7 +125,7 @@ export function VistaModificaciones({ onVerProceso }: { onVerProceso?: (procesoI
                   {!t.vinculada && <span className="ml-2 text-[10px] font-bold text-slate-500">notificación</span>}
                 </p>
                 <p className="text-[11px] text-slate-500 m-0">
-                  {t.tipos.map((x) => x.nombre).join(' + ')} · {t.radicadaPor} · {momento(t.radicadaAt)}
+                  {t.tipos.map((x) => x.nombre).join(' + ')} · <NombrePersona correo={t.radicadaPor} /> · {momento(t.radicadaAt)}
                 </p>
               </div>
               {t.meToca && <span className="text-[10px] font-black text-[#003DA5]">TE TOCA</span>}

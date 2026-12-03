@@ -22,7 +22,6 @@ import { ProcesoActividad } from '../../entities/proceso-actividad.entity';
 import { PublicacionActa } from '../../entities/publicacion-acta.entity';
 import { SupervisionContrato } from '../../entities/supervision-contrato.entity';
 import {
-  CadenaLiquidacion,
   ClaseDocumentoLiquidacion,
   ClaseTramiteLiquidacion,
   DocumentoTramiteLiquidacion,
@@ -36,9 +35,20 @@ import { admiteLiquidacion, LiquidacionService } from '../liquidacion/liquidacio
 import { Campana } from '../notificaciones/campana';
 import { CampoContratoPasado } from '../../entities/tramite-modificacion.entity';
 import { camposPara, validarDatosPasado } from '../tramites-modificacion/contrato-pasado';
+import { PuestoDeTramite } from '../../entities/tramite-cadena.entity';
+import { AsignarPuestosDto, CorregirEnRevisionDto, DecidirEnTramiteDto } from '../tramites-cadena/dto';
 import {
-  AsignarLiquidacionDto,
-  DecidirLiquidacionDto,
+  accionesQuePuede,
+  anularPendientes,
+  aQuienDevuelve,
+  decidirEnTramite,
+  leToca,
+  motivoParaNoCorregirEnTramite,
+  motivoParaNoDecidirEnTramite,
+  pendienteDe,
+} from '../tramites-cadena/motor';
+import { TramitesCadenaService } from '../tramites-cadena/tramites-cadena.service';
+import {
   DesistirLiquidacionDto,
   DevolverAlAreaDto,
   EvidenciaSecopDto,
@@ -49,14 +59,11 @@ import {
 } from './dto/tramites-liquidacion.dto';
 import { etapa10AbiertaEn, situacionDeLaEtapa9 } from './etapa-10';
 import {
-  abrirRonda,
   claseDelContrato,
   ESTADOS_FINALES,
-  esResponsable,
   faltanDeLaEtapa9,
   finDelPlazo,
   porQueSigueVigente,
-  motivoParaNoDecidir,
   NOMBRE_CLASE,
   NOMBRE_ESTADO,
   radicadoDe,
@@ -64,7 +71,6 @@ import {
   requisitosQueFaltan,
   SE_PUEDE_DESISTIR,
   TRAMITE_DE_LA_CLASE,
-  trasDecidir,
 } from './reglas';
 
 /** Un archivo que multer ya dejó en disco. */
@@ -99,6 +105,7 @@ export class TramitesLiquidacionService {
     private readonly alcance: AlcanceService,
     private readonly liquidacion: LiquidacionService,
     private readonly cierre: CierreDefinitivoService,
+    private readonly cadenas: TramitesCadenaService,
   ) {
     this.campana = new Campana(dataSource, this.logger);
   }
@@ -262,6 +269,7 @@ export class TramitesLiquidacionService {
 
     consulta.where(
       `(${clasesQueVe.length ? 't.clase IN (:...clases) OR ' : ''}t.radicada_por_id = :uid OR t.abogado_id = :uid OR t.lider_id = :uid
+        OR t.id IN (SELECT tramite_liquidacion_id FROM hiring.puestos_tramite WHERE usuario_id = :uid)
         OR t.proceso_id IN (SELECT id FROM hiring.procesos WHERE created_by = :nombre))`,
       { clases: clasesQueVe, uid: acceso.userId, nombre: acceso.userName },
     );
@@ -309,6 +317,7 @@ export class TramitesLiquidacionService {
     const requisitos = requisitosPara(await this.requisitos(em), tramite.clase, pasado);
     const rondas = await em.getRepository(RondaLiquidacion).find({ where: { tramiteId: id }, order: { iniciadaAt: 'ASC' } });
     const eventos = await em.getRepository(EventoTramiteLiquidacion).find({ where: { tramiteId: id }, order: { at: 'ASC' } });
+    const ocupantes = await this.cadenas.ocupantes(em, { liquidacionId: id });
     const vigentes = documentos.filter((d) => d.vigente);
 
     return {
@@ -347,6 +356,7 @@ export class TramitesLiquidacionService {
         ronda: r.ronda,
         estado: r.estado,
         escalonActual: r.escalonActual,
+        cadenaNombre: r.cadenaNombre,
         escalones: r.escalones,
         iniciadaAt: r.iniciadaAt,
         cerradaAt: r.cerradaAt,
@@ -359,26 +369,24 @@ export class TramitesLiquidacionService {
         por: e.por,
         at: e.at,
       })),
-      acciones: await this.accionesPara(tramite, rondas, acceso),
+      puestos: ocupantes.map((o) => ({
+        puestoId: o.puestoId,
+        puesto: o.puestoNombre,
+        usuarioId: o.usuarioId,
+        nombre: o.usuarioNombre,
+      })),
+      acciones: await this.accionesPara(tramite, rondas, ocupantes, acceso),
     };
   }
 
-  /** Quiénes pueden ser abogado: los que tienen «aprobar» en el trámite de esa clase. */
+  /**
+   * Lo que pide la asignación (157): los puestos que nombran las cadenas del
+   * trámite más el que elabora, y quiénes pueden ocuparlos.
+   */
   async candidatos(clase: ClaseTramiteLiquidacion) {
-    const filas: { id: string; nombre: string }[] = await this.dataSource.query(
-      `SELECT DISTINCT u.id_user::text AS id,
-              COALESCE(p.nom_largo, p.nom_tercero, u.username) AS nombre
-         FROM auth.user_roles ur
-         JOIN auth."user" u ON u.id_user = ur.id_user
-         LEFT JOIN auth.personas p ON p.id_person = u.id_person
-         JOIN hiring.alcances_permiso a
-           ON a.rol_id = ur.id_rol AND a.activo AND a.accion = 'aprobar'
-          AND (a.tramite = $1 OR (a.etapa IS NULL AND a.numeral IS NULL AND a.tramite IS NULL))
-        WHERE u.is_active AND COALESCE(ur.is_active, true)
-        ORDER BY 2`,
-      [TRAMITE_DE_LA_CLASE[clase]],
-    );
-    return filas;
+    const codigo = TRAMITE_DE_LA_CLASE[clase];
+    const { elaboraId, puestos } = await this.cadenas.puestosQuePide(this.dataSource.manager, codigo);
+    return { elaboraId, puestos, candidatos: await this.cadenas.candidatos(codigo) };
   }
 
   // ------------------------------------------------------------ radicar --
@@ -446,6 +454,38 @@ export class TramitesLiquidacionService {
       tramite,
     );
     return this.detalle(id, acceso);
+  }
+
+  /**
+   * El contrato de la plataforma con ese número, para radicar su liquidación o
+   * su cierre desde la bandeja. Lo demás —clase, si ya se puede, documentos—
+   * lo dice la situación del proceso.
+   */
+  async buscarContrato(numero: string) {
+    const limpio = (numero ?? '').trim();
+    if (!limpio) throw new BadRequestException('Escribe el número del contrato');
+    const contrato = await this.dataSource
+      .getRepository(Contrato)
+      .createQueryBuilder('c')
+      .where('upper(trim(c.numero)) = upper(:numero)', { numero: limpio })
+      .andWhere("c.estado <> 'RECHAZADO'")
+      .getOne();
+    if (!contrato) return { encontrado: false as const, numero: limpio };
+    const proceso = await this.dataSource.getRepository(Proceso).findOne({ where: { id: contrato.procesoId } });
+    return {
+      encontrado: true as const,
+      numero: contrato.numero,
+      contrato: {
+        id: contrato.id,
+        numero: contrato.numero,
+        objeto: contrato.objeto,
+        estado: contrato.estado,
+        valor: contrato.valor,
+        contratistaNombre: contrato.contratistaNombre,
+        procesoId: contrato.procesoId,
+        radicadoProceso: proceso?.radicado ?? null,
+      },
+    };
   }
 
   // ------------------------------------------------ contratos pasados (156) --
@@ -646,11 +686,13 @@ export class TramitesLiquidacionService {
   // ------------------------------------------------------- la asignación --
 
   /**
-   * El asignador líder elige al abogado (paso 2 de los dos flujos). Quien
-   * asigna queda como la líder: en la liquidación revisa después del abogado y
-   * da el primer visto bueno.
+   * El asignador líder ocupa los puestos del trámite (paso 2 de los dos
+   * flujos, 157): los que nombran las cadenas de la liquidación más el que
+   * elabora el acta; en el cierre, solo el que lo revisa y lo cierra. Quien
+   * asigna queda registrado como el asignador líder.
    */
-  async asignar(id: string, dto: AsignarLiquidacionDto, acceso: HiringAccess) {
+  async asignar(id: string, dto: AsignarPuestosDto, acceso: HiringAccess) {
+    let estado: string | null = null;
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       await this.exigirAccion(acceso, 'decidir', tramite.clase, `Asigna la ${NOMBRE_CLASE[tramite.clase].toLowerCase()} el asignador líder`);
@@ -658,29 +700,31 @@ export class TramitesLiquidacionService {
         throw new ConflictException('La liquidación de un contrato pasado no se asigna: se recibe o se rechaza');
       }
       if (tramite.estado !== 'RADICADA') throw new ConflictException('El trámite ya fue asignado');
-      if (dto.abogadoId === acceso.userId && tramite.clase === 'LIQUIDACION') {
-        throw new BadRequestException('En la liquidación el abogado y la líder que asigna tienen que ser personas distintas');
-      }
 
-      const abogado = (await this.candidatos(tramite.clase)).find((c) => c.id === dto.abogadoId);
-      if (!abogado) {
-        throw new BadRequestException(
-          `El abogado tiene que poder revisar la ${NOMBRE_CLASE[tramite.clase].toLowerCase()} («aprobar» en su trámite)`,
-        );
-      }
+      const codigo = TRAMITE_DE_LA_CLASE[tramite.clase];
+      const ocupantes = await this.cadenas.asignarPuestos(em, { liquidacionId: id }, codigo, dto.asignaciones, acceso);
+      const { elaboraId } = await this.cadenas.puestosQuePide(em, codigo);
+      const elabora = ocupantes.find((o) => o.puestoId === elaboraId)!;
 
-      tramite.abogadoId = abogado.id;
-      tramite.abogadoNombre = abogado.nombre;
+      // Quien elabora el acta (o revisa el cierre) y carga en SECOP.
+      tramite.abogadoId = elabora.usuarioId;
+      tramite.abogadoNombre = elabora.usuarioNombre;
       tramite.liderId = acceso.userId || null;
       tramite.liderNombre = acceso.userName;
       tramite.asignadaAt = new Date();
-      tramite.estado = 'EN_REVISION';
-      await this.guardar(em, tramite);
-      await this.evento(em, tramite.id, 'ASIGNAR', acceso, null, { abogado: abogado.nombre, lider: acceso.userName });
-      if (tramite.clase === 'LIQUIDACION') await this.abrir(em, tramite, 'REVISION', acceso);
+      await this.evento(em, tramite.id, 'ASIGNAR', acceso, null, {
+        puestos: ocupantes.map((o) => ({ puesto: o.puestoNombre, nombre: o.usuarioNombre })),
+      });
+      if (tramite.clase === 'LIQUIDACION') {
+        estado = await this.abrirFase(em, tramite, 'REVISION', acceso);
+      } else {
+        tramite.estado = 'EN_REVISION';
+        await this.guardar(em, tramite);
+        estado = 'EN_REVISION';
+      }
     });
 
-    await this.avisarPendiente(id);
+    await this.trasAbrir(id, estado);
     return this.detalle(id, acceso);
   }
 
@@ -725,53 +769,150 @@ export class TramitesLiquidacionService {
 
   // ---------------------------------------------- las cadenas (liquidación) --
 
-  /** Aprobar o devolver el escalón pendiente de la ronda en curso. */
-  async decidir(id: string, dto: DecidirLiquidacionDto, acceso: HiringAccess) {
+  /**
+   * Aprobar o devolver el escalón pendiente de la ronda en curso.
+   *
+   * La cadena es la plantilla configurada (157): aprobar pasa al siguiente o
+   * cierra la fase; devolver a un escalón anterior deja la ronda abierta;
+   * devolver al que envió la cierra —en la revisión vuelve al área, en el
+   * visto bueno a quien ajusta el acta—. La liquidación no se niega.
+   */
+  async decidir(id: string, dto: DecidirEnTramiteDto, acceso: HiringAccess) {
     const observaciones = dto.observaciones?.trim() || null;
+    if (dto.accion === 'NEGAR') throw new BadRequestException('La liquidación no se niega: se devuelve o el área desiste');
     if (dto.accion === 'DEVOLVER' && !observaciones) throw new BadRequestException('Di qué hay que corregir para devolverla');
 
-    let tras: ReturnType<typeof trasDecidir> | null = null;
+    let resultado: ReturnType<typeof decidirEnTramite> | null = null;
     let fase: FaseCadenaLiquidacion | null = null;
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       const ronda = await this.rondaEnCurso(em, id);
       if (!ronda) throw new ConflictException('El trámite no está esperando una decisión');
 
-      const escalon = ronda.escalones.find((e) => e.estado === 'PENDIENTE');
-      const motivo = motivoParaNoDecidir(escalon, dto.accion, { usuarioId: acceso.userId, roles: acceso.roles }, tramite);
+      const ocupantes = await this.cadenas.ocupantes(em, { liquidacionId: id });
+      const quien = await this.cadenas.quien(acceso, ocupantes);
+      const motivo = motivoParaNoDecidirEnTramite({
+        escalones: ronda.escalones,
+        accion: dto.accion,
+        quien,
+        permiteMismoAprobador: ronda.permiteMismoAprobador,
+        devolverA: dto.devolverA ?? null,
+      });
       if (motivo) throw new ForbiddenException(motivo);
 
+      const escalon = pendienteDe(ronda.escalones)!;
       fase = ronda.fase;
-      tras = trasDecidir(ronda.fase, ronda.escalones, dto.accion, { nombre: acceso.userName, usuarioId: acceso.userId }, new Date().toISOString());
+      const tras = decidirEnTramite({
+        escalones: ronda.escalones,
+        vuelveA: ronda.vuelveA ?? [],
+        alCorregir: ronda.alCorregir,
+        accion: dto.accion,
+        quien,
+        devolverA: dto.devolverA ?? null,
+        ocupantes: this.cadenas.ocupantesDelEscalon(escalon, ocupantes),
+        observaciones,
+        ahora: new Date().toISOString(),
+      });
+      resultado = tras;
       ronda.escalones = tras.escalones;
-      ronda.estado = tras.ronda;
+      ronda.vuelveA = tras.vuelveA;
+      ronda.estado = tras.ronda === 'EN_CURSO' || tras.ronda === 'APROBADA' || tras.ronda === 'DEVUELTA' ? tras.ronda : 'CANCELADA';
       ronda.escalonActual = tras.escalonActual;
-      if (tras.ronda !== 'EN_CURSO') ronda.cerradaAt = new Date();
+      if (tras.resultado !== 'SIGUE') ronda.cerradaAt = new Date();
       await em.save(ronda);
 
-      tramite.estado = tras.tramite;
+      if (tras.resultado === 'APROBADA') tramite.estado = ronda.fase === 'REVISION' ? 'ACTA' : 'EN_FIRMA';
+      else if (tras.resultado === 'DEVUELTA') tramite.estado = ronda.fase === 'REVISION' ? 'DEVUELTA' : 'ACTA';
       await this.guardar(em, tramite);
-      await this.evento(em, tramite.id, dto.accion, acceso, observaciones, { fase: ronda.fase, escalon: escalon!.nombre }, ronda.id, escalon!.orden);
+      const devueltoA = tras.devueltoA ? ronda.escalones.find((e) => e.orden === tras.devueltoA)?.nombre : null;
+      await this.evento(
+        em,
+        tramite.id,
+        dto.accion,
+        acceso,
+        observaciones,
+        { fase: ronda.fase, escalon: escalon.nombre, ...(devueltoA ? { devueltoA } : {}) },
+        ronda.id,
+        escalon.orden,
+      );
     });
 
     const tramite = await this.exigirTramite(this.dataSource.manager, id);
-    const t = tras as ReturnType<typeof trasDecidir> | null;
-    if (t?.ronda === 'EN_CURSO') await this.avisarPendiente(id);
-    else if (t?.tramite === 'DEVUELTA' || t?.tramite === 'EN_FIRMA') {
+    const t = resultado as ReturnType<typeof decidirEnTramite> | null;
+    if (t?.resultado === 'SIGUE') {
+      if (t.activado !== null) await this.avisarPendiente(id);
+    } else if (tramite.estado === 'DEVUELTA' || tramite.estado === 'EN_FIRMA') {
       await this.avisarA(
         [tramite.radicadaPorId],
-        t.tramite === 'EN_FIRMA' ? 'Acta de liquidación lista para firma' : 'Liquidación devuelta',
+        tramite.estado === 'EN_FIRMA' ? 'Acta de liquidación lista para firma' : 'Liquidación devuelta',
         `${tramite.radicado}: ${NOMBRE_ESTADO[tramite.estado]}.`,
         tramite,
       );
-    } else if (t?.tramite === 'ACTA') {
+    } else if (tramite.estado === 'ACTA') {
       await this.avisarA(
         [tramite.abogadoId],
         fase === 'VISTO_BUENO' ? 'Acta devuelta en el visto bueno' : 'Ajusta el acta de liquidación',
-        `${tramite.radicado}: ${fase === 'VISTO_BUENO' ? 'el visto bueno devolvió el acta' : 'la revisión quedó aprobada; incorpora los ajustes y envíala al visto bueno'}.`,
+        `${tramite.radicado}: ${
+          fase === 'VISTO_BUENO'
+            ? 'el visto bueno devolvió el acta'
+            : 'la revisión quedó aprobada; incorpora los ajustes y envíala al visto bueno'
+        }.`,
         tramite,
       );
     }
+    return this.detalle(id, acceso);
+  }
+
+  /**
+   * El escalón que revisa corrige un documento mientras le toca (157, como la
+   * 149 en las actividades): sube la versión nueva con una nota y sigue
+   * revisando. Solo si su escalón corrige; se le cuenta al área.
+   */
+  async corregir(id: string, dto: CorregirEnRevisionDto, archivo: ArchivoSubido, acceso: HiringAccess) {
+    let documento = '';
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirTramite(em, id, true);
+      const ronda = await this.rondaEnCurso(em, id);
+      if (!ronda) throw new ConflictException('La liquidación no está en revisión ni en visto bueno');
+
+      const ocupantes = await this.cadenas.ocupantes(em, { liquidacionId: id });
+      const motivo = motivoParaNoCorregirEnTramite(ronda.escalones, await this.cadenas.quien(acceso, ocupantes));
+      if (motivo) throw new ForbiddenException(motivo);
+
+      if (dto.requisitoId) {
+        const requisito = requisitosPara(await this.requisitos(em), tramite.clase, !tramite.contratoId).find(
+          (r) => r.id === dto.requisitoId,
+        );
+        if (!requisito) throw new NotFoundException('Ese documento no se pide en este trámite');
+        await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
+        documento = requisito.nombre;
+      } else {
+        if (!(await this.documentosVigentes(em, id, 'ACTA')).length) {
+          throw new ConflictException('Todavía no hay acta: elige cuál de los documentos corriges');
+        }
+        await this.guardarArchivo(em, tramite.id, 'ACTA', 'Acta de liquidación para visto bueno', archivo, acceso);
+        documento = 'Acta de liquidación';
+      }
+      const escalon = pendienteDe(ronda.escalones)!;
+      await this.evento(
+        em,
+        tramite.id,
+        'CORREGIR_EN_REVISION',
+        acceso,
+        dto.nota.trim(),
+        { fase: ronda.fase, escalon: escalon.nombre, documento },
+        ronda.id,
+        escalon.orden,
+      );
+    });
+
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    await this.avisarA(
+      [tramite.radicadaPorId, tramite.abogadoId].filter((c) => c !== acceso.userId),
+      'Corrección en la revisión',
+      `${tramite.radicado}: ${acceso.userName} corrigió «${documento}»: ${dto.nota.trim()}`,
+      tramite,
+    );
     return this.detalle(id, acceso);
   }
 
@@ -783,6 +924,7 @@ export class TramitesLiquidacionService {
    * antes de asignar: repartir otra vez algo que ya tiene abogado no aporta.
    */
   async reenviar(id: string, dto: ReenviarLiquidacionDto, acceso: HiringAccess) {
+    let estado: string | null = null;
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       await this.exigirArea(tramite, acceso);
@@ -794,14 +936,22 @@ export class TramitesLiquidacionService {
       );
       if (faltan.length) throw new BadRequestException(`Faltan documentos: ${faltan.join(', ')}`);
 
-      tramite.estado = tramite.abogadoId ? 'EN_REVISION' : 'RADICADA';
-      await this.guardar(em, tramite);
       await this.evento(em, tramite.id, 'REENVIAR', acceso, dto.observaciones?.trim() || null);
-      if (tramite.clase === 'LIQUIDACION' && tramite.abogadoId) await this.abrir(em, tramite, 'REVISION', acceso);
+      if (!tramite.abogadoId) {
+        tramite.estado = 'RADICADA';
+        await this.guardar(em, tramite);
+        estado = 'RADICADA';
+      } else if (tramite.clase === 'LIQUIDACION') {
+        estado = await this.abrirFase(em, tramite, 'REVISION', acceso);
+      } else {
+        tramite.estado = 'EN_REVISION';
+        await this.guardar(em, tramite);
+        estado = 'EN_REVISION';
+      }
     });
 
     const tramite = await this.exigirTramite(this.dataSource.manager, id);
-    if (tramite.estado === 'RADICADA') {
+    if (estado === 'RADICADA') {
       await this.avisarA(
         await this.cuentasConAccion('decidir', tramite.clase),
         `${NOMBRE_CLASE[tramite.clase]} por asignar`,
@@ -809,28 +959,27 @@ export class TramitesLiquidacionService {
         tramite,
       );
     } else {
-      await this.avisarPendiente(id);
+      await this.trasAbrir(id, estado);
     }
     return this.detalle(id, acceso);
   }
 
-  /** El abogado incorpora los ajustes al acta y la manda al visto bueno (pasos 5-7). */
+  /** Quien elabora incorpora los ajustes al acta y la manda al visto bueno (pasos 5-7). */
   async enviarActa(id: string, archivo: ArchivoSubido, observaciones: string | null, acceso: HiringAccess) {
+    let estado: string | null = null;
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       if (tramite.abogadoId !== acceso.userId && !esSuperAdmin(acceso)) {
-        throw new ForbiddenException('El acta la ajusta el abogado asignado');
+        throw new ForbiddenException('El acta la ajusta quien ocupa el puesto que la elabora');
       }
       if (tramite.estado !== 'ACTA') throw new ConflictException('La liquidación no está en el ajuste del acta');
 
       await this.guardarArchivo(em, tramite.id, 'ACTA', 'Acta de liquidación para visto bueno', archivo, acceso);
-      tramite.estado = 'EN_VISTO_BUENO';
-      await this.guardar(em, tramite);
       await this.evento(em, tramite.id, 'ENVIAR_ACTA', acceso, observaciones);
-      await this.abrir(em, tramite, 'VISTO_BUENO', acceso);
+      estado = await this.abrirFase(em, tramite, 'VISTO_BUENO', acceso);
     });
 
-    await this.avisarPendiente(id);
+    await this.trasAbrir(id, estado);
     return this.detalle(id, acceso);
   }
 
@@ -1041,24 +1190,63 @@ export class TramitesLiquidacionService {
 
   // ---------------------------------------------------------- las rondas --
 
-  private async abrir(em: EntityManager, tramite: TramiteLiquidacion, fase: FaseCadenaLiquidacion, acceso: HiringAccess) {
-    const cadena = await em.getRepository(CadenaLiquidacion).findOne({ where: { fase } });
-    if (!cadena?.escalones?.length) {
-      throw new ConflictException(`La cadena de ${fase === 'REVISION' ? 'revisión' : 'visto bueno'} de la liquidación no está configurada`);
-    }
+  /**
+   * Abre la revisión o el visto bueno con la cadena configurada y deja el
+   * trámite en el estado que corresponde. Sin cadena para esa fase, la fase
+   * no se hace: de la revisión se pasa al acta y del visto bueno a la firma.
+   */
+  private async abrirFase(
+    em: EntityManager,
+    tramite: TramiteLiquidacion,
+    fase: FaseCadenaLiquidacion,
+    acceso: HiringAccess,
+  ): Promise<string> {
     await this.cancelarRonda(em, tramite.id);
+    const copia = await this.cadenas.copiaParaRonda(em, 'LIQ', fase);
+    if (!copia) {
+      tramite.estado = fase === 'REVISION' ? 'ACTA' : 'EN_FIRMA';
+      await this.guardar(em, tramite);
+      await this.evento(em, tramite.id, 'SIN_CADENA', acceso, null, { fase });
+      return tramite.estado;
+    }
+
+    tramite.estado = fase === 'REVISION' ? 'EN_REVISION' : 'EN_VISTO_BUENO';
+    await this.guardar(em, tramite);
     const anteriores = await em.getRepository(RondaLiquidacion).count({ where: { tramiteId: tramite.id, fase } });
-    return em.save(
+    await em.save(
       em.create(RondaLiquidacion, {
         tramiteId: tramite.id,
         fase,
         ronda: anteriores + 1,
         estado: 'EN_CURSO',
         escalonActual: 1,
-        escalones: abrirRonda(cadena.escalones),
+        escalones: copia.escalones,
+        cadenaId: copia.cadenaId,
+        cadenaNombre: copia.cadenaNombre,
+        permiteMismoAprobador: copia.permiteMismoAprobador,
+        alCorregir: copia.alCorregir,
+        vuelveA: [],
         iniciadaPor: acceso.userName,
       } as Partial<RondaLiquidacion>),
     );
+    return tramite.estado;
+  }
+
+  /** Los avisos después de abrir una fase: al escalón que espera o, si se saltó, a quien sigue. */
+  private async trasAbrir(id: string, estado: string | null) {
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    if (estado === 'EN_REVISION' || estado === 'EN_VISTO_BUENO') {
+      await this.avisarPendiente(id);
+    } else if (estado === 'ACTA') {
+      await this.avisarA(
+        [tramite.abogadoId],
+        'Ajusta el acta de liquidación',
+        `${tramite.radicado}: incorpora los ajustes al acta y envíala al visto bueno.`,
+        tramite,
+      );
+    } else if (estado === 'EN_FIRMA') {
+      await this.avisarA([tramite.radicadaPorId], 'Acta de liquidación lista para firma', `${tramite.radicado}: ${NOMBRE_ESTADO.EN_FIRMA}.`, tramite);
+    }
   }
 
   private rondaEnCurso(em: EntityManager, tramiteId: string) {
@@ -1075,23 +1263,28 @@ export class TramitesLiquidacionService {
     const viva = await this.rondaEnCurso(em, tramiteId);
     if (!viva) return;
     viva.estado = 'CANCELADA';
-    viva.escalones = viva.escalones.map((e) =>
-      e.estado === 'PENDIENTE' || e.estado === 'BLOQUEADO' ? { ...e, estado: 'ANULADO' as const } : e,
-    );
+    viva.escalones = anularPendientes(viva.escalones);
     viva.cerradaAt = new Date();
     await em.save(viva);
   }
 
   // ------------------------------------------------------- qué puede hacer --
 
-  private async accionesPara(tramite: TramiteLiquidacion, rondas: RondaLiquidacion[], acceso: HiringAccess) {
+  private async accionesPara(
+    tramite: TramiteLiquidacion,
+    rondas: RondaLiquidacion[],
+    ocupantes: PuestoDeTramite[],
+    acceso: HiringAccess,
+  ) {
     const esArea = await this.esArea(tramite, acceso);
     const asigna = esSuperAdmin(acceso) || (await this.puede(acceso, 'decidir', tramite.clase));
     const viva = rondas.find((r) => r.estado === 'EN_CURSO');
-    const escalon = viva?.escalones.find((e) => e.estado === 'PENDIENTE');
-    const decide = !!escalon && esResponsable(escalon, { usuarioId: acceso.userId, roles: acceso.roles }, tramite);
+    const escalon = viva ? pendienteDe(viva.escalones) : undefined;
+    const quien = await this.cadenas.quien(acceso, ocupantes);
+    const decide = !!viva && leToca(viva.escalones, quien);
     const esAbogado = tramite.abogadoId === acceso.userId || esSuperAdmin(acceso);
     const cierre = tramite.clase === 'CIERRE';
+    const sinCadena = { decidir: [], devuelveAlQueEnvio: false, devuelveAEscalones: [], corregirEnRevision: false };
 
     if (!tramite.contratoId && !cierre) {
       const pendiente = tramite.estado === 'RADICADA';
@@ -1100,7 +1293,7 @@ export class TramitesLiquidacionService {
         rechazar: asigna && pendiente,
         asignar: false,
         devolverAlArea: false,
-        decidir: [],
+        ...sinCadena,
         escalonPendiente: null,
         corregirDocumentos: esArea && pendiente,
         reenviar: false,
@@ -1119,7 +1312,9 @@ export class TramitesLiquidacionService {
       asignar: asigna && tramite.estado === 'RADICADA',
       devolverAlArea:
         (cierre && asigna && tramite.estado === 'RADICADA') || (cierre && esAbogado && tramite.estado === 'EN_REVISION'),
-      decidir: decide ? escalon!.acciones : [],
+      decidir: decide ? accionesQuePuede(viva!.escalones, viva!.permiteMismoAprobador, quien) : [],
+      ...aQuienDevuelve(decide ? escalon : undefined, viva?.escalones ?? []),
+      corregirEnRevision: decide && motivoParaNoCorregirEnTramite(viva!.escalones, quien) === null,
       escalonPendiente: escalon ? { nombre: escalon.nombre, fase: viva!.fase } : null,
       corregirDocumentos: esArea && ['RADICADA', 'DEVUELTA'].includes(tramite.estado),
       reenviar: esArea && tramite.estado === 'DEVUELTA',
@@ -1144,14 +1339,18 @@ export class TramitesLiquidacionService {
     const rondas = await this.dataSource.getRepository(RondaLiquidacion).find({
       where: { tramiteId: In(vivos.map((t) => t.id)), estado: 'EN_CURSO' },
     });
+    const ocupantes = await this.cadenas.ocupantesDeVarios('liquidacion', vivos.map((t) => t.id));
 
     for (const t of vivos) {
       const esArea = t.radicadaPorId === acceso.userId;
       const esAbogado = t.abogadoId === acceso.userId;
-      const escalon = rondas.find((r) => r.tramiteId === t.id)?.escalones.find((e) => e.estado === 'PENDIENTE');
+      const ronda = rondas.find((r) => r.tramiteId === t.id);
+      const quien = ronda
+        ? await this.cadenas.quien(acceso, ocupantes.filter((o) => o.tramiteLiquidacionId === t.id))
+        : null;
       if (
         (asigna[t.clase] && t.estado === 'RADICADA') ||
-        (escalon && esResponsable(escalon, { usuarioId: acceso.userId, roles: acceso.roles }, t)) ||
+        (ronda && quien && leToca(ronda.escalones, quien)) ||
         (esArea && ['DEVUELTA', 'EN_FIRMA'].includes(t.estado)) ||
         (esAbogado && ['ACTA', 'PERFECCIONADA'].includes(t.estado)) ||
         (esAbogado && t.clase === 'CIERRE' && t.estado === 'EN_REVISION')
@@ -1187,6 +1386,9 @@ export class TramitesLiquidacionService {
     if (
       esSuperAdmin(acceso) ||
       [tramite.radicadaPorId, tramite.abogadoId, tramite.liderId].includes(acceso.userId) ||
+      (await this.cadenas.ocupantes(this.dataSource.manager, { liquidacionId: tramite.id })).some(
+        (o) => o.usuarioId === acceso.userId,
+      ) ||
       (await this.puede(acceso, 'ver', tramite.clase)) ||
       (await this.esArea(tramite, acceso))
     ) {
@@ -1216,15 +1418,13 @@ export class TramitesLiquidacionService {
     }
 
     const ronda = await this.dataSource.getRepository(RondaLiquidacion).findOne({ where: { tramiteId: id, estado: 'EN_CURSO' } });
-    const escalon = ronda?.escalones.find((e) => e.estado === 'PENDIENTE');
+    const escalon = ronda ? pendienteDe(ronda.escalones) : undefined;
     if (!escalon) return;
 
-    const cuentas =
-      escalon.papel === 'ABOGADO'
-        ? [tramite.abogadoId]
-        : escalon.papel === 'LIDER'
-          ? [tramite.liderId]
-          : await this.cuentasConRoles(escalon.roles);
+    const cuentas = await this.cadenas.cuentasDelEscalon(
+      escalon,
+      await this.cadenas.ocupantes(this.dataSource.manager, { liquidacionId: id }),
+    );
     await this.avisarA(
       cuentas,
       ronda!.fase === 'REVISION' ? 'Liquidación por revisar' : 'Liquidación por visto bueno',
@@ -1261,17 +1461,6 @@ export class TramitesLiquidacionService {
            ON a.rol_id = ur.id_rol AND a.activo AND a.accion = $1 AND a.tramite = $2
         WHERE COALESCE(ur.is_active, true)`,
       [accion, TRAMITE_DE_LA_CLASE[clase]],
-    );
-    return filas.map((f: any) => f.id);
-  }
-
-  private async cuentasConRoles(roles: string[]): Promise<string[]> {
-    if (!roles.length) return [];
-    const filas = await this.dataSource.query(
-      `SELECT DISTINCT ur.id_user::text AS id
-         FROM auth.user_roles ur JOIN auth.role r ON r.id = ur.id_rol
-        WHERE r.code = ANY($1::text[]) AND COALESCE(ur.is_active, true)`,
-      [roles],
     );
     return filas.map((f: any) => f.id);
   }

@@ -261,12 +261,18 @@ export function CadenasDeAprobacion() {
                     <Pencil className="w-3.5 h-3.5" />
                     Editar
                   </button>
-                  <ConFaltantes falta={c.usadaEn.length ? ['Quitarla de las actividades que la usan'] : null}>
+                  <ConFaltantes
+                    falta={
+                      c.usadaEn.length || (c.usadaEnTramites ?? []).length
+                        ? ['Quitarla de las actividades o los trámites que la usan']
+                        : null
+                    }
+                  >
                     <button
                       type="button"
                       className={boton}
                       onClick={() => archivar(c)}
-                      disabled={c.usadaEn.length > 0}
+                      disabled={c.usadaEn.length > 0 || (c.usadaEnTramites ?? []).length > 0}
                     >
                       <Archive className="w-3.5 h-3.5" />
                       Archivar
@@ -318,9 +324,12 @@ export function CadenasDeAprobacion() {
             ) : null}
 
             <p className="text-[11px] text-slate-500 m-0">
-              {c.usadaEn.length
-                ? `La usan: ${c.usadaEn.map((u) => `${u.numeral} ${u.nombre}`).join('; ')}`
-                : 'Ninguna actividad la usa todavía.'}
+              {c.usadaEn.length || (c.usadaEnTramites ?? []).length
+                ? `La usan: ${[
+                    ...c.usadaEn.map((u) => `${u.numeral} ${u.nombre}`),
+                    ...(c.usadaEnTramites ?? []).map((u) => u.nombre),
+                  ].join('; ')}`
+                : 'Ninguna actividad ni trámite la usa todavía.'}
               {c.permiteMismoAprobador ? ' · Una persona puede aprobar varios escalones.' : ''}
               {c.alCorregir === 'EN_ORDEN' &&
               c.escalones.some((e) => (e.devuelveAEscalones ?? []).length)
@@ -571,7 +580,7 @@ function EditorCadena({
                       checked={e.devuelveAlArea !== false}
                       onChange={(ev) => cambiarEscalon(e.clave, { devuelveAlArea: ev.target.checked })}
                     />
-                    Quien la envió (el área)
+                    Quien la envió (el área; en el visto bueno de un trámite, quien elaboró)
                   </label>
                   {b.escalones.slice(0, i).map((otro, j) => (
                     <label key={otro.clave} className="flex items-center gap-1.5 text-xs text-slate-700">

@@ -6,6 +6,8 @@ import { contratacionService } from '../../services/contratacionService';
 import { Cdp, EstadoRespaldo } from '../../types';
 import { useDialogo } from '../shared/useDialogo';
 import { useFirma } from '../shared/useFirma';
+import { NombrePersona } from '../shared/NombrePersona';
+import { fechaLarga } from '../shared/fechas';
 import {
   Aviso,
   Ayuda,
@@ -487,11 +489,9 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
           expedidos.length === 1 ? `CDP ${expedidos[0].numero} cargado` : `${expedidos.length} CDP cargados`
         }
       >
-        {expedidos.length === 1
-          ? `Por ${pesos(expedidos[0].valor)} del ${expedidos[0].fechaExpedicion}${
-              expedidos[0].rubro ? `, contra el rubro ${expedidos[0].rubro}` : ''
-            }.`
-          : `Suman ${pesos(total)}.`}{' '}
+        {/* Con uno solo, el valor, la fecha y el rubro están en su tarjeta, justo
+            debajo: repetirlos aquí era leer lo mismo dos veces. */}
+        {expedidos.length > 1 && `Suman ${pesos(total)}. `}
         La partida quedó apartada y el proceso ya puede abrirse.
         {!enviada && ' La actividad sigue abierta: puedes agregar otro CDP antes de enviarla.'}
       </Aviso>
@@ -515,7 +515,8 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
                 <div className="min-w-0">
                   <p className="text-[12px] font-black text-slate-800 m-0">CDP {c.numero}</p>
                   <p className="text-[11px] text-slate-600 m-0 tabular-nums">
-                    {pesos(c.valor)} · {c.fechaExpedicion}
+                    {pesos(c.valor)}
+                    {c.fechaExpedicion ? ` · ${fechaLarga(c.fechaExpedicion.slice(0, 10))}` : ''}
                     {c.rubro ? ` · rubro ${c.rubro}` : ''}
                   </p>
                 </div>
@@ -532,6 +533,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
                       disabled={trabajando}
                       onClick={() => quitar(c)}
                       icono={<Trash2 className="w-3.5 h-3.5" />}
+                      peligro
                     >
                       Quitar
                     </BotonSecundario>
@@ -615,15 +617,24 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
  */
 const Origen = ({ cdp, conSoporte }: { cdp: Cdp; conSoporte: boolean }) => {
   const quien =
-    cdp.origen === 'REGISTRADO_EN_ETAPA_3'
-      ? 'Cargado por el área solicitante desde el estudio previo'
-      : `Cargado por ${cdp.expedidoPor ?? 'el área solicitante'}`;
+    cdp.origen === 'REGISTRADO_EN_ETAPA_3' ? (
+      'Cargado por el área solicitante desde el estudio previo'
+    ) : cdp.expedidoPor ? (
+      <>
+        Cargado por <NombrePersona correo={cdp.expedidoPor} />
+      </>
+    ) : (
+      'Cargado por el área solicitante'
+    );
   return (
     <p className="text-[10.5px] text-slate-500 m-0 flex items-start gap-1.5 leading-relaxed">
       <Info className="w-3.5 h-3.5 flex-shrink-0 mt-px" />
-      {conSoporte
-        ? `${quien}. El soporte adjunto es la evidencia del certificado.`
-        : `${quien}. Aún sin soporte adjunto: el certificado no tiene evidencia en el expediente.`}
+      <span>
+        {quien}
+        {conSoporte
+          ? '. El soporte adjunto es la evidencia del certificado.'
+          : '. Aún sin soporte adjunto: el certificado no tiene evidencia en el expediente.'}
+      </span>
     </p>
   );
 };

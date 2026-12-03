@@ -215,6 +215,7 @@ export default function VerificacionSIIFModal({
   // Carga directa de Factura Electrónica (RF-REV-003)
   const [subiendoFactura, setSubiendoFactura] = useState(false);
   const [errorSubidaFactura, setErrorSubidaFactura] = useState<string | null>(null);
+  const [documentosSubidosLocales, setDocumentosSubidosLocales] = useState<DocumentoSoporte[]>([]);
 
   // Visor modal flotante y superponible para comparar documentos
   const {
@@ -260,6 +261,7 @@ export default function VerificacionSIIFModal({
       setErrorDevolucion(null);
       setSubiendoFactura(false);
       setErrorSubidaFactura(null);
+      setDocumentosSubidosLocales([]);
       setCopied(null);
       setModalFirmaOtpAbierta(false);
       setSolicitandoOtp(false);
@@ -287,7 +289,13 @@ export default function VerificacionSIIFModal({
     (solicitud?.camposAdicionales as any)?.obligacion_tributaria,
   );
   const requiereFactura = esContratista && esFacturadorElectronico;
-  const todosDocumentos = solicitud?.documentosSoporte || [];
+  const todosDocumentos = (() => {
+    const base = solicitud?.documentosSoporte || [];
+    if (documentosSubidosLocales.length === 0) return base;
+    const idsExistentes = new Set(base.map((d) => d.id));
+    const nuevos = documentosSubidosLocales.filter((d) => !d.id || !idsExistentes.has(d.id));
+    return [...base, ...nuevos];
+  })();
   const tieneFacturaAdjunta = todosDocumentos.some((d) => {
     const tipo = (d.tipoDocumento || '').toUpperCase();
     const nom = (d.nombreArchivoOriginal || '').toLowerCase();
@@ -358,10 +366,19 @@ export default function VerificacionSIIFModal({
     setSubiendoFactura(true);
     setErrorSubidaFactura(null);
     try {
-      await viaticosService.subirDocumento(solicitud.id, 'FACTURA', file);
+      const docCreado = await viaticosService.subirDocumento(solicitud.id, 'FACTURA', file);
+      if (docCreado) {
+        setDocumentosSubidosLocales((prev) => [...prev, docCreado]);
+      }
       onRefrescar();
     } catch (err: any) {
-      setErrorSubidaFactura(err?.message || 'Error al subir la factura electrónica.');
+      const rawMsg =
+        err?.response?.data?.message ||
+        err?.info?.message ||
+        err?.message ||
+        'No fue posible subir la factura electrónica. Verifique el archivo PDF y sus permisos.';
+      const mensaje = Array.isArray(rawMsg) ? rawMsg.join(' ') : String(rawMsg);
+      setErrorSubidaFactura(mensaje);
     } finally {
       setSubiendoFactura(false);
       e.target.value = '';
@@ -616,7 +633,42 @@ export default function VerificacionSIIFModal({
               {/* ==================== Banner Alerta de Devolución ==================== */}
               {(solicitud.estadoSolicitud === 'DEVUELTA' ||
                 (solicitud.estadoSolicitud === 'EN_VERIFICACION' &&
-                  (solicitud.motivoDevolucion || (solicitud as any).observacionesSegundaRevision))) && (
+                  (solicitud.motivoDevolucion ||
+                    solicitud.observacionesAutorizacion ||
+                    (solicitud as any).observacionesSegundaRevision))) && (() => {
+                const esSubdir =
+                  solicitud.origenDevolucion === 'SUBDIRECCION' ||
+                  Boolean(solicitud.tipoDevolucion && /subdirecci[oó]n/i.test(solicitud.tipoDevolucion)) ||
+                  (solicitud.estadoSolicitud !== 'DEVUELTA' &&
+                    Boolean(solicitud.observacionesAutorizacion) &&
+                    (!solicitud.fechaSegundaRevision ||
+                      (Boolean(solicitud.fechaAutorizacion) &&
+                        new Date(solicitud.fechaAutorizacion!).getTime() >=
+                          new Date(solicitud.fechaSegundaRevision).getTime())));
+                const etiquetaTipoDevolucion =
+                  solicitud.tipoDevolucion ||
+                  (solicitud.estadoSolicitud === 'DEVUELTA'
+                    ? 'Devuelta a Enlace'
+                    : esSubdir
+                    ? 'Devuelta por Subdirección de Gestión Corporativa'
+                    : 'Devuelta por Control Viáticos');
+                const responsableDevolucion =
+                  solicitud.responsableDevolucionNombre ||
+                  (solicitud.estadoSolicitud === 'DEVUELTA'
+                    ? null
+                    : esSubdir
+                    ? 'Subdirección de Gestión Corporativa'
+                    : solicitud.revisorControlNombre);
+                const fechaDevolucionMostrar =
+                  solicitud.fechaDevolucion ||
+                  (esSubdir ? solicitud.fechaAutorizacion : (solicitud as any).fechaSegundaRevision);
+                const motivoDevolucionMostrar =
+                  solicitud.motivoDevolucion ||
+                  (esSubdir ? solicitud.observacionesAutorizacion : (solicitud as any).observacionesSegundaRevision) ||
+                  (solicitud as any).observacionesSegundaRevision ||
+                  solicitud.observacionesAutorizacion;
+
+                return (
                 <div className="mb-6 p-4 bg-rose-50 border border-rose-200 rounded-2xl shadow-xs">
                   <div className="flex items-start gap-3">
                     <div className="p-2 bg-rose-100 rounded-xl text-rose-700 shrink-0 mt-0.5">
@@ -625,18 +677,16 @@ export default function VerificacionSIIFModal({
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-600 text-white">
-                          {solicitud.estadoSolicitud === 'DEVUELTA'
-                            ? 'Devuelta a Enlace'
-                            : 'Devuelta por Control Viáticos'}
+                          {etiquetaTipoDevolucion}
                         </span>
-                        {solicitud.revisorControlNombre && (
+                        {responsableDevolucion && (
                           <span className="text-[10px] font-bold text-rose-800 bg-rose-100 px-2 py-0.5 rounded-full">
-                            Responsable: {solicitud.revisorControlNombre}
+                            Responsable: {responsableDevolucion}
                           </span>
                         )}
-                        {(solicitud as any).fechaSegundaRevision && (
+                        {fechaDevolucionMostrar && (
                           <span className="text-[10px] text-rose-600 font-medium">
-                            {fmtFecha((solicitud as any).fechaSegundaRevision)}
+                            {fmtFecha(fechaDevolucionMostrar)}
                           </span>
                         )}
                       </div>
@@ -644,7 +694,7 @@ export default function VerificacionSIIFModal({
                         Hallazgo / Motivo registrado para subsanación:
                       </h4>
                       <p className="text-xs text-rose-900 mt-1 bg-white/80 p-3 rounded-xl border border-rose-200/80 font-mono whitespace-pre-wrap leading-relaxed">
-                        {(solicitud as any).observacionesSegundaRevision || solicitud.motivoDevolucion}
+                        {motivoDevolucionMostrar}
                       </p>
                       <p className="text-[10px] text-rose-700 mt-1.5 font-medium">
                         Verifique o ajuste los soportes y liquidación señalados para subsanar este hallazgo antes de exportar nuevamente a SIIF.
@@ -652,7 +702,8 @@ export default function VerificacionSIIFModal({
                     </div>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {/* ==================== Banner Solicitada SIIF / Control Viáticos ==================== */}
               {estaEnControlViaticos && (
@@ -1136,7 +1187,7 @@ export default function VerificacionSIIFModal({
                         type="button"
                         onClick={handleSolicitarFacturaDevolucion}
                         disabled={devolviendo}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-700 text-white rounded-lg text-xs font-semibold hover:bg-amber-800 transition-colors"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 text-white border border-amber-700 rounded-lg text-xs font-semibold hover:bg-amber-700 transition-colors shadow-xs disabled:opacity-50"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         Devolver a Enlace para solicitar factura
@@ -1144,10 +1195,13 @@ export default function VerificacionSIIFModal({
                     </div>
 
                     {errorSubidaFactura && (
-                      <p className="text-xs text-red-600 font-medium flex items-center gap-1">
-                        <AlertCircle className="w-3.5 h-3.5" />
-                        {errorSubidaFactura}
-                      </p>
+                      <div
+                        role="alert"
+                        className="mt-2 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 font-semibold flex items-center gap-1.5"
+                      >
+                        <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+                        <span>{errorSubidaFactura}</span>
+                      </div>
                     )}
                   </div>
                 )}

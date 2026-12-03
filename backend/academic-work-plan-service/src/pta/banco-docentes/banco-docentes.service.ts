@@ -11,7 +11,7 @@ import { bulkRegistrationTrace, registrationSnapshot, RundRegistrationHistory } 
 import { convocatoriaName, convocatoriaKey, convocatoriaPeriod, CONVOCATORIA_MEMBERS_SQL } from './rund-convocatorias';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Like, Not, Repository } from 'typeorm';
+import { DataSource, EntityManager, Like, Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import { createHash, randomBytes, randomInt, randomUUID } from 'crypto';
 import { DocenteEntity } from '../entities/docente.entity';
@@ -21,15 +21,19 @@ import { BancoDocenteInvitacionEntity } from '../entities/banco-docente-invitaci
 import { RundAprobacionLogEntity } from '../entities/rund-aprobacion-log.entity';
 import { auditCambios, singleFieldAuditValues } from './rund-audit-cambios';
 import { clearsObservaciones, countsAsFieldChange } from './rund-campo-vacio';
+import { leerAuditoriaRund } from './rund-auditoria-lectura';
+import { DEDICACION_LABELS, resolveDedicacionDisplay } from './rund-dedicacion';
+
+import { cambiosDeCreacion, columnasCargaModificadas, describirCambio } from './rund-audit-detalle';
 import { sanitizeText } from '../utils/text-sanitizer';
 import { OFFICIAL_TERRITORIALES_ESAP } from '../catalogos/territoriales-cetaps-esap';
 import { findRundSensitiveFields, maskIdentityDocument, protectRundSensitiveData } from './banco-docentes-sensitive-data';
 import { recordRundAccess } from './rund-access-audit';
 import { buildRundPerfilCabezote, RundPerfilCabezote } from './rund-perfil-cabezote';
-import { capturarDatosCarga, fechaCivilPersistencia, stableJson } from './rund-carga-original';
+import { capturarDatosCarga, esColumnaHorasPta, fechaCivilPersistencia, stableJson } from './rund-carga-original';
 import { leerTitulosAdicionales, resolverTitulosAdicionales, titulosAdicionalesGuardados, type NivelTitulo } from './rund-titulos-adicionales';
 import { decidirTituloSoporte, NIVEL_POR_SOPORTE_TITULO, quitarTitulo, renombrarTitulo, type CambioTitulo } from './rund-titulo-soporte';
-import { claseDesdeHoras, normalizarClaseDocente, resolverClaseDocente } from './rund-clase-docente';
+import { claseDesdeDedicacionYHoras, HORAS_PTA_PLANTA, normalizarClaseDocente } from './rund-clase-docente';
 import {
   PERIODO_PRUEBA_ACCION_AUDITORIA, PERIODO_PRUEBA_CODIGO, PERIODO_PRUEBA_TIPO_SOPORTE, RESULTADOS_COMITE,
   diasRestantesPrueba, esVinculacionPrueba, fechaCumplimientoPrueba, hoyColombia, pendienteDecisionComite, soloFecha,
@@ -228,12 +232,14 @@ function isSupportedDedicacion(value: any): boolean {
 }
 
 export function getDedicacionLabel(code: any, fallback?: any): string | null {
-  const fb = toCleanString(fallback);
-  if (fb) return fb;
+  // Filas editadas antes de esta corrección guardaron el código («HC») o el texto anterior como etiqueta;
+  // se devuelve el texto oficial del código vigente sin reescribir el dato guardado.
+  const resolved = resolveDedicacionDisplay(code, null, fallback);
+  if (resolved) return resolved;
   const n = normalizeDedicacionCode(code);
-  if (n === 'MT') return 'Medio Tiempo';
-  if (n === 'HC') return 'Hora CÃ¡tedra';
-  if (n === 'TC') return 'Tiempo Completo';
+  if (n === 'MT') return DEDICACION_LABELS.MT;
+  if (n === 'HC') return DEDICACION_LABELS.HC;
+  if (n === 'TC') return DEDICACION_LABELS.TC;
   return toCleanString(code);
 }
 
@@ -266,6 +272,7 @@ export function getTipoVinculacionLabel(code: any, fallback?: any): string | nul
     if (fbNorm.includes('ocasional')) return 'Ocasional';
     if (fbNorm.includes('especial')) return 'Especial';
     if (fbNorm.includes('visitante')) return 'Visitante';
+    if (fbNorm.includes('catedra') || String(code ?? '').trim().toUpperCase() === 'CATEDRA') return DEDICACION_LABELS.HC;
     return fb;
   }
   const n = normalizeTipoVinculacionCode(code);
@@ -276,17 +283,8 @@ export function getTipoVinculacionLabel(code: any, fallback?: any): string | nul
   if (n === 'OCASIONAL') return 'Ocasional';
   if (n === 'ESPECIAL') return 'Especial';
   if (n === 'VISITANTE') return 'Visitante';
-  if (n === 'CATEDRA') return 'Hora CÃ¡tedra';
+  if (n === 'CATEDRA') return DEDICACION_LABELS.HC;
   return n.replace(/_/g, ' ');
-}
-
-function getHorasAsignablesFromDedicacion(dedicacion: any, explicit?: any): number {
-  const exp = parseMaybeInt(explicit);
-  if (exp !== null && exp >= 0) return exp;
-  const n = normalizeDedicacionCode(dedicacion);
-  if (n === 'MT') return 400;
-  if (n === 'HC') return 0;
-  return 800;
 }
 
 function getHorasSemanalesFromDedicacion(dedicacion: any, explicit?: any): number | null {
@@ -388,7 +386,29 @@ export function resolveTerritorial(territoriales: AuthSeccionalTerritorial[], ra
 
 // â”€â”€â”€ payload normalization â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-export function normalizeBancoDocentePayload(raw: any) {
+function horasPtaInformadas(raw: any): string | null {
+  return firstNonEmpty(
+    raw?.HORAS_PTA, raw?.horasPta, raw?.horas_pta, raw?.horasAsignables, raw?.['Horas PTA'], raw?.['Horas Programables (PTA)'],
+    findRawByNormalizedKey(raw, esColumnaHorasPta),
+  );
+}
+
+function parseHorasPtaCarga(value: string | null): number | null {
+  if (value === null) return null;
+  const horas = /^\d+(?:[.,]0+)?$/.test(value) ? Number(value.replace(',', '.')) : NaN;
+  if (!Number.isInteger(horas) || horas > 2000) {
+    throw new BadRequestException({
+      message: 'Las horas PTA deben ser un número entero entre 0 y 2000.',
+      columna: 'HORAS_PTA',
+      datoErrado: value,
+      valorEsperado: 'Número entero entre 0 y 2000',
+    });
+  }
+  return horas;
+}
+
+export function normalizeBancoDocentePayload(raw: any, bulkImport = false) {
+  const horasPtaInput = horasPtaInformadas(raw);
   if (raw && typeof raw === 'object') {
     // No mutar el payload original. Ademas de ser inesperado para el llamador,
     // conservar aliases en mayuscula podia hacer que una validacion posterior
@@ -456,20 +476,7 @@ export function normalizeBancoDocentePayload(raw: any) {
   const estadoDocenteRaw = firstNonEmpty(raw?.ESTADO_DOCENTE, raw?.estadoDocente, raw?.estado_docente, raw?.estado, raw?.['Estado Docente'], raw?.['Estado docente']);
   const regimenNormativoRaw = firstNonEmpty(raw?.REGIMEN_NORMATIVO, raw?.regimenNormativo, raw?.regimen_normativo, raw?.['Regimen Normativo'], raw?.['Regimen normativo']);
   const sexoBiologicoRaw = firstNonEmpty(raw?.SEXO_BIOLOGICO, raw?.sexoBiologico, raw?.sexo_biologico, raw?.['Sexo Biologico'], raw?.['Sexo biologico']);
-  const horasPtaRaw = parseMaybeInt(
-    raw?.HORAS_PTA ?? raw?.horasPta ?? raw?.horas_pta ?? raw?.horasAsignables ?? raw?.['Horas PTA'] ?? raw?.['Horas Programables (PTA)']
-    // Fallback tolerante al header: cualquier columna cuyo nombre normalizado sea la bolsa
-    // de horas del PTA (HORAS_PTA / Horas Programables / Horas Asignables y variantes),
-    // EXCLUYENDO explícitamente "DEDICACION_HORAS_SEMANA" (otra columna con "HORAS").
-    // Sin esto, un header del Excel con una variación mínima hacía que el valor real
-    // (p.ej. 720) no se leyera y el docente cayera al default por fórmula (800).
-    ?? findRawByNormalizedKey(raw, (k) =>
-      !k.includes('SEMANA') && (
-        k === 'HORASPTA'
-        || (k.includes('HORAS') && (k.includes('PTA') || k.includes('PROGRAMABLE') || k.includes('ASIGNABLE')))
-      ),
-    ),
-  );
+  const horasPtaRaw = bulkImport ? parseHorasPtaCarga(horasPtaInput) : parseMaybeInt(horasPtaInput);
   const dedicacionHorasSemanaRaw = parseMaybeInt(raw?.DEDICACION_HORAS_SEMANA ?? raw?.dedicacionHorasSemana ?? raw?.dedicacion_horas_semana ?? raw?.['Dedicacion Horas Semana']);
   const isIndefinido = !finVinculacionStr || finVinculacionStr.toLowerCase().trim() === 'indefinido';
   const fechaFinVinculacion = isIndefinido ? null : parseMaybeDate(finVinculacionStr);
@@ -487,10 +494,22 @@ export function normalizeBancoDocentePayload(raw: any) {
   // Vinculacion and hours setup
   const vinculacionRaw = raw?.VINCULACION ?? raw?.tipoVinculacion ?? raw?.vinculacion ?? raw?.['VinculaciA3n'] ?? raw?.['VinculaciÃ³n'];
   const tipoVinculacion = normalizeTipoVinculacionCode(vinculacionRaw);
-  const dedicacion = normalizeDedicacionCode(raw?.DEDICACION ?? raw?.dedicacion ?? raw?.dedicacionLabel ?? raw?.['DedicaciÃ³n'] ?? raw?.['DedicaciA3n']);
+  const dedicacionInput = firstNonEmpty(raw?.DEDICACION, raw?.dedicacion, raw?.dedicacionLabel,
+    raw?.['DedicaciÃ³n'], raw?.['DedicaciA3n'], findRawByNormalizedKey(raw, k => k === 'DEDICACION' || k === 'TIPODEDICACION'));
+  if (bulkImport && dedicacionInput !== null && !isSupportedDedicacion(dedicacionInput)) {
+    throw new BadRequestException({
+      message: 'La dedicación no corresponde al catálogo RUND.',
+      columna: 'DEDICACION',
+      datoErrado: dedicacionInput,
+      valorEsperado: 'Tiempo Completo, Medio Tiempo u Hora Cátedra (o vacío para deducirla de las horas PTA)',
+    });
+  }
+  const dedicacion = bulkImport && dedicacionInput === null
+    ? (claseDesdeDedicacionYHoras('TC', horasPtaRaw) === 'PLANTA' ? 'TC' : 'HC')
+    : normalizeDedicacionCode(dedicacionInput);
 
   let regimenNormativo = 'N/A';
-  const baseHoras = dedicacion === 'MT' ? 400 : 800;
+  const baseHoras = dedicacion === 'HC' ? 0 : dedicacion === 'MT' ? 400 : 800;
   let horasPta = baseHoras;
   const vinculacionUpper = tipoVinculacion.toUpperCase();
   const fechaInicioVinculacion = parseMaybeDate(raw?.INICIO_VINCULACION ?? raw?.fechaInicioVinculacion ?? raw?.inicioVinculacion ?? raw?.['Inicio de VinculaciÃ³n'] ?? raw?.['Inicio de VinculaciA3n']);
@@ -498,7 +517,7 @@ export function normalizeBancoDocentePayload(raw: any) {
   // [BR-002], [BR-003], [BR-005] Hours and Regimen rules
   if (vinculacionUpper === 'CARRERA1') {
     regimenNormativo = 'Acuerdo 009/2004';
-    horasPta = 720;
+    horasPta = dedicacion === 'HC' ? 0 : 720;
     if (fechaInicioVinculacion) {
       const cutDate = new Date('2020-02-20T00:00:00Z');
       if (fechaInicioVinculacion >= cutDate) {
@@ -528,7 +547,9 @@ export function normalizeBancoDocentePayload(raw: any) {
   if (regimenNormativoRaw) {
     regimenNormativo = regimenNormativoRaw;
   }
-  if (horasPtaRaw !== null && horasPtaRaw >= 0) {
+  if (bulkImport) {
+    horasPta = horasPtaRaw ?? 0;
+  } else if (horasPtaRaw !== null && horasPtaRaw >= 0) {
     horasPta = horasPtaRaw;
   }
   if (estadoDocenteRaw) {
@@ -564,7 +585,7 @@ export function normalizeBancoDocentePayload(raw: any) {
     vinculacionLabel: firstNonEmpty(raw?.VINCULACION, raw?.vinculacion, raw?.vinculacionDisplay, raw?.tipoVinculacionDisplay, raw?.['VinculaciÃ³n'], raw?.['VinculaciA3n']),
     tipoVinculacion,
     regimenNormativo,
-    dedicacionLabel: firstNonEmpty(raw?.DEDICACION, raw?.dedicacionLabel, raw?.dedicacion, raw?.['DedicaciÃ³n'], raw?.['DedicaciA3n']),
+    dedicacionLabel: firstNonEmpty(raw?.dedicacionLabel, dedicacionInput),
     dedicacion,
     escalafon: firstNonEmpty(raw?.CATEGORIA_ESCALAFON, raw?.escalafon, raw?.categoriaEscalafon, raw?.categoria, raw?.['CategorÃ­a'], raw?.['CategorA-a'], raw?.['CategorÃ­a/EscalafÃ³n']),
     nucleoTematico: firstNonEmpty(raw?.NUCLEO_TEMATICO, raw?.nucleoTematico, raw?.['NÃºcleo TemÃ¡tico'], raw?.['NAcleo TemAtico']),
@@ -593,8 +614,7 @@ export function normalizeBancoDocentePayload(raw: any) {
     edadReferencia: edad,
     rangoEdad: firstNonEmpty(raw?.RANGO_EDAD, raw?.rangoEdad, raw?.rango_edad, raw?.['Rango de edad']) || computeRangoEdad(edad),
     horasAsignables: horasPta,
-    // Planta si las horas PTA que trae la carga (o el formulario) son mayores que 0; con 0 o sin horas, cátedra.
-    claseDocente: claseDesdeHoras(horasPtaRaw),
+    claseDocente: claseDesdeDedicacionYHoras(dedicacion, horasPta),
     dedicacionHorasSemana: getHorasSemanalesFromDedicacion(dedicacion, dedicacionHorasSemanaRaw),
     situacionCategoria: situacionCategoriaRaw || categorizarSituacion(sitAdmin),
     estado: estadoDocente,
@@ -738,7 +758,7 @@ export function validateManualBancoDocentePayload(
       rawPayload.correoPersonal,
     );
     const rawPhone = firstNonEmpty(rawPayload.telefono, rawPayload.TELEFONO, rawPayload.phone);
-    const rawHours = rawPayload.horasPta ?? rawPayload.HORAS_PTA ?? rawPayload.horasAsignables;
+    const rawHours = horasPtaInformadas(rawPayload);
     const rawWeeklyHours = rawPayload.dedicacionHorasSemana ?? rawPayload.DEDICACION_HORAS_SEMANA;
     const rawScore = rawPayload.puntajeSalarial ?? rawPayload.PUNTAJE_SALARIAL;
     const rawEndDate = firstNonEmpty(rawPayload.fechaFinVinculacion, rawPayload.FIN_VINCULACION);
@@ -757,7 +777,7 @@ export function validateManualBancoDocentePayload(
     if (rawPhone && normalizeRundPhones(rawPhone) === null) {
       fail(RUND_PHONE_ERROR, 'TELEFONO', rawPhone, RUND_PHONE_ERROR);
     }
-    if (rawHours !== undefined && rawHours !== null && rawHours !== '' && !/^\d+$/.test(String(rawHours))) {
+    if (rawHours !== null && !/^\d+$/.test(rawHours)) {
       fail('Las horas PTA deben ser un numero entero.', 'HORAS_PTA', rawHours, 'Numero entero entre 0 y 2000');
     }
     if (rawWeeklyHours !== undefined && rawWeeklyHours !== null && rawWeeklyHours !== '' && !/^\d+$/.test(String(rawWeeklyHours))) {
@@ -900,7 +920,7 @@ export function buildBancoDocenteResponse(docente: DocenteEntity & { persona?: P
     edad,
     rango_edad: rangoEdad,
     horas_programables: docente.horasAsignables ?? 0,
-    clase_docente: resolverClaseDocente(docente.claseDocente, docente.horasAsignables),
+    clase_docente: claseDesdeDedicacionYHoras(docente.dedicacion, docente.horasAsignables),
     periodo_prueba: periodoPruebaInfo(docente.tipoVinculacion, docente.estado, docente.fechaInicioVinculacion, docente.decisionPeriodoPrueba),
     estado: docente.estado,
     email: usuario?.email ?? null,
@@ -989,7 +1009,8 @@ function buildAuthBancoDocenteResponse(row: any) {
     edad,
     rango_edad: rangoEdad,
     horas_programables: row.horas_programables ?? 0,
-    clase_docente: resolverClaseDocente(row.clase_docente, row.horas_programables),
+    clase_docente: normalizarClaseDocente(row.clase_docente)
+      ?? (row.docente_id ? claseDesdeDedicacionYHoras(dedicacionCodigo, row.horas_programables) : null),
     periodo_prueba: periodoPruebaInfo(row.vinculacion_codigo, row.estado_efectivo || row.estado, row.inicio_vinculacion, row.decision_periodo_prueba),
     estado: row.estado_efectivo || row.estado || (row.activo ? 'ACTIVO' : 'INACTIVO'),
     email,
@@ -1011,7 +1032,6 @@ function buildAuthBancoDocenteResponse(row: any) {
 
 // â”€â”€â”€ service â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-const RUND_CONSULTA_SENSIBLE = 'CONSULTAR_DATOS_SENSIBLES';
 const RUND_AUDITORIA_CONSULTAS = 20;
 
 @Injectable()
@@ -1084,8 +1104,8 @@ export class BancoDocentesService implements OnModuleInit {
     }
   }
 
-  private async getTerritoriales(): Promise<AuthSeccionalTerritorial[]> {
-    const rows = await this.dataSource.query(
+  private async getTerritoriales(db: DataSource | EntityManager = this.dataSource): Promise<AuthSeccionalTerritorial[]> {
+    const rows = await db.query(
       `
       SELECT
         id_seccional::text AS id,
@@ -1291,7 +1311,9 @@ export class BancoDocentesService implements OnModuleInit {
           d."rangoEdad" AS rango_edad,
           d."horasAsignables" AS horas_programables,
           CASE WHEN d.id IS NULL THEN NULL
-               ELSE COALESCE(d."claseDocente", CASE WHEN COALESCE(d."horasAsignables", 0) > 0 THEN 'PLANTA' ELSE 'CATEDRA' END)
+               WHEN UPPER(BTRIM(d.dedicacion)) IN ('TC', 'TIEMPO COMPLETO', 'TIEMPO_COMPLETO')
+                 AND d."horasAsignables" IN (${HORAS_PTA_PLANTA.join(', ')}) THEN 'PLANTA'
+               ELSE 'CATEDRA'
           END AS clase_docente,
           d."regimenNormativo" AS regimen_normativo,
           d."periodoCarga" AS periodo_carga,
@@ -1798,7 +1820,7 @@ export class BancoDocentesService implements OnModuleInit {
   }
 
   async upsertDocente(rawPayload: any, options: UpsertDocenteOptions = {}) {
-    const payload = normalizeBancoDocentePayload(rawPayload);
+    const payload = normalizeBancoDocentePayload(rawPayload, options.bulkImport);
     // Canal 3 (autogestión): validación mínima; el resto lo completa GGP.
     if (options.relaxValidation) {
       validatePayloadAutogestion(payload);
@@ -1810,7 +1832,7 @@ export class BancoDocentesService implements OnModuleInit {
       }
     }
 
-    const territoriales = await this.getTerritoriales();
+    const territoriales = await this.getTerritoriales(options.outerManager);
     let territorial = territoriales.find((t) => normalizeLookupText(t.nombre) === normalizeLookupText(payload.territorialNombre)) || findTerritorialMatch(territoriales, payload.territorialNombre);
     if (!territorial?.id) {
       // En autogestión el docente puede no conocer su territorial; usamos una por
@@ -2112,7 +2134,7 @@ export class BancoDocentesService implements OnModuleInit {
         estado: payload.estado,
         ordenListado: payload.orderIndex ?? existingDocente?.ordenListado ?? null,
         vinculacionDisplay: payload.vinculacionLabel ?? existingDocente?.vinculacionDisplay ?? null,
-        dedicacionDisplay: payload.dedicacionLabel ?? existingDocente?.dedicacionDisplay ?? null,
+        dedicacionDisplay: resolveDedicacionDisplay(payload.dedicacion, payload.dedicacionLabel, existingDocente?.dedicacionDisplay),
         dedicacionHorasSemana: payload.dedicacionHorasSemana ?? existingDocente?.dedicacionHorasSemana ?? null,
         nucleoTematico: payload.nucleoTematico ?? existingDocente?.nucleoTematico ?? null,
         nivelFormacion: payload.nivelFormacion ?? existingDocente?.nivelFormacion ?? null,
@@ -2152,9 +2174,15 @@ export class BancoDocentesService implements OnModuleInit {
       let docente: DocenteEntity;
       let action = existingDocente ? 'update' : 'insert';
       const changedFields: string[] = [];
+      let columnasCarga: string[] = [];
       
       if (!existingDocente) {
         docente = await manager.save(DocenteEntity, manager.create(DocenteEntity, docenteData));
+        // NF002: crear también deja cada dato registrado (anterior vacío → valor nuevo) en el log inmutable.
+        const creacion = cambiosDeCreacion(docenteData as Record<string, unknown>);
+        Object.assign(profileChanges, creacion);
+        changedFields.push(...Object.keys(creacion));
+        if (creacion.datosCargaMasiva) columnasCarga = columnasCargaModificadas(null, docenteData.datosCargaMasiva);
       } else {
         let hasChanges = false;
         const fieldsToCheck: (keyof DocenteEntity)[] = ['tipoVinculacion', 'dedicacion', 'escalafon', 'horasAsignables', 'claseDocente', 'estado', 'ordenListado', 'vinculacionDisplay', 'dedicacionDisplay', 'dedicacionHorasSemana', 'nucleoTematico', 'nivelFormacion', 'perfilAcademicoPro', 'perfilAcademico', 'pregrado', 'especializacion', 'maestria', 'doctorado', 'posDoctorado', 'titulosAdicionales', 'investigacion', 'origenVinculacion', 'actoAdministrativoVinculacion', 'correoInstitucional', 'correoAlternativo', 'sexoBiologico', 'ultimaEvaluacion', 'situacionAdministrativa', 'situacionCategoria', 'fechaInicioVinculacion', 'fechaFinVinculacion', 'puntajeSalarial', 'edadReferencia', 'rangoEdad', 'regimenNormativo', 'periodoCarga', 'observaciones', 'idRund'];
@@ -2167,9 +2195,8 @@ export class BancoDocentesService implements OnModuleInit {
           if (countsAsFieldChange(String(field), newVal, changed, clearObservaciones)) {
             hasChanges = true;
             changedFields.push(String(field));
-            profileChanges[String(field)] = field === 'puntajeSalarial' || field === 'datosCargaMasiva'
-              ? { anterior: '[PROTEGIDO]', nuevo: '[PROTEGIDO]' }
-              : { anterior: oldVal ?? null, nuevo: newVal ?? null };
+            profileChanges[String(field)] = describirCambio(String(field), oldVal, newVal);
+            if (field === 'datosCargaMasiva') columnasCarga = columnasCargaModificadas(oldVal, newVal);
           }
         }
         
@@ -2185,11 +2212,7 @@ export class BancoDocentesService implements OnModuleInit {
 
       // Â§6.2 â€” Initialize RUND approval blocks (BR-044) for new records
       if (action === 'insert') {
-        try {
-          await this.inicializarBloques(docente.id, rawPayload?.cargadoPor || null, rawPayload?.canal_origen || 'MASIVO');
-        } catch (e) {
-          console.warn(`[RUND] Could not initialize blocks for docente ${docente.id}:`, e);
-        }
+        await this.inicializarBloques(docente.id, rawPayload?.cargadoPor || null, rawPayload?.canal_origen || 'MASIVO', manager);
       }
 
       if (existingDocente && action !== 'unchanged') {
@@ -2253,9 +2276,9 @@ export class BancoDocentesService implements OnModuleInit {
           accion: auditAction,
           actorId: options.audit.actorId,
           canalOrigen: options.audit.canalOrigen,
-          campoAfectado: action === 'insert' ? undefined : [...personaChangedFields, ...changedFields].join(','),
+          campoAfectado: [...personaChangedFields, ...changedFields].join(',') || undefined,
           // NF002: con un solo campo modificado, valor anterior y nuevo quedan también en sus columnas.
-          ...(action === 'insert' ? {} : singleFieldAuditValues(profileChanges)),
+          ...singleFieldAuditValues(profileChanges),
           observacion: options.audit.observacion,
           soporteId: options.audit.soporteId,
           ip: options.audit.ip,
@@ -2267,7 +2290,9 @@ export class BancoDocentesService implements OnModuleInit {
             camposModificados: action === 'insert'
               ? ['num_identificacion', ...Object.keys(docenteData)]
               : [...personaChangedFields, ...changedFields],
-            cambios: action === 'insert' ? undefined : profileChanges,
+            cambios: profileChanges,
+
+            ...(columnasCarga.length ? { columnasCargaModificadas: columnasCarga } : {}),
           },
         });
       }
@@ -2304,16 +2329,22 @@ export class BancoDocentesService implements OnModuleInit {
         action,
         previewId: rawPayload?.__previewId || null,
         sourceRowNumber: rawPayload?.__sourceRowNumber || null,
+        sourceSheet: rawPayload?.__sourceSheet || null,
         personaId: authPersonId,
         docenteId: docente.id,
         usuarioId: authUser.id_user,
         documentNumber: payload.documentNumber!,
         fullName: finalFullName,
         periodoCarga: docente.periodoCarga || null,
+        dedicacion: getDedicacionLabel(docente.dedicacion, docente.dedicacionDisplay),
+        horasProgramables: docente.horasAsignables,
+        claseDocente: claseDesdeDedicacionYHoras(docente.dedicacion, docente.horasAsignables),
         email: emailFinal,
         territorialNombre: payload.territorialNombre || territorial?.nombre || null,
         authUserCreated,
         titulosDeducidos: deduccionTitulos?.deducidos ?? 0,
+        titulosReconocidos: deduccionTitulos?.reconocidos ?? 0,
+        perfilSinTitulos: deduccionTitulos ? deduccionTitulos.reconocidos === 0 && deduccionTitulos.sinClasificar.length === 0 : false,
         titulosSinClasificar: deduccionTitulos?.sinClasificar ?? [],
         welcomeEmail: { sent: false, skipped: !authUserCreated },
         message: action === 'insert' ? 'Docente creado correctamente.' : action === 'unchanged' ? 'Docente ya existe sin cambios.' : 'Docente actualizado correctamente.',
@@ -2389,7 +2420,7 @@ export class BancoDocentesService implements OnModuleInit {
     const errors = Array.from(issuesByRow.entries()).map(([index, issue]) => ({
       row: issue.rowNumber,
       fila: issue.rowNumber,
-      hoja: 'CARGA_DOCENTES',
+      hoja: rows[index].__sourceSheet || 'CARGA_DOCENTES',
       columna: 'DOCUMENTO_IDENTIDAD',
       field: 'DOCUMENTO_IDENTIDAD',
       tipo: 'DUPLICADO_DOCUMENTO',
@@ -2448,7 +2479,7 @@ export class BancoDocentesService implements OnModuleInit {
     let finalResults: any[] = [];
     let finalErrors: any[] = [];
 
-    const processRows = async (manager?: any) => {
+    const processRows = async (manager?: EntityManager) => {
       const queryRunner = manager || this.dataSource;
       const duplicateValidation = await this.validateBulkDocumentDuplicates(preparedRows, queryRunner);
       const duplicateErrors = duplicateValidation.errors.map(error => ({ ...error, processedAt: new Date().toISOString() }));
@@ -2461,11 +2492,12 @@ export class BancoDocentesService implements OnModuleInit {
       for (let i = 0; i < preparedRows.length; i++) {
         if (duplicateValidation.blockedRowIndexes.has(i)) continue;
         const row = { ...preparedRows[i] };
-        const useRowSavepoint = Boolean(options.dryRun && manager?.query);
         const savepointName = `banco_docentes_row_${i}`;
+        let savepointCreated = false;
         try {
-          if (useRowSavepoint) {
+          if (manager) {
             await manager.query(`SAVEPOINT ${savepointName}`);
+            savepointCreated = true;
           }
           const result = await this.upsertDocente(row, {
             bulkImport: true,
@@ -2482,21 +2514,17 @@ export class BancoDocentesService implements OnModuleInit {
                 ...convocatoria,
                 archivo: options.support?.fileName,
                 filaOrigen: row.__sourceRowNumber,
+                hojaOrigen: row.__sourceSheet || null,
               },
             },
           });
+          if (manager) await manager.query(`RELEASE SAVEPOINT ${savepointName}`);
           results.push({ ...result, processedAt: new Date().toISOString() });
-          if (useRowSavepoint) {
-            await manager.query(`ROLLBACK TO SAVEPOINT ${savepointName}`);
-            await manager.query(`RELEASE SAVEPOINT ${savepointName}`).catch(() => undefined);
-          }
         } catch (err: any) {
-          if (useRowSavepoint) {
-            await manager.query(`ROLLBACK TO SAVEPOINT ${savepointName}`).catch(() => undefined);
-            await manager.query(`RELEASE SAVEPOINT ${savepointName}`).catch(() => undefined);
-          }
-          if (!options.omitErrors && !options.dryRun) {
-             // If not omitting, we still record it. Or wait, original code recorded all errors.
+          if (manager) {
+            if (!savepointCreated) throw err;
+            await manager.query(`ROLLBACK TO SAVEPOINT ${savepointName}`);
+            await manager.query(`RELEASE SAVEPOINT ${savepointName}`);
           }
           
           let errorPayload: any = {};
@@ -2510,7 +2538,7 @@ export class BancoDocentesService implements OnModuleInit {
             processedAt: new Date().toISOString(),
             row: row.__sourceRowNumber, 
             fila: row.__sourceRowNumber,
-            hoja: 'CARGA_DOCENTES',
+            hoja: row.__sourceSheet || 'CARGA_DOCENTES',
             message: errorPayload.message || err.message || 'Error desconocido',
             mensaje: errorPayload.message || err.message || 'Error desconocido',
             columna: errorPayload.columna,
@@ -2524,17 +2552,27 @@ export class BancoDocentesService implements OnModuleInit {
       return { results, errors };
     };
 
+    let importacionBloqueada = false;
     try {
-      if (options.dryRun) {
+      if (options.dryRun || !options.omitErrors) {
+        const rollback = new Error('RUND_BULK_ROLLBACK');
         try {
           await this.dataSource.transaction(async (manager) => {
             const { results, errors } = await processRows(manager);
-            finalResults = results;
+            importacionBloqueada = !options.dryRun && errors.length > 0;
+            finalResults = importacionBloqueada ? [] : results;
             finalErrors = errors;
-            throw new Error('DRY_RUN_ROLLBACK');
+            if (options.dryRun || importacionBloqueada) throw rollback;
           });
-        } catch (err: any) {
-          if (err.message !== 'DRY_RUN_ROLLBACK') throw err;
+        } catch (err) {
+          if (err !== rollback) throw err;
+        }
+        if (!options.dryRun && !importacionBloqueada) {
+          for (const result of finalResults) {
+            if (result.authUserCreated) {
+              result.welcomeEmail = await this.sendWelcomeEmail(result.email, result.email, result.documentNumber, result.fullName);
+            }
+          }
         }
       } else {
         const { results, errors } = await processRows();
@@ -2562,8 +2600,11 @@ export class BancoDocentesService implements OnModuleInit {
       updated: finalResults.filter((r) => r.action === 'update').length,
       unchanged: finalResults.filter((r) => r.action === 'unchanged').length,
       titulosDeducidos: finalResults.reduce((total, r) => total + (r.titulosDeducidos || 0), 0),
+      titulosReconocidos: finalResults.reduce((total, r) => total + (r.titulosReconocidos || 0), 0),
+      filasSinTitulosEnPerfil: finalResults.filter((r) => r.perfilSinTitulos).length,
       titulosSinClasificar: finalResults.reduce((total, r) => total + (r.titulosSinClasificar?.length || 0), 0),
       errors: finalErrors.length,
+      importacionBloqueada,
       results: finalResults,
       errorDetails: finalErrors,
       soporteCargaMasivaId: bulkSupportId,
@@ -2581,7 +2622,7 @@ export class BancoDocentesService implements OnModuleInit {
           errors: summary.errors,
           trazabilidad: bulkRegistrationTrace(preparedRows, finalResults, finalErrors),
         },
-        summary.errors > 0 ? 'COMPLETADA_CON_ERRORES' : 'COMPLETADA',
+        importacionBloqueada ? 'FALLIDA' : summary.errors > 0 ? 'COMPLETADA_CON_ERRORES' : 'COMPLETADA',
       );
     }
 
@@ -3594,7 +3635,7 @@ export class BancoDocentesService implements OnModuleInit {
           ultima_evaluacion: docenteDirecto.ultimaEvaluacion,
           puntaje_salarial: docenteDirecto.puntajeSalarial,
           horas_programables: docenteDirecto.horasAsignables,
-          clase_docente: resolverClaseDocente(docenteDirecto.claseDocente, docenteDirecto.horasAsignables),
+          clase_docente: claseDesdeDedicacionYHoras(docenteDirecto.dedicacion, docenteDirecto.horasAsignables),
           estado: docenteDirecto.estado,
           periodo_carga: docenteDirecto.periodoCarga,
           id_rund: docenteDirecto.id,
@@ -3859,10 +3900,10 @@ export class BancoDocentesService implements OnModuleInit {
   /**
    * Inicializar bloques de aprobaciÃ³n al crear/importar un docente.
    */
-  async inicializarBloques(docenteId: string, cargadoPor?: string, canalOrigen?: string) {
+  async inicializarBloques(docenteId: string, cargadoPor?: string, canalOrigen?: string, db: DataSource | EntityManager = this.dataSource) {
     const result: any[] = [];
     for (const bloque of BancoDocentesService.BLOQUES) {
-      const existing = await this.dataSource.query(
+      const existing = await db.query(
         `SELECT id FROM academic_work_plan."RundCampoEstado" WHERE docente_id = $1 AND bloque = $2 LIMIT 1`,
         [docenteId, bloque],
       );
@@ -3870,7 +3911,7 @@ export class BancoDocentesService implements OnModuleInit {
         const id = randomUUID();
         // BR-038 â€” CONTACTO no es crÃ­tico, no exige soporte
         const estadoInicial = bloque === 'CONTACTO' ? 'Pendiente' : 'Soporte faltante';
-        await this.dataSource.query(
+        await db.query(
           `INSERT INTO academic_work_plan."RundCampoEstado" 
            (id, docente_id, bloque, estado, cargado_por, canal_origen, version, soporte_ids, "createdAt", "updatedAt")
            VALUES ($1, $2, $3, $4, $5, $6, 1, '[]', NOW(), NOW())`,
@@ -3983,56 +4024,59 @@ export class BancoDocentesService implements OnModuleInit {
 
     const { randomUUID } = require('crypto');
     const newId = randomUUID();
-
-    const existing = await this.dataSource.query(
-      `SELECT id FROM academic_work_plan."RundSoporteCampo" WHERE docente_id = $1 AND tipo_soporte = $2 ORDER BY "createdAt" ASC`,
-      [docenteId, data.tipoSoporte]
-    );
-
-    let id = newId;
     const soporteHistorico = ['soporte_edicion_perfil', 'soporte_cambio_estado_perfil'].includes(data.tipoSoporte);
-    if (existing.length > 0 && !soporteHistorico) {
-      id = existing[0].id;
-      await this.dataSource.query(
-        `UPDATE academic_work_plan."RundSoporteCampo" 
-         SET documento_carpeta_id = $1, nombre_archivo = COALESCE($2, nombre_archivo), cargado_por = $3, estado = 'Pendiente', observacion = NULL, revisiones_campos = '{}'::jsonb, "updatedAt" = NOW()
-         WHERE id = $4`,
-        [data.documentoCarpetaId || null, data.nombreArchivo || null, data.cargadoPor || 'SYSTEM', id]
+    // Soporte, estado del bloque y auditoría se confirman juntos: sin rastro en el log inmutable no hay cambio (NF002).
+    const id = await this.dataSource.transaction(async (manager) => {
+      const existing = await manager.query(
+        `SELECT id FROM academic_work_plan."RundSoporteCampo" WHERE docente_id = $1 AND tipo_soporte = $2 ORDER BY "createdAt" ASC`,
+        [docenteId, data.tipoSoporte]
       );
+
+      let id = newId;
+      if (existing.length > 0 && !soporteHistorico) {
+        id = existing[0].id;
+        await manager.query(
+          `UPDATE academic_work_plan."RundSoporteCampo" 
+           SET documento_carpeta_id = $1, nombre_archivo = COALESCE($2, nombre_archivo), cargado_por = $3, estado = 'Pendiente', observacion = NULL, revisiones_campos = '{}'::jsonb, "updatedAt" = NOW()
+           WHERE id = $4`,
+          [data.documentoCarpetaId || null, data.nombreArchivo || null, data.cargadoPor || 'SYSTEM', id]
+        );
       
-      // Clean up duplicate rows if they exist
-      if (existing.length > 1) {
-        const duplicateIds = existing.slice(1).map((r: any) => r.id);
-        await this.dataSource.query(
-          `DELETE FROM academic_work_plan."RundSoporteCampo" WHERE id = ANY($1)`,
-          [duplicateIds]
+        // Clean up duplicate rows if they exist
+        if (existing.length > 1) {
+          const duplicateIds = existing.slice(1).map((r: any) => r.id);
+          await manager.query(
+            `DELETE FROM academic_work_plan."RundSoporteCampo" WHERE id = ANY($1)`,
+            [duplicateIds]
+          );
+        }
+      } else {
+        await manager.query(
+          `INSERT INTO academic_work_plan."RundSoporteCampo" 
+           (id, docente_id, bloque, tipo_soporte, documento_carpeta_id, nombre_archivo, estado, cargado_por, "createdAt")
+           VALUES ($1, $2, $3, $4, $5, $6, 'Pendiente', $7, NOW())`,
+          [id, docenteId, bloqueUpper, data.tipoSoporte, data.documentoCarpetaId || null, data.nombreArchivo || null, data.cargadoPor || 'SYSTEM']
         );
       }
-    } else {
-      await this.dataSource.query(
-        `INSERT INTO academic_work_plan."RundSoporteCampo" 
-         (id, docente_id, bloque, tipo_soporte, documento_carpeta_id, nombre_archivo, estado, cargado_por, "createdAt")
-         VALUES ($1, $2, $3, $4, $5, $6, 'Pendiente', $7, NOW())`,
-        [id, docenteId, bloqueUpper, data.tipoSoporte, data.documentoCarpetaId || null, data.nombreArchivo || null, data.cargadoPor || 'SYSTEM']
+
+      // Actualizar estado del bloque de 'Soporte faltante' a 'Pendiente'
+      await manager.query(
+        `UPDATE academic_work_plan."RundCampoEstado" 
+         SET estado = CASE WHEN estado = 'Soporte faltante' THEN 'Pendiente' ELSE estado END, "updatedAt" = NOW()
+         WHERE docente_id = $1 AND bloque = $2`,
+        [docenteId, bloqueUpper],
       );
-    }
 
-    // Actualizar estado del bloque de 'Soporte faltante' a 'Pendiente'
-    await this.dataSource.query(
-      `UPDATE academic_work_plan."RundCampoEstado" 
-       SET estado = CASE WHEN estado = 'Soporte faltante' THEN 'Pendiente' ELSE estado END, "updatedAt" = NOW()
-       WHERE docente_id = $1 AND bloque = $2`,
-      [docenteId, bloqueUpper],
-    );
-
-    await this.logAudit({
-      docenteId,
-      bloque: bloqueUpper,
-      accion: 'VINCULAR_SOPORTE',
-      actorId: data.cargadoPor || 'SISTEMA',
-      canalOrigen: data.canalOrigen || (soporteHistorico ? 'MODAL' : undefined),
-      soporteId: id,
-      metadata: { tipoSoporte: data.tipoSoporte, nombreArchivo: data.nombreArchivo || null },
+      await this.writeAuditWithManager(manager, {
+        docenteId,
+        bloque: bloqueUpper,
+        accion: 'VINCULAR_SOPORTE',
+        actorId: data.cargadoPor || 'SISTEMA',
+        canalOrigen: data.canalOrigen || (soporteHistorico ? 'MODAL' : undefined),
+        soporteId: id,
+        metadata: { tipoSoporte: data.tipoSoporte, nombreArchivo: data.nombreArchivo || null },
+      });
+      return id;
     });
 
     return { success: true, id, bloque: bloqueUpper, tipoSoporte: data.tipoSoporte, documentoCarpetaId: data.documentoCarpetaId };
@@ -4319,8 +4363,8 @@ export class BancoDocentesService implements OnModuleInit {
     // Las consultas de datos sensibles se generan en cada apertura de la ficha y llenarían el tope:
     // se piden aparte (las más recientes) para que ediciones y decisiones sigan visibles en el historial.
     const [actions, consultations] = await Promise.all([
-      this.auditLogRepo.find({ where: { docenteId, accion: Not(RUND_CONSULTA_SENSIBLE) }, order: { createdAt: 'DESC' }, take: limit }),
-      this.auditLogRepo.find({ where: { docenteId, accion: RUND_CONSULTA_SENSIBLE }, order: { createdAt: 'DESC' }, take: RUND_AUDITORIA_CONSULTAS }),
+      leerAuditoriaRund(this.dataSource, docenteId, { consultasSensibles: false, limit }),
+      leerAuditoriaRund(this.dataSource, docenteId, { consultasSensibles: true, limit: RUND_AUDITORIA_CONSULTAS }),
     ]);
     const logs = [...actions, ...consultations].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     const names = await resolveRundActorNames(this.dataSource, logs.map(log => log.actorId));

@@ -24,7 +24,6 @@ import { Proceso } from '../../entities/proceso.entity';
 import { RegistroPresupuestal } from '../../entities/registro-presupuestal.entity';
 import { SupervisionContrato } from '../../entities/supervision-contrato.entity';
 import {
-  CadenaModificacion,
   CampoContratoPasado,
   ClaseDocumentoTramite,
   DocumentoTramiteModificacion,
@@ -38,22 +37,30 @@ import { ModificacionesService } from '../modificaciones/modificaciones.service'
 import { ESTADOS_QUE_ADMITEN_MODIFICACION } from '../modificaciones/reglas-por-tipo';
 import { Campana } from '../notificaciones/campana';
 import { camposPara, validarDatosPasado } from './contrato-pasado';
+import { PuestoDeTramite } from '../../entities/tramite-cadena.entity';
+import { AsignarPuestosDto, CorregirEnRevisionDto, DecidirEnTramiteDto } from '../tramites-cadena/dto';
+import {
+  accionesQuePuede,
+  anularPendientes,
+  aQuienDevuelve,
+  decidirEnTramite,
+  leToca,
+  motivoParaNoCorregirEnTramite,
+  motivoParaNoDecidirEnTramite,
+  pendienteDe,
+} from '../tramites-cadena/motor';
+import { TramitesCadenaService } from '../tramites-cadena/tramites-cadena.service';
 import {
   CambioDto,
   CerrarModificacionDto,
-  DecidirModificacionDto,
   PerfeccionarModificacionDto,
   PublicarModificacionTramiteDto,
   RadicarModificacionDto,
   RecibirNotificacionDto,
   ReenviarModificacionDto,
-  AsignarModificacionDto,
 } from './dto/tramites-modificacion.dto';
 import {
-  abrirRonda,
   ESTADOS_FINALES,
-  esResponsable,
-  motivoParaNoDecidir,
   NOMBRE_ESTADO,
   porQueNoAdmiteEfecto,
   porQueNoAdmiteOtraSolicitud,
@@ -61,7 +68,6 @@ import {
   radicadoDe,
   requisitosPara,
   requisitosQueFaltan,
-  trasDecidir,
 } from './reglas';
 
 /** Un archivo que multer ya dejó en disco. */
@@ -100,6 +106,7 @@ export class TramitesModificacionService {
     private readonly dataSource: DataSource,
     private readonly modificaciones: ModificacionesService,
     private readonly alcance: AlcanceService,
+    private readonly cadenas: TramitesCadenaService,
   ) {
     this.campana = new Campana(dataSource, this.logger);
   }
@@ -223,21 +230,13 @@ export class TramitesModificacionService {
     };
   }
 
-  /** Quiénes pueden ser abogado o revisor: los que tienen «aprobar» en Modificaciones. */
+  /**
+   * Lo que pide la asignación (157): los puestos que nombran las cadenas de
+   * las modificaciones más el que elabora la minuta, y quiénes pueden ocuparlos.
+   */
   async candidatos() {
-    const filas: { id: string; nombre: string }[] = await this.dataSource.query(
-      `SELECT DISTINCT u.id_user::text AS id,
-              COALESCE(p.nom_largo, p.nom_tercero, u.username) AS nombre
-         FROM auth.user_roles ur
-         JOIN auth."user" u ON u.id_user = ur.id_user
-         LEFT JOIN auth.personas p ON p.id_person = u.id_person
-         JOIN hiring.alcances_permiso a
-           ON a.rol_id = ur.id_rol AND a.activo AND a.accion = 'aprobar'
-          AND (a.tramite = 'MOD' OR (a.etapa IS NULL AND a.numeral IS NULL AND a.tramite IS NULL))
-        WHERE u.is_active AND COALESCE(ur.is_active, true)
-        ORDER BY 2`,
-    );
-    return filas;
+    const { elaboraId, puestos } = await this.cadenas.puestosQuePide(this.dataSource.manager, 'MOD');
+    return { elaboraId, puestos, candidatos: await this.cadenas.candidatos('MOD') };
   }
 
   // ----------------------------------------------------------- consulta --
@@ -260,6 +259,7 @@ export class TramitesModificacionService {
     if (!verTodo) {
       consulta.where(
         `(t.radicada_por_id = :uid OR t.abogado_id = :uid OR t.revisor_id = :uid
+          OR t.id IN (SELECT tramite_modificacion_id FROM hiring.puestos_tramite WHERE usuario_id = :uid)
           OR t.proceso_id IN (SELECT id FROM hiring.procesos WHERE created_by = :nombre))`,
         { uid: acceso.userId, nombre: acceso.userName },
       );
@@ -301,6 +301,7 @@ export class TramitesModificacionService {
       where: { tramiteId: id },
       order: { at: 'ASC' },
     });
+    const ocupantes = await this.cadenas.ocupantes(em, { modificacionId: id });
     const cdps = cambios.length
       ? await em.getRepository(Cdp).find({ where: { modificacionId: In(cambios.map((c) => c.id)) } })
       : [];
@@ -365,12 +366,19 @@ export class TramitesModificacionService {
         };
       }),
       documentos: documentos.map((d) => this.verDocumento(d)),
+      puestos: ocupantes.map((o) => ({
+        puestoId: o.puestoId,
+        puesto: o.puestoNombre,
+        usuarioId: o.usuarioId,
+        nombre: o.usuarioNombre,
+      })),
       rondas: rondas.map((r) => ({
         id: r.id,
         fase: r.fase,
         ronda: r.ronda,
         estado: r.estado,
         escalonActual: r.escalonActual,
+        cadenaNombre: r.cadenaNombre,
         escalones: r.escalones,
         iniciadaAt: r.iniciadaAt,
         cerradaAt: r.cerradaAt,
@@ -383,7 +391,7 @@ export class TramitesModificacionService {
         por: e.por,
         at: e.at,
       })),
-      acciones: await this.accionesPara(tramite, rondas, acceso),
+      acciones: await this.accionesPara(tramite, rondas, ocupantes, acceso),
     };
   }
 
@@ -701,41 +709,44 @@ export class TramitesModificacionService {
 
   // ------------------------------------------------------ el flujo --
 
-  async asignar(id: string, dto: AsignarModificacionDto, acceso: HiringAccess) {
+  async asignar(id: string, dto: AsignarPuestosDto, acceso: HiringAccess) {
+    let estado: string | null = null;
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       await this.exigirAccion(acceso, 'decidir', 'Asigna las modificaciones quien tenga «decidir» en Modificaciones');
       if (!tramite.contratoId) throw new ConflictException('Una notificación no se asigna: se da por recibida');
       if (tramite.estado !== 'RADICADA') throw new ConflictException('La modificación ya fue asignada');
-      if (dto.abogadoId === dto.revisorId) {
-        throw new BadRequestException('El abogado y el revisor tienen que ser personas distintas');
-      }
 
-      const candidatos = await this.candidatos();
-      const abogado = candidatos.find((c) => c.id === dto.abogadoId);
-      const revisor = candidatos.find((c) => c.id === dto.revisorId);
-      if (!abogado || !revisor) {
-        throw new BadRequestException('El abogado y el revisor tienen que poder revisar modificaciones («aprobar» en Modificaciones)');
-      }
+      const ocupantes = await this.cadenas.asignarPuestos(em, { modificacionId: id }, 'MOD', dto.asignaciones, acceso);
+      const { elaboraId } = await this.cadenas.puestosQuePide(em, 'MOD');
+      const elabora = ocupantes.find((o) => o.puestoId === elaboraId)!;
 
-      tramite.abogadoId = abogado.id;
-      tramite.abogadoNombre = abogado.nombre;
-      tramite.revisorId = revisor.id;
-      tramite.revisorNombre = revisor.nombre;
+      // Quien elabora la minuta y carga en SECOP: lo usan los avisos y la bandeja.
+      tramite.abogadoId = elabora.usuarioId;
+      tramite.abogadoNombre = elabora.usuarioNombre;
+      tramite.revisorId = null;
+      tramite.revisorNombre = null;
       tramite.asignadaPor = acceso.userName;
       tramite.asignadaAt = new Date();
-      tramite.estado = 'EN_REVISION';
-      await this.guardar(em, tramite);
-      await this.evento(em, tramite.id, 'ASIGNAR', acceso, null, { abogado: abogado.nombre, revisor: revisor.nombre });
-      await this.abrir(em, tramite, 'REVISION', acceso);
+      await this.evento(em, tramite.id, 'ASIGNAR', acceso, null, {
+        puestos: ocupantes.map((o) => ({ puesto: o.puestoNombre, nombre: o.usuarioNombre })),
+      });
+      estado = await this.abrirFase(em, tramite, 'REVISION', acceso);
     });
 
-    await this.avisarPendiente(id);
+    await this.trasAbrir(id, estado);
     return this.detalle(id, acceso);
   }
 
-  /** Aprobar, devolver o negar el escalón pendiente de la ronda en curso. */
-  async decidir(id: string, dto: DecidirModificacionDto, acceso: HiringAccess) {
+  /**
+   * Aprobar, devolver o negar el escalón pendiente de la ronda en curso.
+   *
+   * La cadena es la plantilla configurada (157): aprobar pasa al siguiente o
+   * cierra la fase; devolver a un escalón anterior deja la ronda abierta;
+   * devolver al que envió la cierra —en la revisión vuelve al área, en el
+   * visto bueno a quien elaboró la minuta—; negar termina la modificación.
+   */
+  async decidir(id: string, dto: DecidirEnTramiteDto, acceso: HiringAccess) {
     const observaciones = dto.observaciones?.trim() || null;
     if (dto.accion !== 'APROBAR' && !observaciones) {
       throw new BadRequestException(
@@ -743,67 +754,154 @@ export class TramitesModificacionService {
       );
     }
 
-    let tras: ReturnType<typeof trasDecidir> | null = null;
+    let resultado: ReturnType<typeof decidirEnTramite> | null = null;
     let fase: FaseCadenaModificacion | null = null;
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       const ronda = await this.rondaEnCurso(em, id);
       if (!ronda) throw new ConflictException('La modificación no está esperando una decisión');
 
-      const escalon = ronda.escalones.find((e) => e.estado === 'PENDIENTE');
-      const motivo = motivoParaNoDecidir(
-        escalon,
-        dto.accion,
-        { usuarioId: acceso.userId, roles: acceso.roles },
-        tramite,
-      );
+      const ocupantes = await this.cadenas.ocupantes(em, { modificacionId: id });
+      const quien = await this.cadenas.quien(acceso, ocupantes);
+      const motivo = motivoParaNoDecidirEnTramite({
+        escalones: ronda.escalones,
+        accion: dto.accion,
+        quien,
+        permiteMismoAprobador: ronda.permiteMismoAprobador,
+        devolverA: dto.devolverA ?? null,
+      });
       if (motivo) throw new ForbiddenException(motivo);
 
+      const escalon = pendienteDe(ronda.escalones)!;
       fase = ronda.fase;
-      tras = trasDecidir(ronda.fase, ronda.escalones, dto.accion, { nombre: acceso.userName, usuarioId: acceso.userId }, new Date().toISOString());
+      const tras = decidirEnTramite({
+        escalones: ronda.escalones,
+        vuelveA: ronda.vuelveA ?? [],
+        alCorregir: ronda.alCorregir,
+        accion: dto.accion,
+        quien,
+        devolverA: dto.devolverA ?? null,
+        ocupantes: this.cadenas.ocupantesDelEscalon(escalon, ocupantes),
+        observaciones,
+        ahora: new Date().toISOString(),
+      });
+      resultado = tras;
       ronda.escalones = tras.escalones;
-      ronda.estado = tras.ronda;
+      ronda.vuelveA = tras.vuelveA;
+      ronda.estado = tras.ronda === 'EN_CURSO' || tras.ronda === 'APROBADA' || tras.ronda === 'DEVUELTA' || tras.ronda === 'NEGADA'
+        ? tras.ronda
+        : 'CANCELADA';
       ronda.escalonActual = tras.escalonActual;
-      if (tras.ronda !== 'EN_CURSO') ronda.cerradaAt = new Date();
+      if (tras.resultado !== 'SIGUE') ronda.cerradaAt = new Date();
       await em.save(ronda);
 
-      tramite.estado = tras.tramite;
-      if (tras.tramite === 'NEGADA') {
+      if (tras.resultado === 'APROBADA') tramite.estado = ronda.fase === 'REVISION' ? 'MINUTA' : 'EN_FIRMA';
+      else if (tras.resultado === 'DEVUELTA') tramite.estado = ronda.fase === 'REVISION' ? 'DEVUELTA' : 'MINUTA';
+      else if (tras.resultado === 'NEGADA') {
+        tramite.estado = 'NEGADA';
         tramite.motivoCierre = observaciones;
         tramite.cerradaPor = acceso.userName;
         tramite.cerradaAt = new Date();
         await this.dejarSinCurso(em, tramite.id);
       }
       await this.guardar(em, tramite);
-      await this.evento(em, tramite.id, dto.accion, acceso, observaciones, {
-        fase: ronda.fase,
-        escalon: escalon!.nombre,
-      }, ronda.id, escalon!.orden);
+      const devueltoA = tras.devueltoA ? ronda.escalones.find((e) => e.orden === tras.devueltoA)?.nombre : null;
+      await this.evento(
+        em,
+        tramite.id,
+        dto.accion,
+        acceso,
+        observaciones,
+        { fase: ronda.fase, escalon: escalon.nombre, ...(devueltoA ? { devueltoA } : {}) },
+        ronda.id,
+        escalon.orden,
+      );
     });
 
     const tramite = await this.exigirTramite(this.dataSource.manager, id);
-    const t = tras as ReturnType<typeof trasDecidir> | null;
-    if (t?.ronda === 'EN_CURSO') await this.avisarPendiente(id);
-    else if (t?.tramite === 'DEVUELTA' || t?.tramite === 'NEGADA' || t?.tramite === 'EN_FIRMA') {
+    const t = resultado as ReturnType<typeof decidirEnTramite> | null;
+    if (t?.resultado === 'SIGUE') {
+      if (t.activado !== null) await this.avisarPendiente(id);
+    } else if (tramite.estado === 'DEVUELTA' || tramite.estado === 'NEGADA' || tramite.estado === 'EN_FIRMA') {
       await this.avisarA(
         [tramite.radicadaPorId],
-        t.tramite === 'EN_FIRMA' ? 'Modificación lista para firma' : t.tramite === 'NEGADA' ? 'Modificación negada' : 'Modificación devuelta',
+        tramite.estado === 'EN_FIRMA'
+          ? 'Modificación lista para firma'
+          : tramite.estado === 'NEGADA'
+            ? 'Modificación negada'
+            : 'Modificación devuelta',
         `${tramite.radicado} (contrato ${tramite.contratoNumero}): ${NOMBRE_ESTADO[tramite.estado]}.`,
         tramite,
       );
-    } else if (t?.tramite === 'MINUTA') {
+    } else if (tramite.estado === 'MINUTA') {
       await this.avisarA(
         [tramite.abogadoId],
         fase === 'VISTO_BUENO' ? 'Minuta devuelta' : 'Elabora la minuta',
-        `${tramite.radicado} (contrato ${tramite.contratoNumero}): ${fase === 'VISTO_BUENO' ? 'el visto bueno devolvió la minuta' : 'la revisión quedó aprobada'}.`,
+        `${tramite.radicado} (contrato ${tramite.contratoNumero}): ${
+          fase === 'VISTO_BUENO' ? 'el visto bueno devolvió la minuta' : 'la revisión quedó aprobada'
+        }.`,
         tramite,
       );
     }
     return this.detalle(id, acceso);
   }
 
+  /**
+   * El escalón que revisa corrige un documento mientras le toca (157, como la
+   * 149 en las actividades): sube la versión nueva con una nota y sigue
+   * revisando. Solo si su escalón corrige; se le cuenta al área.
+   */
+  async corregir(id: string, dto: CorregirEnRevisionDto, archivo: ArchivoSubido, acceso: HiringAccess) {
+    let documento = '';
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirTramite(em, id, true);
+      const ronda = await this.rondaEnCurso(em, id);
+      if (!ronda) throw new ConflictException('La modificación no está en revisión ni en visto bueno');
+
+      const ocupantes = await this.cadenas.ocupantes(em, { modificacionId: id });
+      const motivo = motivoParaNoCorregirEnTramite(ronda.escalones, await this.cadenas.quien(acceso, ocupantes));
+      if (motivo) throw new ForbiddenException(motivo);
+
+      if (dto.requisitoId) {
+        const requisito = requisitosPara(await this.requisitos(em), tramite.tipos, !tramite.contratoId).find(
+          (r) => r.id === dto.requisitoId,
+        );
+        if (!requisito) throw new NotFoundException('Ese documento no se pide para esta modificación');
+        await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
+        documento = requisito.nombre;
+      } else {
+        if (!(await this.documentosVigentes(em, id, 'MINUTA')).length) {
+          throw new ConflictException('Todavía no hay minuta: elige cuál de los documentos corriges');
+        }
+        await this.guardarArchivo(em, tramite.id, 'MINUTA', 'Minuta de la modificación', archivo, acceso);
+        documento = 'Minuta de la modificación';
+      }
+      const escalon = pendienteDe(ronda.escalones)!;
+      await this.evento(
+        em,
+        tramite.id,
+        'CORREGIR_EN_REVISION',
+        acceso,
+        dto.nota.trim(),
+        { fase: ronda.fase, escalon: escalon.nombre, documento },
+        ronda.id,
+        escalon.orden,
+      );
+    });
+
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    await this.avisarA(
+      [tramite.radicadaPorId, tramite.abogadoId].filter((c) => c !== acceso.userId),
+      'Corrección en la revisión',
+      `${tramite.radicado}: ${acceso.userName} corrigió «${documento}»: ${dto.nota.trim()}`,
+      tramite,
+    );
+    return this.detalle(id, acceso);
+  }
+
   /** El área corrigió lo devuelto: la revisión empieza otra vez desde el primer escalón. */
   async reenviar(id: string, dto: ReenviarModificacionDto, acceso: HiringAccess) {
+    let estado: string | null = null;
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       await this.exigirArea(tramite, acceso);
@@ -815,33 +913,30 @@ export class TramitesModificacionService {
       );
       if (faltan.length) throw new BadRequestException(`Faltan documentos: ${faltan.join(', ')}`);
 
-      tramite.estado = 'EN_REVISION';
-      await this.guardar(em, tramite);
       await this.evento(em, tramite.id, 'REENVIAR', acceso, dto.observaciones?.trim() || null);
-      await this.abrir(em, tramite, 'REVISION', acceso);
+      estado = await this.abrirFase(em, tramite, 'REVISION', acceso);
     });
 
-    await this.avisarPendiente(id);
+    await this.trasAbrir(id, estado);
     return this.detalle(id, acceso);
   }
 
-  /** El abogado sube la minuta y la manda al visto bueno. */
+  /** Quien elabora sube la minuta y la manda al visto bueno. */
   async enviarMinuta(id: string, archivo: ArchivoSubido, observaciones: string | null, acceso: HiringAccess) {
+    let estado: string | null = null;
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       if (tramite.abogadoId !== acceso.userId && !esSuperAdmin(acceso)) {
-        throw new ForbiddenException('La minuta la elabora el abogado asignado');
+        throw new ForbiddenException('La minuta la elabora quien ocupa el puesto que la elabora');
       }
       if (tramite.estado !== 'MINUTA') throw new ConflictException('La modificación no está en la elaboración de la minuta');
 
       await this.guardarArchivo(em, tramite.id, 'MINUTA', 'Minuta de la modificación', archivo, acceso);
-      tramite.estado = 'EN_VISTO_BUENO';
-      await this.guardar(em, tramite);
       await this.evento(em, tramite.id, 'ENVIAR_MINUTA', acceso, observaciones);
-      await this.abrir(em, tramite, 'VISTO_BUENO', acceso);
+      estado = await this.abrirFase(em, tramite, 'VISTO_BUENO', acceso);
     });
 
-    await this.avisarPendiente(id);
+    await this.trasAbrir(id, estado);
     return this.detalle(id, acceso);
   }
 
@@ -1016,24 +1111,68 @@ export class TramitesModificacionService {
 
   // ---------------------------------------------------------- las rondas --
 
-  private async abrir(em: EntityManager, tramite: TramiteModificacion, fase: FaseCadenaModificacion, acceso: HiringAccess) {
-    const cadena = await em.getRepository(CadenaModificacion).findOne({ where: { fase } });
-    if (!cadena?.escalones?.length) {
-      throw new ConflictException(`La cadena de ${fase === 'REVISION' ? 'revisión' : 'visto bueno'} no está configurada`);
-    }
+  /**
+   * Abre la revisión o el visto bueno con la cadena configurada y deja el
+   * trámite en el estado que corresponde. Sin cadena para esa fase, la fase
+   * no se hace: de la revisión se pasa a la minuta y del visto bueno a la firma.
+   */
+  private async abrirFase(
+    em: EntityManager,
+    tramite: TramiteModificacion,
+    fase: FaseCadenaModificacion,
+    acceso: HiringAccess,
+  ): Promise<string> {
     await this.cancelarRonda(em, tramite.id);
+    const copia = await this.cadenas.copiaParaRonda(em, 'MOD', fase);
+    if (!copia) {
+      tramite.estado = fase === 'REVISION' ? 'MINUTA' : 'EN_FIRMA';
+      await this.guardar(em, tramite);
+      await this.evento(em, tramite.id, 'SIN_CADENA', acceso, null, { fase });
+      return tramite.estado;
+    }
+
+    tramite.estado = fase === 'REVISION' ? 'EN_REVISION' : 'EN_VISTO_BUENO';
+    await this.guardar(em, tramite);
     const anteriores = await em.getRepository(RondaModificacion).count({ where: { tramiteId: tramite.id, fase } });
-    return em.save(
+    await em.save(
       em.create(RondaModificacion, {
         tramiteId: tramite.id,
         fase,
         ronda: anteriores + 1,
         estado: 'EN_CURSO',
         escalonActual: 1,
-        escalones: abrirRonda(cadena.escalones),
+        escalones: copia.escalones,
+        cadenaId: copia.cadenaId,
+        cadenaNombre: copia.cadenaNombre,
+        permiteMismoAprobador: copia.permiteMismoAprobador,
+        alCorregir: copia.alCorregir,
+        vuelveA: [],
         iniciadaPor: acceso.userName,
       } as Partial<RondaModificacion>),
     );
+    return tramite.estado;
+  }
+
+  /** Los avisos después de abrir una fase: al escalón que espera o, si se saltó, a quien sigue. */
+  private async trasAbrir(id: string, estado: string | null) {
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    if (estado === 'EN_REVISION' || estado === 'EN_VISTO_BUENO') {
+      await this.avisarPendiente(id);
+    } else if (estado === 'MINUTA') {
+      await this.avisarA(
+        [tramite.abogadoId],
+        'Elabora la minuta',
+        `${tramite.radicado} (contrato ${tramite.contratoNumero}): elabora la minuta.`,
+        tramite,
+      );
+    } else if (estado === 'EN_FIRMA') {
+      await this.avisarA(
+        [tramite.radicadaPorId],
+        'Modificación lista para firma',
+        `${tramite.radicado} (contrato ${tramite.contratoNumero}): ${NOMBRE_ESTADO.EN_FIRMA}.`,
+        tramite,
+      );
+    }
   }
 
   private rondaEnCurso(em: EntityManager, tramiteId: string) {
@@ -1050,9 +1189,7 @@ export class TramitesModificacionService {
     const viva = await this.rondaEnCurso(em, tramiteId);
     if (!viva) return;
     viva.estado = 'CANCELADA';
-    viva.escalones = viva.escalones.map((e) =>
-      e.estado === 'PENDIENTE' || e.estado === 'BLOQUEADO' ? { ...e, estado: 'ANULADO' as const } : e,
-    );
+    viva.escalones = anularPendientes(viva.escalones);
     viva.cerradaAt = new Date();
     await em.save(viva);
   }
@@ -1067,20 +1204,27 @@ export class TramitesModificacionService {
 
   // ------------------------------------------------------- qué puede hacer --
 
-  private async accionesPara(tramite: TramiteModificacion, rondas: RondaModificacion[], acceso: HiringAccess) {
+  private async accionesPara(
+    tramite: TramiteModificacion,
+    rondas: RondaModificacion[],
+    ocupantes: PuestoDeTramite[],
+    acceso: HiringAccess,
+  ) {
     const esArea = await this.esArea(tramite, acceso);
     const asigna = esSuperAdmin(acceso) || (await this.puede(acceso, 'decidir'));
     const viva = rondas.find((r) => r.estado === 'EN_CURSO');
-    const escalon = viva?.escalones.find((e) => e.estado === 'PENDIENTE');
-    const decide =
-      !!escalon && esResponsable(escalon, { usuarioId: acceso.userId, roles: acceso.roles }, tramite);
+    const escalon = viva ? pendienteDe(viva.escalones) : undefined;
+    const quien = await this.cadenas.quien(acceso, ocupantes);
+    const decide = !!viva && leToca(viva.escalones, quien);
     const esAbogado = tramite.abogadoId === acceso.userId || esSuperAdmin(acceso);
 
     return {
       recibir: asigna && !tramite.contratoId && tramite.estado === 'RADICADA',
       rechazar: asigna && !tramite.contratoId && tramite.estado === 'RADICADA',
       asignar: asigna && !!tramite.contratoId && tramite.estado === 'RADICADA',
-      decidir: decide ? escalon!.acciones : [],
+      decidir: decide ? accionesQuePuede(viva!.escalones, viva!.permiteMismoAprobador, quien) : [],
+      ...aQuienDevuelve(decide ? escalon : undefined, viva?.escalones ?? []),
+      corregirEnRevision: decide && motivoParaNoCorregirEnTramite(viva!.escalones, quien) === null,
       escalonPendiente: escalon ? { nombre: escalon.nombre, fase: viva!.fase } : null,
       corregirDocumentos: esArea && ['RADICADA', 'DEVUELTA'].includes(tramite.estado),
       reenviar: esArea && tramite.estado === 'DEVUELTA',
@@ -1109,13 +1253,17 @@ export class TramitesModificacionService {
     const rondas = await this.dataSource.getRepository(RondaModificacion).find({
       where: { tramiteId: In(vivos.map((t) => t.id)), estado: 'EN_CURSO' },
     });
+    const ocupantes = await this.cadenas.ocupantesDeVarios('modificacion', vivos.map((t) => t.id));
 
     for (const t of vivos) {
       const esArea = t.radicadaPorId === acceso.userId;
-      const escalon = rondas.find((r) => r.tramiteId === t.id)?.escalones.find((e) => e.estado === 'PENDIENTE');
+      const ronda = rondas.find((r) => r.tramiteId === t.id);
+      const quien = ronda
+        ? await this.cadenas.quien(acceso, ocupantes.filter((o) => o.tramiteModificacionId === t.id))
+        : null;
       if (
         (asigna && t.estado === 'RADICADA') ||
-        (escalon && esResponsable(escalon, { usuarioId: acceso.userId, roles: acceso.roles }, t)) ||
+        (ronda && quien && leToca(ronda.escalones, quien)) ||
         (esArea && ['DEVUELTA', 'EN_FIRMA'].includes(t.estado)) ||
         (t.abogadoId === acceso.userId && ['MINUTA', 'PERFECCIONADA'].includes(t.estado))
       ) {
@@ -1143,6 +1291,9 @@ export class TramitesModificacionService {
     if (
       esSuperAdmin(acceso) ||
       [tramite.radicadaPorId, tramite.abogadoId, tramite.revisorId].includes(acceso.userId) ||
+      (await this.cadenas.ocupantes(this.dataSource.manager, { modificacionId: tramite.id })).some(
+        (o) => o.usuarioId === acceso.userId,
+      ) ||
       (await this.puede(acceso, 'ver')) ||
       (await this.esArea(tramite, acceso))
     ) {
@@ -1175,15 +1326,13 @@ export class TramitesModificacionService {
     const ronda = await this.dataSource
       .getRepository(RondaModificacion)
       .findOne({ where: { tramiteId: id, estado: 'EN_CURSO' } });
-    const escalon = ronda?.escalones.find((e) => e.estado === 'PENDIENTE');
+    const escalon = ronda ? pendienteDe(ronda.escalones) : undefined;
     if (!escalon) return;
 
-    const cuentas =
-      escalon.papel === 'ABOGADO'
-        ? [tramite.abogadoId]
-        : escalon.papel === 'REVISOR'
-          ? [tramite.revisorId]
-          : await this.cuentasConRoles(escalon.roles);
+    const cuentas = await this.cadenas.cuentasDelEscalon(
+      escalon,
+      await this.cadenas.ocupantes(this.dataSource.manager, { modificacionId: id }),
+    );
     await this.avisarA(
       cuentas,
       ronda!.fase === 'REVISION' ? 'Modificación por revisar' : 'Modificación por visto bueno',
@@ -1220,17 +1369,6 @@ export class TramitesModificacionService {
            ON a.rol_id = ur.id_rol AND a.activo AND a.accion = $1 AND a.tramite = 'MOD'
         WHERE COALESCE(ur.is_active, true)`,
       [accion],
-    );
-    return filas.map((f: any) => f.id);
-  }
-
-  private async cuentasConRoles(roles: string[]): Promise<string[]> {
-    if (!roles.length) return [];
-    const filas = await this.dataSource.query(
-      `SELECT DISTINCT ur.id_user::text AS id
-         FROM auth.user_roles ur JOIN auth.role r ON r.id = ur.id_rol
-        WHERE r.code = ANY($1::text[]) AND COALESCE(ur.is_active, true)`,
-      [roles],
     );
     return filas.map((f: any) => f.id);
   }

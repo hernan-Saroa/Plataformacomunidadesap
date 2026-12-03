@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Ban, Check, ExternalLink, Inbox, Lock, RotateCcw, Send, Stamp, Upload, UserCheck, X } from 'lucide-react';
+import { Ban, ExternalLink, Inbox, Lock, RotateCcw, Send, Stamp, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -10,6 +10,8 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
 import { DatosContratoPasado } from '../tramites-modificacion/ContratoPasado';
 import { faltantes } from '../shared/InfoAyuda';
+import { AsignarPuestos, CorregirEnRevision, DecidirEscalon, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { NombrePersona } from '../shared/NombrePersona';
 
 export const COLOR_ESTADO_LIQUIDACION: Record<string, string> = {
   RADICADA: 'bg-blue-50 text-blue-800 border-blue-200',
@@ -30,7 +32,9 @@ const NOMBRE_ACCION: Record<string, string> = {
   RADICAR: 'Radicó',
   RECIBIR: 'Dio por recibida',
   NO_VALIDA: 'Rechazó: proceso no válido',
-  ASIGNAR: 'Asignó al abogado',
+  ASIGNAR: 'Asignó los puestos',
+  CORREGIR_EN_REVISION: 'Corrigió un documento en la revisión',
+  SIN_CADENA: 'Sin cadena configurada: la fase se saltó',
   APROBAR: 'Aprobó',
   DEVOLVER: 'Devolvió al área',
   REENVIAR: 'Reenvió',
@@ -75,8 +79,6 @@ export function DetalleTramiteLiquidacion({
   const [error, setError] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [visto, setVisto] = useState<DocumentoVisible | null>(null);
-  const [candidatos, setCandidatos] = useState<{ id: string; nombre: string }[]>([]);
-  const [abogadoId, setAbogadoId] = useState('');
   const [archivo, setArchivo] = useState<File | null>(null);
   const [pazYSalvoArchivo, setPazYSalvoArchivo] = useState<File | null>(null);
   const [firma, setFirma] = useState({ tipo: 'BILATERAL' as 'BILATERAL' | 'UNILATERAL', fechaActa: hoyEnBogota(), pazYSalvo: false });
@@ -96,12 +98,6 @@ export function DetalleTramiteLiquidacion({
       })
       .catch((err: any) => setError(err.message));
   }, [id, inicial]);
-
-  useEffect(() => {
-    if (t?.acciones.asignar && !candidatos.length) {
-      contratacionService.candidatosLiquidacion(t.clase).then(setCandidatos).catch(() => undefined);
-    }
-  }, [t?.acciones.asignar]);
 
   const hacer = async (accion: () => Promise<TramiteLiquidacionDetalle>, exito: string) => {
     setOcupado(true);
@@ -127,23 +123,8 @@ export function DetalleTramiteLiquidacion({
   const ver = (d: DocumentoTramiteLiquidacion) =>
     setVisto({ nombre: d.archivoNombreOriginal ?? d.nombre, descargaUrl: d.archivoUrl, detalle: `${d.subidoPor ?? ''} · ${momento(d.createdAt)}` });
 
-  const decidir = async (accion: 'APROBAR' | 'DEVOLVER') => {
-    let observaciones: string | undefined;
-    if (accion === 'DEVOLVER') {
-      const motivo = await dialogo.pedirMotivo({
-        titulo: 'Devolver',
-        descripcion:
-          a.escalonPendiente?.fase === 'VISTO_BUENO'
-            ? 'Vuelve al abogado para ajustar el acta.'
-            : 'Vuelve al área para que corrija; al reenviarla, la revisión empieza otra vez con el abogado.',
-        etiqueta: 'Qué hay que corregir',
-        confirmar: 'Devolver',
-      });
-      if (!motivo) return;
-      observaciones = motivo;
-    }
-    await hacer(() => contratacionService.decidirLiquidacion(t.id, accion, observaciones), accion === 'APROBAR' ? 'Aprobado' : 'Devuelta');
-  };
+  const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
+    hacer(() => contratacionService.decidirLiquidacion(t.id, accion, observaciones, devolverA), accion === 'APROBAR' ? 'Aprobado' : 'Devuelta');
 
   const devolverAlArea = async () => {
     const motivo = await dialogo.pedirMotivo({
@@ -220,7 +201,7 @@ export function DetalleTramiteLiquidacion({
   const algoMeToca =
     !!a.recibir ||
     !!a.rechazar ||
-    a.asignar || a.devolverAlArea || a.decidir.length > 0 || a.reenviar || a.enviarActa || a.perfeccionar || a.publicar || a.cerrarEnSecop;
+    a.asignar || a.devolverAlArea || a.decidir.length > 0 || a.corregirEnRevision || a.reenviar || a.enviarActa || a.perfeccionar || a.publicar || a.cerrarEnSecop;
 
   const camposSecop = (prefijo: string) => (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -267,10 +248,11 @@ export function DetalleTramiteLiquidacion({
           </p>
         )}
         <p className="text-[11.5px] text-slate-500 m-0">
-          Radicada por {t.radicadaPor} el {momento(t.radicadaAt)}
-          {t.liderNombre ? ` · ${cierre ? 'asignó' : 'líder'} ${t.liderNombre}` : ''}
-          {t.abogadoNombre ? ` · abogado ${t.abogadoNombre}` : ''}
+          Radicada por <NombrePersona correo={t.radicadaPor} /> el {momento(t.radicadaAt)}
+          {t.liderNombre ? ` · asignó ${t.liderNombre}` : ''}
+          {!t.puestos?.length && t.abogadoNombre ? ` · abogado ${t.abogadoNombre}` : ''}
         </p>
+        <PuestosDelTramite puestos={t.puestos} />
         {t.observaciones && <p className="text-[12px] text-slate-700 m-0 whitespace-pre-line">{t.observaciones}</p>}
         {t.motivoCierre && <Aviso tono="error" titulo={t.estadoNombre}>{t.motivoCierre}</Aviso>}
         {t.notaRecibido && <Aviso tono="ok" titulo="Nota de Contratación">{t.notaRecibido}</Aviso>}
@@ -315,50 +297,38 @@ export function DetalleTramiteLiquidacion({
           )}
 
           {a.asignar && (
-            <div className="space-y-2">
-              <p className="text-[11.5px] text-slate-600 m-0">
-                {cierre
-                  ? 'Elige al abogado que revisa y cierra en SECOP II, o devuélvelo al área.'
-                  : 'Elige al abogado. Quedas como la líder: revisas después del abogado y das el primer visto bueno.'}
-              </p>
-              <div className="max-w-sm">
-                <Etiqueta htmlFor="liq-abogado" obligatorio>Abogado</Etiqueta>
-                <select id="liq-abogado" className={campo} value={abogadoId} onChange={(e) => setAbogadoId(e.target.value)}>
-                  <option value="">Elige…</option>
-                  {candidatos.map((c) => (
-                    <option key={c.id} value={c.id}>{c.nombre}</option>
-                  ))}
-                </select>
-              </div>
-              <Boton
-                icono={<UserCheck className="w-3.5 h-3.5" />}
-                disabled={ocupado || !abogadoId}
-                falta={faltantes([!!abogadoId, 'Elegir el abogado'])}
-                onClick={() => hacer(() => contratacionService.asignarLiquidacion(t.id, abogadoId), 'Asignada; pasa a revisión')}
-              >
-                Asignar
-              </Boton>
-            </div>
+            <AsignarPuestos
+              cargar={() => contratacionService.candidatosLiquidacion(t.clase)}
+              ocupado={ocupado}
+              onAsignar={(asignaciones) => hacer(() => contratacionService.asignarLiquidacion(t.id, asignaciones), 'Asignada')}
+            />
           )}
 
           {a.decidir.length > 0 && a.escalonPendiente && (
-            <div className="space-y-2">
-              <p className="text-[11.5px] text-slate-600 m-0">
-                {a.escalonPendiente.fase === 'REVISION' ? 'Revisión' : 'Visto bueno del acta'} · escalón «{a.escalonPendiente.nombre}»
-              </p>
-              <div className="flex gap-2 flex-wrap">
-                {a.decidir.includes('APROBAR') && (
-                  <Boton icono={<Check className="w-3.5 h-3.5" />} disabled={ocupado} onClick={() => decidir('APROBAR')}>
-                    {a.escalonPendiente.fase === 'VISTO_BUENO' ? 'Dar visto bueno' : 'Aprobar'}
-                  </Boton>
-                )}
-                {a.decidir.includes('DEVOLVER') && (
-                  <BotonSecundario icono={<RotateCcw className="w-3.5 h-3.5" />} disabled={ocupado} onClick={() => decidir('DEVOLVER')}>
-                    Devolver
-                  </BotonSecundario>
-                )}
-              </div>
-            </div>
+            <DecidirEscalon
+              acciones={a.decidir}
+              escalon={a.escalonPendiente.nombre}
+              fase={a.escalonPendiente.fase}
+              devuelveAlQueEnvio={a.devuelveAlQueEnvio}
+              devuelveAEscalones={a.devuelveAEscalones}
+              alQueEnvio={a.escalonPendiente.fase === 'REVISION' ? 'El área (vuelve a radicar)' : `Quien ajusta el acta${t.abogadoNombre ? ` (${t.abogadoNombre})` : ''}`}
+              ocupado={ocupado}
+              onDecidir={decidir}
+              pedirMotivoNegar={async () => null}
+            />
+          )}
+
+          {a.corregirEnRevision && (
+            <CorregirEnRevision
+              ocupado={ocupado}
+              documentos={[
+                ...(otrosDocumentos.some((d) => d.clase === 'ACTA' && d.vigente) ? [{ id: null, nombre: 'Acta de liquidación' }] : []),
+                ...t.requisitos.filter((r) => r.documento).map((r) => ({ id: r.id, nombre: r.nombre })),
+              ]}
+              onCorregir={(nota, archivo, requisitoId) =>
+                hacer(() => contratacionService.corregirLiquidacion(t.id, nota, archivo, requisitoId), 'Corrección cargada; se le avisó al área')
+              }
+            />
           )}
 
           {a.cerrarEnSecop && (
@@ -510,32 +480,7 @@ export function DetalleTramiteLiquidacion({
 
       {t.rondas.length > 0 && (
         <Tarjeta titulo={viva ? `${viva.fase === 'REVISION' ? 'Revisión' : 'Visto bueno'} en curso` : 'Revisiones'}>
-          {[...t.rondas].reverse().map((r) => (
-            <div key={r.id} className="space-y-1">
-              <p className="text-[11px] font-bold text-slate-500 m-0">
-                {r.fase === 'REVISION' ? 'Revisión' : 'Visto bueno'} · ronda {r.ronda} · {r.estado.toLowerCase().replace('_', ' ')}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {r.escalones.map((e) => (
-                  <span
-                    key={e.orden}
-                    className={`text-[11px] px-2 py-0.5 rounded-full border ${
-                      e.estado === 'APROBADO'
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                        : e.estado === 'PENDIENTE'
-                          ? 'bg-amber-50 border-amber-200 text-amber-800'
-                          : e.estado === 'DEVUELTO'
-                            ? 'bg-red-50 border-red-200 text-red-800'
-                            : 'bg-slate-50 border-slate-200 text-slate-500'
-                    }`}
-                  >
-                    {e.orden}. {e.nombre} · {e.estado.toLowerCase()}
-                    {e.decididoPor ? ` · ${e.decididoPor}` : ''}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ))}
+          <RondasDelTramite rondas={t.rondas} />
         </Tarjeta>
       )}
 

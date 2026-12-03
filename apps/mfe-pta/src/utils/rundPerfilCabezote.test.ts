@@ -191,8 +191,11 @@ describe('Clase de docente en el cabezote: Planta o Cátedra', () => {
     expect(clase({ claseDocente: 'Cátedra' }).valor).toBe('Cátedra');
   });
 
-  it('si el servidor no la trae, la deduce de las horas PTA: mayores que 0 es planta', () => {
-    expect(clase({ horas_programables: 800 }).valor).toBe('Planta');
+  it('si el servidor no la trae, la deduce de la dedicación y las horas PTA', () => {
+    expect(clase({ dedicacion_codigo: 'TC', horas_programables: 800 }).valor).toBe('Planta');
+    expect(clase({ dedicacion: 'Tiempo Completo', horas_programables: 720 }).valor).toBe('Planta');
+    expect(clase({ dedicacion_codigo: 'MT', horas_programables: 800 }).valor).toBe('Cátedra');
+    expect(clase({ dedicacion_codigo: 'TC', horas_programables: 400 }).valor).toBe('Cátedra');
     expect(clase({ horas_programables: 0 }).valor).toBe('Cátedra');
   });
 

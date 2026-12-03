@@ -303,6 +303,7 @@ export function PanelPublicacionPliego({ procesoId, onCambio }: Props) {
                 className={campo}
               />
               <BotonSecundario
+                peligro
                 disabled={trabajando || !motivo.trim()}
                 falta={faltantes([!!motivo.trim(), 'Escribir el motivo de la anulación'])}
                 onClick={async () => {

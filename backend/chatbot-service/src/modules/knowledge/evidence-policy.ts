@@ -1,32 +1,36 @@
 import type { DocumentSource } from '../isolucion/isolucion.service';
-import { searchTerms } from '../isolucion/isolucion.service';
 import { normalizePolicyText, unsafeAssistantText } from '../chat/content-policy';
+import { documentCode } from '../chat/query-language';
+import { documentTokens, evidenceTerms, termMatches } from '../isolucion/document-query';
 
-const generic = new Set(('objetivo objetivos alcance requisitos soportes pasos plazos plazo tiempo dias fecha version codigo ' +
-  'procedimiento procedimientos proceso procesos formato formatos documental documentales certificado certificacion certific ' +
-  'actual vigente realiza realizar actividades explica explicar dime indica detalle detalles otra otro anterior segun isolucion esap').split(' '));
-
-export function relevantSources(question: string, sources: DocumentSource[]): DocumentSource[] {
-  const terms = searchTerms(question).filter((word) => !generic.has(word));
-  const code = terms.find((word) => /^[a-z]{2,5}-[a-z]{1,5}-\d{2,5}$/.test(word));
+export function relevantSources(question: string, sources: DocumentSource[], requireScopeEvidence = false): DocumentSource[] {
+  const terms = evidenceTerms(question);
+  const code = terms.find((word) => documentCode.test(word));
   const travel = terms.length === 2 && terms.includes('viatic') && terms.includes('comision');
+  const laborCertificate = terms.includes('certific') && terms.includes('labor');
   return sources.filter((source) => {
     if (unsafeAssistantText(source.titulo + '\n' + source.extracto)) return false;
     if (code) return normalizePolicyText(source.codigo || source.id) === code;
     if (!terms.length) return false;
-    const title = normalizePolicyText([source.titulo, source.proceso, source.codigo].filter(Boolean).join(' '));
-    const tokens = title.split(/[^a-z0-9]+/);
-    const matches = terms.filter((term) => {
-      const stem = term.length > 5 ? term.replace(/(?:es|s)$/, '') : term;
-      return tokens.some((word) => word.startsWith(stem));
+    if (laborCertificate && /\b(?:cetil|pensional\w*|pensiones?|tiempo laborado)\b/.test(normalizePolicyText(source.titulo))) return false;
+    const tokens = documentTokens([source.titulo, source.proceso, source.codigo].filter(Boolean).join(' '));
+    const words = ` ${tokens.join(' ')} `;
+    const matches = terms.filter((term) => termMatches(term, tokens, words)).length;
+    if (!requireScopeEvidence && (travel ? matches > 0 : matches >= Math.ceil(terms.length * 2 / 3))) return true;
+    if ((terms.length > 1 || terms[0].length >= 7) && terms.every((term) => termMatches(term, tokens, words, true))) return true;
+    if (terms.length < 2) return false;
+    return source.extracto.split(/[\n.!?]+/).some((passage) => {
+      const tokens = documentTokens(passage);
+      const words = ` ${tokens.join(' ')} `;
+      return terms.every((term) => termMatches(term, tokens, words));
     });
-    return travel ? matches.length > 0 : matches.length >= Math.ceil(terms.length * 2 / 3);
   });
 }
 
 export function cleanEvidenceExcerpt(value: string): string {
   // Los destinos navegables los añade el servidor desde la fuente, nunca el texto.
-  return value.replace(/https?:\/\/[^\s<>\])]+/gi, '[enlace en el documento]');
+  return value.replace(/\[([^\]\n]+)\]\([^\s)]+\)/g, '$1')
+    .replace(/https?:\/\/[^\s<>\]]+/gi, '[enlace en el documento]');
 }
 
 export function safeGeneratedAnswer(answer: string, sources: DocumentSource[], cited: string[]): boolean {

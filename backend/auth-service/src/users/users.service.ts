@@ -38,16 +38,28 @@ export class UsersService {
   async findByUsername(username: string): Promise<User | null> {
     return this.userRepo.findOne({
       where: { username },
-      relations: ['person', 'roles', 'roles.permissions']
+      relations: [
+        'person',
+        'person.dependencia',
+        'person.cargo',
+        'roles',
+        'roles.permissions',
+      ],
     });
   }
 
   async findByEmail(email: string): Promise<User | null> {
     return this.userRepo.findOne({
       where: {
-        person: { email }
+        person: { email },
       },
-      relations: ['person', 'roles', 'roles.permissions']
+      relations: [
+        'person',
+        'person.dependencia',
+        'person.cargo',
+        'roles',
+        'roles.permissions',
+      ],
     });
   }
 
@@ -793,6 +805,8 @@ export class UsersService {
     }
 
     user.password_hash = await bcrypt.hash(newPassword, 10);
+    user.password_temp = false;
+    user.password_changed_at = new Date();
     await this.userRepo.save(user);
   }
 
@@ -803,6 +817,8 @@ export class UsersService {
     }
 
     user.password_hash = await bcrypt.hash(newPassword, 10);
+    user.password_temp = false;
+    user.password_changed_at = new Date();
     await this.userRepo.save(user);
   }
 
@@ -958,6 +974,57 @@ export class UsersService {
             AND p.code = :permissionCode
         )`,
         { permissionCode: code.trim() },
+      )
+      .distinct(true)
+      .orderBy('person.first_name', 'ASC')
+      .addOrderBy('person.last_name', 'ASC')
+      .getMany();
+  }
+
+  /**
+   * Devuelve los usuarios activos que tengan al menos un rol activo cuya clave
+   * coincida por `code` (insensible a mayúsculas) o por `id` (UUID).
+   * Incluye dependencia y cargo para los selectores de responsables.
+   */
+  async findUsersByRoleKeys(roleKeys: string[]): Promise<User[]> {
+    const cleaned = Array.from(
+      new Set(
+        (roleKeys || [])
+          .map((key) => String(key ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
+    if (cleaned.length === 0) {
+      return [];
+    }
+
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const upperCodes = cleaned.map((k) => k.toUpperCase());
+    const uuidIds = cleaned.filter((k) => uuidRegex.test(k));
+
+    const matchCondition =
+      uuidIds.length > 0
+        ? `(UPPER(COALESCE(r.code, '')) IN (:...upperCodes) OR r.id IN (:...uuidIds))`
+        : `UPPER(COALESCE(r.code, '')) IN (:...upperCodes)`;
+
+    return this.userRepo
+      .createQueryBuilder('user')
+      .leftJoinAndSelect('user.person', 'person')
+      .leftJoinAndSelect('person.dependencia', 'dependencia')
+      .leftJoinAndSelect('person.cargo', 'cargo')
+      .leftJoinAndSelect('user.roles', 'roles')
+      .where('user.is_active = :active', { active: true })
+      .andWhere(
+        `EXISTS (
+          SELECT 1
+          FROM auth.user_roles ur
+          INNER JOIN auth.role r ON r.id = ur.id_rol
+          WHERE ur.id_user = "user".id_user
+            AND COALESCE(ur.is_active, true) = true
+            AND r.is_active = true
+            AND ${matchCondition}
+        )`,
+        uuidIds.length > 0 ? { upperCodes, uuidIds } : { upperCodes },
       )
       .distinct(true)
       .orderBy('person.first_name', 'ASC')
@@ -1467,6 +1534,8 @@ export class UsersService {
     }
 
     user.password_hash = await bcrypt.hash(newPassword, 10);
+    user.password_temp = false;
+    user.password_changed_at = new Date();
     await this.userRepo.save(user);
   }
 }

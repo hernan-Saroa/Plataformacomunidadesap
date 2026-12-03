@@ -1,16 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowDown, ArrowUp, Check, FileText, ListOrdered, Pencil, Plus, Trash2, Undo2, X } from 'lucide-react';
+import { AlertTriangle, Check, FileText, Pencil, Plus, Trash2, Undo2, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
-import {
-  AccionModificacion,
-  CadenaModificacionConfig,
-  DocumentoRequeridoConfig,
-  EfectoModificacion,
-  EscalonModificacion,
-  TipoModificacionConfigurable,
-} from '../../types';
+import { DocumentoRequeridoConfig, EfectoModificacion, TipoModificacionConfigurable } from '../../types';
 import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 const campo =
@@ -50,7 +43,8 @@ const VACIO: Borrador = { codigo: '', nombre: '', descripcion: '', efecto: 'OTRO
 const VAN_SOLOS: EfectoModificacion[] = ['SUSPENSION', 'REANUDACION', 'TERMINACION_ANTICIPADA'];
 
 /**
- * Tipos de modificación, sus documentos y las dos cadenas (150).
+ * Tipos de modificación y sus documentos (150). La revisión y el visto bueno
+ * se eligen en Configuración › Trámites (157).
  *
  * Un tipo nuevo se crea aquí sin migración, pero su efecto sale de una lista
  * cerrada: es lo único que el código sabe aplicarle al contrato. Los documentos
@@ -60,8 +54,6 @@ const VAN_SOLOS: EfectoModificacion[] = ['SUSPENSION', 'REANUDACION', 'TERMINACI
 export function TiposDeModificacion() {
   const [tipos, setTipos] = useState<TipoModificacionConfigurable[]>([]);
   const [documentos, setDocumentos] = useState<DocumentoRequeridoConfig[]>([]);
-  const [cadenas, setCadenas] = useState<CadenaModificacionConfig[]>([]);
-  const [roles, setRoles] = useState<{ code: string; name: string }[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
@@ -75,14 +67,10 @@ export function TiposDeModificacion() {
     Promise.all([
       contratacionService.tiposModificacion(),
       contratacionService.documentosRequeridos('9.5'),
-      contratacionService.cadenasModificacion(),
-      contratacionService.rolesAprobadores().catch(() => []),
     ])
-      .then(([t, d, c, r]) => {
+      .then(([t, d]) => {
         setTipos(t);
         setDocumentos(d);
-        setCadenas(c);
-        setRoles(r);
         setError(null);
       })
       .catch((err: any) => setError(err.message))
@@ -417,168 +405,6 @@ export function TiposDeModificacion() {
         </p>
         <div className="rounded-lg border border-gray-200 bg-white px-3.5 py-3">{listaDocumentos(null)}</div>
       </section>
-
-      {cadenas.map((c) => (
-        <EditorCadena key={c.fase} cadena={c} roles={roles} onGuardada={leer} />
-      ))}
     </div>
-  );
-}
-
-const ACCIONES: { valor: AccionModificacion; nombre: string }[] = [
-  { valor: 'APROBAR', nombre: 'Aprobar' },
-  { valor: 'DEVOLVER', nombre: 'Devolver' },
-  { valor: 'NEGAR', nombre: 'Negar' },
-];
-
-/** Una de las dos cadenas: quién decide cada escalón y qué puede hacer. */
-function EditorCadena({
-  cadena,
-  roles,
-  onGuardada,
-}: {
-  cadena: CadenaModificacionConfig;
-  roles: { code: string; name: string }[];
-  onGuardada: () => void;
-}) {
-  const [escalones, setEscalones] = useState<EscalonModificacion[]>(cadena.escalones);
-  const [guardando, setGuardando] = useState(false);
-  useEffect(() => setEscalones(cadena.escalones), [cadena]);
-
-  const titulo = cadena.fase === 'REVISION' ? 'Cadena de revisión' : 'Cadena de visto bueno';
-  const ayuda =
-    cadena.fase === 'REVISION'
-      ? 'Revisa lo radicado. Si devuelve, va al área; al reenviar empieza otra vez desde el primer escalón. Aprobada, el abogado elabora la minuta.'
-      : 'Revisa la minuta. Si devuelve, va al abogado. Aprobada, pasa a firma del área.';
-
-  const cambiar = (i: number, cambio: Partial<EscalonModificacion>) =>
-    setEscalones((lista) => lista.map((e, j) => (j === i ? { ...e, ...cambio } : e)));
-  const mover = (i: number, d: number) =>
-    setEscalones((lista) => {
-      const copia = [...lista];
-      const [e] = copia.splice(i, 1);
-      copia.splice(i + d, 0, e);
-      return copia;
-    });
-
-  const guardar = async () => {
-    setGuardando(true);
-    try {
-      await contratacionService.guardarCadenaModificacion(cadena.fase, escalones);
-      toast.success('Cadena guardada; las modificaciones que ya están en curso siguen con la anterior');
-      onGuardada();
-    } catch (err: any) {
-      toast.error(err.message);
-    } finally {
-      setGuardando(false);
-    }
-  };
-
-  return (
-    <section className="space-y-2">
-      <div className="flex items-center gap-2">
-        <ListOrdered className="w-4 h-4 text-[#003DA5]" />
-        <h3 className="text-[13px] font-extrabold text-slate-800 m-0">{titulo}</h3>
-        {!cadena.confirmado && <span className="text-[10px] font-bold text-amber-700">propuesta sin confirmar</span>}
-      </div>
-      <p className="text-[11.5px] text-slate-500 m-0">{ayuda}</p>
-      <div className="rounded-lg border border-gray-200 bg-white divide-y divide-gray-100">
-        {escalones.map((e, i) => (
-          <div key={i} className="px-3.5 py-3 space-y-2">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[11px] font-black text-slate-500 w-5">{i + 1}.</span>
-              <input
-                aria-label={`Nombre del escalón ${i + 1}`}
-                value={e.nombre}
-                onChange={(ev) => cambiar(i, { nombre: ev.target.value })}
-                className={`${campo} flex-1`}
-                style={{ minWidth: 160 }}
-              />
-              <select
-                aria-label={`Quién decide el escalón ${i + 1}`}
-                value={e.papel ?? 'ROL'}
-                onChange={(ev) =>
-                  cambiar(i, { papel: ev.target.value === 'ROL' ? null : (ev.target.value as 'ABOGADO' | 'REVISOR') })
-                }
-                className={campo}
-                style={{ width: 220 }}
-              >
-                <option value="ABOGADO">El abogado asignado</option>
-                <option value="REVISOR">El revisor asignado</option>
-                <option value="ROL">Quien tenga un rol</option>
-              </select>
-              <button type="button" aria-label="Subir" className={botonEnlace} disabled={i === 0} onClick={() => mover(i, -1)}>
-                <ArrowUp className="w-3.5 h-3.5" />
-              </button>
-              <button type="button" aria-label="Bajar" className={botonEnlace} disabled={i === escalones.length - 1} onClick={() => mover(i, 1)}>
-                <ArrowDown className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label="Quitar escalón"
-                className={botonEnlace}
-                disabled={escalones.length === 1}
-                onClick={() => setEscalones((l) => l.filter((_, j) => j !== i))}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            {e.papel === null && (
-              <div className="flex flex-wrap gap-x-4 gap-y-1.5 pl-7">
-                {roles.map((r) => (
-                  <label key={r.code} className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={e.roles.includes(r.code)}
-                      onChange={() =>
-                        cambiar(i, {
-                          roles: e.roles.includes(r.code) ? e.roles.filter((x) => x !== r.code) : [...e.roles, r.code],
-                        })
-                      }
-                      className="w-4 h-4 rounded border-gray-300 text-[#003DA5] focus:ring-[#003DA5]"
-                    />
-                    <span className="text-[11.5px] text-slate-700">{r.name}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-            <div className="flex flex-wrap gap-x-4 gap-y-1.5 pl-7">
-              {ACCIONES.map((a) => (
-                <label key={a.valor} className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={e.acciones.includes(a.valor)}
-                    disabled={a.valor === 'APROBAR'}
-                    onChange={() =>
-                      cambiar(i, {
-                        acciones: e.acciones.includes(a.valor)
-                          ? e.acciones.filter((x) => x !== a.valor)
-                          : [...e.acciones, a.valor],
-                      })
-                    }
-                    className="w-4 h-4 rounded border-gray-300 text-[#003DA5] focus:ring-[#003DA5]"
-                  />
-                  <span className="text-[11.5px] text-slate-700">{a.nombre}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className="flex gap-2">
-        <button
-          type="button"
-          className={botonEnlace}
-          onClick={() =>
-            setEscalones((l) => [...l, { nombre: `Escalón ${l.length + 1}`, papel: null, roles: [], acciones: ['APROBAR', 'DEVOLVER'] }])
-          }
-        >
-          <Plus className="w-3.5 h-3.5" /> Agregar escalón
-        </button>
-        <button type="button" className={botonPrimario} disabled={guardando} onClick={guardar}>
-          <Check className="w-3.5 h-3.5" /> Guardar la cadena
-        </button>
-      </div>
-    </section>
   );
 }

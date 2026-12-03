@@ -44,7 +44,7 @@ describe('Unicode en archivos y textos RUND', () => {
 });
 
 describe('Carga CSV sin corromper tildes', () => {
-  const csv = 'DOCUMENTO_IDENTIDAD,NOMBRE_COMPLETO,VINCULACIÓN,TITULO_PREGRADO\n123456,José Muñoz,Planta,Administración Pública';
+  const csv = 'DOCUMENTO_IDENTIDAD,NOMBRE_COMPLETO,VINCULACIÓN,TITULO_PREGRADO\n00012345678901234567,José Muñoz,Planta,Administración Pública';
   const encodings = [
     ['UTF-8 sin BOM', Buffer.from(csv, 'utf8')],
     ['UTF-8 con BOM', Buffer.from('\ufeff' + csv, 'utf8')],
@@ -58,6 +58,7 @@ describe('Carga CSV sin corromper tildes', () => {
     (controller as any).service = service;
     await controller.bulkUpload({ buffer, originalname: 'Convocatoria Formación.csv' } as Express.Multer.File, {}, { user: { userId: 'actor' }, headers: {} }, 'true');
     expect(service.bulkUpsert.mock.calls[0][0]).toEqual([expect.objectContaining({
+      DOCUMENTO_IDENTIDAD: '00012345678901234567',
       NOMBRE_COMPLETO: 'José Muñoz', VINCULACIÓN: 'Planta', VINCULACION: 'Planta', TITULO_PREGRADO: 'Administración Pública',
     })]);
   });

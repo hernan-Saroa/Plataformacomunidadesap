@@ -532,6 +532,24 @@ export function AprobacionDeLaActividad({
   // devuelta hay que decirle qué corregir.
   /** La retiró quien la envió: vuelve a borrador con su trabajo intacto. */
   const retirada = a.estado === 'BORRADOR' && a.ronda?.estado === 'RETIRADA' && a.esMia;
+
+  /*
+   * Sin enviar todavía y sin nada que corregir, esto es solo un dato: quién la
+   * aprobará. En tarjeta, encima del formulario, se leía antes que el trabajo
+   * mismo y empujaba la actividad hacia abajo; en una línea basta.
+   */
+  if (a.estado === 'BORRADOR' && !retirada && !a.revisiones.length) {
+    return (
+      <p className="flex items-start gap-1.5 text-[11.5px] text-slate-600 m-0 mb-3 px-1">
+        <ClipboardCheck className="w-3.5 h-3.5 flex-shrink-0 mt-px text-slate-400" aria-hidden="true" />
+        <span>
+          <strong className="font-bold text-slate-700">Requiere aprobación.</strong> {quien} Se envía sola
+          al registrar la actividad.
+        </span>
+      </p>
+    );
+  }
+
   return marco(
     a.estado === 'DEVUELTO' ? 'aviso' : 'neutro',
     <>

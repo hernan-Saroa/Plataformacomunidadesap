@@ -272,6 +272,20 @@ describe('situación del proceso · lo que sigue', () => {
     expect(situacionDelProceso({ pasos }).momento).toBe('ejecucion');
   });
 
+  it('con el expediente archivado está terminado aunque el seguimiento siga abierto', () => {
+    // Era CTO-2026-19137: «Cerrado» en Expedientes y «Contrato en ejecución» en Procesos.
+    const pasos = [
+      paso('3.1', { estado: 'APROBADO' }),
+      paso('9.1', { estado: 'APROBADO' }),
+      paso('9.2', { estado: 'BORRADOR' }),
+      paso('10.4', { estado: 'APROBADO' }),
+    ];
+
+    const s = situacionDelProceso({ pasos });
+    expect(s.momento).toBe('terminado');
+    expect(s.teToca).toBe(false);
+  });
+
   it('el último movimiento es la fecha más reciente del flujo', () => {
     const pasos = flujo({ '3.1': 'APROBADO' });
     pasos[0] = { ...pasos[0], actualizadoEn: '2026-09-01T10:00:00Z' };

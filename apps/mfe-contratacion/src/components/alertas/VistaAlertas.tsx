@@ -20,6 +20,7 @@ import { PERMISOS } from '../../auth/permisos';
 import { useAlcance } from '../../auth/alcance';
 import { ParametrosAlertas } from './ParametrosAlertas';
 import { CorreosInstitucionales } from './CorreosInstitucionales';
+import { ModuleHeader } from '../shared/ModuleHeader';
 
 const RASGOS: Record<
   AlertaVencimiento['tipo'],
@@ -99,52 +100,37 @@ export function VistaAlertas({ onAbrir }: Props = {}) {
 
   return (
     <div className="space-y-4">
-      <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-        <div className="flex items-start gap-3">
-          <span
-            className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0"
-            style={{ backgroundColor: '#DC262615' }}
-          >
-            <BellRing className="w-5 h-5" style={{ color: '#DC2626' }} aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="text-base font-bold m-0" style={{ color: '#DC2626' }}>
-              Alertas
-            </h2>
-            <p className="text-[12.5px] text-slate-600 m-0 mt-0.5 leading-relaxed">
-              Lo que te espera: pólizas, CDP, registros presupuestales y plazos de
-              liquidación por vencer, y las actividades que te toca aprobar. Lo más urgente
-              arriba.
-            </p>
-          </div>
-        </div>
-
-        {puedeConfigurar && (
-          <div className="mt-4 pt-4 border-t border-gray-100 flex items-center gap-2 flex-wrap">
-            {(
-              [
-                ['pendientes', 'Pendientes'],
-                ['configuracion', 'Configuración'],
-              ] as const
-            ).map(([id, etiqueta]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setPestana(id)}
-                aria-pressed={pestana === id}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors
-                  focus:outline-none focus-visible:ring-2 focus-visible:ring-[#DC2626]/40 ${
-                    pestana === id
-                      ? 'bg-red-50 border-red-200 text-red-700'
-                      : 'bg-white border-gray-200 text-slate-600 hover:border-slate-300'
-                  }`}
-              >
-                {etiqueta}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      <ModuleHeader
+        title="Alertas"
+        subtitle="Pólizas, CDP, registros presupuestales y plazos por vencer, y las actividades que te toca aprobar. Lo más urgente arriba"
+        icon={<BellRing className="w-5 h-5" />}
+        customActions={
+          puedeConfigurar ? (
+            // Mismo selector que Lista / Tablero en Procesos.
+            <div className="flex items-center gap-0.5 bg-slate-100 rounded-lg p-0.5" role="group" aria-label="Vista de alertas">
+              {(
+                [
+                  ['pendientes', 'Pendientes'],
+                  ['configuracion', 'Configuración'],
+                ] as const
+              ).map(([id, etiqueta]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setPestana(id)}
+                  aria-pressed={pestana === id}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-[#003DA5] ${
+                      pestana === id ? 'bg-white text-[#003DA5] shadow-sm' : 'text-gray-500 hover:text-gray-700'
+                    }`}
+                >
+                  {etiqueta}
+                </button>
+              ))}
+            </div>
+          ) : undefined
+        }
+      />
 
       {pestana === 'configuracion' && puedeConfigurar ? (
         <>
@@ -307,9 +293,11 @@ function Fila({
 
       <div className="text-right flex-shrink-0">
         <span
+          /* La aprobación no vence, pero tampoco está «bien»: en verde, «Esperando
+             33 días» parecía una buena noticia. Va en neutro. */
           className={`block text-[12px] font-bold ${
             esAprobacion
-              ? 'text-emerald-700'
+              ? 'text-slate-600'
               : esDevolucion
                 ? 'text-amber-700'
                 : vencido

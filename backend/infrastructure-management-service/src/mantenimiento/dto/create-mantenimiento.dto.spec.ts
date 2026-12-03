@@ -2,6 +2,7 @@ import { validate, validateSync } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import {
   CreateMantenimientoDto,
+  CreateMantenimientoPublicoDto,
   UpdateMantenimientoEstadoDto,
 } from './create-mantenimiento.dto';
 
@@ -115,5 +116,38 @@ describe('UpdateMantenimientoEstadoDto validaciones', () => {
       }),
     );
     expect(res.some((e) => e.property === 'estado')).toBe(true);
+  });
+});
+
+describe('CreateMantenimientoPublicoDto validaciones de radicación sin login', () => {
+  const validarPublico = (obj: any) =>
+    validate(plainToInstance(CreateMantenimientoPublicoDto, obj));
+
+  const validoPublico = {
+    ...valido,
+    solicitanteNombre: 'María Fernanda Gómez Castro',
+    solicitanteEmail: 'maria.gomez@esap.edu.co',
+  };
+
+  it('pasa cuando incluye nombre completo y correo institucional @esap.edu.co', async () => {
+    const errores = await validarPublico(validoPublico);
+    expect(errores).toHaveLength(0);
+  });
+
+  it('rechaza correos que no pertenecen al dominio @esap.edu.co', async () => {
+    const errores = await validarPublico({
+      ...validoPublico,
+      solicitanteEmail: 'externo@gmail.com',
+    });
+    expect(errores.some((e) => e.property === 'solicitanteEmail')).toBe(true);
+  });
+
+  it('rechaza nombre demasiado corto (< 5 caracteres) o vacío', async () => {
+    const [corto, vacio] = await Promise.all([
+      validarPublico({ ...validoPublico, solicitanteNombre: 'Ana' }),
+      validarPublico({ ...validoPublico, solicitanteNombre: '' }),
+    ]);
+    expect(corto.some((e) => e.property === 'solicitanteNombre')).toBe(true);
+    expect(vacio.some((e) => e.property === 'solicitanteNombre')).toBe(true);
   });
 });

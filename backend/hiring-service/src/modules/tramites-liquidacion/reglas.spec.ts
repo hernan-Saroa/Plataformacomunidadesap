@@ -1,22 +1,16 @@
 import {
-  abrirRonda,
   CAUSAL_PSPAG,
   claseDelContrato,
-  esResponsable,
   finDelPlazo,
   porQueSigueVigente,
   etapa10Abierta,
   faltanDeLaEtapa9,
-  motivoParaNoDecidir,
   PasoDeLaEtapa9,
   radicadoDe,
   requisitosPara,
   requisitosQueFaltan,
-  trasDecidir,
-  validarCadena,
 } from './reglas';
 import { actividadesDisponibles, PasoDelFlujo, porEmpezar } from '../notificaciones/secuencia';
-import type { EscalonLiquidacion } from '../../entities/tramite-liquidacion.entity';
 
 describe('claseDelContrato', () => {
   it('PSPAG con persona natural va por el cierre', () => {
@@ -116,48 +110,6 @@ describe('documentos', () => {
 
   it('dice qué obligatorios faltan', () => {
     expect(requisitosQueFaltan([req('acta', null), req('opcional', null, false)], [])).toEqual(['acta']);
-  });
-});
-
-describe('cadenas', () => {
-  const cadena: EscalonLiquidacion[] = [
-    { nombre: 'Abogado', papel: 'ABOGADO', roles: [], acciones: ['APROBAR', 'DEVOLVER'] },
-    { nombre: 'Líder', papel: 'LIDER', roles: [], acciones: ['APROBAR', 'DEVOLVER'] },
-  ];
-  const tramite = { abogadoId: 'abogado', liderId: 'lider' };
-  const quien = (usuarioId: string) => ({ nombre: usuarioId, usuarioId });
-
-  it('valida que cada escalón tenga quién decida y pueda aprobar', () => {
-    const { problemas } = validarCadena([{ nombre: '', papel: null, roles: [], acciones: ['DEVOLVER'] }]);
-    expect(problemas).toHaveLength(3);
-  });
-
-  it('el escalón de la líder lo decide quien asignó', () => {
-    expect(esResponsable(cadena[1], { usuarioId: 'lider', roles: [] }, tramite)).toBe(true);
-    expect(esResponsable(cadena[1], { usuarioId: 'abogado', roles: [] }, tramite)).toBe(false);
-    const ronda = abrirRonda(cadena);
-    expect(motivoParaNoDecidir(ronda[0], 'APROBAR', { usuarioId: 'lider', roles: [] }, tramite)).toMatch(/abogado asignado/);
-  });
-
-  it('la revisión aprobada pasa al acta; el visto bueno aprobado, a la firma', () => {
-    let ronda = abrirRonda(cadena);
-    const uno = trasDecidir('REVISION', ronda, 'APROBAR', quien('abogado'), 'ahora');
-    expect(uno).toMatchObject({ ronda: 'EN_CURSO', escalonActual: 2, tramite: 'EN_REVISION' });
-    expect(trasDecidir('REVISION', uno.escalones, 'APROBAR', quien('lider'), 'ahora')).toMatchObject({
-      ronda: 'APROBADA',
-      tramite: 'ACTA',
-    });
-    ronda = abrirRonda(cadena);
-    const vb = trasDecidir('VISTO_BUENO', trasDecidir('VISTO_BUENO', ronda, 'APROBAR', quien('lider'), 'a').escalones, 'APROBAR', quien('jefe'), 'a');
-    expect(vb.tramite).toBe('EN_FIRMA');
-  });
-
-  it('devolver en la revisión va al área; en el visto bueno, al abogado', () => {
-    const ronda = abrirRonda(cadena);
-    const enRevision = trasDecidir('REVISION', ronda, 'DEVOLVER', quien('abogado'), 'a');
-    expect(enRevision).toMatchObject({ ronda: 'DEVUELTA', tramite: 'DEVUELTA' });
-    expect(enRevision.escalones[1].estado).toBe('ANULADO');
-    expect(trasDecidir('VISTO_BUENO', ronda, 'DEVOLVER', quien('lider'), 'a').tramite).toBe('ACTA');
   });
 });
 

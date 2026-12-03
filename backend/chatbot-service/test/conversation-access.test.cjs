@@ -44,6 +44,7 @@ const { IsolucionService } = require('../src/modules/isolucion/isolucion.service
 const { getChatbotCorsOptions } = require('../src/config/cors.config.ts');
 const { getTypeOrmConfig } = require('../src/config/typeorm.config.ts');
 const { KnowledgeAnswerService } = require('../src/modules/knowledge/knowledge-answer.service.ts');
+const { DocumentReaderService } = require('../src/modules/knowledge/document-reader.service.ts');
 
 process.env.JWT_SECRET = `chatbot-test-${randomUUID()}`;
 const alice = randomUUID(), bob = randomUUID(), admin = randomUUID();
@@ -52,6 +53,7 @@ const conversations = new Map(), messages = [], actors = new Map();
 let databaseFailure = false, moduleActive = true, authSql, app, base, jwt, failAssistantSave = false;
 let documentSearchEnabled = false, documentSearchFailure = false, documentSources = [], documentSearchCalls = 0;
 let knowledgeEnabled = false, knowledgeCalls = [];
+let verifyFixtureLink, verifiedCandidates;
 const documentSource = {
   isSearchEnabled: () => documentSearchEnabled,
   search: async () => {
@@ -130,6 +132,11 @@ before(async () => {
     controllers: [ChatController, PublicChatController],
     providers: [ChatService, ChatbotAuthGuard, ChatbotEnabledGuard, PublicChatService,
       { provide: IsolucionService, useValue: documentSource },
+      { provide: DocumentReaderService, useValue: {
+        cached: (source) => source,
+        needsEnrichment: () => Boolean(verifyFixtureLink),
+        enrich: async (source) => { verifiedCandidates.push(source.id); return verifyFixtureLink(source); },
+      } },
       { provide: KnowledgeAnswerService, useValue: { isEnabled: () => knowledgeEnabled,
         answer: async (...args) => { knowledgeCalls.push(args); return { contenido: 'Respuesta documental de prueba [1].', metadatos: { motor: 'ollama-isolucion' } }; } } },
       { provide: DataSource, useValue: dataSource },
@@ -150,6 +157,7 @@ beforeEach(() => {
   failAssistantSave = false;
   documentSearchEnabled = false; documentSearchFailure = false; documentSources = []; documentSearchCalls = 0;
   knowledgeEnabled = false; knowledgeCalls = [];
+  verifyFixtureLink = undefined; verifiedCandidates = [];
   conversations.clear(); messages.length = 0; actors.clear();
   for (const [id, name, canReadAll] of [[alice, 'Alice', false], [bob, 'Bob', false], [admin, 'Supervisor', true]]) {
     actors.set(id, { userId: id, email: `${name.toLowerCase()}@example.invalid`, name, canReadAll });
@@ -346,18 +354,36 @@ test('la orientación reconoce tildes y no confunde contactar soporte con actas 
     if (excluded) assert(!res.data.botMessage.contenido.includes(excluded));
   }
 });
-test('el chat conserva citas verificables cuando la fuente documental está habilitada', async () => {
+test('el historial privado conserva una cita sin persistir una ruta que no se ha comprobado', async () => {
   documentSearchEnabled = true;
   documentSources = [{ id: 'PR-01', titulo: 'Procedimiento de prueba', extracto: 'Texto documental autorizado: consulte el formulario institucional de prueba.', version: '2', url: 'https://example.invalid/fuente' }];
   const res = await request(`/chat/conversaciones/${ownId}/mensajes`, { actor: alice, method: 'POST', body: { contenido: 'Procedimiento de prueba' } });
   assert.equal(res.status, 200); assert.equal(documentSearchCalls, 1);
   assert(res.data.botMessage.contenido.includes('Texto documental autorizado'));
   assert(res.data.botMessage.contenido.includes('Procedimiento de prueba'));
-  assert(res.data.botMessage.contenido.includes('https://example.invalid/fuente'));
-  assert.deepEqual(res.data.botMessage.metadatos.fuentes, documentSources);
+  assert(!res.data.botMessage.contenido.includes('https://example.invalid/fuente'));
+  assert(res.data.botMessage.contenido.includes('Versión 2'));
+  assert(res.data.botMessage.contenido.includes('No pude verificar el enlace'));
+  const [{ url, ...citation }] = documentSources;
+  assert.deepEqual(res.data.botMessage.metadatos.fuentes, [citation]);
   assert.equal(res.data.botMessage.metadatos.motor, 'isolucion-lectura-rapida');
   const history = await request(`/chat/conversaciones/${ownId}`, { actor: alice });
-  assert.deepEqual(history.data.mensajes.at(-1).metadatos.fuentes, documentSources);
+  assert.deepEqual(history.data.mensajes.at(-1).metadatos.fuentes, [citation]);
+});
+
+test('el chat privado comprueba la ruta de la ficha citada aunque no sea el primer resultado', async () => {
+  documentSearchEnabled = true;
+  documentSources = [
+    { id: '1', titulo: 'Procedimiento de prueba', extracto: 'El anexo de identificación explica la gestión del formulario institucional.', url: 'https://docs.example.invalid/primero' },
+    { id: '2', titulo: 'Manual de prueba', extracto: 'Para esta prueba adjunte el formulario firmado en el portal institucional.', url: 'https://docs.example.invalid/citado' },
+  ];
+  verifyFixtureLink = (source) => ({ ...source, verifiedUrl: source.url });
+  const res = await request(`/chat/conversaciones/${ownId}/mensajes`, { actor: alice, method: 'POST', body: { contenido: 'Procedimiento de prueba' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(verifiedCandidates, ['2']);
+  assert.match(res.data.botMessage.contenido, /formulario firmado/);
+  assert(!res.data.botMessage.contenido.includes(documentSources[0].url));
+  assert(res.data.botMessage.contenido.includes(documentSources[1].url));
 });
 
 test('los saludos no se presentan como búsquedas documentales sin resultados', async () => {
@@ -447,12 +473,26 @@ test('las consultas temporales funcionan sin JWT configurado y sin crear convers
   const before = structuredClone([...conversations]);
   try {
     delete process.env.JWT_SECRET;
-    for (const [contenido, expected] of [['Solicitar viáticos', 'Viáticos'], ['Mi Plan de Trabajo Académico', 'PTA'], ['Programación de aulas', 'Programación Académica']]) {
+    for (const [contenido, expected] of [
+      ['Solicitar viáticos', 'Viáticos'], ['Mi Plan de Trabajo Académico', 'PTA'], ['Programación de aulas', 'Programación Académica'],
+      ['Necesito que me ayudes a ahcer o sacar un cert laboral', '/solicitar-certificado-laboral'],
+      ['Donde consigo una constansia de mi trabajo?', '/solicitar-certificado-laboral'],
+    ]) {
       const response = await request('/public/consultas', { method: 'POST', headers: { Authorization: 'Bearer invalid' }, body: { contenido } });
       assert.equal(response.status, 200);assert(response.data.respuesta.includes(expected));
     }
     assert.deepEqual([...conversations], before);assert.equal(messages.length, 0);assert.equal(documentSearchCalls, 0);
   } finally { process.env.JWT_SECRET = secret; }
+});
+
+test('la consulta privada interpreta la abreviatura y conserva el texto original persistido', async () => {
+  documentSearchEnabled = true;
+  const contenido = 'Necesito que me ayudes a ahcer o sacar un cert laboral';
+  const result = await request(`/chat/conversaciones/${ownId}/mensajes`, { actor: alice, method: 'POST', body: { contenido } });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.userMessage.contenido, contenido);
+  assert(result.data.botMessage.contenido.includes('/solicitar-certificado-laboral'));
+  assert.equal(documentSearchCalls, 0);
 });
 
 test('el gateway abre exclusivamente los dos métodos públicos del chatbot', async () => {
@@ -489,6 +529,19 @@ test('el flujo público invoca el motor documental con historial validado sin es
     assert.equal((await request('/public/consultas', { method: 'POST', body: { contenido: 'Prueba', historial: invalid } })).status, 400);
   }
   assert.equal(knowledgeCalls.length, 1);
+});
+
+test('la ruta pública delega un tema nuevo para verificarlo solo cuando el motor documental está habilitado', async () => {
+  const body = { contenido: '¿Dónde reviso la interoperablidad?' };
+  const unavailable = await request('/public/consultas', { method: 'POST', body });
+  assert.equal(unavailable.status, 200);
+  assert.match(unavailable.data.respuesta, /Indícame el módulo/);
+  assert.equal(knowledgeCalls.length, 0);
+  knowledgeEnabled = true;
+  const result = await request('/public/consultas', { method: 'POST', body });
+  assert.equal(result.status, 200);
+  assert.deepEqual(knowledgeCalls[0], [body.contenido, 'public', []]);
+  assert.equal(messages.length, 0);
 });
 
 test('el motor privado conserva propiedad y persistencia al activarse la IA', async () => {

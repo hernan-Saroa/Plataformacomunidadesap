@@ -145,6 +145,12 @@ export class ComisionadoEntity {
    */
   alertaDependencia?: string | null;
 
+  /**
+   * Nombre y código institucional de la dependencia del comisionado (enriquecidos desde auth.dependencias).
+   */
+  nomDependencia?: string | null;
+  codDependencia?: string | null;
+
   // ============================================================
   // Campos virtuales (no son columnas de BD).
   // Se alimentan y sincronizan exclusivamente con la lista 'cargos' (JSONB),

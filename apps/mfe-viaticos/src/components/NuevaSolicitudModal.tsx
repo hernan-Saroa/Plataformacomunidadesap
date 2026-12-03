@@ -1224,6 +1224,19 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
     setSolicitudesPendientes023([]);
     setHabeasPendiente(false);
     setHabeasMarcado(false);
+    setAsignacionesBasicas([]);
+    setAsignacionesBasicasText('');
+    setCargoActualSeleccionado('');
+    setCuentaBancariaSeleccionadaId('');
+    setForm((prev) => ({
+      ...prev,
+      nombreComisionado: '',
+      comisionadoId: '',
+      salarioBasico: 0,
+      cargoSeleccionado: undefined,
+      cuentaBancariaSeleccionada: null,
+      aceptaHabeasData: false,
+    }));
 
     const esAdmin = puedeElegirDependencia() || esSuperAdminViaticos || Boolean(esSuperAdmin);
     const idDepFiltro = !esAdmin ? idDependenciaUsuario : undefined;
@@ -1337,16 +1350,37 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
           ? Number(resultado.salarioBasico)
           : 0;
 
-      if (cargoObj && cargoObj.salario > 0) {
+      if (cargoObj && Number(cargoObj.salario) > 0) {
         salarioInicial = Number(cargoObj.salario);
       }
 
-      if (salarioInicial > 0) {
-        setAsignacionesBasicas([salarioInicial]);
-      }
+      setAsignacionesBasicas(salarioInicial > 0 ? [salarioInicial] : []);
 
       setForm((prev) => {
         const nuevosCamposAdicionales = { ...(prev.camposAdicionales || {}) };
+        // Limpiar campos heredados de un comisionado consultado previamente para evitar arrastre entre consultas
+        const clavesComisionado = [
+          'num_cuenta',
+          'numeroCuenta',
+          'numCuenta',
+          'cuentaBancaria',
+          'entidad_bancaria',
+          'entidadBancaria',
+          'banco',
+          'tipo_cuenta',
+          'tipoCuenta',
+          'urlCertificadoBancario',
+          'numeroContrato',
+          'cargoEsap',
+          'cargo',
+          'cargoInstitucional',
+          'cargoComisionado',
+          'idCargo',
+        ];
+        clavesComisionado.forEach((clave) => {
+          delete nuevosCamposAdicionales[clave];
+        });
+
         if (ctaInicial) {
           nuevosCamposAdicionales.num_cuenta = ctaInicial.numeroCuenta;
           nuevosCamposAdicionales.numeroCuenta = ctaInicial.numeroCuenta;
@@ -1377,8 +1411,7 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
         }
 
         if (resAny.numeroContrato || resAny.contrato) {
-          nuevosCamposAdicionales.numeroContrato =
-            nuevosCamposAdicionales.numeroContrato || resAny.numeroContrato || resAny.contrato;
+          nuevosCamposAdicionales.numeroContrato = resAny.numeroContrato || resAny.contrato;
         }
 
         if (cargoComisionado) {
@@ -1412,7 +1445,9 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
           }
         });
 
-        const docsActualizados = [...(prev.documentos || [])];
+        const docsActualizados = (prev.documentos || []).filter(
+          (d) => !(d.tipoDocumento === 'CERT_BANCARIA' && d.id?.startsWith('doc-cert-')),
+        );
         if (ctaInicial?.urlCertificadoBancario) {
           const tieneDocCert = docsActualizados.some((d) => d.tipoDocumento === 'CERT_BANCARIA');
           if (!tieneDocCert) {
@@ -1431,26 +1466,25 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
           ...prev,
           documentoComisionado: documento,
           nombreComisionado: formatearNombreComisionado(resultado),
-          tipoComisionado: resultado.tipoComisionado || prev.tipoComisionado || 'FUNCIONARIO',
+          tipoComisionado: resultado.tipoComisionado || 'FUNCIONARIO',
           comisionadoId: resultado.id,
           idDependencia: !esAdmin && idDependenciaUsuario != null ? idDependenciaUsuario : (resultado.idDependencia ?? prev.idDependencia),
-          salarioBasico: salarioInicial > 0 ? salarioInicial : prev.salarioBasico,
+          salarioBasico: salarioInicial,
           cargoSeleccionado: cargoComisionado
             ? {
                 idCargo: cargoObj?.idCargo,
                 cargo: cargoComisionado,
                 salario: salarioInicial,
               }
-            : prev.cargoSeleccionado,
+            : undefined,
           cuentaBancariaSeleccionada: ctaInicial,
+          aceptaHabeasData: Boolean(resultado.autorizacionHabeasData),
           camposAdicionales: nuevosCamposAdicionales,
           documentos: docsActualizados,
         };
       });
 
-      if (cargoComisionado) {
-        setCargoActualSeleccionado(cargoComisionado);
-      }
+      setCargoActualSeleccionado(cargoComisionado || '');
       if (resultado.idDependencia != null && esAdmin) {
         const depEncontrada = dependencias.find((d) => Number(d.idDependencia) === Number(resultado.idDependencia));
         if (depEncontrada?.codDependencia) {
@@ -1568,44 +1602,105 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
   }, [asignacionesBasicas]);
 
   // RF-LIQ-003/004 — Validación reactiva de ruta restringida y saldo
-  // presupuestal de tiquetes. Se ejecuta cada vez que el usuario cambia
-  // algún dato que pueda alterar la decisión (ruta, transporte, monto,
-  // dependencia). Sólo se dispara si requiere tiquetes.
+  // presupuestal de tiquetes. Evalúa cada tramo aéreo guardado del itinerario
+  // (para detectar rutas cortas restringidas en viajes de ida, regreso o multiruta)
+  // y el saldo presupuestal de la dependencia.
   useEffect(() => {
-    if (!form.requiereTiquetes) {
+    const tramosAereos = (form.itinerario || []).filter(
+      (r) =>
+        r.guardada &&
+        r.tipoTransporte === 'AEREO' &&
+        Boolean(r.origenCiudad?.trim()) &&
+        Boolean(r.destinoCiudad?.trim()),
+    );
+    const requiereValidacion = Boolean(form.requiereTiquetes) || tramosAereos.length > 0;
+    if (!requiereValidacion || typeof viaticosService.validarTiquete !== 'function') {
       setValidacionTiquete(null);
       setTarifaEstimadaReferencia(null);
       return;
     }
-    const { origenCiudad: origenItinerario, destinoCiudad: destinoItinerario } = obtenerOrigenDestinoItinerario();
-    if (!destinoItinerario || !origenItinerario) {
+
+    const depParaValidar =
+      dependenciaId || (idDependenciaActual != null ? String(idDependenciaActual) : '');
+    if (!depParaValidar) {
       return;
     }
+
+    const paresAValidar: Array<{
+      origenCiudad: string;
+      destinoCiudad: string;
+      tipoTransporte: TipoTransporteTiquete;
+    }> = [];
+    const clavesVistas = new Set<string>();
+
+    if (tramosAereos.length > 0) {
+      for (const tramo of tramosAereos) {
+        const origen = tramo.origenCiudad.trim();
+        const destino = tramo.destinoCiudad.trim();
+        const clave = `${origen.toUpperCase()}->${destino.toUpperCase()}`;
+        if (!clavesVistas.has(clave)) {
+          clavesVistas.add(clave);
+          paresAValidar.push({
+            origenCiudad: origen,
+            destinoCiudad: destino,
+            tipoTransporte: 'AEREO',
+          });
+        }
+      }
+    } else {
+      const { origenCiudad: origenItinerario, destinoCiudad: destinoItinerario } =
+        obtenerOrigenDestinoItinerario();
+      if (origenItinerario && destinoItinerario) {
+        paresAValidar.push({
+          origenCiudad: origenItinerario,
+          destinoCiudad: destinoItinerario,
+          tipoTransporte,
+        });
+      }
+    }
+
+    if (paresAValidar.length === 0) {
+      setValidacionTiquete(null);
+      return;
+    }
+
     const token = ++refTokenValidacionTiquete.current;
-
-    if (!dependenciaId) {
-      return;
-    }
-
     setValidandoTiquete(true);
 
-    void viaticosService
-      .validarTiquete({
-        dependenciaId,
-        origenCiudad: origenItinerario,
-        destinoCiudad: destinoItinerario,
-        tipoTransporte,
-        montoEstimadoTiquete: montoEstimadoTiquete || 0,
-      })
-      .then((res) => {
-        if (token === refTokenValidacionTiquete.current) {
-          setValidacionTiquete(res);
-          // Regla: si el saldo está en cero y el usuario eligió aéreo,
-          // forzamos terrestre. Para desactivar el bloqueo el usuario
-          // debe aportar una excepción firmada por Dirección Nacional.
-          if (res.force_land_transport && tipoTransporte === 'AEREO') {
-            setTipoTransporte('TERRESTRE');
-          }
+    void Promise.all(
+      paresAValidar.map((par) =>
+        viaticosService
+          .validarTiquete({
+            dependenciaId: depParaValidar,
+            origenCiudad: par.origenCiudad,
+            destinoCiudad: par.destinoCiudad,
+            tipoTransporte: par.tipoTransporte,
+            montoEstimadoTiquete: montoEstimadoTiquete || 0,
+          })
+          .catch(() => null),
+      ),
+    )
+      .then((resultados) => {
+        if (token !== refTokenValidacionTiquete.current) return;
+        const validos = resultados.filter(
+          (r): r is TicketValidationResult => Boolean(r),
+        );
+        if (validos.length === 0) {
+          setValidacionTiquete(null);
+          return;
+        }
+        const prioritario =
+          validos.find((r) => r.requires_route_exception) ||
+          validos.find((r) => r.force_land_transport) ||
+          validos.find((r) => r.requires_budget_exception) ||
+          validos[0];
+        setValidacionTiquete(prioritario);
+        if (
+          prioritario.force_land_transport &&
+          tramosAereos.length === 0 &&
+          tipoTransporte === 'AEREO'
+        ) {
+          setTipoTransporte('TERRESTRE');
         }
       })
       .finally(() => {
@@ -1618,17 +1713,77 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
     form.requiereTiquetes,
     form.itinerario,
     dependenciaId,
+    idDependenciaActual,
     tipoTransporte,
+    montoEstimadoTiquete,
   ]);
 
 
+  const esContratistaFacturadorElectronico = useMemo(() => {
+    const tipo = (comisionado?.tipoComisionado || (form as any).tipoComisionado || '').toUpperCase();
+    const esFact = Boolean(
+      comisionado?.esFacturadorElectronico ||
+        form.camposAdicionales?.obligacion_tributaria ||
+        form.camposAdicionales?.esFacturadorElectronico,
+    );
+    return tipo === 'CONTRATISTA' && esFact;
+  }, [
+    comisionado?.tipoComisionado,
+    comisionado?.esFacturadorElectronico,
+    (form as any).tipoComisionado,
+    form.camposAdicionales?.obligacion_tributaria,
+    form.camposAdicionales?.esFacturadorElectronico,
+  ]);
+
+  const checklistEfectivo = useMemo(() => {
+    if (!checklist) return null;
+    if (!esContratistaFacturadorElectronico) return checklist;
+    const yaTieneFactura = checklist.obligatorios.some((d) => {
+      const cod = (d.codigo || '').toUpperCase();
+      return cod === 'FACTURA' || cod === 'FACTURA_ELECTRONICA';
+    });
+    if (yaTieneFactura) return checklist;
+    const facturaOpcional = checklist.opcionales.find((d) => {
+      const cod = (d.codigo || '').toUpperCase();
+      return cod === 'FACTURA' || cod === 'FACTURA_ELECTRONICA';
+    });
+    const itemFactura = facturaOpcional || {
+      codigo: 'FACTURA',
+      nombre: 'Factura Electrónica',
+      descripcion:
+        'Obligatoria para contratistas facturadores electrónicos (requisito para verificación y exportación en SIIF Nación).',
+      instruccionesValidacion:
+        'Verifique que la Factura Electrónica en formato PDF corresponda al contratista comisionado y esté vigente.',
+      camposAValidar: ['nombreComisionado', 'documentoComisionado'],
+    };
+    return {
+      ...checklist,
+      obligatorios: [...checklist.obligatorios, itemFactura],
+      opcionales: checklist.opcionales.filter((d) => {
+        const cod = (d.codigo || '').toUpperCase();
+        return cod !== 'FACTURA' && cod !== 'FACTURA_ELECTRONICA';
+      }),
+    };
+  }, [checklist, esContratistaFacturadorElectronico]);
+
   const documentosObligatoriosActuales = (): string[] => {
-    if (checklist?.obligatorios) return checklist.obligatorios.map((d) => d.codigo);
+    if (checklistEfectivo?.obligatorios) return checklistEfectivo.obligatorios.map((d) => d.codigo);
     return documentosObligatoriosLista;
   };
 
   const documentosCargados = (codigo: string): DocumentoFormItem[] =>
-    (form.documentos || []).filter((d) => d.tipoDocumento === codigo);
+    (form.documentos || []).filter((d) => {
+      if (d.tipoDocumento === codigo) return true;
+      const codUp = (codigo || '').toUpperCase();
+      const docUp = (d.tipoDocumento || '').toUpperCase();
+      if (
+        (codUp === 'FACTURA' || codUp === 'FACTURA_ELECTRONICA') &&
+        (docUp === 'FACTURA' || docUp === 'FACTURA_ELECTRONICA')
+      ) {
+        return true;
+      }
+      return false;
+    });
 
   const documentosFaltantesActuales = (): string[] =>
     documentosObligatoriosActuales().filter((codigo) => documentosCargados(codigo).length === 0);
@@ -1876,6 +2031,23 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
       }
     }
 
+    // RF-LIQ-003/004 — Bloquea el avance si el tramo aéreo es ruta corta restringida
+    // o supera el saldo disponible y no se aportó el soporte de excepción firmado.
+    if (
+      validacionTiquete &&
+      (validacionTiquete.requires_route_exception ||
+        validacionTiquete.requires_budget_exception ||
+        validacionTiquete.force_land_transport) &&
+      (!numeroActoExcepcion.trim() || !soporteExcepcionPdf)
+    ) {
+      setErrorValidacion(
+        validacionTiquete.requires_route_exception
+          ? 'La ruta aérea seleccionada es corta y restringida. Debe registrar el número de acto de excepción y adjuntar el PDF firmado por Dirección Nacional o Sindicato antes de continuar.'
+          : 'El saldo presupuestal de tiquetes es insuficiente o está agotado. Debe registrar el número de acto de excepción y adjuntar el PDF firmado por Dirección Nacional antes de continuar.',
+      );
+      return;
+    }
+
     // ── Validación de duplicidad / solapamiento por cédula y fechas ──────────
     // Al intentar guardar y continuar al cargue de soportes, se verifica duplicidad.
     // Si se detecta solapamiento, se alerta al usuario y NO se le deja continuar la primera vez.
@@ -2009,6 +2181,7 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
         form.tipoComision || 'TERRESTRE',
       );
       const idExistente = solicitudBorrador?.id || solicitudAResumir?.id;
+      let solicitudIdActual = idExistente || '';
       if (idExistente) {
         // Ya existe una solicitud (borrador o devuelta para subsanar):
         // actualizar los campos editables sin crear un nuevo registro.
@@ -2152,11 +2325,40 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
         });
       } else {
         const creada = await viaticosService.crearSolicitudComision(payload);
+        solicitudIdActual = creada.id;
         setSolicitudBorrador({
           ...creada,
           documentosSoporte: (creada.documentosSoporte || []) as DocumentoSoporte[],
         });
       }
+
+      // RF-LIQ-003/004 — Persistir excepción de tiquete (ruta corta o presupuesto) cuando aplica
+      if (
+        solicitudIdActual &&
+        validacionTiquete &&
+        (validacionTiquete.requires_route_exception ||
+          validacionTiquete.requires_budget_exception ||
+          validacionTiquete.force_land_transport) &&
+        numeroActoExcepcion.trim() &&
+        soporteExcepcionPdf &&
+        typeof viaticosService.registrarExcepcionTiquete === 'function'
+      ) {
+        try {
+          await viaticosService.registrarExcepcionTiquete({
+            solicitudId: solicitudIdActual,
+            tipoExcepcion: validacionTiquete.requires_route_exception
+              ? 'RUTA_CORTA'
+              : 'PRESUPUESTO_AGOTADO',
+            autorizadoPor: 'DIRECTOR_NACIONAL',
+            numeroDocumentoSoporte: numeroActoExcepcion.trim(),
+            documentoSoporteUrl: soporteExcepcionPdf.base64,
+            comentarios: validacionTiquete.message,
+          });
+        } catch (errEx) {
+          console.warn('Error registrando excepción de tiquete:', errEx);
+        }
+      }
+
       const tipoChecklist = form.esInternacional ? 'INTERNACIONAL' : comisionado.tipoComisionado;
       await cargarChecklist(tipoChecklist);
       setPaso(3);
@@ -2353,6 +2555,18 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
       );
       return;
     }
+    if (
+      validacionTiquete &&
+      (validacionTiquete.requires_route_exception ||
+        validacionTiquete.requires_budget_exception ||
+        validacionTiquete.force_land_transport) &&
+      (!numeroActoExcepcion.trim() || !soporteExcepcionPdf)
+    ) {
+      setErrorValidacion(
+        'Debe registrar el número de acto de excepción y adjuntar el PDF firmado por Dirección Nacional o Sindicato antes de radicar.',
+      );
+      return;
+    }
 
     // Solicitar OTP para firma digital de elaboración del Enlace de Dependencia
     setSolicitandoOtpEnlace(true);
@@ -2494,18 +2708,39 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
       comisionado?.autorizacionHabeasData || form.aceptaHabeasData
     );
 
-    // Búsqueda de dependencia
-    const depMatch =
-      dependencias.find(
-        (d) =>
-          (idDependenciaActual != null && Number(d.idDependencia) === Number(idDependenciaActual)) ||
-          (dependenciaId &&
-            (d.codDependencia === dependenciaId ||
-              String(d.idDependencia) === String(dependenciaId))) ||
-          (comisionado?.idDependencia &&
-            Number(d.idDependencia) === Number(comisionado.idDependencia))
-      ) ||
-      (usuarioActual?.dependencia
+    // Búsqueda de dependencia: priorizar siempre la dependencia real del comisionado consultado.
+    // Solo si un administrador cambia explícitamente la dependencia en el formulario, o si el
+    // comisionado no tiene dependencia registrada, se utiliza la dependencia activa/del enlace.
+    const idDepObjetivo: number | null = (() => {
+      if (puedeElegirDependencia() && form.idDependencia != null && Number(form.idDependencia) > 0) {
+        return Number(form.idDependencia);
+      }
+      if (comisionado?.idDependencia != null && Number(comisionado.idDependencia) > 0) {
+        return Number(comisionado.idDependencia);
+      }
+      if (idDependenciaActual != null && Number(idDependenciaActual) > 0) {
+        return Number(idDependenciaActual);
+      }
+      return null;
+    })();
+
+    const depEnCatalogo =
+      (idDepObjetivo != null
+        ? dependencias.find((d) => Number(d.idDependencia) === Number(idDepObjetivo))
+        : null) ||
+      (comisionado?.idDependencia == null && dependenciaId
+        ? dependencias.find(
+            (d) =>
+              d.codDependencia === dependenciaId ||
+              String(d.idDependencia) === String(dependenciaId),
+          )
+        : null) ||
+      null;
+
+    const depUsuarioCoincide =
+      usuarioActual?.dependencia &&
+      (idDepObjetivo == null ||
+        Number(usuarioActual.dependencia.idDependencia) === Number(idDepObjetivo))
         ? {
             codDependencia: usuarioActual.dependencia.codDependencia,
             nomDependencia: usuarioActual.dependencia.nomDependencia,
@@ -2513,22 +2748,30 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
             dirDependencia: null,
             dirEmail: null,
           }
-        : null);
+        : null;
+
+    const depMatch = depEnCatalogo || depUsuarioCoincide;
+
+    const depNombreComisionadoDirecto =
+      comisionado?.nomDependencia ||
+      comisionado?.dependencia ||
+      '';
 
     const depNombre =
       depMatch?.nomDependencia ||
-      (comisionado as any)?.dependencia ||
-      (comisionado as any)?.nomDependencia ||
+      depNombreComisionadoDirecto ||
+      (idDepObjetivo != null ? `Dependencia ${idDepObjetivo}` : '') ||
       (typeof viaticosService?.resolverNombreDependencia === 'function'
         ? viaticosService.resolverNombreDependencia(comisionado)
         : '') ||
       'Sede Central';
     const depCodigo =
       depMatch?.codDependencia ||
-      (dependenciaId
+      comisionado?.codDependencia ||
+      (idDepObjetivo != null
+        ? String(idDepObjetivo)
+        : dependenciaId
         ? String(dependenciaId)
-        : comisionado?.idDependencia
-        ? String(comisionado.idDependencia)
         : '');
     const depUbicacion = (depMatch as any)?.dirDependencia || null;
     const depEmail = (depMatch as any)?.dirEmail || null;
@@ -3514,11 +3757,15 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
                         disabled={!puedeElegirDependencia()}
                         emptyText="No hay dependencias registradas"
                       />
-                      {infoComisionadoCompleta.depNombre && (
-                        <p className="text-[11px] text-slate-500 mt-1">
-                          {infoComisionadoCompleta.depNombre}
-                        </p>
-                      )}
+                      {(() => {
+                        const depSel = dependencias.find((d) => Number(d.idDependencia) === Number(idDependenciaActual));
+                        const nombreSel = depSel?.nomDependencia || depEnlaceActual?.nomDependencia || infoComisionadoCompleta.depNombre;
+                        return nombreSel ? (
+                          <p className="text-[11px] text-slate-500 mt-1">
+                            {nombreSel}
+                          </p>
+                        ) : null;
+                      })()}
                       <p className="text-[11px] text-slate-500 mt-1">
                         Los cargos disponibles se actualizarán según la dependencia seleccionada.
                       </p>
@@ -4196,6 +4443,98 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
                   }}
                   departamentos={departamentos}
                 />
+
+                {(validandoTiquete || validacionTiquete) && (
+                  <div className="space-y-3 pt-2 border-t border-slate-100">
+                    <TicketBudgetWidget
+                      validacion={validacionTiquete}
+                      cargando={validandoTiquete}
+                      montoEstimadoDisplay={formatearMoneda(montoEstimadoTiquete)}
+                    />
+
+                    {(validacionTiquete?.requires_route_exception ||
+                      validacionTiquete?.requires_budget_exception ||
+                      validacionTiquete?.force_land_transport) && (
+                      <div
+                        className="rounded-xl border border-amber-300 bg-amber-50/80 p-4 space-y-3"
+                        role="alert"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                          <div className="space-y-0.5">
+                            <p className="text-xs font-bold uppercase tracking-wider text-amber-800">
+                              Soporte de excepción requerido
+                            </p>
+                            <p className="text-xs text-amber-900 leading-relaxed">
+                              {validacionTiquete.requires_route_exception
+                                ? 'La ruta aérea seleccionada es corta y restringida. Adjunte el PDF de excepción firmado por Dirección Nacional o Sindicato para continuar.'
+                                : 'El saldo de tiquetes de la dependencia está agotado o no cubre el valor con la holgura de mercado. Adjunte el PDF de excepción firmado por Dirección Nacional o cambie a transporte terrestre.'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className={labelCls} htmlFor="numeroActoExcepcion">
+                              Número de acto / resolución de excepción <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                              id="numeroActoExcepcion"
+                              type="text"
+                              value={numeroActoExcepcion}
+                              onChange={(e) => setNumeroActoExcepcion(e.target.value.toUpperCase())}
+                              placeholder="Ej. Resolución 023-2026"
+                              className={inputCls}
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-sm font-bold text-slate-700 block mb-1.5">
+                              PDF de soporte firmado <span className="text-red-500">*</span>
+                            </label>
+                            {soporteExcepcionPdf ? (
+                              <div className="flex items-center justify-between bg-white border border-emerald-200 rounded-xl px-3 py-2">
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-emerald-700 truncate">
+                                    {soporteExcepcionPdf.nombre}
+                                  </p>
+                                  <p className="text-[10px] text-slate-500">
+                                    {(soporteExcepcionPdf.tamano / 1024).toFixed(1)} KB · PDF
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setSoporteExcepcionPdf(null)}
+                                  className="text-red-500 hover:text-red-700 p-1"
+                                  title="Quitar soporte"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <label className="px-4 py-2.5 bg-[#003DA5] hover:bg-[#002b75] text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors">
+                                <input
+                                  type="file"
+                                  accept="application/pdf"
+                                  hidden
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) void cargarSoporteExcepcion(file);
+                                  }}
+                                />
+                                {subiendoExcepcion ? 'Cargando…' : 'Adjuntar PDF de excepción'}
+                              </label>
+                            )}
+                          </div>
+                        </div>
+
+                        {errorExcepcion && (
+                          <p className="text-xs text-red-600 font-semibold">{errorExcepcion}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* ========== BLOQUE 3: AUTOLIQUIDADOR Y VALORES DE LA COMISIÓN ========== */}
@@ -4547,12 +4886,12 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
                   <AlertCircle className="w-3.5 h-3.5" /> Cargando checklist de documentos...
                 </p>
               )}
-              {checklist && checklist.obligatorios.length > 0 && (
+              {checklistEfectivo && checklistEfectivo.obligatorios.length > 0 && (
                 <div className="space-y-3">
                   <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                     Soportes obligatorios (PDF)
                   </p>
-                  {checklist.obligatorios.map((doc) => {
+                  {checklistEfectivo.obligatorios.map((doc) => {
                     const cargados = documentosCargados(doc.codigo);
                     const faltan = cargados.length === 0;
                     const noPdf = cargados.some((d) => !esPdfMime(d.tipoMime || ''));
@@ -4702,12 +5041,12 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
                   })}
                 </div>
               )}
-              {checklist && checklist.opcionales.length > 0 && (
+              {checklistEfectivo && checklistEfectivo.opcionales.length > 0 && (
                 <div className="space-y-3">
                   <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                     Soportes opcionales
                   </p>
-                  {checklist.opcionales.map((doc) => {
+                  {checklistEfectivo.opcionales.map((doc) => {
                     const cargados = documentosCargados(doc.codigo);
                     const faltan = cargados.length === 0;
                     const ayuda = obtenerAyudaValidacionDocumento(doc.codigo, doc.instruccionesValidacion, {

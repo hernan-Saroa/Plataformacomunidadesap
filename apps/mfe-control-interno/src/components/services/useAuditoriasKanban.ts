@@ -396,6 +396,8 @@ function transformarAuditoria(auditoriaBackend: any, auditoresDisponibles?: Audi
     tipo: mapearTipo(auditoriaBackend.tipo),
     prioridad: (auditoriaBackend.prioridadKanban as Prioridad) || mapearPrioridad(auditoriaBackend.prioridad, auditoriaBackend.nivelRiesgo),
     areaObjetivo: auditoriaBackend.areaObjetivo || auditoriaBackend.procesoAuditado || '',
+    // El alcance detallado es un campo propio: sin él, Editar mostraba la descripción en su lugar (EFDS-2453)
+    alcance: auditoriaBackend.alcance || '',
     permiteCambiarObjetivos: auditoriaBackend.permiteCambiarObjetivos ?? true,
     equipoAuditores: auditoriaBackend.equipoAuditores || [],
     // equipoAuditores: normalizarEquipoAuditores(auditoriaBackend.equipoAuditores, auditoresDisponibles),
@@ -431,6 +433,12 @@ function transformarAuditoria(auditoriaBackend: any, auditoresDisponibles?: Audi
     programaAnualMetadata: auditoriaBackend.programaAnualMetadata,
     supervisorAsignadoId: auditoriaBackend.supervisorAsignadoId || '',
     vinculadaPlanAnual: auditoriaBackend.vinculadaPlanAnual || true,
+    // Sin estos campos el editar abría con las dependencias sin marcar y la metodología vacía,
+    // y al guardar otra vez se borraban
+    procesoAuditado: auditoriaBackend.procesoAuditado || '',
+    unidadesAuditables: Array.isArray(auditoriaBackend.unidadesAuditables) ? auditoriaBackend.unidadesAuditables : [],
+    dependenciasAuditadas: Array.isArray(auditoriaBackend.dependenciasAuditadas) ? auditoriaBackend.dependenciasAuditadas : [],
+    metodologia: auditoriaBackend.metodologia || '',
   };
 }
 

@@ -9,11 +9,14 @@ vi.mock('../../../../services/api/legal.service', () => ({
   legalService: { getUsuariosResponsablesIndicador: vi.fn() },
 }));
 // Provider ajeno a lo que se prueba
+const mockConfig = {
+  getEjesEstrategicosActivos: () => [{ id: 'GESTION_INSTITUCIONAL', nombre: 'Gestión Institucional', icono: '🏛️' }],
+  getTiposIndicadoresActivos: () => [{ id: 'EFICIENCIA', nombre: 'Eficiencia', icono: '⚡' }],
+  rolesResponsablesIndicador: ['JEFE_GESTION_LEGAL', 'RESUELVE_GESTION_LEGAL'],
+};
 vi.mock('../config/ConfiguracionesSIGLContext', () => ({
-  useConfiguracionesSIGL: () => ({
-    getEjesEstrategicosActivos: () => [{ id: 'GESTION_INSTITUCIONAL', nombre: 'Gestión Institucional', icono: '🏛️' }],
-    getTiposIndicadoresActivos: () => [{ id: 'EFICIENCIA', nombre: 'Eficiencia', icono: '⚡' }],
-  }),
+  useConfiguracionesSIGL: () => mockConfig,
+  useConfiguracionesSIGLOpcional: () => mockConfig,
 }));
 
 import { toast } from 'sonner';
@@ -103,7 +106,7 @@ describe('Responsable del Indicador · Editar', () => {
     await u.clear(buscador);
     await u.type(buscador, 'zzz');
     expect(within(lista).queryAllByRole('option')).toHaveLength(0);
-    expect(screen.getByText('No hay usuarios activos del proceso Gestión Legal que coincidan con la búsqueda')).toBeTruthy();
+    expect(screen.getByText('No hay usuarios activos con los roles habilitados que coincidan con la búsqueda')).toBeTruthy();
   });
 
   it('precarga el responsable actual cuando el indicador tiene responsableId', async () => {

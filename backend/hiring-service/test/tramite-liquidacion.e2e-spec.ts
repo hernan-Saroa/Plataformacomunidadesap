@@ -769,14 +769,24 @@ describe('Trámite de liquidación y cierre (151)', () => {
     hash: 'm'.repeat(64),
   });
 
-  /** Los dos primeros que pueden revisar modificaciones: abogado y revisor. */
-
-  /** El primero que puede ser abogado de esa clase, distinto del asignador. */
-  const unAbogado = async (clase: 'LIQUIDACION' | 'CIERRE'): Promise<HiringAccess> => {
-    const candidatos = await tramites.candidatos(clase);
-    const c = candidatos.find((x) => x.id !== asignador.userId);
-    expect(c).toBeDefined();
-    return { userId: c!.id, userName: c!.nombre, roles: ['ABOGADO_REVISOR'] };
+  /**
+   * Quién ocupa cada puesto que pide la asignación (157), uno distinto por
+   * puesto. Con la configuración sembrada: en la liquidación, el abogado
+   * estructurador (elabora) y la líder; en el cierre, solo el abogado.
+   */
+  const ocupantes = async (clase: 'LIQUIDACION' | 'CIERRE') => {
+    const { elaboraId, puestos, candidatos } = await tramites.candidatos(clase);
+    expect(candidatos.length).toBeGreaterThanOrEqual(puestos.length);
+    const como = (c: { id: string; nombre: string }): HiringAccess => ({
+      userId: c.id,
+      userName: c.nombre,
+      roles: ['ABOGADO_REVISOR'],
+    });
+    const asignaciones = puestos.map((p, i) => ({ puestoId: p.id, usuarioId: candidatos[i].id }));
+    const abogado = como(candidatos[puestos.findIndex((p) => p.id === elaboraId)]);
+    const otro = puestos.findIndex((p) => p.id !== elaboraId);
+    const lider = otro >= 0 ? como(candidatos[otro]) : abogado;
+    return { asignaciones, abogado, lider };
   };
 
   /** Un archivo por cada documento obligatorio que se pide al radicar. */
@@ -834,7 +844,7 @@ describe('Trámite de liquidación y cierre (151)', () => {
     it('de punta a punta: revisión con devolución, visto bueno, firma y SECOP', async () => {
       const proceso = await conInformeFinal();
       await terminarEtapa9(proceso.id);
-      const abogado = await unAbogado('LIQUIDACION');
+      const { asignaciones, abogado, lider } = await ocupantes('LIQUIDACION');
 
       const radicada = await tramites.radicar(proceso.id, 'E2E-151 liquidación', await documentosPara(proceso.id), area);
       expect(radicada).toMatchObject({ clase: 'LIQUIDACION', estado: 'RADICADA' });
@@ -845,12 +855,13 @@ describe('Trámite de liquidación y cierre (151)', () => {
       );
 
       // Paso 2: el asignador líder elige al abogado y queda como la líder.
-      await expect(tramites.asignar(radicada.id, { abogadoId: abogado.userId }, area)).rejects.toThrow(/asignador líder/);
-      let t = await tramites.asignar(radicada.id, { abogadoId: abogado.userId }, asignador);
+      await expect(tramites.asignar(radicada.id, { asignaciones }, area)).rejects.toThrow(/asignador líder/);
+      let t = await tramites.asignar(radicada.id, { asignaciones }, asignador);
       expect(t).toMatchObject({ estado: 'EN_REVISION', liderNombre: asignador.userName });
 
       // Paso 3: el abogado devuelve al área; la líder no decide antes que él.
-      await expect(tramites.decidir(radicada.id, { accion: 'APROBAR' }, asignador)).rejects.toThrow(/abogado asignado/);
+      await expect(tramites.decidir(radicada.id, { accion: 'APROBAR' }, lider)).rejects.toThrow(/No estás entre quienes deciden/);
+      await expect(tramites.decidir(radicada.id, { accion: 'NEGAR', observaciones: 'x' }, abogado)).rejects.toThrow(/no se niega/);
       t = await tramites.decidir(radicada.id, { accion: 'DEVOLVER', observaciones: 'Falta el balance' }, abogado);
       expect(t.estado).toBe('DEVUELTA');
 
@@ -858,14 +869,18 @@ describe('Trámite de liquidación y cierre (151)', () => {
       t = await tramites.reenviar(radicada.id, {}, area);
       expect(t.estado).toBe('EN_REVISION');
       expect(t.rondas.filter((r: any) => r.fase === 'REVISION')).toHaveLength(2);
+      // Pasos 4-5: la líder le devuelve al abogado, que incorpora y se lo regresa directo.
       await tramites.decidir(radicada.id, { accion: 'APROBAR' }, abogado);
-      t = await tramites.decidir(radicada.id, { accion: 'APROBAR' }, asignador);
+      t = await tramites.decidir(radicada.id, { accion: 'DEVOLVER', observaciones: 'Ajusta el balance', devolverA: 1 }, lider);
+      expect(t).toMatchObject({ estado: 'EN_REVISION', acciones: { escalonPendiente: { nombre: 'Abogado' } } });
+      await tramites.decidir(radicada.id, { accion: 'APROBAR' }, abogado);
+      t = await tramites.decidir(radicada.id, { accion: 'APROBAR' }, lider);
       expect(t.estado).toBe('ACTA');
 
       // Pasos 7-10: el acta va al visto bueno de la líder y la jefe.
       t = await tramites.enviarActa(radicada.id, subido('acta', 'acta-ajustada.pdf'), null, abogado);
       expect(t.estado).toBe('EN_VISTO_BUENO');
-      await tramites.decidir(radicada.id, { accion: 'APROBAR' }, asignador);
+      await tramites.decidir(radicada.id, { accion: 'APROBAR' }, lider);
       t = await tramites.decidir(radicada.id, { accion: 'APROBAR' }, jefe);
       expect(t.estado).toBe('EN_FIRMA');
       expect(await estadoDelContrato(proceso.id)).not.toBe('LIQUIDADO');
@@ -923,7 +938,7 @@ describe('Trámite de liquidación y cierre (151)', () => {
       const proceso = await contratoEnEjecucion();
       await comoPspag(proceso.id);
       await terminarEtapa9(proceso.id);
-      const abogado = await unAbogado('CIERRE');
+      const { asignaciones, abogado } = await ocupantes('CIERRE');
 
       const situacion = await tramites.situacion(proceso.id, area);
       expect(situacion.clase).toBe('CIERRE');
@@ -944,7 +959,7 @@ describe('Trámite de liquidación y cierre (151)', () => {
       expect(t.estado).toBe('RADICADA');
 
       // El abogado devuelve; al reenviar va directo a él, sin repartir otra vez.
-      await tramites.asignar(radicada.id, { abogadoId: abogado.userId }, asignador);
+      await tramites.asignar(radicada.id, { asignaciones }, asignador);
       t = await tramites.devolverAlArea(radicada.id, { observaciones: 'Adjunta el último informe' }, abogado);
       expect(t.estado).toBe('DEVUELTA');
       t = await tramites.reenviar(radicada.id, {}, area);
@@ -1011,7 +1026,7 @@ describe('Trámite de liquidación y cierre (151)', () => {
       expect(radicada).toMatchObject({ estado: 'RADICADA', contratoPasado: true, procesoId: null, contratoId: null });
       expect(radicada.radicado).toMatch(/^LIQ-/);
 
-      await expect(tramites.asignar(radicada.id, { abogadoId: 'x' }, sa(asignador))).rejects.toThrow(/no se asigna/);
+      await expect(tramites.asignar(radicada.id, { asignaciones: [] }, sa(asignador))).rejects.toThrow(/no se asigna/);
       await expect(radicarPasado('LIQUIDACION', 'a')).rejects.toThrow(/ya tiene la liquidación/);
 
       const recibida = await tramites.recibirPasado(radicada.id, { nota: 'Por fuera' }, asignador);
@@ -1028,7 +1043,7 @@ describe('Trámite de liquidación y cierre (151)', () => {
     it('el cierre lleva el flujo completo: devoluciones, abogado y evidencia en SECOP II', async () => {
       const { requisitos } = await tramites.paraRadicarPasado('CIERRE');
       expect(requisitos.map((r) => r.nombre).join(' ')).toMatch(/Memorando de solicitud de cierre/);
-      const abogado = await unAbogado('CIERRE');
+      const { asignaciones, abogado } = await ocupantes('CIERRE');
 
       const radicada = await radicarPasado('CIERRE', 'c');
       expect(radicada.radicado).toMatch(/^CIE-/);
@@ -1041,7 +1056,7 @@ describe('Trámite de liquidación y cierre (151)', () => {
       t = await tramites.reenviar(radicada.id, {}, area);
       expect(t.estado).toBe('RADICADA');
 
-      await tramites.asignar(radicada.id, { abogadoId: abogado.userId }, asignador);
+      await tramites.asignar(radicada.id, { asignaciones }, asignador);
       t = await tramites.devolverAlArea(radicada.id, { observaciones: 'Adjunta el último informe' }, abogado);
       expect(t.estado).toBe('DEVUELTA');
       t = await tramites.reenviar(radicada.id, {}, area);
@@ -1054,8 +1069,15 @@ describe('Trámite de liquidación y cierre (151)', () => {
     });
 
     it('un número de la plataforma se liquida desde su proceso', async () => {
-      const [contrato] = await dataSource.query(`SELECT numero FROM hiring.contratos WHERE estado <> 'RECHAZADO' LIMIT 1`);
+      const [contrato] = await dataSource.query(
+        `SELECT numero, proceso_id FROM hiring.contratos WHERE estado <> 'RECHAZADO' LIMIT 1`,
+      );
       if (!contrato) return;
+
+      // Desde la bandeja se busca por número, sin importar mayúsculas ni espacios.
+      const buscado = await tramites.buscarContrato(`  ${contrato.numero.toLowerCase()} `);
+      expect(buscado).toMatchObject({ encontrado: true, contrato: { procesoId: contrato.proceso_id } });
+      expect(await tramites.buscarContrato(numero('no-existe'))).toMatchObject({ encontrado: false });
       const { campos } = await tramites.paraRadicarPasado('LIQUIDACION');
       await expect(
         tramites.radicarPasado(

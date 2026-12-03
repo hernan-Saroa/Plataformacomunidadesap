@@ -118,7 +118,7 @@ describe('CadenasDeAprobacion', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: /Nueva cadena/ }));
 
-    expect(screen.getByRole('checkbox', { name: 'Quien la envió (el área)' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /^Quien la envió \(el área/ })).toBeChecked();
     expect(screen.getByText('El primer escalón solo puede devolver al área.')).toBeInTheDocument();
   });
 });

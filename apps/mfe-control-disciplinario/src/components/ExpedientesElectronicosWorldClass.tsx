@@ -93,6 +93,11 @@ interface Documento {
    expedienteId: string;
    radicado: string;
    downloadUrl?: string; // URL de descarga directa (para documentos de noticia)
+   urlExterna?: string | null; // URL externa directa si aplica
+   descripcionDetallada?: string; // Descripción complementaria del documento
+   etapa?: string; // Etapa procesal del documento
+   esAnexo?: boolean;
+   esAdjuntoNoticia?: boolean;
    processId?: string; // ID del proceso (opcional, puede ser null para documentos de noticia)
    fileType?: string;
    fileSize?: number;
@@ -422,6 +427,76 @@ const DOCUMENTOS_CRONOLOGICOS: Documento[] = [
 
 // ============ COMPONENTE PRINCIPAL ============
 
+export const getFechaHoyYYYYMMDD = (fechaBase: Date = new Date()): string => {
+  const yyyy = fechaBase.getFullYear();
+  const mm = String(fechaBase.getMonth() + 1).padStart(2, '0');
+  const dd = String(fechaBase.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+};
+
+export const cumpleFiltroPeriodo = (
+  fechaExpediente?: string | null,
+  fechaInicioFuid?: string,
+  fechaFinFuid?: string
+): boolean => {
+  if (!fechaExpediente) return true;
+  const f = fechaExpediente.split('T')[0];
+  if (fechaInicioFuid && f < fechaInicioFuid) return false;
+  if (fechaFinFuid && f > fechaFinFuid) return false;
+  return true;
+};
+
+/**
+ * Normaliza la tipología documental a denominaciones uniformes conforme a EI-FO-020 v01.
+ */
+export const normalizarTipologiaDocumentalUi = (
+  tipologia?: string | null,
+  descripcion?: string | null,
+  metadatos?: { esAutoDigital?: boolean; tipoAuto?: string; esAdjuntoNoticia?: boolean; esAnexo?: boolean } | null
+): string => {
+  const norm = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/_/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+
+  if (metadatos?.esAutoDigital) {
+    return norm(metadatos.tipoAuto || '').includes('fallo') ? 'Fallo' : 'Auto';
+  }
+
+  const clasificar = (texto: string): string | null => {
+    if (!texto) return null;
+    if (/\b(fallo|sancion|decision|resolucion)\b/.test(texto)) return 'Fallo';
+    if (/\b(recurso|apelacion|reposicion)\b/.test(texto)) return 'Recurso';
+    if (/\b(descargo|descargos|alegato|alegatos)\b/.test(texto)) return 'Descargos';
+    if (/\b(auto|apertura|pliego|inhibitorio)\b/.test(texto)) return 'Auto';
+    if (/\b(acta|actas|diligencia|audiencia|declaracion|testimonio)\b/.test(texto)) return 'Acta';
+    if (/\b(informe|informes|reporte|concepto|evaluacion)\b/.test(texto)) return 'Informe';
+    if (/\b(queja|quejas|denuncia|denuncias|noticia|peticion)\b/.test(texto)) return 'Queja';
+    if (/\b(notificacion|notificaciones|edicto|aviso|citacion)\b/.test(texto)) return 'Notificación';
+    if (/\b(oficio|oficios|memorando|comunicacion|remision|respuesta)\b/.test(texto)) return 'Oficio';
+    if (/\b(evidencia|evidencias|prueba|pruebas|soporte|soportes)\b/.test(texto)) return 'Prueba documental';
+    if (/\b(anexo|anexos|adjunto|adjuntos)\b/.test(texto)) return 'Anexo';
+    return null;
+  };
+
+  const rawNorm = norm(String(tipologia || ''));
+  const esGenerica = !rawNorm || ['otro', 'otros', 'documento', 'documentos', 'general', 'n/a'].includes(rawNorm);
+  if (!esGenerica) {
+    const m = clasificar(rawNorm);
+    if (m) return m;
+  }
+
+  const descMatch = clasificar(norm(String(descripcion || '')));
+  if (descMatch) return descMatch;
+  if (metadatos?.esAnexo) return 'Anexo';
+  if (metadatos?.esAdjuntoNoticia) return 'Queja';
+  return 'Prueba documental';
+};
+
 interface ExpedientesElectronicosProps {
   initialExpedienteId?: string;
   initialRadicado?: string;
@@ -484,8 +559,8 @@ export function ExpedientesElectronicosWorldClass({
   // ✅ NUEVO: Estados para Selección múltiple y Filtros FUID (EI-FO-003)
   const [expedientesSeleccionados, setExpedientesSeleccionados] = useState<Set<string>>(new Set());
   const [filtroEstadoFuid, setFiltroEstadoFuid] = useState<'todos' | 'finalizados'>('todos');
-  const [fechaInicioFuid, setFechaInicioFuid] = useState<string>('2026-08-01');
-  const [fechaFinFuid, setFechaFinFuid] = useState<string>('2026-10-14');
+  const [fechaInicioFuid, setFechaInicioFuid] = useState<string>('');
+  const [fechaFinFuid, setFechaFinFuid] = useState<string>(getFechaHoyYYYYMMDD);
   const [exportandoFuid, setExportandoFuid] = useState<boolean>(false);
   const [documentoParaEliminar, setDocumentoParaEliminar] = useState<Documento | null>(null);
   const [eliminandoDocumento, setEliminandoDocumento] = useState(false);
@@ -573,6 +648,90 @@ export function ExpedientesElectronicosWorldClass({
        
        setExpedientes([...procesosTransformados, ...noticiasTransformadas]);
        
+       // Helper reutilizable para mapear un documento crudo del backend al modelo UI/EI-FO-020
+       const mapBackendDocToDocumento = (doc: any, expedienteId: string, radicado: string, esNoticiaRadicada = false): Documento => {
+         const tipoMap: Record<string, string> = {
+           'auto': 'apertura',
+           'evidencia': 'pruebas',
+           'oficio': 'oficios',
+           'notificacion': 'notificaciones',
+           'acta': 'informes',
+           'queja': 'queja',
+           'anexo': 'pruebas',
+           'otro': 'informes',
+         };
+         const nombreBase = esNoticiaRadicada
+           ? (doc.nombre || doc.descripcion || 'Documento sin descripción')
+           : (doc.nombre || doc.descripcion || 'Documento sin descripción');
+         const descPrincipal = limpiarNombreArchivo(nombreBase);
+         const esAdjuntoNoticia = Boolean(
+           esNoticiaRadicada ||
+           doc.metadatos?.esAdjuntoNoticia ||
+           (doc.id && String(doc.id).startsWith('adj-noticia-'))
+         );
+         const esAnexo = Boolean(doc.metadatos?.esAnexo || String(doc.tipo || '').toLowerCase() === 'anexo');
+         const tipologiaNorm = normalizarTipologiaDocumentalUi(
+           doc.tipo,
+           `${descPrincipal} ${doc.descripcion || ''} ${doc.archivoNombre || ''}`,
+           {
+             esAutoDigital: doc.metadatos?.esAutoDigital,
+             tipoAuto: doc.metadatos?.tipoAuto,
+             esAdjuntoNoticia,
+             esAnexo,
+           }
+         );
+         const parsedSizeNum = doc.tamaño ? parseInt(String(doc.tamaño).replace(/[^0-9]/g, ''), 10) : NaN;
+         const pagFin = !isNaN(parsedSizeNum) && parsedSizeNum > 0 ? Math.max(1, Math.ceil(parsedSizeNum / 50)) : 1;
+         const fechaBase = doc.fechaCarga
+           ? new Date(doc.fechaCarga).toISOString().replace(/[-:]/g, '').split('T')[0]
+           : new Date().toISOString().replace(/[-:]/g, '').split('T')[0];
+
+         return {
+           id: doc.id,
+           descripcionPrincipal: descPrincipal,
+           descripcionDetallada: doc.descripcion || '',
+           tipologiaDocumental: tipologiaNorm,
+           anexos: doc.metadatos?.rejectionDocumentName ? doc.metadatos.rejectionDocumentName : 'No aplica',
+           fechaCreacion: fechaBase,
+           fechaIncorporacion: fechaBase,
+           paginaInicio: 1,
+           paginaFinal: esNoticiaRadicada ? 1 : pagFin,
+           formato: (() => {
+             const nombre = doc.archivoNombre || doc.nombre || '';
+             const ext = nombre.includes('.') ? nombre.split('.').pop()?.toUpperCase() : null;
+             if (ext && ext.length <= 5) return ext;
+             const m: Record<string, string> = {
+               'application/pdf': 'PDF',
+               'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'DOCX',
+               'application/msword': 'DOC',
+               'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'XLSX',
+               'application/vnd.ms-excel': 'XLS',
+               'image/jpeg': 'JPG',
+               'image/png': 'PNG',
+             };
+             return m[doc.fileType] || 'PDF';
+           })(),
+           tamanoKB: doc.tamaño && doc.tamaño !== 'N/A' ? doc.tamaño : (doc.fileSize > 0 ? `${Math.max(1, Math.round(doc.fileSize / 1024))} KB` : '0 KB'),
+           archivoAcceso: doc.archivoNombre || doc.nombre || 'documento.pdf',
+           tipo: esNoticiaRadicada ? 'queja' : (tipoMap[String(doc.tipo || '').toLowerCase()] || 'informes'),
+           tipoNombre: tipologiaNorm,
+           fechaSubida: doc.fechaCarga || new Date().toISOString(),
+           subidoPor: doc.usuarioCarga || 'Sistema',
+           expedienteId,
+           radicado,
+           downloadUrl: doc.downloadUrl,
+           urlExterna: doc.urlExterna || null,
+           etapa: doc.etapa || '',
+           esAnexo,
+           esAdjuntoNoticia,
+           processId: doc.processId,
+           fileType: doc.fileType,
+           fileSize: doc.fileSize,
+           versiones: doc.versiones,
+           metadatos: doc.metadatos,
+         };
+       };
+
        // Cargar documentos para cada proceso
        const todosDocumentos: Documento[] = [];
        for (const proceso of procesosBackend.slice(0, 10)) { // Limitar a 10 procesos para evitar muchas llamadas
@@ -585,41 +744,7 @@ export function ExpedientesElectronicosWorldClass({
                return ['APROBADO', 'FIRMADO', 'NOTIFICADO'].includes(estadoAuto);
              });
              documentosFiltrados.forEach((doc: any) => {
-               // Mapear tipo de documento del backend
-               const tipoMap: Record<string, string> = {
-                 'auto': 'apertura',
-                 'evidencia': 'pruebas',
-                 'oficio': 'oficios',
-                 'notificacion': 'notificaciones',
-                 'acta': 'informes',
-                 'otro': 'informes'
-               };
-               
-               todosDocumentos.push({
-                 id: doc.id,
-                 descripcionPrincipal: limpiarNombreArchivo(doc.nombre || doc.descripcion || 'Documento sin descripción'),
-                 tipologiaDocumental: doc.tipo || 'Documento',
-                 anexos: 'N/A',
-                 fechaCreacion: doc.fechaCarga ? new Date(doc.fechaCarga).toISOString().replace(/[-:]/g, '').split('T')[0] : new Date().toISOString().replace(/[-:]/g, '').split('T')[0],
-                 fechaIncorporacion: doc.fechaCarga ? new Date(doc.fechaCarga).toISOString().replace(/[-:]/g, '').split('T')[0] : new Date().toISOString().replace(/[-:]/g, '').split('T')[0],
-                 paginaInicio: 1,
-                 paginaFinal: doc.tamaño ? Math.ceil(parseInt(doc.tamaño.replace(/[^0-9]/g, '')) / 50) : 1,
-                 formato: (() => { const nombre = doc.archivoNombre || doc.nombre || ''; const ext = nombre.includes('.') ? nombre.split('.').pop()?.toUpperCase() : null; if (ext && ext.length <= 5) return ext; const m: Record<string,string> = { 'application/pdf':'PDF','application/vnd.openxmlformats-officedocument.wordprocessingml.document':'DOCX','application/msword':'DOC','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'XLSX','application/vnd.ms-excel':'XLS','image/jpeg':'JPG','image/png':'PNG' }; return m[doc.fileType] || 'PDF'; })(),
-                 tamanoKB: doc.tamaño || '0 KB',
-                 archivoAcceso: doc.archivoNombre || doc.nombre || 'documento.pdf',
-                 tipo: tipoMap[doc.tipo] || 'informes',
-                 tipoNombre: doc.tipo || 'Documento',
-                 fechaSubida: doc.fechaCarga || new Date().toISOString(),
-                 subidoPor: doc.usuarioCarga || 'Sistema',
-                 expedienteId: proceso.id,
-                 radicado: proceso.radicadoProceso,
-                 downloadUrl: doc.downloadUrl, // Para documentos de noticia
-                 processId: doc.processId,
-                 fileType: doc.fileType,
-                 fileSize: doc.fileSize,
-                 versiones: doc.versiones,
-                 metadatos: doc.metadatos
-               });
+               todosDocumentos.push(mapBackendDocToDocumento(doc, proceso.id, proceso.radicadoProceso, false));
              });
            }
          } catch (docError) {
@@ -630,32 +755,22 @@ export function ExpedientesElectronicosWorldClass({
        // Cargar documentos para cada noticia radicada
        for (const noticia of noticiasRadicadasBackend) {
          if (noticia.documentos && Array.isArray(noticia.documentos)) {
-           noticia.documentos.forEach((doc: any) => {
-              todosDocumentos.push({
-                  id: doc.id,
-                  descripcionPrincipal: limpiarNombreArchivo(doc.descripcion || 'Documento sin descripción'),
-                  tipologiaDocumental: doc.tipo || 'Documento',
-                  anexos: 'N/A',
-                  fechaCreacion: doc.fechaCarga ? new Date(doc.fechaCarga).toISOString().replace(/[-:]/g, '').split('T')[0] : new Date().toISOString().replace(/[-:]/g, '').split('T')[0],
-                  fechaIncorporacion: doc.fechaCarga ? new Date(doc.fechaCarga).toISOString().replace(/[-:]/g, '').split('T')[0] : new Date().toISOString().replace(/[-:]/g, '').split('T')[0],
-                  paginaInicio: 1,
-                  paginaFinal: 1,
-                  formato: (() => { const nombre = doc.archivoNombre || doc.nombre || ''; const ext = nombre.includes('.') ? nombre.split('.').pop()?.toUpperCase() : null; if (ext && ext.length <= 5) return ext; const m: Record<string,string> = { 'application/pdf':'PDF','application/vnd.openxmlformats-officedocument.wordprocessingml.document':'DOCX','application/msword':'DOC','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'XLSX','application/vnd.ms-excel':'XLS','image/jpeg':'JPG','image/png':'PNG' }; return m[doc.fileType] || 'PDF'; })(),
-                  tamanoKB: doc.tamaño || '0 KB',
-                  archivoAcceso: doc.archivoNombre || doc.nombre || 'documento.pdf',
-                  tipo: 'queja',
-                  tipoNombre: 'Quejas y Denuncias',
-                  fechaSubida: doc.fechaCarga || new Date().toISOString(),
-                  subidoPor: doc.usuarioCarga || 'Sistema',
-                  expedienteId: noticia.id,
-                  radicado: noticia.radicadoProceso,
-                  downloadUrl: doc.downloadUrl,
-                  processId: doc.processId,
-                  fileType: doc.fileType,
-                  fileSize: doc.fileSize,
-                  versiones: doc.versiones,
-                  metadatos: doc.metadatos
-              });
+           noticia.documentos.forEach((doc: any, idx: number) => {
+             const mapped = mapBackendDocToDocumento(
+               {
+                 ...doc,
+                 tipo: doc.tipo || (idx === 0 ? 'queja' : 'anexo'),
+                 metadatos: {
+                   ...(doc.metadatos || {}),
+                   esAdjuntoNoticia: true,
+                   esAnexo: idx > 0,
+                 },
+               },
+               noticia.id,
+               noticia.radicadoProceso,
+               true
+             );
+             todosDocumentos.push(mapped);
            });
          }
        }
@@ -824,12 +939,7 @@ export function ExpedientesElectronicosWorldClass({
     let todos = 0;
     let finalizados = 0;
     expedientes.forEach(exp => {
-      let cumplePeriodo = true;
-      if (exp.fechaInicio) {
-        const f = exp.fechaInicio.split('T')[0];
-        if (fechaInicioFuid && f < fechaInicioFuid) cumplePeriodo = false;
-        if (fechaFinFuid && f > fechaFinFuid) cumplePeriodo = false;
-      }
+      const cumplePeriodo = cumpleFiltroPeriodo(exp.fechaInicio, fechaInicioFuid, fechaFinFuid);
       if (cumplePeriodo) {
         todos++;
         if (exp.estado === 'finalizado') {
@@ -853,12 +963,7 @@ export function ExpedientesElectronicosWorldClass({
       const expediente = expedientes.find(e => e.id === doc.expedienteId);
       
       const cumpleEstadoFuid = filtroEstadoFuid === 'todos' || expediente?.estado === 'finalizado';
-      let cumplePeriodo = true;
-      if (expediente?.fechaInicio) {
-        const f = expediente.fechaInicio.split('T')[0];
-        if (fechaInicioFuid && f < fechaInicioFuid) cumplePeriodo = false;
-        if (fechaFinFuid && f > fechaFinFuid) cumplePeriodo = false;
-      }
+      const cumplePeriodo = cumpleFiltroPeriodo(expediente?.fechaInicio, fechaInicioFuid, fechaFinFuid);
 
       return cumpleBusqueda && cumpleTipoDoc && cumpleEstadoFuid && cumplePeriodo;
     });
@@ -902,12 +1007,7 @@ export function ExpedientesElectronicosWorldClass({
     expedientes.forEach(exp => {
       if (grupos[exp.id]) return; // ya está incluido
       const cumpleEstadoFuid = filtroEstadoFuid === 'todos' || exp.estado === 'finalizado';
-      let cumplePeriodo = true;
-      if (exp.fechaInicio) {
-        const f = exp.fechaInicio.split('T')[0];
-        if (fechaInicioFuid && f < fechaInicioFuid) cumplePeriodo = false;
-        if (fechaFinFuid && f > fechaFinFuid) cumplePeriodo = false;
-      }
+      const cumplePeriodo = cumpleFiltroPeriodo(exp.fechaInicio, fechaInicioFuid, fechaFinFuid);
       const cumpleBusqueda = busqueda === '' ||
         exp.radicado?.toLowerCase().includes(busqueda.toLowerCase()) ||
         exp.nombreDisciplinado?.toLowerCase().includes(busqueda.toLowerCase());
@@ -991,59 +1091,133 @@ export function ExpedientesElectronicosWorldClass({
     }
   };
 
-  // ✅ Construir objeto DTO de FUID para un expediente
-  const construirFuidItem = (exp: ExpedienteElectronico) => {
-    const docs = documentos.filter(d => d.expedienteId === exp.id);
-    let fechaInicial = exp.fechaInicio || '';
-    let fechaFinal = exp.fechaInicio || '';
-    const fechasDocs: string[] = [];
-    let totalKB = 0;
-
-    docs.forEach(d => {
-      if (d.fechaCreacion && d.fechaCreacion.length === 8) {
-        const y = d.fechaCreacion.substring(0, 4);
-        const m = d.fechaCreacion.substring(4, 6);
-        const dia = d.fechaCreacion.substring(6, 8);
-        fechasDocs.push(`${y}/${m}/${dia}`);
-      } else if (d.fechaSubida) {
-        fechasDocs.push(d.fechaSubida.split('T')[0].replace(/-/g, '/'));
+  // ✅ Obtener documentos de un expediente (bajo demanda si no fue precargado inicialmente)
+  const obtenerDocumentosParaFuid = async (exp: ExpedienteElectronico): Promise<Documento[]> => {
+    const precargados = documentos.filter(d => d.expedienteId === exp.id);
+    if (precargados.length > 0 || exp.estado === 'radicada') {
+      return precargados;
+    }
+    try {
+      const docsResponse = await disciplinaryService.getDocumentosExpediente(exp.id);
+      if (docsResponse?.documentos && Array.isArray(docsResponse.documentos)) {
+        const filtrados = docsResponse.documentos.filter((doc: any) => {
+          const estadoAuto = doc.metadatos?.estado;
+          if (!estadoAuto) return true;
+          return ['APROBADO', 'FIRMADO', 'NOTIFICADO'].includes(estadoAuto);
+        });
+        return filtrados.map((doc: any) => {
+          const fechaBase = doc.fechaCarga
+            ? new Date(doc.fechaCarga).toISOString().replace(/[-:]/g, '').split('T')[0]
+            : '';
+          const esAdjuntoNoticia = Boolean(doc.metadatos?.esAdjuntoNoticia || (doc.id && String(doc.id).startsWith('adj-noticia-')));
+          const esAnexo = Boolean(doc.metadatos?.esAnexo || String(doc.tipo || '').toLowerCase() === 'anexo');
+          return {
+            id: doc.id,
+            descripcionPrincipal: limpiarNombreArchivo(doc.nombre || doc.descripcion || 'Documento sin descripción'),
+            tipologiaDocumental: doc.tipo || 'Documento',
+            anexos: 'No aplica',
+            fechaCreacion: fechaBase,
+            fechaIncorporacion: fechaBase,
+            paginaInicio: 1,
+            paginaFinal: 1,
+            formato: 'PDF',
+            tamanoKB: doc.tamaño && doc.tamaño !== 'N/A' ? doc.tamaño : (doc.fileSize > 0 ? `${Math.max(1, Math.round(doc.fileSize / 1024))} KB` : '0 KB'),
+            archivoAcceso: doc.archivoNombre || doc.nombre || 'documento.pdf',
+            tipo: doc.tipo || 'informes',
+            tipoNombre: doc.tipo || 'Documento',
+            fechaSubida: doc.fechaCarga || '',
+            subidoPor: doc.usuarioCarga || 'Sistema',
+            expedienteId: exp.id,
+            radicado: exp.radicado,
+            fileSize: doc.fileSize,
+            esAnexo,
+            esAdjuntoNoticia,
+            metadatos: doc.metadatos,
+          } as Documento;
+        });
       }
+    } catch (err) {
+      console.warn(`No se pudieron cargar documentos para FUID de ${exp.radicado}:`, err);
+    }
+    return precargados;
+  };
 
-      // Sumar tamaño en KB para que coincida exactamente con la suma manual de los documentos en la tabla
-      if (d.tamanoKB && d.tamanoKB !== 'N/A' && d.tamanoKB !== '0 KB') {
+  // ✅ Construir objeto DTO de FUID (EI-FO-003 v03) para un expediente
+  const construirFuidItem = (exp: ExpedienteElectronico, docsOverride?: Documento[]) => {
+    const docs = docsOverride ?? documentos.filter(d => d.expedienteId === exp.id);
+
+    // Extraer fecha válida en formato AAAA/MM/DD para cada documento
+    const extraerFechaAAAAMMDD = (d: Documento): string | null => {
+      if (d.fechaCreacion && /^\d{8}$/.test(d.fechaCreacion)) {
+        return `${d.fechaCreacion.substring(0, 4)}/${d.fechaCreacion.substring(4, 6)}/${d.fechaCreacion.substring(6, 8)}`;
+      }
+      if (d.fechaCreacion && /^\d{4}[/-]\d{2}[/-]\d{2}/.test(d.fechaCreacion)) {
+        return d.fechaCreacion.split('T')[0].replace(/-/g, '/');
+      }
+      if (d.fechaSubida && /^\d{4}[/-]\d{2}[/-]\d{2}/.test(d.fechaSubida)) {
+        return d.fechaSubida.split('T')[0].replace(/-/g, '/');
+      }
+      return null;
+    };
+
+    // Según Instructivo EI-FO-003 v03: fechas extremas corresponden al documento principal (sin anexos cuando hay principales)
+    const docsPrincipales = docs.filter(d => !d.esAnexo && !d.metadatos?.esAnexo);
+    const fuenteFechas = docsPrincipales.length > 0 ? docsPrincipales : docs;
+    const fechasDocs = fuenteFechas
+      .map(extraerFechaAAAAMMDD)
+      .filter((f): f is string => Boolean(f))
+      .sort();
+
+    let totalBytes = 0;
+    docs.forEach(d => {
+      if (d.fileSize && typeof d.fileSize === 'number' && d.fileSize > 0) {
+        totalBytes += d.fileSize;
+      } else if (d.tamanoKB && d.tamanoKB !== 'N/A' && d.tamanoKB !== '0 KB') {
         const match = String(d.tamanoKB).trim().match(/^([0-9]+(?:\.[0-9]+)?)\s*(GB|MB|KB|BYTES|B)?/i);
         if (match) {
           const val = parseFloat(match[1]);
           const unit = (match[2] || 'KB').toUpperCase();
-          if (unit === 'GB') totalKB += Math.round(val * 1024 * 1024);
-          else if (unit === 'MB') totalKB += Math.round(val * 1024);
-          else if (unit === 'KB') totalKB += Math.round(val);
-          else totalKB += Math.round(val / 1024);
+          if (unit === 'GB') totalBytes += Math.round(val * 1024 * 1024 * 1024);
+          else if (unit === 'MB') totalBytes += Math.round(val * 1024 * 1024);
+          else if (unit === 'KB') totalBytes += Math.round(val * 1024);
+          else totalBytes += Math.round(val);
         }
-      } else if (d.fileSize && typeof d.fileSize === 'number' && d.fileSize > 0) {
-        totalKB += Math.round(d.fileSize / 1024);
       }
     });
 
+    let fechaInicial = 'S.F.';
+    let fechaFinal = 'S.F.';
     if (fechasDocs.length > 0) {
-      fechasDocs.sort();
       fechaInicial = fechasDocs[0];
       fechaFinal = fechasDocs[fechasDocs.length - 1];
-    } else if (fechaInicial) {
-      fechaInicial = fechaInicial.split('T')[0].replace(/-/g, '/');
-      fechaFinal = fechaInicial;
+    } else if (exp.fechaInicio) {
+      const fExp = exp.fechaInicio.split('T')[0].replace(/-/g, '/');
+      fechaInicial = fExp || 'S.F.';
+      fechaFinal = fExp || 'S.F.';
     }
 
-    let tamanoStr = '0 KB';
-    if (totalKB >= 1024) {
-      tamanoStr = `${totalKB} KB (${(totalKB / 1024).toFixed(2)} MB)`;
-    } else if (totalKB > 0) {
-      tamanoStr = `${totalKB} KB`;
+    // Tamaño en MB o GB según instructivo oficial EI-FO-003 v03
+    let tamanoStr = '0.00 MB';
+    if (totalBytes > 0) {
+      const mb = totalBytes / (1024 * 1024);
+      if (mb >= 1024) {
+        tamanoStr = `${(mb / 1024).toFixed(2)} GB`;
+      } else if (mb < 0.01) {
+        tamanoStr = '0.01 MB';
+      } else {
+        tamanoStr = `${mb.toFixed(2)} MB`;
+      }
     }
 
-    const estadoLabel = getEstadoConfig(exp.estado).label;
-    // Solo los procesos cerrados (finalizados/archivados) tienen fecha final y descriptor;
-    // si el proceso sigue activo, esas casillas del FUID deben ir vacías.
+    const estadoFuidMap: Record<ExpedienteElectronico['estado'], string> = {
+      radicada: 'Radicada',
+      valoracion: 'Valoración',
+      indagacion: 'Indagación',
+      investigacion: 'Investigación',
+      juzgamiento: 'Juzgamiento',
+      finalizado: 'Finalizado',
+    };
+    const estadoFuid = estadoFuidMap[exp.estado] || getEstadoConfig(exp.estado).label;
     const cerrado = exp.estado === 'finalizado';
 
     const codSerie = String((exp as any).codigoSerie || (exp as any).codigoCCDU || (exp as any).codigoSerieTVD || '250').trim();
@@ -1061,14 +1235,25 @@ export function ExpedientesElectronicosWorldClass({
           ? `${codSubserie} – ${nomSubserie}`
           : nomSubserie);
 
+    // Nombre de unidad documental descriptivo, respetando reserva disciplinaria y protección de datos
+    const asuntoLimpio = String(exp.tipoProceso || '').trim();
+    const nombreUnidadDocumental =
+      asuntoLimpio && asuntoLimpio.toLowerCase() !== 'proceso disciplinario'
+        ? `Expediente Disciplinario ${exp.radicado} – ${asuntoLimpio}`
+        : `Expediente Disciplinario ${exp.radicado} – Proceso Disciplinario (${estadoFuid})`;
+
     return {
       radicado: exp.radicado,
-      nombreDisciplinado: exp.nombreDisciplinado,
-      asunto: exp.tipoProceso,
-      descriptorIdentificacion: cerrado ? `NED: ${exp.nombreDisciplinado}` : '',
+      nombreUnidadDocumental,
+      asunto: asuntoLimpio,
+      // Descriptor de identificación: siempre el consecutivo/identificador del proceso (ej. P-051-2026)
+      descriptorIdentificacion: exp.radicado,
+      // Fechas extremas reales (AAAA/MM/DD o "S.F."), incluso para expedientes abiertos
       fechaExtremaInicial: fechaInicial,
-      fechaExtremaFinal: cerrado ? fechaFinal : '',
+      fechaExtremaFinal: fechaFinal,
       cerrado,
+      codigoIdentificacionExpediente: (exp as any).codigoIdentificacionExpediente,
+      codigoDependencia: (exp as any).codigoDependencia,
       codigoCCDU: codSerie,
       codigoSerieTVD: codSerie,
       codigoSerie: codSerie,
@@ -1077,34 +1262,31 @@ export function ExpedientesElectronicosWorldClass({
       codigoSubserie: codSubserie,
       nombreSubserie: nomSubserie,
       subserie: subserieConNumero,
+      trdVersion: (exp as any).trdVersion,
+      fechaHechos: (exp as any).fechaHechos,
       cantidadDocumentos: docs.length,
       tamanoDocumentos: tamanoStr,
-      notas: estadoLabel,
+      tamanoBytes: totalBytes,
+      estado: estadoFuid,
+      notas: `Estado: ${estadoFuid}`,
       ubicacion: typeof window !== 'undefined'
         ? `${window.location.origin}/control-disciplinario/expedientes?radicado=${encodeURIComponent(exp.radicado)}`
         : '',
     };
   };
 
-  // ✅ Exportar FUID individual
+  // ✅ Exportar FUID individual (EI-FO-003 v03)
   const handleExportarFuidIndividual = async (exp: ExpedienteElectronico) => {
     try {
       toast.info(`Generando FUID para ${exp.radicado}...`, { id: 'fuid-export' });
-      const item = construirFuidItem(exp);
-      const currentUser = authService.getCurrentUser();
-      const hoy = new Date();
-      const yyyy = hoy.getFullYear();
-      const mm = String(hoy.getMonth() + 1).padStart(2, '0');
-      const dd = String(hoy.getDate()).padStart(2, '0');
-      const filename = `${yyyy}${mm}${dd}_FUID_${exp.radicado}.xlsx`;
+      const docsExp = await obtenerDocumentosParaFuid(exp);
+      const item = construirFuidItem(exp, docsExp);
+      const filename = `${fechaPrefijoFuid()}_FUID_${exp.radicado}.xlsx`;
 
       await disciplinaryService.descargarFuidIndividual(
         exp.id,
         item,
-        {
-          elaboradoPor: (currentUser as any)?.nombre || (currentUser as any)?.fullName || (currentUser as any)?.name || 'FUNCIONARIO OCID',
-          cargoElaboradoPor: (currentUser as any)?.cargo || 'PROFESIONAL UNIVERSITARIO',
-        },
+        construirFuidHeader(),
         filename,
       );
       toast.success('FUID exportado exitosamente', { id: 'fuid-export', description: filename });
@@ -1114,7 +1296,7 @@ export function ExpedientesElectronicosWorldClass({
     }
   };
 
-  // ✅ Exportar todos los FUID según filtro
+  // ✅ Exportar todos los FUID según filtro (EI-FO-003 v03)
   const handleExportarTodosFuid = async () => {
     if (documentosPorExpediente.length === 0) {
       toast.warning('No hay expedientes para exportar con el filtro actual');
@@ -1122,20 +1304,17 @@ export function ExpedientesElectronicosWorldClass({
     }
     try {
       toast.info(`Generando FUID con ${documentosPorExpediente.length} expediente(s)...`, { id: 'fuid-batch' });
-      const items = documentosPorExpediente.map(g => construirFuidItem(g.expediente));
-      const currentUser = authService.getCurrentUser();
-      const hoy = new Date();
-      const yyyy = hoy.getFullYear();
-      const mm = String(hoy.getMonth() + 1).padStart(2, '0');
-      const dd = String(hoy.getDate()).padStart(2, '0');
-      const filename = `${yyyy}${mm}${dd}_FUID.xlsx`;
+      const items = await Promise.all(
+        documentosPorExpediente.map(async (g) => {
+          const docsExp = await obtenerDocumentosParaFuid(g.expediente);
+          return construirFuidItem(g.expediente, docsExp);
+        }),
+      );
+      const filename = `${fechaPrefijoFuid()}_FUID.xlsx`;
 
       await disciplinaryService.descargarFuidLote(
         items,
-        {
-          elaboradoPor: (currentUser as any)?.nombre || (currentUser as any)?.fullName || (currentUser as any)?.name || 'FUNCIONARIO OCID',
-          cargoElaboradoPor: (currentUser as any)?.cargo || 'PROFESIONAL UNIVERSITARIO',
-        },
+        construirFuidHeader(),
         filename,
       );
       toast.success(`FUID de ${items.length} expediente(s) exportado`, { id: 'fuid-batch', description: filename });
@@ -1158,24 +1337,31 @@ export function ExpedientesElectronicosWorldClass({
     return `${hoy.getFullYear()}${String(hoy.getMonth() + 1).padStart(2, '0')}${String(hoy.getDate()).padStart(2, '0')}`;
   };
 
-  // ✅ Compartir FUID individual (envía el archivo FUID, no el Índice Electrónico)
-  const handleCompartirFuidIndividual = (exp: ExpedienteElectronico) => {
+  // ✅ Compartir FUID individual (envía el archivo FUID EI-FO-003 v03, no el Índice Electrónico)
+  const handleCompartirFuidIndividual = async (exp: ExpedienteElectronico) => {
+    const docsExp = await obtenerDocumentosParaFuid(exp);
     setFuidParaCompartir({
-      items: [construirFuidItem(exp)],
+      items: [construirFuidItem(exp, docsExp)],
       header: construirFuidHeader(),
       filename: `${fechaPrefijoFuid()}_FUID_${exp.radicado}.xlsx`,
     });
   };
 
   // ✅ Compartir FUID de los expedientes seleccionados
-  const handleCompartirSeleccionados = () => {
+  const handleCompartirSeleccionados = async () => {
     const seleccionados = documentosPorExpediente.filter(g => expedientesSeleccionados.has(g.expedienteId));
     if (seleccionados.length === 0) {
       toast.warning('Seleccione al menos un expediente');
       return;
     }
+    const items = await Promise.all(
+      seleccionados.map(async (g) => {
+        const docsExp = await obtenerDocumentosParaFuid(g.expediente);
+        return construirFuidItem(g.expediente, docsExp);
+      }),
+    );
     setFuidParaCompartir({
-      items: seleccionados.map(g => construirFuidItem(g.expediente)),
+      items,
       header: construirFuidHeader(),
       filename: `${fechaPrefijoFuid()}_FUID.xlsx`,
     });
@@ -1477,11 +1663,67 @@ export function ExpedientesElectronicosWorldClass({
     pdf.save(`IndiceElectronico_${expediente.radicado}.pdf`);
   };
 
+  const getDocumentDownloadUrl = (d: Documento): string => {
+    let downloadUrl = '';
+    const fullFilename = (d.archivoAcceso || (d as any).archivoNombre || (d as any).nombre || '').trim();
+
+    // ✅ 0. Si tiene una URL externa absoluta, usarla directamente
+    if (d.urlExterna && /^https?:\/\//i.test(d.urlExterna)) {
+      return d.urlExterna;
+    }
+    // ✅ 1. Si ya viene una URL absoluta (http/https), usarla directamente
+    if (d.downloadUrl && /^https?:\/\//i.test(d.downloadUrl)) {
+      downloadUrl = d.downloadUrl;
+    }
+    // ✅ 2. Si es una ruta física de archivos /files/... (adjuntos de noticia o guardados físicamente)
+    else if (d.downloadUrl && d.downloadUrl.startsWith('/files/')) {
+      downloadUrl = disciplinaryService.getAbsoluteFileUrl(d.downloadUrl);
+    }
+    // ✅ 3. Si es un auto procesal /disciplinary-autos/... (descarga/visualización de auto)
+    else if (d.downloadUrl && d.downloadUrl.startsWith('/disciplinary-autos/')) {
+      downloadUrl = buildApiUrl('control-disciplinario', API_MODE === 'direct' ? d.downloadUrl : `/api/v1${d.downloadUrl}`);
+    }
+    // ✅ 4. Si ya incluye el prefijo de servicio /control-disciplinario/...
+    else if (d.downloadUrl && d.downloadUrl.startsWith('/control-disciplinario/')) {
+      const cleanPath = d.downloadUrl.replace(/^\/control-disciplinario(\/api\/v1)?/, '');
+      downloadUrl = buildApiUrl('control-disciplinario', API_MODE === 'direct' ? cleanPath : `/api/v1${cleanPath}`);
+    }
+    // ✅ 5. Si tiene expedienteId e id de documento (documentos de proceso / evidencias)
+    else if (d.expedienteId && d.id) {
+      const restPath = `/disciplinary-processes/${d.expedienteId}/documents/${d.id}/download?view=true`;
+      downloadUrl = buildApiUrl('control-disciplinario', API_MODE === 'direct' ? restPath : `/api/v1${restPath}`);
+    }
+    // ✅ 6. Si d.downloadUrl viene como otra ruta relativa
+    else if (d.downloadUrl) {
+      downloadUrl = buildApiUrl('control-disciplinario', API_MODE === 'direct' ? d.downloadUrl : `/api/v1${d.downloadUrl}`);
+    }
+    // ✅ 7. Fallback únicamente si no existe ninguna URL de descarga previa
+    else if (fullFilename && !/^https?:\/\//i.test(fullFilename)) {
+      downloadUrl = disciplinaryService.getAbsoluteFileUrl(`/files/${encodeURIComponent(fullFilename)}`);
+    } else if (fullFilename) {
+      downloadUrl = fullFilename;
+    }
+
+    // Garantizar URL absoluta (http/https) cuando buildApiUrl devuelve ruta relativa
+    if (downloadUrl && downloadUrl.startsWith('/') && typeof window !== 'undefined' && window.location?.origin) {
+      downloadUrl = `${window.location.origin}${downloadUrl}`;
+    }
+
+    if (downloadUrl && typeof window !== 'undefined') {
+      const token = authService.getToken?.() || localStorage.getItem('token') || '';
+      if (token && !downloadUrl.includes('token=')) {
+        downloadUrl += (downloadUrl.includes('?') ? '&' : '?') + `token=${encodeURIComponent(token)}`;
+      }
+    }
+    return downloadUrl;
+  };
+
   /**
    * ✅ GENERAR EXCEL DE HOJA DE CONTROL INDIVIDUAL CON DISEÑO CORPORATIVO ESAP
    */
   const generarExcelHojaControl = (doc: Documento) => {
     const expediente = expedientes.find(e => e.id === doc.expedienteId);
+    const linkAcceso = getDocumentDownloadUrl(doc) || doc.archivoAcceso;
     
     // Crear libro de Excel
     const wb = XLSX.utils.book_new();
@@ -1513,7 +1755,7 @@ export function ExpedientesElectronicosWorldClass({
       ['7. IMAGEN / PÁGINA FINAL', doc.paginaFinal.toString()],
       ['8. FORMATO', doc.formato],
       ['9. TAMAÑO EN KILOBYTES', doc.tamanoKB],
-      ['10. ACCESO', doc.archivoAcceso],
+      ['10. ACCESO', linkAcceso],
       [],
       ['Generado el:', new Date().toLocaleDateString('es-CO') + ' ' + new Date().toLocaleTimeString('es-CO')],
     ];
@@ -1536,7 +1778,7 @@ export function ExpedientesElectronicosWorldClass({
   };
 
   /**
-   * ✅ EXPORTAR ÍNDICE ELECTRÓNICO DEL EXPEDIENTE EN EL FORMATO OFICIAL EI-FO-020
+   * ✅ EXPORTAR ÍNDICE ELECTRÓNICO DEL EXPEDIENTE EN EL FORMATO OFICIAL EI-FO-020 v01
    */
   const exportarIndiceExpedienteExcel = async (expedienteId: string) => {
     if (!authService.hasPermission(Permissions.CONTROL_DISCIPLINARIO_EXPEDIENTE_ELECTRONICO_DOWNLOAD_DOC)) {
@@ -1546,54 +1788,81 @@ export function ExpedientesElectronicosWorldClass({
     const expediente = expedientes.find(e => e.id === expedienteId);
     if (!expediente) return;
 
-    const docsExpediente = documentos.filter(d => d.expedienteId === expedienteId)
+    let docsExpediente = documentos
+      .filter(d => d.expedienteId === expedienteId)
       .sort((a, b) => new Date(a.fechaSubida).getTime() - new Date(b.fechaSubida).getTime());
 
-    const getDocumentDownloadUrl = (d: Documento): string => {
-      let downloadUrl = '';
-      const fullFilename = (d.archivoAcceso || d.archivoNombre || d.nombre || '').trim();
-
-      // ✅ 1. Si ya viene una URL absoluta (http/https), usarla directamente
-      if (d.downloadUrl && (d.downloadUrl.startsWith('http://') || d.downloadUrl.startsWith('https://'))) {
-        downloadUrl = d.downloadUrl;
-      }
-      // ✅ 2. Si es una ruta física de archivos /files/... (adjuntos de noticia o guardados físicamente)
-      else if (d.downloadUrl && d.downloadUrl.startsWith('/files/')) {
-        downloadUrl = disciplinaryService.getAbsoluteFileUrl(d.downloadUrl);
-      }
-      // ✅ 3. Si es un auto procesal /disciplinary-autos/... (descarga/visualización de auto)
-      else if (d.downloadUrl && d.downloadUrl.startsWith('/disciplinary-autos/')) {
-        downloadUrl = buildApiUrl('control-disciplinario', API_MODE === 'direct' ? d.downloadUrl : `/api/v1${d.downloadUrl}`);
-      }
-      // ✅ 4. Si ya incluye el prefijo de servicio /control-disciplinario/...
-      else if (d.downloadUrl && d.downloadUrl.startsWith('/control-disciplinario/')) {
-        const cleanPath = d.downloadUrl.replace(/^\/control-disciplinario(\/api\/v1)?/, '');
-        downloadUrl = buildApiUrl('control-disciplinario', API_MODE === 'direct' ? cleanPath : `/api/v1${cleanPath}`);
-      }
-      // ✅ 5. Si tiene expedienteId e id de documento (documentos de proceso / evidencias)
-      else if (d.expedienteId && d.id) {
-        const restPath = `/disciplinary-processes/${d.expedienteId}/documents/${d.id}/download?view=true`;
-        downloadUrl = buildApiUrl('control-disciplinario', API_MODE === 'direct' ? restPath : `/api/v1${restPath}`);
-      }
-      // ✅ 6. Si d.downloadUrl viene como otra ruta relativa
-      else if (d.downloadUrl) {
-        downloadUrl = buildApiUrl('control-disciplinario', API_MODE === 'direct' ? d.downloadUrl : `/api/v1${d.downloadUrl}`);
-      }
-      // ✅ 7. Fallback únicamente si no existe ninguna URL de descarga previa
-      else if (fullFilename && !/^https?:\/\//i.test(fullFilename)) {
-        downloadUrl = disciplinaryService.getAbsoluteFileUrl(`/files/${encodeURIComponent(fullFilename)}`);
-      } else if (fullFilename) {
-        downloadUrl = fullFilename;
-      }
-
-      if (downloadUrl && typeof window !== 'undefined') {
-        const token = authService.getToken?.() || localStorage.getItem('token') || '';
-        if (token && !downloadUrl.includes('token=')) {
-          downloadUrl += (downloadUrl.includes('?') ? '&' : '?') + `token=${encodeURIComponent(token)}`;
+    // Si el expediente no estaba en los primeros 10 precargados, consultar sus documentos bajo demanda
+    if (docsExpediente.length === 0 && expediente.estado !== 'radicada') {
+      try {
+        const docsResponse = await disciplinaryService.getDocumentosExpediente(expedienteId);
+        if (docsResponse?.documentos && Array.isArray(docsResponse.documentos)) {
+          const filtrados = docsResponse.documentos.filter((doc: any) => {
+            const estadoAuto = doc.metadatos?.estado;
+            if (!estadoAuto) return true;
+            return ['APROBADO', 'FIRMADO', 'NOTIFICADO'].includes(estadoAuto);
+          });
+          docsExpediente = filtrados
+            .map((doc: any) => {
+              const descPrincipal = limpiarNombreArchivo(doc.nombre || doc.descripcion || 'Documento sin descripción');
+              const esAdjuntoNoticia = Boolean(doc.metadatos?.esAdjuntoNoticia || (doc.id && String(doc.id).startsWith('adj-noticia-')));
+              const esAnexo = Boolean(doc.metadatos?.esAnexo || String(doc.tipo || '').toLowerCase() === 'anexo');
+              const tipologiaNorm = normalizarTipologiaDocumentalUi(
+                doc.tipo,
+                `${descPrincipal} ${doc.descripcion || ''} ${doc.archivoNombre || ''}`,
+                {
+                  esAutoDigital: doc.metadatos?.esAutoDigital,
+                  tipoAuto: doc.metadatos?.tipoAuto,
+                  esAdjuntoNoticia,
+                  esAnexo,
+                }
+              );
+              const fechaBase = doc.fechaCarga
+                ? new Date(doc.fechaCarga).toISOString().replace(/[-:]/g, '').split('T')[0]
+                : new Date().toISOString().replace(/[-:]/g, '').split('T')[0];
+              const parsedSizeNum = doc.tamaño ? parseInt(String(doc.tamaño).replace(/[^0-9]/g, ''), 10) : NaN;
+              const pagFin = !isNaN(parsedSizeNum) && parsedSizeNum > 0 ? Math.max(1, Math.ceil(parsedSizeNum / 50)) : 1;
+              return {
+                id: doc.id,
+                descripcionPrincipal: descPrincipal,
+                descripcionDetallada: doc.descripcion || '',
+                tipologiaDocumental: tipologiaNorm,
+                anexos: doc.metadatos?.rejectionDocumentName ? doc.metadatos.rejectionDocumentName : 'No aplica',
+                fechaCreacion: fechaBase,
+                fechaIncorporacion: fechaBase,
+                paginaInicio: 1,
+                paginaFinal: pagFin,
+                formato: (() => {
+                  const nombre = doc.archivoNombre || doc.nombre || '';
+                  const ext = nombre.includes('.') ? nombre.split('.').pop()?.toUpperCase() : null;
+                  if (ext && ext.length <= 5) return ext;
+                  return 'PDF';
+                })(),
+                tamanoKB: doc.tamaño && doc.tamaño !== 'N/A' ? doc.tamaño : (doc.fileSize > 0 ? `${Math.max(1, Math.round(doc.fileSize / 1024))} KB` : '0 KB'),
+                archivoAcceso: doc.archivoNombre || doc.nombre || 'documento.pdf',
+                tipo: doc.tipo || 'informes',
+                tipoNombre: tipologiaNorm,
+                fechaSubida: doc.fechaCarga || new Date().toISOString(),
+                subidoPor: doc.usuarioCarga || 'Sistema',
+                expedienteId,
+                radicado: expediente.radicado,
+                downloadUrl: doc.downloadUrl,
+                urlExterna: doc.urlExterna || null,
+                etapa: doc.etapa || '',
+                esAnexo,
+                esAdjuntoNoticia,
+                processId: doc.processId,
+                fileType: doc.fileType,
+                fileSize: doc.fileSize,
+                metadatos: doc.metadatos,
+              } as Documento;
+            })
+            .sort((a: Documento, b: Documento) => new Date(a.fechaSubida).getTime() - new Date(b.fechaSubida).getTime());
         }
+      } catch (fetchErr) {
+        console.warn(`No se pudieron cargar documentos bajo demanda para ${expedienteId}:`, fetchErr);
       }
-      return downloadUrl;
-    };
+    }
 
     try {
       await disciplinaryService.descargarIndiceElectronico(
@@ -1616,19 +1885,27 @@ export function ExpedientesElectronicosWorldClass({
           fechaRadicacion: (expediente as any).fechaInicio,
           asunto: expediente.tipoProceso,
           responsable: expediente.responsable,
+          estado: expediente.estado,
         },
         docsExpediente.map(doc => ({
+          id: doc.id,
           descripcionPrincipal: limpiarNombreArchivo(doc.descripcionPrincipal),
+          descripcionDetallada: doc.descripcionDetallada,
           tipologiaDocumental: doc.tipologiaDocumental,
           anexos: doc.anexos,
+          esAnexo: doc.esAnexo,
+          esAdjuntoNoticia: doc.esAdjuntoNoticia,
+          etapa: doc.etapa,
           fechaCreacion: formatearFechaHojaControl(doc.fechaCreacion),
           fechaIncorporacion: formatearFechaHojaControl(doc.fechaIncorporacion),
           paginaInicio: doc.paginaInicio,
           paginaFinal: doc.paginaFinal,
           formato: doc.formato,
           tamanoKB: doc.tamanoKB,
-          archivoAcceso: doc.archivoAcceso || doc.archivoNombre || doc.nombre || 'documento.pdf',
+          fileSize: doc.fileSize,
+          archivoAcceso: doc.archivoAcceso || (doc as any).archivoNombre || (doc as any).nombre || 'documento.pdf',
           urlAcceso: getDocumentDownloadUrl(doc),
+          metadatos: doc.metadatos,
         })),
         `IndiceElectronico_${expediente.radicado}.xlsx`,
       );
@@ -2048,6 +2325,19 @@ export function ExpedientesElectronicosWorldClass({
                             className="border border-gray-300 rounded-md px-2.5 py-1 text-xs text-gray-800 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs"
                           />
                         </div>
+                        {(fechaInicioFuid !== '' || fechaFinFuid !== getFechaHoyYYYYMMDD()) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFechaInicioFuid('');
+                              setFechaFinFuid(getFechaHoyYYYYMMDD());
+                            }}
+                            className="text-xs text-blue-600 hover:text-blue-800 font-medium underline transition ml-1 cursor-pointer"
+                            title="Restablecer periodo a la fecha actual"
+                          >
+                            Restablecer
+                          </button>
+                        )}
                       </div>
                     </div>
 

@@ -5,7 +5,6 @@ import { SkeletonTable } from '@esap-mfe/shared-ui/skeleton';
 
 import { contratacionService } from '../../services/contratacionService';
 import { SmmlvAnual } from '../../types';
-import { ModuleHeader } from '../shared/ModuleHeader';
 import { Modal } from '../shared/Modal';
 import { EditorSmmlv } from './EditorSmmlv';
 
@@ -54,12 +53,6 @@ export function VistaSalarioMinimo() {
 
   return (
     <div className="space-y-3 md:space-y-4">
-      <ModuleHeader
-        title="Salario mínimo"
-        subtitle="SMMLV con el que se llevan a pesos los topes que la norma fija en salarios"
-        icon={<Coins className="w-5 h-5" />}
-        color="#7C3AED"
-      />
 
       <div className="bg-white border border-gray-200 rounded-xl px-4 py-3 flex items-center gap-3 flex-wrap shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
         <Coins className="w-4 h-4 text-[#003DA5] flex-shrink-0" />

@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional, IsNumber, IsUUID, MinLength, MaxLength, IsIn, ArrayMinSize, ValidateNested, IsBoolean } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsNumber, IsUUID, MinLength, MaxLength, IsIn, ArrayMinSize, ValidateNested, IsBoolean, IsEmail, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
@@ -63,6 +63,14 @@ export class CreateMantenimientoDto {
   @IsNotEmpty()
   @MaxLength(50)
   tipoMantenimiento: string;
+
+  @ApiPropertyOptional({
+    example: '2026-11-28',
+    description: 'RF-INF-011 (EFDS-2436): Fecha programada para mantenimiento preventivo. Obligatoria cuando tipoMantenimiento es PREVENTIVO (máximo 15 días calendario hacia el futuro).',
+  })
+  @IsOptional()
+  @IsString()
+  fechaProgramada?: string;
 
   @ApiProperty({
     example: 'FISICA',
@@ -133,6 +141,39 @@ export class CreateMantenimientoDto {
   @IsOptional()
   @IsString()
   soporteBienAsignadoUrl?: string;
+}
+
+export class CreateMantenimientoPublicoDto extends CreateMantenimientoDto {
+  @ApiProperty({
+    example: 'Juan Carlos Pérez Gómez',
+    description: 'Nombre completo del solicitante institucional que radica sin inicio de sesión.',
+  })
+  @IsString()
+  @IsNotEmpty({ message: 'El nombre completo del solicitante es obligatorio.' })
+  @MinLength(5, { message: 'El nombre completo debe tener mínimo 5 caracteres.' })
+  @MaxLength(150, { message: 'El nombre completo no puede superar 150 caracteres.' })
+  solicitanteNombre: string;
+
+  @ApiProperty({
+    example: 'juan.perez@esap.edu.co',
+    description: 'Correo institucional ESAP (@esap.edu.co) del solicitante.',
+  })
+  @IsString()
+  @IsNotEmpty({ message: 'El correo institucional es obligatorio.' })
+  @IsEmail({}, { message: 'Ingrese un correo electrónico válido.' })
+  @MaxLength(150, { message: 'El correo institucional no puede superar 150 caracteres.' })
+  @Matches(/^[a-zA-Z0-9._%+-]+@esap\.edu\.co$/i, {
+    message: 'Debe ingresar un correo institucional ESAP válido (@esap.edu.co).',
+  })
+  solicitanteEmail: string;
+
+  @ApiPropertyOptional({
+    example: '',
+    description: 'Campo trampa anti-bot (honeypot). Debe llegar vacío.',
+  })
+  @IsOptional()
+  @IsString()
+  website?: string;
 }
 
 export class RemitirATIDto {
@@ -452,9 +493,13 @@ export class TecnicoUmiFromAuthDto {
 }
 
 export class AsignarTecnicoPayload {
-  @ApiProperty({ example: 'a1b2c3d4-1234-5678-9abc-def012345678' })
+  @ApiPropertyOptional({
+    example: 'a1b2c3d4-1234-5678-9abc-def012345678',
+    description: 'UUID del técnico asignado (auth.user). Opcional si modalidadEjecutorTerritorial es PROVEEDOR_LOCAL_CONTRATADO.',
+  })
+  @IsOptional()
   @IsUUID('4')
-  idTecnicoAsignado: string;
+  idTecnicoAsignado?: string;
 
   @ApiPropertyOptional({ example: 'Ing. Porky', deprecated: true, description: 'Deprecated: display legacy se calcula desde JOIN persona. Ignorado si envian idTecnicoAsignado valido.' })
   @IsOptional()
@@ -472,6 +517,57 @@ export class AsignarTecnicoPayload {
   @ApiPropertyOptional({ example: false, description: 'Indica si requiere proceso de contratación o compras centralizadas.' })
   @IsOptional()
   requiereContratacion?: boolean;
+
+  @ApiPropertyOptional({
+    enum: ['CUADRILLA_CENTRAL_COMISION', 'PROVEEDOR_LOCAL_CONTRATADO', 'PERSONAL_PLANTA_TERRITORIAL'],
+    example: 'CUADRILLA_CENTRAL_COMISION',
+    description: 'Modalidad de ejecución para solicitudes en Direcciones Territoriales / CETAP (RF-INF-013).',
+  })
+  @IsOptional()
+  @IsIn(['CUADRILLA_CENTRAL_COMISION', 'PROVEEDOR_LOCAL_CONTRATADO', 'PERSONAL_PLANTA_TERRITORIAL'])
+  modalidadEjecutorTerritorial?: 'CUADRILLA_CENTRAL_COMISION' | 'PROVEEDOR_LOCAL_CONTRATADO' | 'PERSONAL_PLANTA_TERRITORIAL';
+
+  @ApiPropertyOptional({ example: 'Servicios Integrales de Urabá S.A.S.', description: 'Razón social del contratista local' })
+  @IsOptional()
+  @IsString()
+  proveedorLocalNombre?: string;
+
+  @ApiPropertyOptional({ example: '901.234.567-8', description: 'NIT del proveedor o contratista local' })
+  @IsOptional()
+  @IsString()
+  proveedorLocalNit?: string;
+
+  @ApiPropertyOptional({ example: 'OC-2026-0891 / Contrato DT-ANT-042', description: 'Número de contrato u orden de compra local' })
+  @IsOptional()
+  @IsString()
+  ordenCompraContratoLocal?: string;
+
+  @ApiPropertyOptional({ example: '2026-11-28', description: 'RF-INF-011: Fecha programada de ejecución (máximo 15 días a futuro)' })
+  @IsOptional()
+  @IsString()
+  fechaProgramada?: string;
+}
+
+export class RegistrarVoBoCierreDtDto {
+  @ApiPropertyOptional({ example: true, description: 'VoBo de cierre técnico aprobado (true) u observado (false) por la Dirección Territorial.' })
+  @IsOptional()
+  @IsBoolean()
+  aprobado?: boolean;
+
+  @ApiPropertyOptional({ example: true, description: 'VoBo de cierre técnico aprobado (true) u observado (false) (alias).' })
+  @IsOptional()
+  @IsBoolean()
+  voboCierreDtAprobado?: boolean;
+
+  @ApiPropertyOptional({ example: 'Trabajos ejecutados y recibidos a satisfacción en sede CETAP.', description: 'Observaciones del VoBo de cierre territorial.' })
+  @IsOptional()
+  @IsString()
+  observaciones?: string;
+
+  @ApiPropertyOptional({ example: 'Trabajos ejecutados y recibidos a satisfacción en sede CETAP.', description: 'Observaciones del VoBo de cierre territorial (alias).' })
+  @IsOptional()
+  @IsString()
+  voboCierreDtObservaciones?: string;
 }
 
 export class RegistrarRevisionVoBoDto {

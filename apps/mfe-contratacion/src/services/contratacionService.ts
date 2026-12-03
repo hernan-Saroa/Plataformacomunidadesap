@@ -108,6 +108,7 @@ import {
   DatosNotificacion,
   CampoContratoPasadoConfig,
   ParaRadicarLiquidacionPasado,
+  ContratoBuscadoLiquidacion,
   EstadoRegistroPresupuestal,
   DatosExpedicionRp,
   EstadoPublicacionContrato,
@@ -186,10 +187,10 @@ import {
   EscalonConfigurado,
   PapelEscalon,
   RondaDeAprobacion,
-  CadenaModificacionConfig,
+  ConfiguracionDeTramites,
   ContratoBuscado,
   ContratoModificable,
-  EscalonModificacion,
+  ParaAsignarTramite,
   GuardarTipoModificacion,
   ParaRadicarModificacion,
   RadicarModificacion,
@@ -429,6 +430,12 @@ export const contratacionService = {
       `/personas?q=${encodeURIComponent(q)}` +
         (dependencia ? `&dependencia=${encodeURIComponent(dependencia)}` : '') +
         (cargo ? `&cargo=${encodeURIComponent(cargo)}` : ''),
+    ),
+
+  /** El nombre de cada cuenta a partir de su correo; ver `NombrePersona`. */
+  personasPorCorreo: (correos: string[]) =>
+    pedir<{ correo: string; nombre: string }[]>(
+      `/personas/por-correo?correos=${encodeURIComponent(correos.join(','))}`,
     ),
 
   // ------------------------------------------------------ etapa 4 · CDP ----
@@ -2510,8 +2517,8 @@ export const contratacionService = {
   buscarContratoParaModificar: (numero: string) =>
     pedir<ContratoBuscado>(`/modificaciones/contrato?numero=${encodeURIComponent(numero)}`),
 
-  /** Quiénes pueden ser abogado o revisor de una modificación. */
-  candidatosModificacion: () => pedir<{ id: string; nombre: string }[]>('/modificaciones/candidatos'),
+  /** Los puestos que pide la asignación y quiénes pueden ocuparlos (157). */
+  candidatosModificacion: () => pedir<ParaAsignarTramite>('/modificaciones/candidatos'),
 
   tramiteModificacion: (id: string) => pedir<TramiteModificacionDetalle>(`/modificaciones/${id}`),
 
@@ -2542,16 +2549,24 @@ export const contratacionService = {
       body: JSON.stringify({ motivo }),
     }),
 
-  asignarModificacion: (id: string, abogadoId: string, revisorId: string) =>
+  asignarModificacion: (id: string, asignaciones: { puestoId: string; usuarioId: string }[]) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/asignar`, {
       method: 'POST',
-      body: JSON.stringify({ abogadoId, revisorId }),
+      body: JSON.stringify({ asignaciones }),
     }),
 
-  decidirModificacion: (id: string, accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string) =>
+  /** Sin `devolverA`, devolver va a quien envió; con él, a ese escalón anterior (157). */
+  decidirModificacion: (id: string, accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/decidir`, {
       method: 'POST',
-      body: JSON.stringify({ accion, observaciones }),
+      body: JSON.stringify({ accion, observaciones, devolverA: devolverA ?? undefined }),
+    }),
+
+  /** El escalón que revisa corrige un documento; sin requisito, la minuta (157). */
+  corregirModificacion: (id: string, nota: string, archivo: File, requisitoId?: string | null) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/correccion`, {
+      method: 'POST',
+      body: conArchivo(requisitoId ? { nota, requisitoId } : { nota }, archivo),
     }),
 
   reenviarModificacion: (id: string, observaciones?: string) =>
@@ -2610,6 +2625,9 @@ export const contratacionService = {
 
   /** Procesos en la etapa 9 sin liquidación ni cierre radicados: se radican desde la bandeja. */
   procesosPorLiquidar: () => pedir<ProcesoPorLiquidar[]>('/tramites-liquidacion/por-radicar'),
+  /** Un contrato de la plataforma por número, para radicar su liquidación o su cierre desde la bandeja. */
+  buscarContratoParaLiquidar: (numero: string) =>
+    pedir<ContratoBuscadoLiquidacion>(`/tramites-liquidacion/contrato?numero=${encodeURIComponent(numero)}`),
 
   /** Datos y documentos que se piden para la liquidación o el cierre de un contrato pasado (156). */
   paraRadicarLiquidacionPasado: (clase: 'LIQUIDACION' | 'CIERRE') =>
@@ -2654,7 +2672,7 @@ export const contratacionService = {
   tramiteLiquidacion: (id: string) => pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}`),
 
   candidatosLiquidacion: (clase: 'LIQUIDACION' | 'CIERRE') =>
-    pedir<{ id: string; nombre: string }[]>(`/tramites-liquidacion/candidatos?clase=${clase}`),
+    pedir<ParaAsignarTramite>(`/tramites-liquidacion/candidatos?clase=${clase}`),
 
   subirDocumentoLiquidacion: (id: string, requisitoId: string, archivo: File) =>
     pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/documentos/${requisitoId}`, {
@@ -2662,10 +2680,10 @@ export const contratacionService = {
       body: conArchivo({}, archivo),
     }),
 
-  asignarLiquidacion: (id: string, abogadoId: string) =>
+  asignarLiquidacion: (id: string, asignaciones: { puestoId: string; usuarioId: string }[]) =>
     pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/asignar`, {
       method: 'POST',
-      body: JSON.stringify({ abogadoId }),
+      body: JSON.stringify({ asignaciones }),
     }),
 
   devolverLiquidacionAlArea: (id: string, observaciones: string) =>
@@ -2674,10 +2692,17 @@ export const contratacionService = {
       body: JSON.stringify({ observaciones }),
     }),
 
-  decidirLiquidacion: (id: string, accion: 'APROBAR' | 'DEVOLVER', observaciones?: string) =>
+  decidirLiquidacion: (id: string, accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
     pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/decidir`, {
       method: 'POST',
-      body: JSON.stringify({ accion, observaciones }),
+      body: JSON.stringify({ accion, observaciones, devolverA: devolverA ?? undefined }),
+    }),
+
+  /** El escalón que revisa corrige un documento; sin requisito, el acta (157). */
+  corregirLiquidacion: (id: string, nota: string, archivo: File, requisitoId?: string | null) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/correccion`, {
+      method: 'POST',
+      body: conArchivo(requisitoId ? { nota, requisitoId } : { nota }, archivo),
     }),
 
   reenviarLiquidacion: (id: string, observaciones?: string) =>
@@ -2742,12 +2767,16 @@ export const contratacionService = {
       body: JSON.stringify({}),
     }),
 
-  cadenasModificacion: () => pedir<CadenaModificacionConfig[]>('/configuracion/cadenas-modificacion'),
+  /** Configuración › Trámites: cadenas y puesto que elabora (157). */
+  configuracionTramites: () => pedir<ConfiguracionDeTramites>('/configuracion/tramites'),
 
-  guardarCadenaModificacion: (fase: string, escalones: EscalonModificacion[]) =>
-    pedir<CadenaModificacionConfig>(`/configuracion/cadenas-modificacion/${fase}`, {
+  guardarConfiguracionTramite: (
+    tramite: string,
+    datos: { cadenaRevisionId: string | null; cadenaVistoBuenoId: string | null; puestoElaboraId: string },
+  ) =>
+    pedir<ConfiguracionDeTramites>(`/configuracion/tramites/${tramite}`, {
       method: 'PUT',
-      body: JSON.stringify({ escalones }),
+      body: JSON.stringify(datos),
     }),
 
   // ------------- configuración · tipos de póliza y de amparo (8.4, 145) -----
@@ -3786,12 +3815,22 @@ export const contratacionService = {
     obligatorio?: boolean;
     orden?: number;
     rolId?: string | null;
+    enProcesos?: boolean;
+    enTramites?: boolean;
   }) =>
     pedir<Puesto>('/configuracion/puestos', { method: 'POST', body: JSON.stringify(datos) }),
 
   actualizarPuesto: (
     id: string,
-    datos: { nombre?: string; descripcion?: string | null; obligatorio?: boolean; orden?: number; rolId?: string | null },
+    datos: {
+      nombre?: string;
+      descripcion?: string | null;
+      obligatorio?: boolean;
+      orden?: number;
+      rolId?: string | null;
+      enProcesos?: boolean;
+      enTramites?: boolean;
+    },
   ) => pedir<Puesto>(`/configuracion/puestos/${id}`, { method: 'PUT', body: JSON.stringify(datos) }),
 
   /** Le da al rol del puesto los permisos por etapa que le faltan (143). */

@@ -1,3 +1,5 @@
+import type { AlCorregir } from './cadena-aprobacion.entity';
+import type { EscalonDeTramite } from '../modules/tramites-cadena/motor';
 import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
 
 /**
@@ -184,47 +186,15 @@ export class DocumentoTramiteLiquidacion {
 }
 
 export type FaseCadenaLiquidacion = 'REVISION' | 'VISTO_BUENO';
-export type PapelLiquidacion = 'ABOGADO' | 'LIDER';
 export type AccionLiquidacion = 'APROBAR' | 'DEVOLVER';
-
-/** Un escalón de una de las dos cadenas de la liquidación. */
-export interface EscalonLiquidacion {
-  nombre: string;
-  /** El abogado o la líder del trámite. */
-  papel: PapelLiquidacion | null;
-  /** O cualquiera que tenga alguno de estos roles. */
-  roles: string[];
-  acciones: AccionLiquidacion[];
-}
-
-@Entity('cadenas_liquidacion', { schema: 'hiring' })
-export class CadenaLiquidacion {
-  @PrimaryColumn({ length: 12 })
-  fase: FaseCadenaLiquidacion;
-
-  @Column({ type: 'jsonb' })
-  escalones: EscalonLiquidacion[];
-
-  @Column({ default: false })
-  confirmado: boolean;
-
-  @Column({ name: 'updated_by', type: 'varchar', length: 200, nullable: true })
-  updatedBy: string | null;
-
-  @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
-  updatedAt: Date;
-}
 
 export type EstadoRondaLiquidacion = 'EN_CURSO' | 'APROBADA' | 'DEVUELTA' | 'CANCELADA';
 
-export interface EscalonLiquidacionEnRonda extends EscalonLiquidacion {
-  orden: number;
-  estado: 'BLOQUEADO' | 'PENDIENTE' | 'APROBADO' | 'DEVUELTO' | 'ANULADO';
-  decididoPor?: string | null;
-  decididoPorId?: string | null;
-  decididoAt?: string | null;
-}
-
+/**
+ * Una ronda de la revisión o del visto bueno. Desde la 157 los escalones son
+ * la copia de una plantilla de Configuración › Cadenas de aprobación, con las
+ * decisiones de cada uno dentro.
+ */
 @Entity('rondas_liquidacion', { schema: 'hiring' })
 export class RondaLiquidacion {
   @PrimaryGeneratedColumn('uuid')
@@ -247,7 +217,23 @@ export class RondaLiquidacion {
 
   /** Copia de la cadena el día que se abrió: cambiar la configuración no la mueve. */
   @Column({ type: 'jsonb' })
-  escalones: EscalonLiquidacionEnRonda[];
+  escalones: EscalonDeTramite[];
+
+  @Column({ name: 'cadena_id', type: 'uuid', nullable: true })
+  cadenaId: string | null;
+
+  @Column({ name: 'cadena_nombre', type: 'varchar', length: 160, nullable: true })
+  cadenaNombre: string | null;
+
+  @Column({ name: 'permite_mismo_aprobador', default: false })
+  permiteMismoAprobador: boolean;
+
+  @Column({ name: 'al_corregir', length: 10, default: 'DIRECTO' })
+  alCorregir: AlCorregir;
+
+  /** Los escalones que devolvieron dentro de la cadena y esperan, el último al final. */
+  @Column({ name: 'vuelve_a', type: 'int', array: true, default: () => "'{}'" })
+  vuelveA: number[];
 
   @Column({ name: 'iniciada_por', type: 'varchar', length: 200, nullable: true })
   iniciadaPor: string | null;
@@ -295,7 +281,6 @@ export class EventoTramiteLiquidacion {
 export const ENTIDADES_TRAMITE_LIQUIDACION = [
   TramiteLiquidacion,
   DocumentoTramiteLiquidacion,
-  CadenaLiquidacion,
   RondaLiquidacion,
   EventoTramiteLiquidacion,
 ];

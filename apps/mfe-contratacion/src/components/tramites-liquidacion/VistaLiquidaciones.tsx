@@ -10,6 +10,7 @@ import { useAlcance } from '../../auth/alcance';
 import { BuscadorBandeja, coincideBusqueda } from '../shared/BuscadorBandeja';
 import { COLOR_ESTADO_LIQUIDACION, DetalleTramiteLiquidacion } from './DetalleTramiteLiquidacion';
 import { RadicarLiquidacion } from './RadicarLiquidacion';
+import { NombrePersona } from '../shared/NombrePersona';
 
 type Filtro = 'mias' | 'abiertas' | 'todas';
 const CERRADAS = ['RECIBIDA', 'NO_VALIDA', 'PUBLICADA', 'CERRADA', 'DESISTIDA'];
@@ -89,7 +90,6 @@ export function VistaLiquidaciones({ onVerProceso }: { onVerProceso?: (procesoId
         title="Liquidaciones y cierres"
         subtitle="Liquidación o cierre de los contratos en la etapa 9, también de los contratos pasados"
         icon={<FileCheck2 className="w-5 h-5" />}
-        color="#7C3AED"
         buttons={
           radica
             ? [{ label: 'Radicar una liquidación o cierre', icon: <Plus className="w-4 h-4" />, onClick: () => setRadicando(true) }]
@@ -165,7 +165,8 @@ export function VistaLiquidaciones({ onVerProceso }: { onVerProceso?: (procesoId
                 <p className="text-[11px] text-slate-500 m-0">
                   {t.claseNombre}
                   {t.contratistaNombre ? ` · ${t.contratistaNombre}` : ''}
-                  {t.radicadoProceso ? ` · ${t.radicadoProceso}` : ''} · {t.radicadaPor} · {momento(t.radicadaAt)}
+                  {t.radicadoProceso ? ` · ${t.radicadoProceso}` : ''} · <NombrePersona correo={t.radicadaPor} /> ·{' '}
+                  {momento(t.radicadaAt)}
                 </p>
               </div>
               {t.meToca && <span className="text-[10px] font-black text-[#003DA5]">TE TOCA</span>}

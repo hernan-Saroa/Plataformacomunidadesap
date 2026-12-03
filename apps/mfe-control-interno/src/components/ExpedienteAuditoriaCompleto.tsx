@@ -70,6 +70,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState, useCallback, type CSSProperties } from 'react';
 import { toast } from 'sonner';
 import * as XLSX from 'xlsx';
+import { normasATexto } from './services/normatividad';
 import { renderAsync } from 'docx-preview';
 import { notificationsService } from '../../services/api/notificationsService';
 
@@ -95,6 +96,7 @@ import { SeccionTareasExpediente } from './SeccionTareasExpediente';
 import { API_MODE, getDefaultHeaders, getServiceUrl } from '../../../config/environment';
 import { controlInternoService, type Hallazgo } from '../../../services/api/controlInternoService';
 import { configuracionesProfesionalesOCIApi, auditoriasApi } from './services/api';
+import { ROL_OCI_AUDITOR, rolesOciDe } from '../config/roles-ocig-operativos';
 import { exportarPDFInformeEjecutivo } from './services/exportarPDFInformeCierreEjecutivo';
 import { dibujarEncabezadoInstitucional, dibujarPieInstitucional, type ConfiguracionDocumento } from './services/pdfESAPHeader';
 import { estructuraService } from '../../services/estructuraService';
@@ -202,7 +204,7 @@ interface DocumentoExpediente {
   id: string;
   nombre: string;
   tipo: 'Oficio' | 'Carta' | 'Acta' | 'Informe' | 'Evidencia' | 'Lista-Chequeo' | 'Plantilla' | 'Otro';
-  fase: 'planeacion' | 'ejecucion' | 'comunicacion';
+  fase: 'planeacion' | 'ejecucion' | 'comunicacion' | 'documentos_trabajo';
   fechaCarga: Date;
   cargadoPor: string;
   size: string;
@@ -388,6 +390,20 @@ const TAB_REQUIERE_FASE: Partial<Record<TabActiva, EstadoAuditoria>> = {
   comunicacion: 'comunicacion',
   seguimiento: 'seguimiento',
   finalizada: 'finalizada',
+};
+
+/** Etiqueta y colores de la fase de un documento del expediente (EFDS-2508 agrega «Documentos de trabajo») */
+const ETIQUETA_FASE_DOCUMENTO: Record<DocumentoExpediente['fase'], string> = {
+  planeacion: 'Planeación',
+  ejecucion: 'Ejecución',
+  comunicacion: 'Comunicación',
+  documentos_trabajo: 'Documentos de trabajo',
+};
+const COLOR_FASE_DOCUMENTO: Record<DocumentoExpediente['fase'], { fondo: string; texto: string; borde: string }> = {
+  planeacion: { fondo: '#EDE9FE', texto: '#6D28D9', borde: '#C4B5FD' },
+  ejecucion: { fondo: '#DBEAFE', texto: '#1D4ED8', borde: '#93C5FD' },
+  comunicacion: { fondo: '#D1FAE5', texto: '#047857', borde: '#6EE7B7' },
+  documentos_trabajo: { fondo: '#F1F5F9', texto: '#334155', borde: '#CBD5E1' },
 };
 
 function indiceFaseExpediente(estado: EstadoAuditoria): number {
@@ -791,7 +807,8 @@ export function ExpedienteAuditoriaCompleto({
           checklistCompletados: data.checklistCompletados || {},
         };
         if(auditoriaBackend.normatividadAplicable?.length == 0) {
-          auditoriaBackend.normatividadAplicable = data.programaAnualMetadata.normatividadAplicable || []
+          // En la metadata la norma puede venir como objeto con tipo: aquí se muestra como texto (EFDS-2451)
+          auditoriaBackend.normatividadAplicable = normasATexto(data.programaAnualMetadata?.normatividadAplicable)
         }
         if(auditoriaBackend.riesgosIdentificados?.length == 0) {
           auditoriaBackend.riesgosIdentificados = data.programaAnualMetadata.riesgosIdentificados || []
@@ -1134,6 +1151,8 @@ export function ExpedienteAuditoriaCompleto({
       'Ejecución': 'ejecucion',
       'comunicacion': 'comunicacion',
       'Comunicación': 'comunicacion',
+      // Soportes de la auditoría entregados en .zip (EFDS-2508)
+      'documentos_trabajo': 'documentos_trabajo',
     };
     return mapeo[fase] || 'planeacion';
   }
@@ -2322,11 +2341,14 @@ function TabGeneral({
           const nombre = p.nombreCompleto ||
             (p.persona ? `${p.persona.nombre || ''} ${p.persona.apellido || ''}`.trim() : '') ||
             p.nombre || '';
+          // Todos sus roles OCI, no solo el principal (EFDS-2452)
+          const rolesOci = rolesOciDe({ rolOcig: p.rolOcig, rolesAdicionales: p.rolesAdicionales });
           return {
             ...p,
             _idPersona: personaId,
             _nombre: nombre,
-            _cargo: p.cargo || p.rol || p.rolOcig || 'Profesional OCI',
+            _cargo: p.cargo || p.rol || rolesOci.join(' · ') || 'Profesional OCI',
+            _rolesOci: rolesOci,
             _email: p.email || p.persona?.email || '',
           };
         })
@@ -2396,7 +2418,8 @@ function TabGeneral({
       );
       const personaId = prof?._idPersona || prof?.idTercero || selectedEquipoProfId;
       const nombre = prof?._nombre || 'Auditor';
-      const cargo = prof?._cargo || 'Auditor';
+      // Si entre sus roles está Auditor, entra al equipo como auditor aunque su principal sea otro (EFDS-2452)
+      const cargo = prof?._rolesOci?.includes(ROL_OCI_AUDITOR) ? ROL_OCI_AUDITOR : (prof?._cargo || 'Auditor');
       const email = prof?._email || '';
 
       const nuevoMiembro = {
@@ -3095,7 +3118,7 @@ function TabGeneral({
       </div>
 
       {/* â•â•â•â•â•â•â• FILA 3: Objetivos + Criterios + Normatividad (3 cols) â•â•â•â•â•â•â• */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
         {/* Objetivos */}
         <Card className="p-5">
@@ -3106,14 +3129,8 @@ function TabGeneral({
           {renderEditableArray('Objetivos de la Auditoría', 'objetivos', isEditing ? editData.objetivos : auditoria.objetivos || [], 'bg-blue-50 text-blue-700')}
         </Card>
 
-        {/* Criterios */}
-        <Card className="p-5">
-          <h4 className="text-xs font-black text-gray-500 mb-3 flex items-center gap-2 tracking-wider uppercase">
-            <CheckSquare className="w-4 h-4 text-purple-600" />
-            Criterios ({(isEditing ? editData.criteriosAuditoria : auditoria.criteriosAuditoria)?.length || 0})
-          </h4>
-          {renderEditableArray('Criterios de Auditoría', 'criteriosAuditoria', isEditing ? editData.criteriosAuditoria : auditoria.criteriosAuditoria || [], 'bg-purple-50 text-purple-700')}
-        </Card>
+        {/* Sin "Criterios": se quitaron de la programación (EFDS-2454) y tampoco se editan aquí (EFDS-2506).
+            Los criterios guardados antes del cambio se conservan: editData los sigue enviando al guardar. */}
 
         {/* Normatividad */}
         <Card className="p-5">
@@ -3462,6 +3479,7 @@ function TabEjecucion({
             <SeccionHallazgosExpediente
               auditoriaId={auditoria.id}
               auditoriaNombre={auditoria.nombre || auditoria.codigo}
+              territorial={auditoria.territorial}
               permitirTipoPreliminar
               onEvidenciasActualizadas={onRecargarDocumentos}
               onHallazgosActualizados={onRecargarAuditoria}
@@ -3822,7 +3840,7 @@ function ModalVistaPreviaExpediente({ documento, onClose }: ModalVistaPreviaExpe
               <div className="flex items-center gap-2 text-xs text-blue-100 mt-0.5 flex-wrap">
                 <span>Tipo: {documento.tipo}</span>
                 <span>•</span>
-                <span>Fase: {documento.fase === 'planeacion' ? 'Planeación' : documento.fase === 'ejecucion' ? 'Ejecución' : 'Comunicación'}</span>
+                <span>Fase: {ETIQUETA_FASE_DOCUMENTO[documento.fase] ?? 'Planeación'}</span>
                 {documento.size && (
                   <>
                     <span>•</span>
@@ -4065,6 +4083,7 @@ function TabDocumentacion({
               <option value="planeacion">Planeación</option>
               <option value="ejecucion">Ejecución</option>
               <option value="comunicacion">Comunicación</option>
+              <option value="documentos_trabajo">Documentos de trabajo</option>
             </select>
             {/* Botón refrescar */}
             <Button
@@ -4122,11 +4141,11 @@ function TabDocumentacion({
                       <Badge className="text-xs">{doc.tipo}</Badge>
                       {/* Badge de Fase con color */}
                       <Badge className="text-[10px] font-bold" style={{
-                        background: doc.fase === 'planeacion' ? '#EDE9FE' : doc.fase === 'ejecucion' ? '#DBEAFE' : '#D1FAE5',
-                        color: doc.fase === 'planeacion' ? '#6D28D9' : doc.fase === 'ejecucion' ? '#1D4ED8' : '#047857',
-                        border: `1px solid ${doc.fase === 'planeacion' ? '#C4B5FD' : doc.fase === 'ejecucion' ? '#93C5FD' : '#6EE7B7'}`,
+                        background: (COLOR_FASE_DOCUMENTO[doc.fase] ?? COLOR_FASE_DOCUMENTO.planeacion).fondo,
+                        color: (COLOR_FASE_DOCUMENTO[doc.fase] ?? COLOR_FASE_DOCUMENTO.planeacion).texto,
+                        border: `1px solid ${(COLOR_FASE_DOCUMENTO[doc.fase] ?? COLOR_FASE_DOCUMENTO.planeacion).borde}`,
                       }}>
-                        {doc.fase === 'planeacion' ? 'Planeación' : doc.fase === 'ejecucion' ? 'Ejecución' : 'Comunicación'}
+                        {ETIQUETA_FASE_DOCUMENTO[doc.fase] ?? 'Planeación'}
                       </Badge>
                       {/* Indicador Lista de Chequeo */}
                       {doc.origenListaChequeo && (
