@@ -40,6 +40,10 @@ const SIN_DECORADOR: Record<string, string> = {
   'SegundaSesionController.nuevaVersion': 'quienHace · aprobar 5.6.1',
   'SegundaSesionController.registrar': 'quienHace · aprobar 5.6.1',
   'SegundaSesionController.enviar': 'quienHace · aprobar 5.6.1',
+  // Documentos de la 3.1 en el pliego definitivo (AJU-007): igual que cargar.
+  'SegundaSesionController.incorporarDelEstudioPrevio': 'quienHace · aprobar 5.6.1',
+  'SegundaSesionController.versionDelEstudioPrevio': 'quienHace · aprobar 5.6.1',
+  'SegundaSesionController.quitarDelEstudioPrevio': 'quienHace · aprobar 5.6.1',
   'SegundaSesionController.retirar': 'quienHace · aprobar 5.6.1, y quien la envió',
   // Pasar el proceso a la versión activa del flujo (111): quien lo lleva.
   'FlujoDelProcesoController.actualizar': 'quien lleva el proceso o proceso.assign',

@@ -9,6 +9,8 @@ import { ElegirSoportes } from '../shared/ElegirSoportes';
 import { adjuntarSoportes } from '../shared/usarAprobacion';
 import { Destino, DestinoDeDevolucion, destinoInicial } from '../shared/DestinoDeDevolucion';
 import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
+import { useDialogo } from '../shared/useDialogo';
+import { SIN_CORRECCIONES, pasaConCorrecciones } from '../shared/pasoConCorrecciones';
 
 type Accion = 'aprobar' | 'devolver' | 'negar';
 
@@ -76,13 +78,30 @@ export function DecisionEstudioPrevio({
 
   /* Quien envía y quien aprueba firman por separado (EFDS-2070). */
   const firmaAprobacion = useFirma('3.4', 'Aprobar el estudio previo');
+  const dialogo = useDialogo();
+
+  /*
+   * El escalón intermedio que no puede devolver entrega sus correcciones al
+   * pasar (MEJ-004 de QA, 03/12): las carga aquí, a la vista, antes de pulsar,
+   * y no escondidas en la confirmación. El que sí puede devolver aprueba sin
+   * adjuntar (BUG-013).
+   */
+  const conCorrecciones = pasaConCorrecciones(siguiente, acciones);
+  /** Las correcciones cargadas en la vista, antes de abrir la confirmación. */
+  const [correcciones, setCorrecciones] = useState<File[]>([]);
 
   const abrir = (a: Accion) => {
     setAccion(a);
     setDestino(destinoInicial(ronda));
     setObservaciones('');
-    setSoportes([]);
+    setSoportes(a === 'aprobar' && conCorrecciones ? correcciones : []);
     setError(null);
+  };
+
+  /** Pasar sin adjuntos casi siempre es un olvido: se pregunta antes. */
+  const pasar = async () => {
+    if (conCorrecciones && correcciones.length === 0 && !(await dialogo.confirmar(SIN_CORRECCIONES))) return;
+    abrir('aprobar');
   };
 
   const decidir = async (firma?: EvidenciaFirmaOtp) => {
@@ -104,6 +123,7 @@ export function DecisionEstudioPrevio({
       setAccion(null);
       setObservaciones('');
       setSoportes([]);
+      setCorrecciones([]);
       await onDecidido();
     } catch (err: any) {
       setError(err.message);
@@ -141,27 +161,42 @@ export function DecisionEstudioPrevio({
   const botonAprobar = (
     <button
       type="button"
-      onClick={() => abrir('aprobar')}
+      onClick={conCorrecciones ? pasar : () => abrir('aprobar')}
       className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold
         rounded-md text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm
         active:scale-95 transition-all ${variante === 'tarjeta' ? 'w-full' : ''}`}
     >
       <Check className="w-3.5 h-3.5" strokeWidth={3} />
-      {siguiente ? 'Cargar correcciones y pasar al siguiente escalón' : 'Aprobar'}
+      {conCorrecciones ? 'Pasar al siguiente escalón' : 'Aprobar'}
     </button>
   );
+  /** La carga de correcciones, en la vista y no en la confirmación (MEJ-004). */
+  const cargaDeCorrecciones = conCorrecciones ? (
+    <div className={'w-full'}>
+      <ElegirSoportes
+        archivos={correcciones}
+        onCambio={setCorrecciones}
+        etiqueta="Correcciones de tu revisión"
+      />
+      <p className="text-xs text-gray-500 mt-1 mb-0">
+        Cárgalas antes de pasar. Si no corregiste nada, puedes pasar sin adjuntar.
+      </p>
+    </div>
+  ) : null;
   const puede = (a: AccionEscalon) => acciones.includes(a);
 
   return (
     <>
       {variante === 'tarjeta' ? (
         <div className="flex flex-col gap-1.5">
+          {puede('APROBAR') ? cargaDeCorrecciones : null}
           {puede('APROBAR') ? botonAprobar : null}
           {puede('DEVOLVER') ? botonDevolver : null}
           {puede('NEGAR') ? botonNegar : null}
         </div>
       ) : (
         <>
+          {puede('APROBAR') ? cargaDeCorrecciones : null}
           {puede('NEGAR') ? botonNegar : null}
           {puede('DEVOLVER') ? botonDevolver : null}
           {puede('APROBAR') ? botonAprobar : null}
@@ -173,9 +208,11 @@ export function DecisionEstudioPrevio({
         onClose={() => setAccion(null)}
         title={
           accion === 'aprobar'
-            ? siguiente
+            ? conCorrecciones
               ? 'Pasar al siguiente escalón'
-              : 'Aprobar estudio previo'
+              : siguiente
+                ? 'Aprobar y pasar al siguiente escalón'
+                : 'Aprobar estudio previo'
             : accion === 'negar'
               ? 'Negar el proceso'
               : 'Devolver para corrección'
@@ -183,7 +220,7 @@ export function DecisionEstudioPrevio({
         description={
           accion === 'aprobar'
             ? siguiente
-              ? `Adjunta las correcciones que hiciste, si las hay, y el estudio pasa al siguiente escalón: ${siguiente}. La aprobación definitiva es la del último.`
+              ? `El estudio pasa al siguiente escalón: ${siguiente}. La aprobación definitiva es la del último.`
               : 'El proceso podrá continuar a las etapas siguientes'
             : accion === 'negar'
               ? // Se dice lo que de verdad va a pasar, y que no tiene vuelta:
@@ -224,9 +261,7 @@ export function DecisionEstudioPrevio({
                 {procesando
                   ? 'Procesando…'
                   : accion === 'aprobar'
-                    ? siguiente
-                      ? 'Pasar al siguiente escalón'
-                      : 'Confirmar'
+                    ? 'Confirmar'
                     : accion === 'negar'
                       ? 'Negar el proceso'
                       : 'Devolver'}
@@ -280,16 +315,24 @@ export function DecisionEstudioPrevio({
           className="w-full min-h-[110px] px-3 py-2 text-sm rounded-lg border border-gray-300
             focus:outline-none focus:border-[#003DA5] focus:ring-2 focus:ring-[#003DA5]/20"
         />
-        {accion === 'aprobar' && (
+        {/* Las correcciones ya se cargaron en la vista (MEJ-004): aquí solo
+            se recuerdan. El escalón intermedio que puede devolver no adjunta
+            nada al aprobar (BUG-013); la aprobación definitiva sí, lo que la
+            sustenta (113). */}
+        {accion === 'aprobar' && conCorrecciones && (
+          <p className="text-xs text-slate-600 mt-3 mb-0">
+            {soportes.length
+              ? `Correcciones que pasan con el estudio: ${soportes.map((f) => f.name).join(', ')}.`
+              : 'Pasa sin archivos de corrección.'}{' '}
+            Lo que escribas queda en el historial de la revisión, con tu nombre.
+          </p>
+        )}
+        {accion === 'aprobar' && !siguiente && (
           <div className="mt-3">
             <ElegirSoportes
               archivos={soportes}
               onCambio={setSoportes}
-              etiqueta={
-                siguiente
-                  ? 'Correcciones o documentos de tu revisión (opcional)'
-                  : 'Documentos que sustentan la aprobación (opcional)'
-              }
+              etiqueta="Documentos que sustentan la aprobación (opcional)"
             />
             <p className="text-[11px] text-gray-500 mt-1.5 mb-0">
               Lo que escribas y adjuntes queda en el historial de la revisión, con tu nombre.
@@ -336,6 +379,7 @@ export function DecisionEstudioPrevio({
       </Modal>
 
       {firmaAprobacion.modal}
+      {dialogo.elemento}
     </>
   );
 }
