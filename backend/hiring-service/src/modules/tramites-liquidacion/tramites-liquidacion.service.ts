@@ -173,6 +173,56 @@ export class TramitesLiquidacionService {
     };
   }
 
+  /**
+   * Los procesos que están en la etapa 9 y todavía no radicaron su liquidación
+   * o cierre. Se radican desde la bandeja de Liquidaciones, no desde el
+   * proceso: radicar abre la etapa 10. Cada uno dice qué le falta, si algo.
+   *
+   * Quien radica cualquier liquidación o cierre los ve todos; el área, los
+   * procesos que creó.
+   */
+  async porRadicar(acceso: HiringAccess) {
+    const em = this.dataSource.manager;
+    const veTodos =
+      esSuperAdmin(acceso) || (await this.puede(acceso, 'editar', 'LIQUIDACION')) || (await this.puede(acceso, 'editar', 'CIERRE'));
+
+    const filas: { proceso_id: string }[] = await em.query(
+      `SELECT c.proceso_id
+         FROM hiring.contratos c
+         JOIN hiring.procesos p ON p.id = c.proceso_id
+        WHERE c.estado IN ('EJECUCION', 'TERMINADO', 'SUSPENDIDO')
+          AND NOT EXISTS (SELECT 1 FROM hiring.tramites_liquidacion t
+                           WHERE t.contrato_id = c.id AND t.estado <> 'DESISTIDA')
+          AND ($1::boolean OR p.created_by = $2)
+        ORDER BY c.created_at DESC`,
+      [veTodos, acceso.userName],
+    );
+
+    const lista = [];
+    for (const { proceso_id } of filas) {
+      // Un proceso que ya trabajó la etapa 10 por el camino de antes no se
+      // ofrece: su liquidación va por la 10.2 como siempre.
+      if (await etapa10AbiertaEn(em, proceso_id)) continue;
+      const proceso = await em.getRepository(Proceso).findOne({ where: { id: proceso_id } });
+      const contrato = await this.contratoDelProceso(em, proceso_id);
+      if (!proceso || !contrato) continue;
+      const clase = claseDelContrato(proceso.causal, contrato.contratistaTipo);
+      const faltan = await this.faltanParaRadicar(em, proceso, contrato);
+      lista.push({
+        procesoId: proceso.id,
+        radicadoProceso: proceso.radicado,
+        objeto: proceso.objeto,
+        contratoNumero: contrato.numero,
+        contratistaNombre: contrato.contratistaNombre,
+        clase,
+        claseNombre: NOMBRE_CLASE[clase],
+        listo: faltan.length === 0,
+        faltan,
+      });
+    }
+    return lista;
+  }
+
   /** Lo que falta para radicar, en palabras; vacío si nada. */
   private async faltanParaRadicar(em: EntityManager, proceso: Proceso, contrato: Contrato): Promise<string[]> {
     const faltan: string[] = [];

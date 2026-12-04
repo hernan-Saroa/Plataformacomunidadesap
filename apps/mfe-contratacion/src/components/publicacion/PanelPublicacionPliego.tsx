@@ -25,6 +25,7 @@ import {
 } from '../shared/PiezasPanel';
 import { TerminarPlazo } from '../shared/TerminarPlazo';
 import { fechaLarga, hoyEnBogota } from '../shared/fechas';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -203,6 +204,7 @@ export function PanelPublicacionPliego({ procesoId, onCambio }: Props) {
 
         <Boton
           disabled={trabajando || !fecha || !evidencia}
+          falta={faltantes([!!fecha, 'Indicar la fecha de publicación'], [!!evidencia, 'Adjuntar la evidencia de la publicación'])}
           onClick={() =>
             ejecutar(
               () =>
@@ -303,6 +305,7 @@ export function PanelPublicacionPliego({ procesoId, onCambio }: Props) {
               <BotonSecundario
                 peligro
                 disabled={trabajando || !motivo.trim()}
+                falta={faltantes([!!motivo.trim(), 'Escribir el motivo de la anulación'])}
                 onClick={async () => {
                   // Solo se cierra el formulario si la anulación pasó: si falló,
                   // el motivo escrito debe seguir ahí para reintentar.

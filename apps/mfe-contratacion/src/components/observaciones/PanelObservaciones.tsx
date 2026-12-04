@@ -28,6 +28,7 @@ import {
 import { TerminarPlazo } from '../shared/TerminarPlazo';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -483,6 +484,7 @@ function Observacion({
             <div className="flex items-center gap-2">
               <Boton
                 disabled={trabajando || !respuesta.trim()}
+                falta={faltantes([!!respuesta.trim(), 'Escribir la respuesta'])}
                 onClick={async () => {
                   // Solo se cierra si la respuesta pasó: si falló, lo escrito
                   // debe seguir ahí para reintentar.
@@ -612,6 +614,7 @@ function FormularioObservacion({
       <div className="flex items-center gap-2">
         <Boton
           disabled={trabajando || !completo}
+          falta={faltantes([!!fecha, 'Indicar la fecha'], [!!contenido.trim(), 'Escribir la observación general'])}
           onClick={() =>
             onRegistrar(
               {
@@ -702,6 +705,7 @@ function RespuestaGeneral({
       <div className="flex items-center gap-2">
         <Boton
           disabled={trabajando || archivos.length === 0}
+          falta={faltantes([archivos.length > 0, 'Adjuntar el documento de respuestas'])}
           onClick={async () => {
             const ok = await onResponder(
               { respuesta: nota.trim() || undefined, modificoPliego: modifico ?? undefined },

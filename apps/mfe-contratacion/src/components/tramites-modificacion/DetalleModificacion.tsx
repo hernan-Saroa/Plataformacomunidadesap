@@ -9,6 +9,7 @@ import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { DatosContratoPasado } from './ContratoPasado';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes } from '../shared/InfoAyuda';
 import { AsignarPuestos, CorregirEnRevision, DecidirEscalon, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
 
@@ -296,7 +297,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
           {a.enviarMinuta && (
             <div className="space-y-2">
               <SelectorArchivo etiqueta="Minuta de la modificación" archivo={archivo} onElegir={setArchivo} id="mod-minuta" />
-              <Boton icono={<Send className="w-3.5 h-3.5" />} disabled={ocupado || !archivo} onClick={() => hacer(() => contratacionService.enviarMinutaModificacion(t.id, archivo!), 'Minuta enviada al visto bueno')}>
+              <Boton icono={<Send className="w-3.5 h-3.5" />} disabled={ocupado || !archivo} falta={faltantes([!!archivo, 'Cargar la minuta de la modificación'])} onClick={() => hacer(() => contratacionService.enviarMinutaModificacion(t.id, archivo!), 'Minuta enviada al visto bueno')}>
                 Enviar al visto bueno
               </Boton>
             </div>
@@ -331,6 +332,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
               <Boton
                 icono={<Stamp className="w-3.5 h-3.5" />}
                 disabled={ocupado || !archivo || !firma.numero.trim() || (a.pideRp && !firma.rpNumero.trim())}
+                falta={faltantes([!!firma.numero.trim(), 'Escribir el número de la modificación'], [!a.pideRp || !!firma.rpNumero.trim(), 'Escribir el número del RP de la adición'], [!!archivo, 'Cargar la minuta firmada'])}
                 onClick={() =>
                   hacer(
                     () =>
@@ -368,6 +370,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
               <Boton
                 icono={<Upload className="w-3.5 h-3.5" />}
                 disabled={ocupado || !archivo}
+                falta={faltantes([!!archivo, 'Cargar la evidencia de la publicación'])}
                 onClick={() =>
                   hacer(
                     () =>

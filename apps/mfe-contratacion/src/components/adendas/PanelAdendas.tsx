@@ -15,6 +15,7 @@ import { Permitido } from '../shared/Permitido';
 import { fechaLarga, hoyEnBogota } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -490,6 +491,7 @@ export function PanelAdendas({ procesoId, onCambio }: Props) {
                 faltaVencimiento ||
                 (tipoElegido === 'CRONOGRAMA' && !!problemaCambios)
               }
+              falta={faltantes([!!objeto.trim(), 'Escribir el objeto de la adenda'], [!!documento, 'Adjuntar el documento de la adenda'], [!faltaVencimiento, 'Indicar el nuevo vencimiento o mover alguna fecha del cronograma'], [!(tipoElegido === 'CRONOGRAMA' && problemaCambios), problemaCambios || ''])}
               onClick={emitir}
             >
               {guardando ? 'Emitiendo…' : 'Emitir adenda'}

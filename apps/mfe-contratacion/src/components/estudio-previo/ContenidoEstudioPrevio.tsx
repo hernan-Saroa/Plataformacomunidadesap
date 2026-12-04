@@ -30,6 +30,7 @@ import { DatosDelPaa } from './DatosDelPaa';
 import { usarAprobacion } from '../shared/usarAprobacion';
 import { useFirma } from '../shared/useFirma';
 import { useSoloVer } from '../shared/SoloLectura';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -565,10 +566,6 @@ export function ContenidoEstudioPrevio({ procesoId, onCambio, onRevisar, corrigi
 
             <span className="flex-1" />
 
-            {cdp && !cdp.permiteRadicar && (
-              <span className="text-[11px] font-bold text-amber-700">{cdp.motivo}</span>
-            )}
-
             {mensaje && (
               <span
                 className={`text-[11px] font-bold ${
@@ -579,24 +576,26 @@ export function ContenidoEstudioPrevio({ procesoId, onCambio, onRevisar, corrigi
               </span>
             )}
 
-            <button
-              type="button"
-              onClick={() =>
-                firmaEnvio.conFirma(async (firma) => {
-                  await enviar(firma);
-                  await cargarAnexos();
-                  setTokenLista((t) => t + 1);
-                  onCambio?.();
-                })
-              }
-              disabled={guardando || enviando || (cdp !== null && !cdp.permiteRadicar)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold
-                rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm
-                active:scale-95 disabled:opacity-50 transition-all"
-            >
-              <Send className="w-3.5 h-3.5" />
-              {enviando ? 'Enviando…' : 'Enviar a revisión'}
-            </button>
+            <ConFaltantes falta={cdp && !cdp.permiteRadicar ? cdp.motivo ?? 'Falta el CDP que pide la modalidad' : null}>
+              <button
+                type="button"
+                onClick={() =>
+                  firmaEnvio.conFirma(async (firma) => {
+                    await enviar(firma);
+                    await cargarAnexos();
+                    setTokenLista((t) => t + 1);
+                    onCambio?.();
+                  })
+                }
+                disabled={guardando || enviando || (cdp !== null && !cdp.permiteRadicar)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold
+                  rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm
+                  active:scale-95 disabled:opacity-50 transition-all"
+              >
+                <Send className="w-3.5 h-3.5" />
+                {enviando ? 'Enviando…' : 'Enviar a revisión'}
+              </button>
+            </ConFaltantes>
           </>
         )}
       </div>

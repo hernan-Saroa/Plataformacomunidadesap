@@ -17,6 +17,7 @@ import {
 import { momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { ActaDeLaSesion } from './ActaDeLaSesion';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -498,6 +499,7 @@ export function PanelComiteContratacion({ procesoId, onCambio }: Props) {
             <Boton
               icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
               disabled={!completo || guardando}
+              falta={faltantes([!!fecha, 'Indicar la fecha de la sesión'], pideTexto ? minimoCaracteres(decision === 'APROBADO_CON_CONDICIONES' ? 'Escribir qué ajustes solicitó el Comité' : decision === 'RECHAZADO' ? 'Escribir por qué no se recomienda la contratación' : 'Escribir las observaciones de fondo', texto, 10) : [true, ''], [decision !== 'OBSERVADO' || marcados.length > 0, 'Marcar al menos una actividad para devolver'])}
               onClick={() =>
                 firma.conFirma((firmaOtp) =>
                   hacer(

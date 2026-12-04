@@ -36,6 +36,7 @@ import { TerminarPlazo } from '../shared/TerminarPlazo';
 import { fechaLarga, hoyEnBogota, momentoConHora } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -424,6 +425,7 @@ export function PanelTraslado({ procesoId, onCambio, numeral = NUMERAL_TRASLADO,
               medioPublicacion.trim().length < 10 ||
               (!!enlaceProceso.trim() && !/^https?:\/\/\S+$/.test(enlaceProceso.trim()))
             }
+            falta={faltantes(minimoCaracteres('Escribir dónde se publicó', medioPublicacion, 10), [!enlaceProceso.trim() || /^https?:\/\/\S+$/.test(enlaceProceso.trim()), 'Corregir el enlace del proceso (https://…)'], [!!evidencia, 'Adjuntar la evidencia de la publicación'])}
           >
             Trasladar el informe
           </Boton>
@@ -524,6 +526,7 @@ export function PanelTraslado({ procesoId, onCambio, numeral = NUMERAL_TRASLADO,
                               firmaRespuesta.conFirma((firmaOtp) => responder(escrito.id, firmaOtp))
                             }
                             disabled={guardando || !respuesta.trim()}
+                            falta={faltantes([!!respuesta.trim(), 'Escribir la respuesta'])}
                           >
                             Guardar respuesta
                           </Boton>
@@ -656,6 +659,7 @@ export function PanelTraslado({ procesoId, onCambio, numeral = NUMERAL_TRASLADO,
                       soportes.length === 0 ||
                       !asunto.trim()
                     }
+                    falta={faltantes([!!oferente, 'Elegir el proponente'], [!!asunto.trim(), 'Escribir el asunto'], [soportes.length > 0, 'Adjuntar al menos un soporte'])}
                   >
                     Registrar
                   </Boton>

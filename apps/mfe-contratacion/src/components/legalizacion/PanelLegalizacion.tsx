@@ -34,6 +34,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { useDialogo } from '../shared/useDialogo';
 import { IrALaRevision, useLugarDeDecision } from '../shared/LugarDeDecision';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -708,6 +709,7 @@ export function PanelLegalizacion({ procesoId, numeral, onCambio }: Props) {
                     <BotonSecundario
                       icono={<Plus className="w-3.5 h-3.5" />}
                       disabled={!amparo.tipo || !amparo.valorAsegurado || !amparo.vigenciaDesde || !amparo.vigenciaHasta}
+                      falta={faltantes([!!amparo.tipo, 'Elegir el tipo de amparo'], [!!amparo.valorAsegurado, 'Escribir el valor asegurado'], [!!amparo.vigenciaDesde, 'Indicar desde cuándo está vigente'], [!!amparo.vigenciaHasta, 'Indicar hasta cuándo está vigente'])}
                       onClick={agregarAmparo}
                     >
                       Agregar amparo
@@ -758,6 +760,7 @@ export function PanelLegalizacion({ procesoId, numeral, onCambio }: Props) {
                         !fechaSecop ||
                         !evidencia
                       }
+                      falta={faltantes([!!garantia.tipoPoliza, 'Elegir el tipo de póliza'], [!!garantia.aseguradora.trim(), 'Escribir la aseguradora'], [!!garantia.numeroPoliza.trim(), 'Escribir el número de la póliza'], [amparos.length > 0, 'Agregar al menos un amparo'], [!!poliza, 'Adjuntar la póliza'], [!!fechaSecop, 'Indicar la fecha de aprobación en SECOP'], [!!evidencia, 'Adjuntar la evidencia de SECOP'])}
                       onClick={cargar}
                     >
                       Registrar la póliza
@@ -874,6 +877,7 @@ export function PanelLegalizacion({ procesoId, numeral, onCambio }: Props) {
                     disabled={
                       guardando || !arl.administradora.trim() || !arl.fechaAfiliacion || !soporteArl
                     }
+                    falta={faltantes([!!arl.administradora.trim(), 'Escribir la administradora de riesgos'], [!!arl.fechaAfiliacion, 'Indicar la fecha de afiliación'], [!!soporteArl, 'Adjuntar el soporte de la afiliación'])}
                     onClick={() => firma.conFirma(registrarArl)}
                   >
                     Registrar la afiliación
@@ -963,6 +967,7 @@ function FormularioAmparo({
           disabled={
             ocupado || !amparo.tipo || !amparo.valorAsegurado || !amparo.vigenciaDesde || !amparo.vigenciaHasta
           }
+          falta={faltantes([!!amparo.tipo, 'Elegir el tipo de amparo'], [!!amparo.valorAsegurado, 'Escribir el valor asegurado'], [!!amparo.vigenciaDesde, 'Indicar desde cuándo está vigente'], [!!amparo.vigenciaHasta, 'Indicar hasta cuándo está vigente'])}
           onClick={onAgregar}
         >
           {boton}

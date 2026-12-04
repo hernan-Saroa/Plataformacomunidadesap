@@ -189,6 +189,7 @@ import {
   RondaDeAprobacion,
   ConfiguracionDeTramites,
   ContratoBuscado,
+  ContratoModificable,
   ParaAsignarTramite,
   GuardarTipoModificacion,
   ParaRadicarModificacion,
@@ -197,6 +198,7 @@ import {
   TramiteModificacionDetalle,
   TramiteLiquidacionDetalle,
   TramiteLiquidacionResumen,
+  ProcesoPorLiquidar,
   SituacionTramiteLiquidacion,
   EvidenciaSecop,
   TramiteModificacionResumen,
@@ -2507,6 +2509,10 @@ export const contratacionService = {
   /** Tipos activos y documentos que se piden, para el formulario de radicación. */
   paraRadicarModificacion: () => pedir<ParaRadicarModificacion>('/modificaciones/para-radicar'),
 
+  /** Contratos que se pueden modificar; `q` filtra por número, radicado, contratista u objeto. */
+  contratosModificables: (q: string) =>
+    pedir<ContratoModificable[]>(`/modificaciones/contratos${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+
   /** El contrato de la plataforma con ese número, si lo hay; si no, es una notificación. */
   buscarContratoParaModificar: (numero: string) =>
     pedir<ContratoBuscado>(`/modificaciones/contrato?numero=${encodeURIComponent(numero)}`),
@@ -2617,6 +2623,8 @@ export const contratacionService = {
 
   bandejaLiquidaciones: () => pedir<TramiteLiquidacionResumen[]>('/tramites-liquidacion'),
 
+  /** Procesos en la etapa 9 sin liquidación ni cierre radicados: se radican desde la bandeja. */
+  procesosPorLiquidar: () => pedir<ProcesoPorLiquidar[]>('/tramites-liquidacion/por-radicar'),
   /** Un contrato de la plataforma por número, para radicar su liquidación o su cierre desde la bandeja. */
   buscarContratoParaLiquidar: (numero: string) =>
     pedir<ContratoBuscadoLiquidacion>(`/tramites-liquidacion/contrato?numero=${encodeURIComponent(numero)}`),

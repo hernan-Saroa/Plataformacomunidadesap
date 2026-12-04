@@ -37,22 +37,40 @@
 .esap-chatbot-public__intro, .esap-chatbot-public__error { flex-shrink: 0; max-height: 30%; overflow-y: auto; }
 .esap-chatbot-public__messages { min-height: 0; overflow-wrap: anywhere; overscroll-behavior: contain; }
 .esap-chatbot-public__composer { flex-shrink: 0; }
-.esap-chatbot-temporary { width: 100%; height: 100%; overflow: hidden; }
+.esap-chatbot-temporary {
+  width: 100%; height: 100%; overflow: hidden; background: #f8fafc; color: #1e293b;
+}
 .esap-chatbot-temporary--page { height: calc(100vh - 5.5rem); height: calc(100dvh - 5.5rem); border: 1px solid #e2e8f0; border-radius: 12px; }
-.esap-chatbot-temporary__hint { margin: 4px auto 0; max-width: 56rem; font-size: 11px; line-height: 1.5; color: #475569; }
-.esap-chatbot-temporary__navigation { justify-content: flex-start; column-gap: 8px; }
+.esap-chatbot-temporary__hint { margin: 4px auto 0; max-width: 800px; font-size: 11px; line-height: 1.5; color: #475569; }
+.esap-chatbot-temporary__navigation { justify-content: flex-start; column-gap: 4px; }
 .esap-chatbot-temporary__navigation button { text-align: left; }
 .esap-chatbot-temporary__navigation svg { flex-shrink: 0; }
 .esap-chatbot-temporary__restart { margin-inline-start: auto; }
 .esap-chatbot-temporary__messages { padding: 16px; flex: 1 1 0%; overflow: auto; overflow-wrap: anywhere; }
 .esap-chatbot-temporary__exchange { max-width: 800px; margin: 0 auto 18px; }
-.esap-chatbot-temporary__question,.esap-chatbot-temporary__answer { padding: 12px; border-radius: 12px; font-size: 13px; line-height: 1.6; white-space: pre-wrap; }
-.esap-chatbot-temporary__question { margin: 0 0 10px 24px; background: #dbeafe; }
-.esap-chatbot-temporary__answer { margin-right: 24px; background: white; border: 1px solid #e2e8f0; }
-.esap-chatbot-temporary__pending { font-size: 12px; color: #475569; }
+.esap-chatbot-temporary__question,.esap-chatbot-temporary__answer { padding: 12px; border-radius: 12px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
+.esap-chatbot-temporary__question { margin: 0 0 10px 24px; border-end-end-radius: 4px; background: #e2ecff; color: #172554; }
+.esap-chatbot-temporary__answer { margin-right: 24px; border-start-start-radius: 4px; background: white; border: 1px solid #e2e8f0; }
+.esap-chatbot-temporary__pending { margin: 0; padding-inline: 12px; font-size: 13px; color: #475569; }
 .esap-chatbot-temporary__error { padding: 12px; background: #fff1f2; color: #991b1b; font-size: 12px; }
-.esap-chatbot-temporary .esap-chatbot-module__composer button { min-height: 44px; flex-shrink: 0; }
-.esap-chatbot-temporary .esap-chatbot-module__composer input { min-height: 44px; }
+.esap-chatbot-temporary .esap-chatbot-module__composer { padding: 12px 16px; background: #fff; border-top: 1px solid #e2e8f0; }
+.esap-chatbot-temporary.esap-chatbot-module--widget .esap-chatbot-module__composer { padding: 8px 12px; }
+.esap-chatbot-temporary__question-form { display: flex; align-items: center; gap: 8px; max-width: 800px; margin-inline: auto; }
+.esap-chatbot-temporary .esap-chatbot-temporary__question-form input {
+  flex: 1; min-height: 44px; min-width: 0; padding: 8px 12px; border: 1px solid #71839c;
+  border-radius: 10px; background: #f8fafc; color: #0f172a; font: inherit; font-size: 14px;
+}
+.esap-chatbot-temporary .esap-chatbot-temporary__question-form button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0;
+  min-height: 44px; padding: 8px 12px; border-radius: 10px; background: #1d4ed8; color: #fff;
+  font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.esap-chatbot-temporary__question-form button:hover:not(:disabled) { background: #1e40af; }
+.esap-chatbot-temporary .esap-chatbot-temporary__question-form button:disabled { background: #e2e8f0; color: #475569; cursor: default; }
+.esap-chatbot-temporary .esap-chatbot-temporary__question-form button:focus-visible { outline-color: #fbbf24; }
+.esap-chatbot-temporary .esap-chatbot-temporary__navigation button:focus-visible,
+.esap-chatbot-temporary .esap-chatbot-guide__button:focus-visible,
+.esap-chatbot-temporary .esap-chatbot-guide__filter button:focus-visible { outline-color: #1d4ed8; }
 .esap-chatbot-temporary .esap-chatbot-module__composer input:focus-visible,
 .esap-chatbot-temporary__messages:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
 .esap-chatbot-temporary .esap-chatbot-module__welcome { padding: 20px 0; }
@@ -66,13 +84,13 @@
 }
 .esap-chatbot-guide__welcome {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
   padding: 14px;
   margin-bottom: 16px;
-  border: 1px solid #bfdbfe;
-  border-radius: 12px;
-  background: #eff6ff;
+  border: 1px solid #c7d7f8;
+  border-radius: 14px;
+  background: linear-gradient(125deg, #eaf2ff, #f2f0ff);
 }
 .esap-chatbot-guide__icon {
   display: grid;
@@ -86,7 +104,28 @@
 .esap-chatbot-guide__title { margin: 0; color: #172554; font-size: 16px; font-weight: 700; line-height: 1.4; }
 .esap-chatbot-guide__title:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .esap-chatbot-guide__description { margin: 4px 0 0; color: #475569; font-size: 13px; line-height: 1.5; }
-.esap-chatbot-guide__label { margin: 0 0 8px; color: #1e293b; font-size: 13px; font-weight: 700; }
+.esap-chatbot-guide__category { padding: 12px 14px; border-radius: 10px; background: #eaf2ff; }
+.esap-chatbot-guide__menu-heading { display: grid; align-items: center; gap: 6px; margin-bottom: 8px; }
+.esap-chatbot-guide__label { margin: 0; color: #1e293b; font-size: 13px; font-weight: 700; }
+.esap-chatbot-guide__filter {
+  display: flex; min-width: 0; min-height: 44px; align-items: center; gap: 6px; padding-inline-start: 10px;
+  border: 1px solid #71839c; border-radius: 10px; background: #fff; color: #475569;
+}
+.esap-chatbot-guide__filter:focus-within { outline: 2px solid #2563eb; outline-offset: -1px; }
+.esap-chatbot-guide__filter > svg { flex-shrink: 0; }
+.esap-chatbot-guide__filter input {
+  flex: 1; min-width: 0; min-height: 42px; padding: 0 8px 0 0; border: 0; border-radius: 8px;
+  background: transparent; color: #0f172a; outline: none; font: inherit; font-size: 13px;
+}
+.esap-chatbot-guide__filter input::-webkit-search-cancel-button { display: none; }
+.esap-chatbot-temporary__question-form input::placeholder,
+.esap-chatbot-guide__filter input::placeholder { color: #475569; opacity: 1; }
+.esap-chatbot-guide__filter button {
+  display: grid; place-items: center; flex: 0 0 44px; height: 44px; border-radius: 8px; cursor: pointer;
+}
+.esap-chatbot-guide__filter button:hover { background: #eff6ff; }
+.esap-chatbot-guide__filter-status { margin: 0 0 8px; color: #475569; font-size: 13px; }
+.esap-chatbot-guide__filter-status:empty { margin: 0; }
 .esap-chatbot-guide__list { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
 .esap-chatbot-guide__questions { margin-top: 12px; }
 .esap-chatbot-guide__button {
@@ -97,7 +136,7 @@
   min-height: 44px;
   padding: 8px 10px;
   border: 1px solid #cbd5e1;
-  border-radius: 8px;
+  border-radius: 10px;
   background: #fff;
   color: #1e3a5f;
   font-size: 13px;
@@ -115,11 +154,20 @@
 @container esap-chatbot-guide (min-width: 320px) {
   .esap-chatbot-guide__processes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@container esap-chatbot-guide (min-width: 340px) {
+  .esap-chatbot-guide__menu-heading { grid-template-columns: 1fr minmax(165px, 46%); }
+}
 @container esap-chatbot-guide (min-width: 660px) {
   .esap-chatbot-guide__processes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .esap-chatbot-guide__welcome { padding: 20px; }
+  .esap-chatbot-guide__title { font-size: 21px; }
+  .esap-chatbot-guide__button { min-height: 50px; padding: 10px 12px; }
 }
 @media (max-width: 640px) {
-  .esap-chatbot-module--widget input, .esap-chatbot-public input, .esap-chatbot-temporary input { font-size: 16px; }
+  .esap-chatbot-module--widget input, .esap-chatbot-public input,
+  .esap-chatbot-temporary .esap-chatbot-temporary__question-form input,
+  .esap-chatbot-guide__filter input { font-size: 16px; }
+  .esap-chatbot-temporary .esap-chatbot-temporary__question-form button svg { display: none; }
 }
 @container esap-chatbot-widget (max-height: 480px) {
   .esap-chatbot-module--widget .esap-chatbot-module__welcome { padding: 8px 0; }
@@ -133,4 +181,5 @@
   .esap-chatbot-guide__welcome { gap: 8px; margin-bottom: 8px; padding: 8px; }
   .esap-chatbot-guide__icon { flex-basis: 30px; height: 30px; }
   .esap-chatbot-guide__title { font-size: 14px; }
+  .esap-chatbot-guide__welcome .esap-chatbot-guide__description { display: none; }
 }

@@ -121,7 +121,8 @@ describe('PanelModificaciones · qué tipo se puede tramitar', () => {
     pintar();
     const boton = await screen.findByRole('button', { name: /Reanudación/ });
     expect(boton).toBeDisabled();
-    expect(boton).toHaveAttribute('title', expect.stringMatching(/no está suspendido/));
+    // El porqué va en el icono de información de al lado del botón.
+    expect(screen.getByRole('button', { name: /Qué falta: .*no está suspendido/ })).toBeInTheDocument();
   });
 });
 
