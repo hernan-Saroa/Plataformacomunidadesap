@@ -1,0 +1,61 @@
+import React from 'react';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+
+import { DocumentosDelTramite } from './DocumentosDelTramite';
+import { DocumentoDeTramite } from './PiezasDeCadena';
+
+const doc = (id: string, clase: string, version: number, vigente: boolean, requisitoId: string | null = null): DocumentoDeTramite => ({
+  id,
+  clase,
+  requisitoId,
+  nombre: clase === 'MINUTA' ? 'Minuta de la modificación' : 'Justificación',
+  archivoUrl: `hiring/files/${id}.pdf`,
+  archivoNombreOriginal: `${id}.pdf`,
+  mimeType: 'application/pdf',
+  version,
+  vigente,
+  subidoPor: 'Ana',
+  createdAt: `2026-12-0${version}T10:00:00Z`,
+});
+
+/** Los documentos de los trámites con el formato de la lista de chequeo del proceso (04/12). */
+describe('DocumentosDelTramite', () => {
+  it('reemplazar sube el archivo de una vez, sin un segundo botón (MEJ-008)', async () => {
+    const onSubir = vi.fn().mockResolvedValue(undefined);
+    const { container } = render(
+      <DocumentosDelTramite
+        requisitos={[{ id: 'r1', nombre: 'Justificación', obligatorio: true }]}
+        documentos={[doc('j1', 'REQUISITO', 1, true, 'r1')]}
+        nombresDeClase={{}}
+        puedeCargar
+        onSubir={onSubir}
+        onVer={() => undefined}
+      />,
+    );
+    expect(screen.getByRole('button', { name: /Reemplazar archivo/ })).toBeInTheDocument();
+    const archivo = new File(['x'], 'nueva.pdf', { type: 'application/pdf' });
+    await userEvent.upload(container.querySelector('input[type="file"]') as HTMLInputElement, archivo);
+    expect(onSubir).toHaveBeenCalledWith('r1', archivo);
+    expect(screen.queryByRole('button', { name: 'Subir' })).not.toBeInTheDocument();
+  });
+
+  it('la minuta muestra la versión vigente y el historial empieza por la más reciente (MEJ-010)', async () => {
+    render(
+      <DocumentosDelTramite
+        requisitos={[]}
+        documentos={[doc('m1', 'MINUTA', 1, false), doc('m2', 'MINUTA', 2, false), doc('m3', 'MINUTA', 3, true), doc('s1', 'SOPORTE', 1, true)]}
+        nombresDeClase={{ MINUTA: 'Minuta de la modificación' }}
+        puedeCargar={false}
+        onSubir={vi.fn()}
+        onVer={() => undefined}
+      />,
+    );
+    expect(screen.getByText('Versión 3')).toBeInTheDocument();
+    expect(screen.queryByText(/s1\.pdf/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /2 versiones anteriores/ }));
+    const anteriores = screen.getAllByText(/^m[12]\.pdf$/).map((n) => n.textContent);
+    expect(anteriores).toEqual(['m2.pdf', 'm1.pdf']);
+  });
+});

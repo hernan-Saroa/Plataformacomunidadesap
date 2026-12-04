@@ -3,15 +3,16 @@ import { ArrowLeft, Ban, ExternalLink, FileText, Inbox, Send, Stamp, Upload, X }
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
-import { DocumentoTramiteModificacion, TramiteModificacionDetalle } from '../../types';
+import { TramiteModificacionDetalle } from '../../types';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
-import { DocumentoVisible, VisorDocumento, documentoSePuedeVer, verODescargar } from '../shared/VisorDocumento';
+import { DocumentoVisible, VisorDocumento, verODescargar } from '../shared/VisorDocumento';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { DatosContratoPasado } from './ContratoPasado';
 import { useDialogo } from '../shared/useDialogo';
 import { faltantes } from '../shared/InfoAyuda';
 import { AsignarPuestos, CorregirEnRevision, AvisoDeDevolucion, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
+import { DocumentosDelTramite } from '../tramites-cadena/DocumentosDelTramite';
 
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
@@ -48,6 +49,9 @@ const NOMBRE_ACCION: Record<string, string> = {
   CORREO_SUPERVISOR: 'Correo al supervisor',
   DESISTIR: 'Desistió',
 };
+
+/** Lo que produce el trámite, con el nombre que se lee en Documentos. */
+const NOMBRES_DE_CLASE: Record<string, string> = { MINUTA: 'Minuta de la modificación', MINUTA_FIRMADA: 'Minuta firmada', EVIDENCIA_SECOP: 'Evidencia de la publicación en SECOP II', OTRO: 'Otro documento' };
 
 const Tarjeta = ({ titulo, children }: { titulo: string; children: React.ReactNode }) => (
   <section className="bg-white border border-gray-200 rounded-xl px-4 py-4 space-y-2.5">
@@ -121,14 +125,6 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
   if (!t) return <p className="text-[11.5px] text-slate-400 m-0">Cargando la modificación…</p>;
 
   const a = t.acciones;
-  const visible = (d: DocumentoTramiteModificacion): DocumentoVisible => ({
-    nombre: d.archivoNombreOriginal ?? d.nombre,
-    descargaUrl: d.archivoUrl,
-    detalle: `${d.subidoPor ?? ''} · ${momento(d.createdAt)}`,
-  });
-  // Un Excel se descarga directo: el visor no lo pinta (BUG-009 de QA, 03/12).
-  const ver = (d: DocumentoTramiteModificacion) => verODescargar(visible(d), setVisto);
-  const verbo = (d: DocumentoTramiteModificacion) => (documentoSePuedeVer(visible(d)) ? 'Ver' : 'Descargar');
 
   const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null, soportes: File[] = []) =>
     hacer(
@@ -423,38 +419,14 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
       )}
 
       <Tarjeta titulo="Documentos">
-        {t.requisitos.map((r) => (
-          <div key={r.id} className="space-y-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[12px] font-semibold text-slate-800">{r.nombre}</span>
-              {r.obligatorio && <span className="text-[10px] font-bold text-red-700">obligatorio</span>}
-              {r.documento ? (
-                <button type="button" className="text-[11.5px] font-bold text-[#003DA5] hover:underline" onClick={() => ver(r.documento!)}>
-                  {verbo(r.documento)}{r.documento.version > 1 ? ` (versión ${r.documento.version})` : ''}
-                </button>
-              ) : (
-                <span className="text-[11px] text-slate-500">sin cargar</span>
-              )}
-            </div>
-            {a.corregirDocumentos && (
-              <ReemplazarDocumento
-                onSubir={(f) => hacer(() => contratacionService.subirDocumentoModificacion(t.id, r.id, f), 'Documento cargado')}
-                ocupado={ocupado}
-                id={r.id}
-              />
-            )}
-          </div>
-        ))}
-        {minutas.length > 0 && (
-          <div className="pt-2 border-t border-gray-100 space-y-1">
-            {minutas.map((d) => (
-              <div key={d.id} className={`flex items-center gap-2 ${d.vigente ? '' : 'opacity-60'}`}>
-                <span className="text-[12px] text-slate-700">{d.nombre}{d.version > 1 ? ` · versión ${d.version}` : ''}</span>
-                <button type="button" className="text-[11.5px] font-bold text-[#003DA5] hover:underline" onClick={() => ver(d)}>{verbo(d)}</button>
-              </div>
-            ))}
-          </div>
-        )}
+        <DocumentosDelTramite
+          requisitos={t.requisitos}
+          documentos={t.documentos}
+          nombresDeClase={NOMBRES_DE_CLASE}
+          puedeCargar={!!a.corregirDocumentos && !ocupado}
+          onSubir={(requisitoId, f) => hacer(() => contratacionService.subirDocumentoModificacion(t.id, requisitoId, f), 'Documento cargado')}
+          onVer={(d) => verODescargar(d, setVisto)}
+        />
       </Tarjeta>
 
       {t.rondas.length > 0 && (
@@ -475,21 +447,6 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
 
       <VisorDocumento documento={visto} onClose={() => setVisto(null)} />
       {dialogo.elemento}
-    </div>
-  );
-}
-
-/** Cargar o reemplazar un documento requerido, mientras el área puede corregir. */
-function ReemplazarDocumento({ onSubir, ocupado, id }: { onSubir: (f: File) => void; ocupado: boolean; id: string }) {
-  const [archivo, setArchivo] = useState<File | null>(null);
-  return (
-    <div className="flex items-end gap-2 flex-wrap pl-3">
-      <SelectorArchivo etiqueta="Cargar otra versión" archivo={archivo} onElegir={setArchivo} obligatorio={false} id={`reemplazo-${id}`} />
-      {archivo && (
-        <BotonSecundario icono={<Upload className="w-3.5 h-3.5" />} disabled={ocupado} onClick={() => { onSubir(archivo); setArchivo(null); }}>
-          Subir
-        </BotonSecundario>
-      )}
     </div>
   );
 }

@@ -1595,6 +1595,7 @@ export class TramitesLiquidacionService {
       nombre: d.nombre,
       archivoUrl: d.archivoUrl,
       archivoNombreOriginal: d.archivoNombreOriginal,
+      mimeType: d.archivoMimeType,
       version: d.version,
       vigente: d.vigente,
       subidoPor: d.subidoPor,
