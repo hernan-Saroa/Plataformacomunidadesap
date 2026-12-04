@@ -261,7 +261,17 @@ export function DetalleTramiteLiquidacion({
         <PuestosDelTramite puestos={t.puestos} />
         {t.observaciones && <p className="text-[12px] text-slate-700 m-0 whitespace-pre-line">{t.observaciones}</p>}
         {t.motivoCierre && <Aviso tono="error" titulo={t.estadoNombre}>{t.motivoCierre}</Aviso>}
-        {t.notaRecibido && <Aviso tono="ok" titulo="Nota de Contratación">{t.notaRecibido}</Aviso>}
+        {t.estado === 'RECIBIDA' && (
+          <Aviso tono="ok" titulo={`Recibida por Contratación${t.recibidaAt ? ` el ${momento(t.recibidaAt)}` : ''}`}>
+            El trámite terminó aquí: la {t.claseNombre.toLowerCase()} sigue por fuera de la plataforma y esto queda como registro.
+            {t.recibidaPor && (
+              <>
+                {' '}Recibió <NombrePersona correo={t.recibidaPor} />.
+              </>
+            )}
+            {t.notaRecibido && <span className="block mt-1 whitespace-pre-line">Nota: {t.notaRecibido}</span>}
+          </Aviso>
+        )}
         {(t.estado === 'PUBLICADA' || t.estado === 'CERRADA') && (
           <Aviso tono="ok" titulo={`${t.estado === 'CERRADA' ? 'Cerrado' : 'Publicada'} en SECOP II el ${fechaLarga(t.fechaPublicacion!)}`}>
             {t.estado === 'CERRADA' ? 'El contrato quedó cerrado sin liquidarse (PSPAG).' : 'El contrato quedó liquidado.'}

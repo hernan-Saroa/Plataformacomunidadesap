@@ -1562,6 +1562,8 @@ export class TramitesLiquidacionService {
       contratoPasado: !t.contratoId,
       contratoNumero: t.contratoNumero,
       notaRecibido: t.notaRecibido,
+      recibidaPor: t.recibidaPor,
+      recibidaAt: t.recibidaAt,
       estado: t.estado,
       estadoNombre: NOMBRE_ESTADO[t.estado],
       abogadoNombre: t.abogadoNombre,
