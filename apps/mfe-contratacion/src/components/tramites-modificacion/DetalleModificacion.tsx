@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Ban, ExternalLink, FileText, Inbox, Send, Stamp, Upload, X } from 'lucide-react';
+import { ArrowLeft, Ban, ExternalLink, FileText, Send, Stamp, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -10,7 +10,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { DatosContratoPasado } from './ContratoPasado';
 import { useDialogo } from '../shared/useDialogo';
 import { faltantes } from '../shared/InfoAyuda';
-import { AsignarPuestos, CorregirEnRevision, AvisoDeDevolucion, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { AsignarPuestos, CorregirEnRevision, AvisoDeDevolucion, DarPorRecibida, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
 import { DocumentosDelTramite } from '../tramites-cadena/DocumentosDelTramite';
 
@@ -146,17 +146,8 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
     await hacer(() => contratacionService.desistirModificacion(t.id, motivo), 'Modificación desistida');
   };
 
-  const recibir = async () => {
-    const nota = await dialogo.pedirMotivo({
-      titulo: 'Dar por recibida la notificación',
-      descripcion: 'El trámite sigue por fuera de la plataforma; aquí queda el registro.',
-      etiqueta: 'Nota para el área',
-      confirmar: 'Dar por recibida',
-      opcional: true,
-    });
-    if (nota === null) return;
-    await hacer(() => contratacionService.recibirModificacion(t.id, nota || undefined), 'Notificación recibida');
-  };
+  const recibir = (nota: string | undefined, evidencias: File[]) =>
+    hacer(() => contratacionService.recibirModificacion(t.id, nota, evidencias), 'Notificación recibida');
 
   const rechazar = async () => {
     const motivo = await dialogo.pedirMotivo({
@@ -244,20 +235,19 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
 
           <AvisoDeDevolucion eventos={t.eventos} documentos={t.documentos} onVer={(d) => verODescargar(d, setVisto)} />
 
-          {(a.recibir || a.rechazar) && (
-            <div className="flex items-center gap-2 flex-wrap">
-              {a.recibir && (
-                <Boton icono={<Inbox className="w-3.5 h-3.5" />} disabled={ocupado} onClick={recibir}>
-                  Dar por recibida
-                </Boton>
-              )}
-              {a.rechazar && (
+          {(a.recibir || a.rechazar) &&
+            (() => {
+              const noValido = a.rechazar && (
                 <BotonSecundario icono={<Ban className="w-3.5 h-3.5" />} disabled={ocupado} onClick={rechazar}>
                   Proceso no válido
                 </BotonSecundario>
-              )}
-            </div>
-          )}
+              );
+              return a.recibir ? (
+                <DarPorRecibida ocupado={ocupado} onRecibir={recibir} junto={noValido} />
+              ) : (
+                <div className="flex items-center gap-2 flex-wrap">{noValido}</div>
+              );
+            })()}
 
           {a.asignar && (
             <AsignarPuestos

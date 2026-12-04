@@ -198,9 +198,19 @@ export class TramitesModificacionController {
 
   @Post(':id/recibir')
   @Puede('decidir', 'MOD')
-  @ApiOperation({ summary: 'Dar por recibida la notificación de un contrato antiguo' })
-  recibir(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RecibirNotificacionDto, @Req() req: any) {
-    return this.service.recibir(id, dto, getHiringAccess(req));
+  @UseInterceptors(AnyFilesInterceptor(CARGA))
+  @ApiConsumes('multipart/form-data', 'application/json')
+  @ApiOperation({
+    summary: 'Dar por recibida la notificación de un contrato antiguo',
+    description: 'Llega en JSON o, con evidencias opcionales de lo tramitado por fuera, en multipart con los archivos en `files`.',
+  })
+  recibir(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RecibirNotificacionDto,
+    @UploadedFiles() files: any[] = [],
+    @Req() req: any,
+  ) {
+    return conArchivos(files ?? [], (evidencias) => this.service.recibir(id, dto, getHiringAccess(req), evidencias));
   }
 
   @Post(':id/no-valida')

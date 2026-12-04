@@ -223,6 +223,21 @@ export class TramitesLiquidacionService {
     return lista;
   }
 
+  /**
+   * La opción de desarrollo de Configuración (164). Sin la fila —la migración
+   * sin aplicar— o si la consulta falla, se exige, que es lo de producción.
+   */
+  private async exigeFinDelPlazo(em: EntityManager): Promise<boolean> {
+    try {
+      const [fila] = await em.query(
+        `SELECT valor FROM hiring.parametros_alerta WHERE clave = 'exigir_fin_plazo_para_liquidar'`,
+      );
+      return fila ? Number(fila.valor) !== 0 : true;
+    } catch {
+      return true;
+    }
+  }
+
   /** Lo que falta para radicar, en palabras; vacío si nada. */
   private async faltanParaRadicar(em: EntityManager, proceso: Proceso, contrato: Contrato): Promise<string[]> {
     const faltan: string[] = [];
@@ -235,12 +250,14 @@ export class TramitesLiquidacionService {
             : 'el contrato todavía no está en ejecución',
       );
     }
-    // El plazo de ejecución tiene que haber terminado (AJUSTE-005 de QA).
+    // El plazo de ejecución tiene que haber terminado (AJUSTE-005 de QA),
+    // salvo que la opción de desarrollo lo apague (164).
     const acta = await em.getRepository(ActaInicio).findOne({ where: { contratoId: contrato.id } });
     const vigente = porQueSigueVigente(
       contrato.estado,
       finDelPlazo(acta?.fechaInicio ?? null, contrato.plazoDias, contrato.plazoFechaFin),
       this.hoy(),
+      await this.exigeFinDelPlazo(em),
     );
     if (vigente) faltan.push(vigente);
     const etapa9 = await situacionDeLaEtapa9(em, proceso.id, contrato.id);
@@ -604,8 +621,11 @@ export class TramitesLiquidacionService {
     return this.detalle(id, acceso);
   }
 
-  /** Contratación da por recibida la notificación de un contrato pasado y la tramita por fuera. */
-  async recibirPasado(id: string, dto: RecibirLiquidacionPasadoDto, acceso: HiringAccess) {
+  /**
+   * Contratación da por recibida la notificación de un contrato pasado y la
+   * tramita por fuera. Las evidencias son opcionales: soportes del evento.
+   */
+  async recibirPasado(id: string, dto: RecibirLiquidacionPasadoDto, acceso: HiringAccess, evidencias: ArchivoSubido[] = []) {
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirPasadoPendiente(em, id, acceso);
       if (tramite.clase === 'CIERRE') {
@@ -616,7 +636,15 @@ export class TramitesLiquidacionService {
       tramite.recibidaPor = acceso.userName;
       tramite.recibidaAt = new Date();
       await this.guardar(em, tramite);
-      await this.evento(em, tramite.id, 'RECIBIR', acceso, tramite.notaRecibido);
+      const guardados = await this.guardarSoportes(em, tramite.id, evidencias, acceso);
+      await this.evento(
+        em,
+        tramite.id,
+        'RECIBIR',
+        acceso,
+        tramite.notaRecibido,
+        guardados.length ? { soportes: guardados.map((d) => ({ id: d.id, nombre: d.nombre })) } : {},
+      );
     });
     const tramite = await this.exigirTramite(this.dataSource.manager, id);
     await this.avisarA(

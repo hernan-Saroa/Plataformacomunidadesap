@@ -233,6 +233,18 @@ export function textoDelError(mensaje: unknown): string | null {
  * La decisión de un escalón en un trámite: JSON, o multipart si lleva los
  * soportes de la devolución o de la negativa (163).
  */
+/**
+ * Dar por recibida la notificación de un contrato pasado: JSON, o multipart si
+ * lleva evidencias de lo tramitado por fuera (opcionales).
+ */
+function cuerpoDeRecibido(nota: string | undefined, evidencias: File[]): string | FormData {
+  if (!evidencias.length) return JSON.stringify({ nota });
+  const cuerpo = new FormData();
+  if (nota) cuerpo.append('nota', nota);
+  evidencias.forEach((archivo) => cuerpo.append('files', archivo));
+  return cuerpo;
+}
+
 function cuerpoDeDecision(
   accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR',
   observaciones: string | undefined,
@@ -2612,10 +2624,10 @@ export const contratacionService = {
       body: conArchivo({}, archivo),
     }),
 
-  recibirModificacion: (id: string, nota?: string) =>
+  recibirModificacion: (id: string, nota?: string, evidencias: File[] = []) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/recibir`, {
       method: 'POST',
-      body: JSON.stringify({ nota }),
+      body: cuerpoDeRecibido(nota, evidencias),
     }),
 
   /** Rechaza la notificación de un contrato pasado: proceso no válido (156). */
@@ -2730,10 +2742,10 @@ export const contratacionService = {
     return pedir<TramiteLiquidacionDetalle>('/tramites-liquidacion/contrato-pasado', { method: 'POST', body: cuerpo });
   },
 
-  recibirLiquidacionPasado: (id: string, nota?: string) =>
+  recibirLiquidacionPasado: (id: string, nota?: string, evidencias: File[] = []) =>
     pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/recibir`, {
       method: 'POST',
-      body: JSON.stringify({ nota }),
+      body: cuerpoDeRecibido(nota, evidencias),
     }),
 
   rechazarLiquidacionPasado: (id: string, motivo: string) =>

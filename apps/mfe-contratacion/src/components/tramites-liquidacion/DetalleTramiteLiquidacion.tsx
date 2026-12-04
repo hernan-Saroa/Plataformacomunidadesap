@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Ban, ExternalLink, Inbox, Lock, RotateCcw, Send, Stamp, Upload, X } from 'lucide-react';
+import { Ban, ExternalLink, Lock, RotateCcw, Send, Stamp, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -10,7 +10,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
 import { DatosContratoPasado } from '../tramites-modificacion/ContratoPasado';
 import { faltantes } from '../shared/InfoAyuda';
-import { AsignarPuestos, AvisoDeDevolucion, CorregirEnRevision, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { AsignarPuestos, AvisoDeDevolucion, CorregirEnRevision, DarPorRecibida, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
 import { DocumentosDelTramite } from '../tramites-cadena/DocumentosDelTramite';
 
@@ -170,17 +170,8 @@ export function DetalleTramiteLiquidacion({
     await hacer(() => contratacionService.desistirLiquidacion(t.id, motivo), 'Trámite desistido');
   };
 
-  const recibir = async () => {
-    const nota = await dialogo.pedirMotivo({
-      titulo: 'Dar por recibida',
-      descripcion: 'El trámite sigue por fuera de la plataforma; aquí queda el registro.',
-      etiqueta: 'Nota para el área',
-      confirmar: 'Dar por recibida',
-      opcional: true,
-    });
-    if (nota === null) return;
-    await hacer(() => contratacionService.recibirLiquidacionPasado(t.id, nota || undefined), 'Recibida');
-  };
+  const recibir = (nota: string | undefined, evidencias: File[]) =>
+    hacer(() => contratacionService.recibirLiquidacionPasado(t.id, nota, evidencias), 'Recibida');
 
   const rechazar = async () => {
     const motivo = await dialogo.pedirMotivo({
@@ -295,21 +286,21 @@ export function DetalleTramiteLiquidacion({
             <div className="space-y-2">
               <p className="text-[11.5px] text-slate-600 m-0">
                 {a.recibir
-                  ? 'Es de un contrato anterior a la plataforma: se tramita por fuera. Dala por recibida, o recházala si el proceso no es válido.'
+                  ? 'Es de un contrato anterior a la plataforma: se tramita por fuera. Dala por recibida (con evidencias, si las tienes), o recházala si el proceso no es válido.'
                   : 'Es de un contrato anterior a la plataforma. Si el proceso no es válido, recházalo; si lo es, asígnalo abajo.'}
               </p>
-              <div className="flex items-center gap-2 flex-wrap">
-                {a.recibir && (
-                  <Boton icono={<Inbox className="w-3.5 h-3.5" />} disabled={ocupado} onClick={recibir}>
-                    Dar por recibida
-                  </Boton>
-                )}
-                {a.rechazar && (
+              {(() => {
+                const noValido = a.rechazar && (
                   <BotonSecundario icono={<Ban className="w-3.5 h-3.5" />} disabled={ocupado} onClick={rechazar}>
                     Proceso no válido
                   </BotonSecundario>
-                )}
-              </div>
+                );
+                return a.recibir ? (
+                  <DarPorRecibida ocupado={ocupado} onRecibir={recibir} junto={noValido} />
+                ) : (
+                  <div className="flex items-center gap-2 flex-wrap">{noValido}</div>
+                );
+              })()}
             </div>
           )}
 
