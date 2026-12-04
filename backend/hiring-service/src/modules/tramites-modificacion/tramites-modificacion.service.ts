@@ -1451,6 +1451,8 @@ export class TramitesModificacionService {
       secopNumero: t.secopNumero,
       secopUrl: t.secopUrl,
       notaRecibido: t.notaRecibido,
+      recibidaPor: t.recibidaPor,
+      recibidaAt: t.recibidaAt,
       motivoCierre: t.motivoCierre,
       radicadaPor: t.radicadaPor,
       radicadaAt: t.radicadaAt,

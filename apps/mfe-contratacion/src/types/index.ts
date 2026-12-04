@@ -5070,6 +5070,8 @@ export interface TramiteModificacionResumen {
   secopNumero: string | null;
   secopUrl: string | null;
   notaRecibido: string | null;
+  recibidaPor?: string | null;
+  recibidaAt?: string | null;
   motivoCierre: string | null;
   radicadaPor: string | null;
   radicadaAt: string;
@@ -5219,6 +5221,8 @@ export interface TramiteLiquidacionResumen {
   contratoId: string | null;
   contratoPasado?: boolean;
   notaRecibido?: string | null;
+  recibidaPor?: string | null;
+  recibidaAt?: string | null;
   estado: EstadoTramiteLiquidacion;
   estadoNombre: string;
   abogadoNombre: string | null;

@@ -225,7 +225,17 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
         <PuestosDelTramite puestos={t.puestos} />
         <p className="text-[12px] text-slate-700 m-0 whitespace-pre-line">{t.justificacion}</p>
         {t.motivoCierre && <Aviso tono="error" titulo={t.estadoNombre}>{t.motivoCierre}</Aviso>}
-        {t.notaRecibido && <Aviso tono="ok" titulo="Nota de Contratación">{t.notaRecibido}</Aviso>}
+        {t.estado === 'RECIBIDA' && (
+          <Aviso tono="ok" titulo={`Recibida por Contratación${t.recibidaAt ? ` el ${momento(t.recibidaAt)}` : ''}`}>
+            El trámite terminó aquí: la modificación sigue por fuera de la plataforma y esto queda como registro.
+            {t.recibidaPor && (
+              <>
+                {' '}Recibió <NombrePersona correo={t.recibidaPor} />.
+              </>
+            )}
+            {t.notaRecibido && <span className="block mt-1 whitespace-pre-line">Nota: {t.notaRecibido}</span>}
+          </Aviso>
+        )}
         {t.estado === 'PUBLICADA' && (
           <Aviso tono="ok" titulo={`${t.numeroModificacion} · publicada el ${fechaLarga(t.fechaPublicacion!)}`}>
             Suscrita el {fechaLarga(t.fechaSuscripcion!)}{t.secopNumero ? ` · SECOP ${t.secopNumero}` : ''}.

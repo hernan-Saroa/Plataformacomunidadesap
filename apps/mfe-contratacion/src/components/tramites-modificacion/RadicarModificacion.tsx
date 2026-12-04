@@ -13,7 +13,7 @@ import {
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { hoyEnBogota } from '../shared/fechas';
 import { faltantes, InfoAyuda, minimoCaracteres } from '../shared/InfoAyuda';
-import { CamposContratoPasado, camposQueFaltan, datosParaEnviar, seLePide } from './ContratoPasado';
+import { CamposContratoPasado, camposQueFaltan, datosParaEnviar, fechasFueraDeOrden, seLePide } from './ContratoPasado';
 
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
@@ -96,6 +96,7 @@ export function RadicarModificacion({
   const contratoListo = pasado ? numero.trim().length > 0 : !!vinculado;
   const camposPasado = catalogo?.campos ?? [];
   const faltanDatos = pasado ? camposQueFaltan(camposPasado, valoresPasado) : [];
+  const errorDeFechas = pasado ? fechasFueraDeOrden(camposPasado, valoresPasado) : null;
 
   const elegirOrigen = (o: 'PLATAFORMA' | 'PASADO') => {
     setOrigen(o);
@@ -144,7 +145,7 @@ export function RadicarModificacion({
 
   const faltan = requisitos.filter((r) => r.obligatorio && !archivos[r.id]).map((r) => r.nombre);
   const listo =
-    contratoListo && faltanDatos.length === 0 && elegidos.length > 0 && justificacion.trim().length >= 10 && faltan.length === 0;
+    contratoListo && faltanDatos.length === 0 && !errorDeFechas && elegidos.length > 0 && justificacion.trim().length >= 10 && faltan.length === 0;
 
   const radicar = async () => {
     if (!listo) return;
@@ -527,6 +528,7 @@ export function RadicarModificacion({
             disabled={!listo || enviando}
             falta={[
               ...faltanDatos.map((d) => `Llenar «${d}» del contrato`),
+              ...(errorDeFechas ? [`Corregir las fechas: ${errorDeFechas.charAt(0).toLowerCase()}${errorDeFechas.slice(1)}`] : []),
               ...faltantes(
                 [elegidos.length > 0, 'Elegir al menos un tipo de modificación'],
                 minimoCaracteres('Escribir la justificación', justificacion, 10),
