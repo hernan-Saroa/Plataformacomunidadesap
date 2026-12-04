@@ -133,9 +133,18 @@ export function finDelPlazo(
  * mientras el contrato corre. Uno terminado anticipadamente ya no corre, así
  * que se puede radicar de una vez. Sin fecha de fin conocida no se traba: la
  * etapa 9 cerrada ya dice que la ejecución terminó.
+ *
+ * `exigirFinDelPlazo` es la opción de desarrollo de Configuración (164): en
+ * falso, deja radicar aunque el plazo siga corriendo, para recorrer la etapa 10
+ * en QA sin esperar a que venza un contrato de verdad.
  */
-export function porQueSigueVigente(estado: string, fin: string | null, hoy: string): string | null {
-  if (estado !== 'EJECUCION' || !fin || hoy >= fin) return null;
+export function porQueSigueVigente(
+  estado: string,
+  fin: string | null,
+  hoy: string,
+  exigirFinDelPlazo = true,
+): string | null {
+  if (!exigirFinDelPlazo || estado !== 'EJECUCION' || !fin || hoy >= fin) return null;
   const [a, m, d] = fin.split('-');
   return `el contrato sigue en ejecución hasta el ${d}/${m}/${a}: se radica cuando termine el plazo`;
 }

@@ -223,6 +223,21 @@ export class TramitesLiquidacionService {
     return lista;
   }
 
+  /**
+   * La opción de desarrollo de Configuración (164). Sin la fila —la migración
+   * sin aplicar— o si la consulta falla, se exige, que es lo de producción.
+   */
+  private async exigeFinDelPlazo(em: EntityManager): Promise<boolean> {
+    try {
+      const [fila] = await em.query(
+        `SELECT valor FROM hiring.parametros_alerta WHERE clave = 'exigir_fin_plazo_para_liquidar'`,
+      );
+      return fila ? Number(fila.valor) !== 0 : true;
+    } catch {
+      return true;
+    }
+  }
+
   /** Lo que falta para radicar, en palabras; vacío si nada. */
   private async faltanParaRadicar(em: EntityManager, proceso: Proceso, contrato: Contrato): Promise<string[]> {
     const faltan: string[] = [];
@@ -235,12 +250,14 @@ export class TramitesLiquidacionService {
             : 'el contrato todavía no está en ejecución',
       );
     }
-    // El plazo de ejecución tiene que haber terminado (AJUSTE-005 de QA).
+    // El plazo de ejecución tiene que haber terminado (AJUSTE-005 de QA),
+    // salvo que la opción de desarrollo lo apague (164).
     const acta = await em.getRepository(ActaInicio).findOne({ where: { contratoId: contrato.id } });
     const vigente = porQueSigueVigente(
       contrato.estado,
       finDelPlazo(acta?.fechaInicio ?? null, contrato.plazoDias, contrato.plazoFechaFin),
       this.hoy(),
+      await this.exigeFinDelPlazo(em),
     );
     if (vigente) faltan.push(vigente);
     const etapa9 = await situacionDeLaEtapa9(em, proceso.id, contrato.id);
