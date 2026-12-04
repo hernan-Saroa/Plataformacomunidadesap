@@ -69,11 +69,16 @@ it('completa una consulta mientras la vista está cerrada y recupera el resultad
   render(component());expect(screen.getByText(/Resultado al volver/)).toBeTruthy();
 });
 
-it('una nueva carga del módulo en otro documento comienza sin mensajes ni borrador', async () => {
-  const session=getTransientChat('/services');session.setDraft('Pregunta anterior');await session.send();
+it('una nueva carga del módulo en otro documento comienza sin mensajes, borrador ni filtro', async () => {
+  const session = getTransientChat('/services');
+  session.setProcessFilter('viaticos');
+  session.setDraft('Pregunta anterior');
+  await session.send();
   vi.resetModules();
-  const fresh=await import('../state/transientChat');
-  expect(fresh.getTransientChat('/services').getSnapshot()).toMatchObject({messages:[],draft:'',busy:false,error:''});
+  const fresh = await import('../state/transientChat');
+  expect(fresh.getTransientChat('/services').getSnapshot()).toMatchObject({
+    messages: [], draft: '', busy: false, error: '', processFilter: '',
+  });
 });
 
 it('no guarda la conversación en localStorage o sessionStorage', async () => {
@@ -111,6 +116,26 @@ it('saluda y permite consultar las preguntas frecuentes de los 17 procesos sin l
     expect(input().disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Volver al menú' }));
   }
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('filtra por temas sin tildes, conserva el borrador y devuelve el foco al proceso al volver', () => {
+  render(component());
+  const filter = () => screen.getByRole('searchbox', { name: 'Filtrar procesos por nombre o tema' }) as HTMLInputElement;
+  const menu = () => within(screen.getByRole('navigation', { name: 'Procesos institucionales' }));
+  fireEvent.change(input(), { target: { value: 'Mi consulta libre' } });
+  fireEvent.change(filter(), { target: { value: 'viaticos' } });
+  expect(menu().getByRole('status').textContent).toBe('1 de 17 procesos');
+  fireEvent.click(menu().getByRole('button', { name: 'Gestión Financiera' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Volver al menú' }));
+  expect(document.activeElement).toBe(menu().getByRole('button', { name: 'Gestión Financiera' }));
+  expect(filter().value).toBe('viaticos');
+  expect(input().value).toBe('Mi consulta libre');
+  fireEvent.change(filter(), { target: { value: 'sin coincidencia' } });
+  expect(menu().getByRole('status').textContent).toBe('No hay procesos que coincidan con el filtro.');
+  fireEvent.click(menu().getByRole('button', { name: 'Limpiar filtro' }));
+  expect(document.activeElement).toBe(filter());
+  expect(menu().getAllByRole('button')).toHaveLength(17);
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
@@ -200,16 +225,23 @@ it('conserva el trámite y la última fase al preguntar por varios aspectos', as
   }
 });
 
-it('conserva el proceso seleccionado al abrir la otra vista y lo limpia con una nueva conversación', () => {
+it('conserva el filtro y el proceso en la otra vista y los limpia con una nueva conversación', () => {
   const view = render(component({isWidget:true}));
+  const filter = () => screen.getByRole('searchbox', { name: 'Filtrar procesos por nombre o tema' }) as HTMLInputElement;
+  fireEvent.change(filter(), { target: { value: 'transformacion' } });
   fireEvent.click(screen.getByRole('button', { name: 'Transformación Digital' }));
   fireEvent.click(screen.getByRole('button', { name: /soporte tecnológico/ }));
   view.unmount();
   render(component());
   expect(screen.getByRole('heading', { name: 'Transformación Digital' })).toBeTruthy();
   expect(input().value).toContain('soporte tecnológico');
+  fireEvent.click(screen.getByRole('button', { name: 'Volver al menú' }));
+  expect(filter().value).toBe('transformacion');
+  expect(screen.queryByRole('button', { name: 'Gestión Financiera' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Nueva conversación' }));
   expect(screen.getByRole('navigation', { name: 'Procesos institucionales' })).toBeTruthy();
+  expect(filter().value).toBe('');
+  expect(screen.getByRole('button', { name: 'Gestión Financiera' })).toBeTruthy();
   expect(input().value).toBe('');
   expect(fetchMock).not.toHaveBeenCalled();
 });
@@ -241,6 +273,21 @@ it('bloquea el doble envío y conserva el estado hasta que responde el servicio'
   await waitFor(()=>expect(input().disabled).toBe(false));expect(screen.getByText(/Confirmada/)).toBeTruthy();
 });
 
+it('muestra la consulta mientras espera y recupera el foco al terminar el envío por teclado', async () => {
+  let finish!: (value: unknown) => void;
+  fetchMock.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  render(component());
+  input().focus();
+  fireEvent.change(input(), { target: { value: 'Consulta en curso' } });
+  fireEvent.submit(input().closest('form')!);
+  input().blur();
+  expect(screen.getByRole('status').textContent).toBe('Preparando respuesta…');
+  expect(screen.getByText('Consulta en curso')).toBeTruthy();
+  await act(async () => finish({ ok: true, json: async () => ({ respuesta: 'Consulta atendida' }) }));
+  expect(screen.getByText('Consulta atendida')).toBeTruthy();
+  expect(document.activeElement).toBe(input());
+});
+
 it('descarta un resultado tardío cuando se reinicia la conversación', async () => {
   let finish!:(value:unknown)=>void;
   fetchMock.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
@@ -250,11 +297,15 @@ it('descarta un resultado tardío cuando se reinicia la conversación', async ()
   expect(screen.queryByText(/Resultado anterior/)).toBeNull();expect(input().value).toBe('');
 });
 
-it('un gateway diferente no muestra respuestas ni borradores del anterior', async () => {
+it('un gateway diferente no muestra respuestas, borradores ni filtros del anterior', async () => {
   const view=render(component());send();await screen.findByText(/Respuesta del servicio/);
+  fireEvent.click(screen.getByRole('button', { name: 'Volver al menú' }));
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'viaticos' } });
   fireEvent.change(input(),{target:{value:'Borrador anterior'}});
   view.rerender(component({apiBaseUrl:'/other'}));
-  expect(screen.queryByText(/Respuesta del servicio/)).toBeNull();expect(input().value).toBe('');
+  expect(screen.queryByRole('button', { name: 'Ver conversación' })).toBeNull();
+  expect(input().value).toBe('');
+  expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('');
 });
 
 it('no envía texto vacío y limita la consulta a dos mil caracteres', () => {
