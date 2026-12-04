@@ -21,6 +21,7 @@ import {
   Modalidad,
   PlantillaFormato,
 } from '../../types';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   numeral: string;
@@ -774,19 +775,16 @@ function Formulario({
         >
           Cancelar
         </button>
-        <button
-          type="button"
-          disabled={ocupado || !b.nombre.trim() || (b.informativo && !b.plantillaCodigo)}
-          title={
-            b.informativo && !b.plantillaCodigo
-              ? 'Un documento de consulta necesita el archivo que se va a ofrecer'
-              : undefined
-          }
-          onClick={() => onGuardar(b)}
-          className="rounded-lg bg-[#003DA5] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-        >
-          {ocupado ? 'Guardando…' : 'Guardar'}
-        </button>
+        <ConFaltantes falta={faltantes([!!b.nombre.trim(), 'Escribir el nombre del documento'], [!(b.informativo && !b.plantillaCodigo), 'Un documento de consulta necesita el archivo que se va a ofrecer'])}>
+          <button
+            type="button"
+            disabled={ocupado || !b.nombre.trim() || (b.informativo && !b.plantillaCodigo)}
+            onClick={() => onGuardar(b)}
+            className="rounded-lg bg-[#003DA5] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+          >
+            {ocupado ? 'Guardando…' : 'Guardar'}
+          </button>
+        </ConFaltantes>
       </div>
     </div>
   );

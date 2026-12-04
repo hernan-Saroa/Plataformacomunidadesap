@@ -9,6 +9,7 @@ import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
 import { DatosContratoPasado } from '../tramites-modificacion/ContratoPasado';
+import { faltantes } from '../shared/InfoAyuda';
 import { AsignarPuestos, CorregirEnRevision, DecidirEscalon, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
 
@@ -340,6 +341,7 @@ export function DetalleTramiteLiquidacion({
               <Boton
                 icono={<Lock className="w-3.5 h-3.5" />}
                 disabled={ocupado || !archivo}
+                falta={faltantes([!!archivo, 'Cargar la evidencia del cierre en SECOP II'])}
                 onClick={() => hacer(() => contratacionService.cerrarEnSecop(t.id, evidencia(), archivo!), 'Contrato cerrado')}
               >
                 Cerrar el contrato
@@ -367,6 +369,7 @@ export function DetalleTramiteLiquidacion({
               <Boton
                 icono={<Send className="w-3.5 h-3.5" />}
                 disabled={ocupado || !archivo}
+                falta={faltantes([!!archivo, 'Cargar el acta de liquidación ajustada'])}
                 onClick={() => hacer(() => contratacionService.enviarActaLiquidacion(t.id, archivo!), 'Acta enviada al visto bueno')}
               >
                 Enviar al visto bueno
@@ -403,6 +406,7 @@ export function DetalleTramiteLiquidacion({
               <Boton
                 icono={<Stamp className="w-3.5 h-3.5" />}
                 disabled={ocupado || !archivo || (firma.pazYSalvo && !pazYSalvoArchivo)}
+                falta={faltantes([!!archivo, 'Cargar el acta firmada'], [!firma.pazYSalvo || !!pazYSalvoArchivo, 'Cargar el soporte del paz y salvo'])}
                 onClick={() =>
                   hacer(
                     () => contratacionService.perfeccionarLiquidacion(t.id, firma, archivo!, firma.pazYSalvo ? pazYSalvoArchivo : null),
@@ -423,6 +427,7 @@ export function DetalleTramiteLiquidacion({
               <Boton
                 icono={<Upload className="w-3.5 h-3.5" />}
                 disabled={ocupado || !archivo}
+                falta={faltantes([!!archivo, 'Cargar la evidencia de la publicación'])}
                 onClick={() => hacer(() => contratacionService.publicarLiquidacion(t.id, evidencia(), archivo!), 'Publicada; se le avisó al supervisor')}
               >
                 Cargar la publicación

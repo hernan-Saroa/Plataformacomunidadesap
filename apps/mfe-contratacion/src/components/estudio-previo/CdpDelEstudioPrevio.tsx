@@ -7,6 +7,7 @@ import { Cdp, CdpDelEstudioPrevio as EstadoCdpDelEstudio } from '../../types';
 import { frenteAlEstimado } from '../cdp/PanelCdp';
 import { useDialogo } from '../shared/useDialogo';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -309,6 +310,7 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
           <div className="flex items-center gap-2">
             <Boton
               disabled={trabajando || !registroCompleto}
+              falta={faltantes([!!numero.trim(), 'Escribir el número del CDP'], [valor !== null, 'Escribir el valor certificado'], [!!rubro.trim(), 'Escribir el rubro presupuestal'], [!!fecha, 'Indicar la fecha de expedición'], [!!corrigiendo || !!soporte, 'Cargar el certificado expedido'])}
               onClick={registrar}
               icono={<FilePlus2 className="w-3.5 h-3.5" />}
             >

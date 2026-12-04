@@ -913,7 +913,9 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       userRolesNorm.has('UMI') ||
       userRolesNorm.has('INFRAESTRUCTURA') ||
       userRolesNorm.has('ANALISTA_ASIGNADOR_UMI') ||
-      userRolesNorm.has('CONSULTA_CALIDAD_INFRA');
+      userRolesNorm.has('CONSULTA_CALIDAD_INFRA') ||
+      userRolesNorm.has('JEFATURA_TERRITORIAL') ||
+      esRolTerritorial;
     this.loggerFindAll.log(`  bypassBandejaGeneralPorRol=${String(bypassBandejaGeneralPorRol)}, bypassRemitidasTIPorRol=${String(bypassRemitidasTIPorRol)}`);
 
     const puedeVerTodo =
@@ -926,7 +928,8 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       bypassRemitidasTIPorRol ||
       userHasPermission(PERMISO_VER_INCLUIDO_TI, user) ||
       userHasPermission('infraestructura.solicitud.read_ti', user) ||
-      userHasPermission('infraestructura.solicitud.ti_tracing_full', user);
+      userHasPermission('infraestructura.solicitud.ti_tracing_full', user) ||
+      userHasPermission('infraestructura.solicitud.read_all', user);
     this.loggerFindAll.log(`  puedeVerTodo=${String(puedeVerTodo)}, puedeVerIncluidoTI=${String(puedeVerIncluidoTI)}`);
 
     if (incluirTI === true) {

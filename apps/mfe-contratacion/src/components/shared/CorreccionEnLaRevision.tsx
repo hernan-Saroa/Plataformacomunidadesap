@@ -6,6 +6,7 @@ import { contratacionService } from '../../services/contratacionService';
 import { CambioDeCorreccion, RondaDeAprobacion } from '../../types';
 import { campo } from './PiezasPanel';
 import { momentoConHora } from './fechas';
+import { ConFaltantes, faltantes, minimoCaracteres } from './InfoAyuda';
 
 /** Cómo se lee un cambio anotado en la corrección. */
 export function textoDelCambio(c: CambioDeCorreccion): string {
@@ -144,14 +145,16 @@ export function CorreccionEnLaRevision({
               />
               <p className="text-[11px] text-slate-500 m-0">Le llega a quien envió la actividad.</p>
               <div className="flex flex-col gap-1.5">
-                <button
-                  type="button"
-                  onClick={abrir}
-                  disabled={guardando || nota.trim().length < 5}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12px] font-bold rounded-md bg-[#003DA5] text-white hover:bg-[#00307f] disabled:opacity-50"
-                >
-                  {guardando ? 'Guardando…' : abierta ? 'Guardar la nota' : 'Empezar a corregir'}
-                </button>
+                <ConFaltantes falta={faltantes(minimoCaracteres('Escribir qué vas a corregir', nota, 5))} ancho>
+                  <button
+                    type="button"
+                    onClick={abrir}
+                    disabled={guardando || nota.trim().length < 5}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12px] font-bold rounded-md bg-[#003DA5] text-white hover:bg-[#00307f] disabled:opacity-50"
+                  >
+                    {guardando ? 'Guardando…' : abierta ? 'Guardar la nota' : 'Empezar a corregir'}
+                  </button>
+                </ConFaltantes>
                 <button
                   type="button"
                   onClick={() => setEscribiendo(false)}

@@ -236,7 +236,7 @@ export const esDeLaEtapa10 = (numeral: string) => numeral.startsWith('10.');
 
 /** Por qué la etapa 10 tiene candado mientras no se radique el trámite. */
 export const MOTIVO_ETAPA_10 =
-  'Se abre al radicar la liquidación o el cierre del contrato (en la 10.2), con la etapa 9 terminada';
+  'Se abre al radicar la liquidación o el cierre del contrato desde la bandeja de Liquidaciones, con la etapa 9 terminada';
 
 export function actividadesDisponibles(flujo: PasoDelFlujo[], opciones: OpcionesDeSecuencia = {}): Set<string> {
   if (opciones.etapa10Abierta === false) {

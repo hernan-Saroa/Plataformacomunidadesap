@@ -2163,6 +2163,8 @@ export interface EstadoDeclaratoriaDesierta {
   /** Qué causal cabe según lo que el expediente muestra; la pantalla no ofrece otra. */
   causalesPosibles: CausalDesierta[];
   adjudicado: boolean;
+  /** Sin acto en la modalidad (TVEC), adjudica el definitivo publicado: se anula en la 7.2. */
+  adjudicadoPorDefinitivo?: boolean;
   /** Si el comité nombró una ganadora, declarar desierto se aparta de él. */
   ganadoraDelComite: { oferenteId: string; numero: number; nombre: string } | null;
   /** Con el informe preliminar de la 6.3 cargado, ese es el del comité (EFDS-1157). */
@@ -2291,6 +2293,8 @@ export interface EstadoContratoProceso {
   /** Las dos condiciones por separado, para poder decir cual falta. */
   adjudicado: boolean;
   motivoNoAdjudicado: string | null;
+  /** Hay declaratoria desierta vigente: el proceso terminó sin contrato. */
+  desierto?: boolean;
   /** Lo que fija el acto vigente de la 7.3: el contrato no puede apartarse. */
   adjudicacion: {
     /** De dónde sale: «el acto RES-1» o «el informe definitivo (7.2)» donde no hay acto. */
@@ -4959,6 +4963,18 @@ export interface ParaRadicarModificacion {
   requisitos: RequisitoModificacion[];
 }
 
+/** Un contrato de la plataforma que admite modificaciones, para elegirlo en la lista. */
+export interface ContratoModificable {
+  id: string;
+  numero: string;
+  objeto: string;
+  estado: string;
+  valor: number;
+  contratistaNombre: string;
+  contratistaDocumento: string;
+  radicadoProceso: string | null;
+}
+
 export type ContratoBuscado =
   | { encontrado: false; numero: string }
   | {
@@ -5135,6 +5151,20 @@ export type EstadoTramiteLiquidacion =
   | 'PUBLICADA'
   | 'CERRADA'
   | 'DESISTIDA';
+
+/** Un proceso en la etapa 9 que todavía no radicó su liquidación o cierre. */
+export interface ProcesoPorLiquidar {
+  procesoId: string;
+  radicadoProceso: string | null;
+  objeto: string | null;
+  contratoNumero: string | null;
+  contratistaNombre: string | null;
+  clase: 'LIQUIDACION' | 'CIERRE';
+  claseNombre: string;
+  /** Sin nada pendiente: se puede radicar ya. */
+  listo: boolean;
+  faltan: string[];
+}
 
 export interface TramiteLiquidacionResumen {
   id: string;

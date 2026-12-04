@@ -8,6 +8,7 @@ import { Permitido } from '../shared/Permitido';
 import { useDialogo } from '../shared/useDialogo';
 import { ErroresDelArchivo, TablaDeHallazgos } from './ErroresDelArchivo';
 import { ESTADO_VERSION, TIPO_REVISION, fechaCorta, valorPaa } from './formato';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   versionId: string;
@@ -170,15 +171,17 @@ export function DetalleVersion({ versionId, onCambio }: Props) {
               <CircleSlash className="w-3.5 h-3.5" aria-hidden="true" />
               Descartar
             </button>
-            <button
-              type="button"
-              onClick={activar}
-              disabled={ocupado || !confiable}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold rounded-lg text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm disabled:opacity-50"
-            >
-              <Power className="w-3.5 h-3.5" aria-hidden="true" />
-              {ocupado ? 'Activando…' : 'Activar esta versión'}
-            </button>
+            <ConFaltantes falta={faltantes([confiable, 'La comparación con la versión activa no es confiable: revisa el archivo'])}>
+              <button
+                type="button"
+                onClick={activar}
+                disabled={ocupado || !confiable}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold rounded-lg text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm disabled:opacity-50"
+              >
+                <Power className="w-3.5 h-3.5" aria-hidden="true" />
+                {ocupado ? 'Activando…' : 'Activar esta versión'}
+              </button>
+            </ConFaltantes>
           </div>
         </Permitido>
       )}

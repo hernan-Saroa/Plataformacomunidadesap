@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
 import { TipologiaConfigurable } from '../../types';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 const VACIA = {
   codigo: '',
@@ -279,15 +280,17 @@ export function TipologiasContrato() {
           </label>
 
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={guardando || !nueva.codigo.trim() || !nueva.nombre.trim()}
-              onClick={crear}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 transition-all"
-            >
-              <Check className="w-3.5 h-3.5" strokeWidth={3} />
-              Guardar
-            </button>
+            <ConFaltantes falta={faltantes([!!nueva.codigo.trim(), 'Escribir el código'], [!!nueva.nombre.trim(), 'Escribir el nombre'])}>
+              <button
+                type="button"
+                disabled={guardando || !nueva.codigo.trim() || !nueva.nombre.trim()}
+                onClick={crear}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 transition-all"
+              >
+                <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                Guardar
+              </button>
+            </ConFaltantes>
             <button
               type="button"
               disabled={guardando}

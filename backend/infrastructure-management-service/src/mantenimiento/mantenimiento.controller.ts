@@ -1350,8 +1350,48 @@ export class MantenimientoController {
   // ---------------------------------------------------------------------------
   // Evidencias / Upload
   // ---------------------------------------------------------------------------
-  @Post('evidencias/upload')
+  @Post('publico/evidencias/upload')
   @Public()
+  @ApiOperation({
+    summary:
+      'Subir evidencia previa a la radicación pública sin inicio de sesión (Portal Institucional ESAP). Nunca adjunta a solicitudes existentes; solo genera evidencias pendientes para POST /mantenimiento/publico.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage() }))
+  async subirEvidenciaPublica(
+    @UploadedFile(
+      new ParseFilePipe({
+        validators: [
+          new MaxFileSizeValidator({ maxSize: MAX_SIZE_20MB, message: 'Archivo excede 20MB' }),
+        ],
+      }),
+    )
+    file: any,
+    @Body() body: any,
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('Archivo no puede estar vacío');
+    }
+    const mimeType = String(file.mimetype || '');
+    const nombreOriginal = String(file.originalname || '');
+    if (!MIMES_PERMITIDOS.test(mimeType) && !EXTENSIONES_EVIDENCIA_PERMITIDAS.test(nombreOriginal)) {
+      throw new BadRequestException(
+        'Tipo de archivo no permitido. Solo imagenes, videos MP4/WEBM/MOV/AVI/MPEG o PDF, hasta 20MB.',
+      );
+    }
+    return this.mantenimientoService.subirEvidencia({
+      nombreOriginal,
+      buffer: file.buffer,
+      mimeType,
+      tamanoBytes: file.size,
+      user: undefined,
+      idSolicitud: undefined,
+      orden: body?.orden ? parseInt(body.orden, 10) : undefined,
+      notas: body?.notas || 'radicacion_publica',
+    });
+  }
+
+  @Post('evidencias/upload')
   @ApiOperation({
     summary:
       'Subir un archivo evidencia al storage local (uploads/). Se pueden subir antes de radicar y luego ligar por uploadedEvidenciaIds, o después con idSolicitud opcional.',

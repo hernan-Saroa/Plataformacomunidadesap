@@ -21,6 +21,7 @@ import { AvisoEvento, CambiosAviso, ConfiguracionAvisos, PapelAviso } from '../.
 import { PERMISOS } from '../../auth/permisos';
 import { useAlcance } from '../../auth/alcance';
 import { campo } from '../shared/PiezasPanel';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   numeral: string;
@@ -734,15 +735,17 @@ function Destinatarios({
             aria-label="Agregar un correo externo"
             className={campo}
           />
-          <button
-            type="button"
-            disabled={guardando || !correoValido}
-            onClick={agregarCorreo}
-            className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md border border-gray-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Agregar
-          </button>
+          <ConFaltantes falta={faltantes([correoValido, 'Escribir un correo válido (nombre@dominio)'])}>
+            <button
+              type="button"
+              disabled={guardando || !correoValido}
+              onClick={agregarCorreo}
+              className="flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md border border-gray-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Agregar
+            </button>
+          </ConFaltantes>
         </div>
       </div>
 

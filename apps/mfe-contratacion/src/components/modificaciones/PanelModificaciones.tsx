@@ -36,6 +36,7 @@ import {
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { CicloContrato } from '../shared/CicloContrato';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -232,6 +233,41 @@ export function PanelModificaciones({ procesoId, onCambio }: Props) {
     }
   };
 
+  /** Lo mismo que `completo`, dicho como lo que falta: va en el icono de información del botón. */
+  const faltaSolicitud = (): string[] => {
+    const tipo: [boolean, string][] =
+      tipoNuevo === 'ADICION'
+        ? [[Number(datos.valorAdicionado || 0) > 0, 'Escribir el valor adicionado (mayor que cero)']]
+        : tipoNuevo === 'OTRO'
+          ? [minimoCaracteres('Describir la modificación', datos.descripcion, 5)]
+          : tipoNuevo === 'PRORROGA'
+            ? [[Number(datos.diasProrroga || 0) > 0, 'Escribir los días de prórroga (mayor que cero)']]
+            : tipoNuevo === 'CESION'
+              ? [
+                  [datos.cesionarioDocumento.trim().length > 0, 'Escribir el documento del cesionario'],
+                  [datos.cesionarioNombre.trim().length > 0, 'Escribir el nombre del cesionario'],
+                ]
+              : tipoNuevo === 'SUSPENSION'
+                ? [
+                    [!!datos.suspensionDesde, 'Indicar desde cuándo se suspende'],
+                    [
+                      !datos.suspensionHasta || datos.suspensionHasta >= datos.suspensionDesde,
+                      'La fecha final de la suspensión no puede ser anterior a la inicial',
+                    ],
+                  ]
+                : tipoNuevo === 'REANUDACION'
+                  ? [[!!datos.reanudadaEl, 'Indicar la fecha de reanudación']]
+                  : tipoNuevo === 'TERMINACION_ANTICIPADA'
+                    ? [
+                        [
+                          !!datos.terminacionEl && datos.terminacionEl <= hoyEnBogota(),
+                          'Indicar la fecha de terminación (hoy o antes)',
+                        ],
+                      ]
+                    : [];
+    return faltantes(minimoCaracteres('Escribir la justificación', datos.justificacion, 20), ...tipo);
+  };
+
   const aprobar = async (modificacionId: string) => {
     if (!acto) return;
 
@@ -412,7 +448,7 @@ export function PanelModificaciones({ procesoId, onCambio }: Props) {
               key={t.tipo}
               icono={<FilePlus2 className="w-3.5 h-3.5" />}
               disabled={!t.puede || guardando}
-              title={t.motivo ?? undefined}
+              falta={!t.puede && t.motivo ? [t.motivo] : undefined}
               onClick={() => {
                 setDatos(VACIO);
                 setTipoNuevo(t.tipo);
@@ -682,6 +718,7 @@ export function PanelModificaciones({ procesoId, onCambio }: Props) {
             <Boton
               icono={<FilePlus2 className="w-3.5 h-3.5" />}
               disabled={guardando || !completo()}
+              falta={faltaSolicitud()}
               onClick={solicitar}
             >
               Solicitar
@@ -912,6 +949,7 @@ function Modificacion({
             decision
             icono={<CheckCircle2 className="w-3.5 h-3.5" />}
             disabled={guardando || faltantes.length > 0}
+            falta={faltantes.map((f) => `Que se expida ${f}`)}
             onClick={onAbrirAprobacion}
           >
             Aprobar
@@ -973,6 +1011,7 @@ function Modificacion({
               decision
               icono={<CheckCircle2 className="w-3.5 h-3.5" />}
               disabled={guardando || !acto || !aprobacion.numero.trim()}
+              falta={[...(aprobacion.numero.trim() ? [] : ['Escribir el número del acto']), ...(acto ? [] : ['Adjuntar el acto firmado'])]}
               onClick={onAprobar}
             >
               Aprobar la modificación

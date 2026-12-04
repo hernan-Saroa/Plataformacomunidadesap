@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
 import { TipoAmparoConfigurable, TipoPolizaConfigurable } from '../../types';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 const campo =
   'w-full px-2.5 py-1.5 text-[12.5px] rounded-md border border-gray-300 bg-white focus:outline-none focus:border-[#003DA5] focus:ring-2 focus:ring-[#003DA5]/20 disabled:bg-slate-50 disabled:text-slate-500';
@@ -265,15 +266,17 @@ export function PolizasYAmparos() {
         ) : null}
 
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={guardando || !borrador.codigo.trim() || !borrador.nombre.trim()}
-            onClick={guardar}
-            className={botonPrimario}
-          >
-            <Check className="w-3.5 h-3.5" strokeWidth={3} />
-            Guardar
-          </button>
+          <ConFaltantes falta={faltantes([!!borrador.codigo.trim(), 'Escribir el código'], [!!borrador.nombre.trim(), 'Escribir el nombre'])}>
+            <button
+              type="button"
+              disabled={guardando || !borrador.codigo.trim() || !borrador.nombre.trim()}
+              onClick={guardar}
+              className={botonPrimario}
+            >
+              <Check className="w-3.5 h-3.5" strokeWidth={3} />
+              Guardar
+            </button>
+          </ConFaltantes>
           <button type="button" disabled={guardando} onClick={cerrar} className={botonCancelar}>
             <Undo2 className="w-3.5 h-3.5" />
             Cancelar

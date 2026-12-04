@@ -142,6 +142,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
     await page.evaluate((text) => [...document.querySelectorAll('button')].find((button) => (button.getAttribute('aria-label') || button.textContent.trim()) === text && button.getClientRects().length && !button.disabled).click(), label);
   };
   const inputSelector = 'input[aria-label="Mensaje para el asistente"]';
+  const filterSelector = 'input[aria-label="Filtrar procesos por nombre o tema"]';
   const ready = (selector=inputSelector) => page.waitForFunction(selector=>{const input=document.querySelector(selector);return input&&!input.disabled;},{},selector);
   const fill = async(text,selector=inputSelector)=>{await page.focus(selector);await page.keyboard.down('Control');await page.keyboard.press('A');await page.keyboard.up('Control');await page.keyboard.press('Backspace');await page.type(selector,text);};
   const checkBounds = async (selector=inputSelector) => {
@@ -165,7 +166,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
   for(const viewport of [{width:1440,height:900},{width:1333,height:600},{width:1366,height:570},{width:1024,height:500},{width:800,height:450},{width:390,height:844},{width:320,height:568},{width:280,height:500},{width:844,height:390},{width:390,height:300}]){
     await page.setViewport(viewport);await page.goto(origin);await click('Asistente ESAP');await ready();await checkBounds();
     await page.screenshot({path:path.join(screenshots,'transient-'+viewport.width+'x'+viewport.height+'.png')});
-    const processButtons = 'nav[aria-label="Procesos institucionales"] button';
+    const processButtons = 'nav[aria-label="Procesos institucionales"] button[data-process]';
     assert.equal(await page.$$eval(processButtons, buttons => buttons.length), 17);
     assert(await page.$eval(processButtons, button => {
       const rect = button.getBoundingClientRect();
@@ -180,13 +181,20 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
     await page.keyboard.press('Enter');
     assert.equal(await page.$eval(inputSelector, input => input.value), '¿Dónde consulto el Manual de Contratación de la ESAP?');
     await click('Volver al menú');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), 'Adquisición de Bienes y Servicios');
+    await fill('viaticos', filterSelector);
+    assert.deepEqual(await page.$$eval(processButtons, buttons => buttons.map(button => button.textContent.trim())), ['Gestión Financiera']);
+    await checkBounds();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.$eval(filterSelector, input => input.value), '');
+    assert.equal(await page.$$eval(processButtons, buttons => buttons.length), 17);
     await fill('Borrador conservado');await click('Ampliar chat');await checkBounds();await click('Restaurar tamaño del chat');
     assert.equal(await page.$eval(inputSelector,input=>input.value),'Borrador conservado');
     await page.focus(inputSelector);await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(()=>document.activeElement?.textContent.trim()),'Asistente ESAP');
     await click('Asistente ESAP');assert.equal(await page.$eval(inputSelector,input=>input.value),'Borrador conservado');
   }
-  console.log('PASS: diez tamaños, menú y FAQ por teclado, ampliar/restaurar y minimizar sin perder el borrador.');
+  console.log('PASS: diez tamaños, filtro de procesos, menú y FAQ por teclado, ampliar/restaurar y minimizar sin perder el borrador.');
   await page.setViewport({width:390,height:600});
   rejectSession=true; // Las rutas privadas rechazan la sesión; la consulta general sigue funcionando.
   await fill('Pregunta sin inicio de sesión');await click('Enviar');await ready();
@@ -204,7 +212,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
     assert(await page.$eval('[role=log]',log=>log.textContent.includes('Pregunta sin inicio de sesión')));
   }
   await page.evaluate(()=>window.fixtureActions.full(true));
-  const fullInput='.esap-chatbot-temporary--page input';
+  const fullInput = `.esap-chatbot-temporary--page ${inputSelector}`;
   await ready(fullInput);
   assert.equal(await page.$eval(fullInput,input=>input.value),'Mantener al navegar');
   assert(await page.$eval('.esap-chatbot-temporary--page [role=log]',log=>log.textContent.includes('Pregunta sin inicio de sesión')));
@@ -213,6 +221,20 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
   await page.evaluate(()=>window.fixtureActions.full(false));await page.waitForSelector('[role=dialog]',{visible:true});
   assert.equal(await page.$eval(inputSelector,input=>input.value),'Borrador de vista completa');
   console.log('PASS: conversación y borrador sobreviven a inicio/cierre de sesión, navegación y vista completa compartida.');
+
+  await click('Volver al menú');
+  await fill('viaticos', filterSelector);
+  await page.evaluate(() => window.fixtureActions.full(true));
+  await ready(fullInput);
+  const fullFilter = `.esap-chatbot-temporary--page ${filterSelector}`;
+  assert.equal(await page.$eval(fullFilter, input => input.value), 'viaticos');
+  await click('Nueva conversación');
+  assert.equal(await page.$eval(fullFilter, input => input.value), '');
+  await page.evaluate(() => window.fixtureActions.full(false));
+  await page.waitForSelector('[role=dialog]', { visible: true });
+  assert.equal(await page.$eval(filterSelector, input => input.value), '');
+  console.log('PASS: el filtro se conserva al cambiar de vista y se limpia en ambas con una nueva conversación.');
+
   await page.reload();await click('Asistente ESAP');await ready();
   assert.equal(await page.$eval(inputSelector,input=>input.value),'');
   assert.equal(await page.$('[role=log]'), null);

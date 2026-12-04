@@ -7,6 +7,7 @@ import { DatosActaInicio, EstadoActaInicio, EvidenciaFirmaOtp } from '../../type
 import { Aviso, Ayuda, Boton, campo, Marco, Pendiente, Titulo } from '../shared/PiezasPanel';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -257,6 +258,7 @@ export function PanelActaInicio({ procesoId, onCambio }: Props) {
             <Boton
               icono={<CalendarCheck className="w-3.5 h-3.5" />}
               disabled={!completo || guardando}
+              falta={faltantes([!!datos.fechaInicio, 'Indicar la fecha de inicio'], minimoCaracteres('Escribir los temas tratados', datos.temasTratados, 10))}
               onClick={() => firma.conFirma(suscribir)}
             >
               {guardando ? 'Registrando…' : 'Registrar e iniciar ejecución'}

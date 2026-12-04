@@ -189,8 +189,9 @@ export default function ContratacionModulePremium() {
                 color: COLOR_MODULO,
               },
             ]),
-        // La liquidación y el cierre se radican en la 10.2 (151); la bandeja es
-        // para quien los asigna, revisa y da visto bueno.
+        // La liquidación y el cierre se radican desde esta bandeja, que lista
+        // los procesos en la etapa 9; radicar abre la etapa 10 del proceso.
+        // También es de quien los asigna, revisa y da visto bueno.
         ...(!puede('ver', 'LIQ') && !puede('ver', 'CIE')
           ? []
           : [

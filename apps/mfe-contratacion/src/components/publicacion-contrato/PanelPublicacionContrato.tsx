@@ -18,6 +18,7 @@ import {
 import { Permitido } from '../shared/Permitido';
 import { fechaLarga, hoyEnBogota } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -281,6 +282,7 @@ export function PanelPublicacionContrato({ procesoId, onCambio }: Props) {
             <Boton
               icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
               disabled={guardando || !datos.fechaPublicacion || !evidencia}
+              falta={faltantes([!!datos.fechaPublicacion, 'Indicar la fecha de publicación'], [!!evidencia, 'Adjuntar la evidencia de la publicación'])}
               onClick={() => firma.conFirma(publicar)}
             >
               Registrar

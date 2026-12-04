@@ -1,23 +1,44 @@
-import React, { useState } from 'react';
-import { Archive, ArrowLeft, Building2, ExternalLink, Search, Send } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Archive, ArrowLeft, Building2, Search, Send } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
-import { ContratoBuscadoLiquidacion, SituacionTramiteLiquidacion, TramiteLiquidacionDetalle } from '../../types';
-import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
+import { ProcesoPorLiquidar, SituacionTramiteLiquidacion, TramiteLiquidacionDetalle } from '../../types';
+import { Aviso, Boton, campo, SelectorArchivo } from '../shared/PiezasPanel';
+import { InfoAyuda, ListaAyuda } from '../shared/InfoAyuda';
 import { RadicarLiquidacionPasado } from './RadicarLiquidacionPasado';
 
-const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
+/** Lo que se pide para radicar, en el icono de información junto al título. */
+export function RequisitosParaRadicar() {
+  return (
+    <InfoAyuda titulo="Qué se necesita para radicar la liquidación o el cierre" etiqueta="Qué se necesita para radicar">
+      <ListaAyuda
+        items={[
+          'El proceso tiene contrato y está en la etapa 9: en ejecución o terminado. Uno suspendido se reanuda o se termina antes.',
+          'Terminó el plazo de ejecución del contrato, o se terminó anticipadamente.',
+          'Las actividades de la etapa 9 que aplican están aprobadas. La 9.2 y la 9.3 siguen abiertas hasta el final y no hace falta cerrarlas.',
+          'No hay una modificación del contrato en curso.',
+          'Se cargan los documentos obligatorios que pide Configuración.',
+        ]}
+      />
+      <p style={{ margin: '6px 0 0' }}>
+        Los PSPAG con persona natural se cierran; todos los demás contratos se liquidan. Al radicar se abre la etapa 10
+        del proceso.
+      </p>
+    </InfoAyuda>
+  );
+}
 
-type Origen = 'PLATAFORMA' | 'PASADO';
+const coincide = (p: ProcesoPorLiquidar, texto: string) =>
+  [p.radicadoProceso, p.contratoNumero, p.contratistaNombre, p.objeto, p.claseNombre]
+    .filter(Boolean)
+    .some((v) => v!.toLowerCase().includes(texto));
 
 /**
- * Radicar una liquidación o un cierre desde la bandeja.
- *
- * Como en Modificaciones, primero se elige el contrato: uno de la plataforma se
- * busca por número y su trámite es el mismo que se radica en la 10.2 de su
- * proceso —la clase la decide el contrato, PSPAG o no—; uno pasado (156) va
- * con los datos y documentos de Configuración › Contratos pasados.
+ * Radicar una liquidación o un cierre, con el mismo recorrido que radicar una
+ * modificación: primero el contrato —uno de la plataforma, elegido entre los
+ * procesos que están en la etapa 9, o uno pasado— y después los documentos.
+ * Radicar el de un proceso abre su etapa 10.
  */
 export function RadicarLiquidacion({
   onVolver,
@@ -26,7 +47,59 @@ export function RadicarLiquidacion({
   onVolver: () => void;
   onRadicada: (t: TramiteLiquidacionDetalle) => void;
 }) {
-  const [origen, setOrigen] = useState<Origen>('PLATAFORMA');
+  const [origen, setOrigen] = useState<'PLATAFORMA' | 'PASADO'>('PLATAFORMA');
+  const [procesos, setProcesos] = useState<ProcesoPorLiquidar[] | null>(null);
+  const [texto, setTexto] = useState('');
+  const [elegido, setElegido] = useState<ProcesoPorLiquidar | null>(null);
+  const [situacion, setSituacion] = useState<SituacionTramiteLiquidacion | null>(null);
+  const [archivos, setArchivos] = useState<Record<string, File | null>>({});
+  const [observaciones, setObservaciones] = useState('');
+  const [enviando, setEnviando] = useState(false);
+
+  useEffect(() => {
+    contratacionService
+      .procesosPorLiquidar()
+      .then(setProcesos)
+      .catch((err: any) => toast.error('No se pudieron leer los procesos', { description: err.message }));
+  }, []);
+
+  useEffect(() => {
+    setSituacion(null);
+    setArchivos({});
+    if (!elegido) return;
+    contratacionService
+      .situacionTramiteLiquidacion(elegido.procesoId)
+      .then(setSituacion)
+      .catch((err: any) => toast.error('No se pudo leer el proceso', { description: err.message }));
+  }, [elegido]);
+
+  const visibles = useMemo(() => {
+    const t = texto.trim().toLowerCase();
+    return (procesos ?? []).filter((p) => !t || coincide(p, t));
+  }, [procesos, texto]);
+
+  const requisitos = situacion?.requisitos ?? [];
+  const faltanDocs = requisitos.filter((r) => r.obligatorio && !archivos[r.id]).map((r) => r.nombre);
+  const nombre = elegido?.clase === 'CIERRE' ? 'el cierre' : 'la liquidación';
+  const listo = !!situacion?.puedeRadicar && faltanDocs.length === 0;
+
+  const radicar = async () => {
+    if (!elegido || !listo) return;
+    setEnviando(true);
+    try {
+      const tramite = await contratacionService.radicarTramiteLiquidacion(
+        elegido.procesoId,
+        Object.fromEntries(Object.entries(archivos).filter(([, f]) => f)) as Record<string, File>,
+        observaciones.trim() || undefined,
+      );
+      toast.success(`Radicado: ${tramite.radicado}. La etapa 10 del proceso queda abierta`);
+      onRadicada(tramite);
+    } catch (err: any) {
+      toast.error('No se pudo radicar', { description: err.message });
+    } finally {
+      setEnviando(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -35,18 +108,24 @@ export function RadicarLiquidacion({
       </button>
 
       <section className="bg-white border border-gray-200 rounded-xl px-4 py-4 space-y-3">
-        <h2 className="text-[13px] font-extrabold text-slate-800 m-0">¿De qué contrato?</h2>
+        <h2 className="text-[13px] font-extrabold text-slate-800 m-0 flex items-center gap-1.5">
+          1. Contrato que se liquida o se cierra
+          <RequisitosParaRadicar />
+        </h2>
         <div role="radiogroup" aria-label="De dónde es el contrato" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {([
-            ['PLATAFORMA', <Building2 key="p" className="w-4 h-4" />, 'Contrato de la plataforma', 'Se busca por número; el trámite queda en su proceso y abre la etapa 10.'],
-            ['PASADO', <Archive key="a" className="w-4 h-4" />, 'Contrato pasado', 'Firmado antes de la plataforma, sin proceso en ella.'],
+            ['PLATAFORMA', <Building2 key="p" className="w-4 h-4" />, 'Contrato de la plataforma', 'Se elige entre los procesos que están en la etapa 9; al radicar se abre su etapa 10.'],
+            ['PASADO', <Archive key="a" className="w-4 h-4" />, 'Contrato pasado', 'Firmado antes de la plataforma: se radica con sus datos y documentos.'],
           ] as const).map(([valor, icono, titulo, ayuda]) => (
             <button
               key={valor}
               type="button"
               role="radio"
               aria-checked={origen === valor}
-              onClick={() => setOrigen(valor)}
+              onClick={() => {
+                setOrigen(valor);
+                setElegido(null);
+              }}
               className={`text-left rounded-lg border px-3 py-2.5 transition-colors ${
                 origen === valor ? 'border-[#003DA5] bg-blue-50 ring-2 ring-[#003DA5]/20' : 'border-gray-200 bg-white hover:bg-slate-50'
               }`}
@@ -58,131 +137,106 @@ export function RadicarLiquidacion({
             </button>
           ))}
         </div>
-      </section>
 
-      {origen === 'PLATAFORMA' ? (
-        <DeLaPlataforma onRadicada={onRadicada} />
-      ) : (
-        <RadicarLiquidacionPasado onRadicada={onRadicada} />
-      )}
-    </div>
-  );
-}
+        {origen === 'PLATAFORMA' && (
+          <>
+            <div>
+              <label htmlFor="liq-buscar" className="block text-xs font-bold text-gray-600 mb-1.5">
+                Buscar el proceso
+              </label>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)' }} />
+                <input
+                  id="liq-buscar"
+                  className={campo}
+                  style={{ paddingLeft: 30 }}
+                  placeholder="Radicado, número de contrato, contratista u objeto"
+                  value={texto}
+                  onChange={(e) => setTexto(e.target.value)}
+                />
+              </div>
+            </div>
 
-/** Un contrato de la plataforma: lo que dice la situación de su proceso. */
-function DeLaPlataforma({ onRadicada }: { onRadicada: (t: TramiteLiquidacionDetalle) => void }) {
-  const [numero, setNumero] = useState('');
-  const [buscando, setBuscando] = useState(false);
-  const [buscado, setBuscado] = useState<ContratoBuscadoLiquidacion | null>(null);
-  const [situacion, setSituacion] = useState<SituacionTramiteLiquidacion | null>(null);
-  const [observaciones, setObservaciones] = useState('');
-  const [archivos, setArchivos] = useState<Record<string, File | null>>({});
-  const [enviando, setEnviando] = useState(false);
+            <div className="border border-gray-200 rounded-lg divide-y divide-gray-100 overflow-y-auto" style={{ maxHeight: 320 }}>
+              {procesos === null && <p className="text-[11.5px] text-slate-400 m-0 px-3 py-4">Cargando…</p>}
+              {procesos !== null && visibles.length === 0 && (
+                <p className="text-[12px] text-slate-500 m-0 px-3 py-6 text-center">
+                  {procesos.length === 0
+                    ? 'No hay procesos en la etapa 9 esperando su liquidación o cierre.'
+                    : 'Ningún proceso coincide con la búsqueda.'}
+                </p>
+              )}
+              {visibles.map((p) => {
+                const activo = elegido?.procesoId === p.procesoId;
+                return (
+                  <button
+                    key={p.procesoId}
+                    type="button"
+                    aria-pressed={activo}
+                    onClick={() => setElegido(p)}
+                    className={`w-full text-left px-3 py-2.5 flex items-start gap-3 flex-wrap ${activo ? 'bg-blue-50' : 'hover:bg-slate-50'}`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[12.5px] font-bold text-slate-800 m-0">
+                        {p.radicadoProceso ?? 'Proceso'} · {p.claseNombre} · contrato {p.contratoNumero ?? '—'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 m-0">
+                        {p.contratistaNombre ? `${p.contratistaNombre} · ` : ''}
+                        {p.objeto ?? ''}
+                      </p>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${
+                        p.listo ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'
+                      }`}
+                    >
+                      {p.listo ? 'Lista para radicar' : 'Pendiente de la etapa 9'}
+                      {!p.listo && p.faltan.length > 0 && (
+                        <InfoAyuda dentroDeBoton tono="falta" titulo="Le falta para poder radicar:" etiqueta={`Falta: ${p.faltan.join('; ')}`}>
+                          <ListaAyuda items={p.faltan} />
+                        </InfoAyuda>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-  const buscar = async () => {
-    if (!numero.trim()) return;
-    setBuscando(true);
-    setSituacion(null);
-    setArchivos({});
-    try {
-      const encontrado = await contratacionService.buscarContratoParaLiquidar(numero.trim());
-      setBuscado(encontrado);
-      if (encontrado.encontrado) {
-        setSituacion(await contratacionService.situacionTramiteLiquidacion(encontrado.contrato.procesoId));
-      }
-    } catch (err: any) {
-      toast.error(err.message);
-    } finally {
-      setBuscando(false);
-    }
-  };
-
-  const contrato = buscado?.encontrado ? buscado.contrato : null;
-  const requisitos = situacion?.requisitos ?? [];
-  const faltan = requisitos.filter((r) => r.obligatorio && !archivos[r.id]).map((r) => r.nombre);
-  const nombreClase = situacion?.claseNombre?.toLowerCase() ?? 'liquidación';
-
-  const radicar = async () => {
-    if (!contrato || !situacion?.puedeRadicar || faltan.length) return;
-    setEnviando(true);
-    try {
-      const tramite = await contratacionService.radicarTramiteLiquidacion(
-        contrato.procesoId,
-        Object.fromEntries(Object.entries(archivos).filter(([id, f]) => f && requisitos.some((r) => r.id === id))) as Record<string, File>,
-        observaciones.trim() || undefined,
-      );
-      toast.success(`Radicado: ${tramite.radicado}`);
-      onRadicada(tramite);
-    } catch (err: any) {
-      toast.error('No se pudo radicar', { description: err.message });
-    } finally {
-      setEnviando(false);
-    }
-  };
-
-  return (
-    <>
-      <section className="bg-white border border-gray-200 rounded-xl px-4 py-4 space-y-3">
-        <h2 className="text-[13px] font-extrabold text-slate-800 m-0">El contrato</h2>
-        <div className="flex gap-2 items-end flex-wrap">
-          <div className="flex-1" style={{ minWidth: 220 }}>
-            <label htmlFor="liq-numero" className="block text-xs font-bold text-gray-600 mb-1.5">
-              Número del contrato <span className="text-red-600">*</span>
-            </label>
-            <input
-              id="liq-numero"
-              className={campo}
-              value={numero}
-              onChange={(e) => {
-                setNumero(e.target.value);
-                setBuscado(null);
-                setSituacion(null);
-              }}
-              onKeyDown={(e) => e.key === 'Enter' && buscar()}
-            />
-          </div>
-          <BotonSecundario icono={<Search className="w-3.5 h-3.5" />} onClick={buscar} disabled={buscando || !numero.trim()}>
-            {buscando ? 'Buscando…' : 'Buscar'}
-          </BotonSecundario>
-        </div>
-
-        {buscado && !buscado.encontrado && (
-          <Aviso tono="error" titulo={`No hay un contrato ${buscado.numero} en la plataforma`}>
-            Revisa el número. Si el contrato se firmó antes de la plataforma, elige «Contrato pasado».
-          </Aviso>
-        )}
-
-        {contrato && situacion && (
-          <Aviso tono="ok" titulo={`Contrato ${contrato.numero}${situacion.claseNombre ? ` · le corresponde ${nombreClase}` : ''}`}>
-            {contrato.contratistaNombre} · {pesos.format(contrato.valor)} · {contrato.objeto}
-            {contrato.radicadoProceso ? ` · proceso ${contrato.radicadoProceso}` : ''}.
-          </Aviso>
-        )}
-
-        {situacion?.tramite && (
-          <div className="flex items-center gap-3 flex-wrap">
-            <Aviso tono="aviso" titulo={`Ya tiene la ${situacion.tramite.claseNombre.toLowerCase()} ${situacion.tramite.radicado}`}>
-              Está {situacion.tramite.estadoNombre.toLowerCase()}. Un contrato tiene un solo trámite vivo.
-            </Aviso>
-            <BotonSecundario icono={<ExternalLink className="w-3.5 h-3.5" />} onClick={() => onRadicada(situacion.tramite!)}>
-              Abrir el trámite
-            </BotonSecundario>
-          </div>
-        )}
-
-        {situacion && !situacion.tramite && !situacion.puedeRadicar && (
-          <Aviso tono="error" titulo="Todavía no se puede radicar">
-            {situacion.motivoNoPuede ?? 'El contrato no cumple lo necesario para radicar.'}
-          </Aviso>
+            {elegido && situacion && !situacion.puedeRadicar && (
+              <Aviso tono="error" titulo={`Todavía no se puede radicar ${nombre} de ${elegido.radicadoProceso ?? 'este proceso'}`}>
+                {situacion.faltan.length ? (
+                  <>
+                    Antes hay que terminar:
+                    <ul className="m-0 mt-1 pl-4 list-disc">
+                      {situacion.faltan.map((f) => (
+                        <li key={f}>{f}</li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  situacion.motivoNoPuede
+                )}
+              </Aviso>
+            )}
+            {elegido && situacion?.puedeRadicar && (
+              <Aviso tono="ok" titulo={`${elegido.radicadoProceso ?? 'Proceso'}: le toca ${nombre}`}>
+                {elegido.clase === 'CIERRE'
+                  ? 'Es PSPAG con persona natural: no se liquida. El área radica el memorando, el asignador líder lo reparte y el abogado lo cierra en SECOP II.'
+                  : 'El área radica la documentación; el abogado y la líder la revisan, la líder y la jefe dan visto bueno al acta, el área la sube firmada y el abogado la carga en SECOP II.'}
+              </Aviso>
+            )}
+          </>
         )}
       </section>
 
-      {situacion?.puedeRadicar && (
+      {origen === 'PASADO' && <RadicarLiquidacionPasado incrustado onVolver={onVolver} onRadicada={onRadicada} />}
+
+      {origen === 'PLATAFORMA' && elegido && situacion?.puedeRadicar && (
         <>
           <section className="bg-white border border-gray-200 rounded-xl px-4 py-4 space-y-3">
-            <h2 className="text-[13px] font-extrabold text-slate-800 m-0">Documentos</h2>
+            <h2 className="text-[13px] font-extrabold text-slate-800 m-0">2. Documentos</h2>
             {requisitos.length === 0 && (
-              <p className="text-[11.5px] text-slate-500 m-0">Configuración no pide documentos para la {nombreClase}.</p>
+              <p className="text-[11.5px] text-slate-500 m-0">Configuración no pide documentos para {nombre}.</p>
             )}
             {requisitos.map((r) => (
               <SelectorArchivo
@@ -196,21 +250,25 @@ function DeLaPlataforma({ onRadicada }: { onRadicada: (t: TramiteLiquidacionDeta
               />
             ))}
             <div>
-              <label htmlFor="liq-obs" className="block text-xs font-bold text-gray-600 mb-1.5">
+              <label htmlFor="liq-observaciones" className="block text-xs font-bold text-gray-600 mb-1.5">
                 Observaciones
               </label>
-              <textarea id="liq-obs" rows={2} className={campo} value={observaciones} onChange={(e) => setObservaciones(e.target.value)} />
+              <textarea id="liq-observaciones" rows={3} className={campo} value={observaciones} onChange={(e) => setObservaciones(e.target.value)} />
             </div>
           </section>
 
           <div className="flex items-center gap-3 flex-wrap">
-            <Boton icono={<Send className="w-3.5 h-3.5" />} onClick={radicar} disabled={enviando || faltan.length > 0}>
-              {enviando ? 'Radicando…' : `Radicar la ${nombreClase}`}
+            <Boton
+              icono={<Send className="w-3.5 h-3.5" />}
+              onClick={radicar}
+              disabled={!listo || enviando}
+              falta={faltanDocs.map((d) => `Cargar «${d}»`)}
+            >
+              {enviando ? 'Radicando…' : `Radicar ${nombre}`}
             </Boton>
-            {faltan.length > 0 && <p className="text-[11px] text-slate-500 m-0">Faltan: {faltan.join(', ')}.</p>}
           </div>
         </>
       )}
-    </>
+    </div>
   );
 }
