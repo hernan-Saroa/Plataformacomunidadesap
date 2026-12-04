@@ -222,6 +222,16 @@ export function ReabrirActividades({ procesoId, radicado, onCambio }: Props) {
                               <span className="font-bold tabular-nums">{a.numeral}</span>
                               <span>{a.nombre}</span>
                             </label>
+                            {/* Lo que pasa además de devolverla: se dice antes, no después. */}
+                            {a.aviso && (
+                              <p
+                                className={`text-[11px] m-0 mt-0.5 ml-6 leading-relaxed ${
+                                  elegidas.has(a.numeral) ? 'text-amber-800 font-semibold' : 'text-slate-500'
+                                }`}
+                              >
+                                {a.aviso}
+                              </p>
+                            )}
                           </li>
                         ))}
                       </ul>

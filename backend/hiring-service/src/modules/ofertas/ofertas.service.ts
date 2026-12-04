@@ -660,6 +660,12 @@ export class OfertasService {
     actividad.estado = estado as any;
     actividad.revisadoPor = aprobado ? acceso.userName : null;
     actividad.revisadoAt = aprobado ? new Date() : null;
+    // Cerrar otra vez una recepción reabierta (153) es la corrección: la
+    // marca de reapertura ya no tiene nada que deshacer.
+    if (aprobado && actividad.datos?.reapertura) {
+      const { reapertura: _hecha, ...resto } = actividad.datos;
+      actividad.datos = resto;
+    }
     await em.save(actividad);
   }
 

@@ -5285,4 +5285,6 @@ export interface ActividadReabrible {
   etapa: number;
   estado: string;
   reapertura: { motivo: string; por: string; porId: string | null; at: string } | null;
+  /** Lo que reabrirla arrastra además de devolverla (la 6.1 reabre la recepción). */
+  aviso?: string | null;
 }
