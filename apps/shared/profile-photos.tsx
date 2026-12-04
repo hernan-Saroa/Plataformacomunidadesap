@@ -5,7 +5,9 @@ export const PHOTO_API = '/pta/api/v1/pta/fotos-perfil';
 export const PHOTO_MANAGE = 'banco-docentes.rund.photos.manage';
 export const PHOTO_VALIDATE = 'banco-docentes.rund.photos.validate';
 export const PHOTO_ACCEPT = 'image/png,image/jpeg,.png,.jpg,.jpeg';
-export const PHOTO_HELP = 'PNG o JPEG (.png, .jpg, .jpeg). Máximo 2 MB. Cada lado debe medir entre 200 y 4096 píxeles. Recomendado: 600 × 600 píxeles, rostro centrado y fondo claro.';
+const PHOTO_MAX_BYTES = 2 * 1024 * 1024;
+export const profilePhotoHelp = (maxBytes: number) => `PNG o JPEG (.png, .jpg, .jpeg). Máximo ${maxBytes / (1024 * 1024)} MB. Cada lado debe medir entre 200 y 4096 píxeles. Recomendado: 600 × 600 píxeles, rostro centrado y fondo claro.`;
+export const PHOTO_HELP = profilePhotoHelp(PHOTO_MAX_BYTES);
 const changedEvent = 'esap:profile-photo-changed';
 const publishedCache = new Map<string, { at: number; result: Promise<{ id: string | null; url: string | null }> }>();
 const subscribers = new Set<() => void>();
@@ -73,15 +75,15 @@ export function PublishedAvatar({ personaId, name = '', size = 40, own = false }
   </span>;
 }
 
-export async function validatePhotoFile(file: File) {
-  if (!['image/png','image/jpeg'].includes(file.type) || !/\.(png|jpe?g)$/i.test(file.name) || !file.size || file.size > 2*1024*1024)
-    throw new Error(PHOTO_HELP);
+export async function validatePhotoFile(file: File, maxBytes = PHOTO_MAX_BYTES) {
+  if (!['image/png','image/jpeg'].includes(file.type) || !/\.(png|jpe?g)$/i.test(file.name) || !file.size || file.size > maxBytes)
+    throw new Error(profilePhotoHelp(maxBytes));
   const src = URL.createObjectURL(file);
   try {
     const image = new Image();
     await new Promise<void>((resolve,reject) => { image.onload=()=>resolve(); image.onerror=()=>reject(new Error('No se pudo leer la imagen. Seleccione un PNG o JPEG válido.')); image.src=src; });
     if (image.naturalWidth < 200 || image.naturalHeight < 200 || image.naturalWidth > 4096 || image.naturalHeight > 4096)
-      throw new Error(PHOTO_HELP);
+      throw new Error(profilePhotoHelp(maxBytes));
   } finally { URL.revokeObjectURL(src); }
 }
 

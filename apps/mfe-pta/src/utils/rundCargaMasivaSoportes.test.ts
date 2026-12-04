@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { descripcionCargaMasiva, planificarCarga, resumenPlan, type GrupoCarga } from './rundCargaMasivaSoportes';
 
 const pdf = (nombre: string, bytes = 10) => new File([new Uint8Array(bytes)], nombre, { type: 'application/pdf' });
-const grupo = (tipoSoporte: string, extra: Partial<GrupoCarga> = {}): GrupoCarga => ({ tipoSoporte, nombresArchivo: [], puedeCargar: true, ...extra });
+const grupo = (tipoSoporte: string, extra: Partial<GrupoCarga> = {}): GrupoCarga => ({ tipoSoporte, nombresArchivo: [], ...extra });
 
 const GRUPOS_FORMACION = [
   grupo('diploma_bachiller'), grupo('diploma_pregrado', { titulos: ['Administrador Público', 'Abogado'] }), grupo('diploma_especializacion', { titulos: [] }),
@@ -119,12 +119,14 @@ describe('carga masiva de soportes — 00 y carpetas con año/folio', () => {
 
   it('10: deduce el soporte por el concepto y por defecto usa situación administrativa', () => {
     const grupos = [grupo('resolucion_escalafon'), grupo('acto_administrativo_situacion'), grupo('resolucion_puntaje_salarial')];
-    const plan = planDe('VINCULACION', ['2007_3_ASCENSO_A_TITULAR_MARIN_TABORDA.pdf', '2010_1_LICENCIA_MARIN_TABORDA.pdf', '2012_2_PUNTOS_SALARIALES_MARIN_TABORDA.pdf'], grupos);
-    expect(plan.map(item => item.tipoSoporte)).toEqual(['resolucion_escalafon', 'acto_administrativo_situacion', 'resolucion_puntaje_salarial']);
+    const plan = planDe('VINCULACION', ['2007_3_ASCENSO_A_TITULAR_MARIN_TABORDA.pdf', '2010_1_LICENCIA_MARIN_TABORDA.pdf',
+      '2012_2_PUNTOS_SALARIALES_MARIN_TABORDA.pdf', '2013_1_PUNTAJES_DEFINITIVOS_MARIN_TABORDA.pdf'], grupos);
+    expect(plan.map(item => item.tipoSoporte)).toEqual(['resolucion_escalafon', 'acto_administrativo_situacion', 'resolucion_puntaje_salarial', 'resolucion_puntaje_salarial']);
+    expect(plan[3].estado).toBe('valido');
   });
 
   it('10: rechaza si el soporte deducido no admite carga (sin dato previo o sin permiso)', () => {
-    const [uno] = planDe('VINCULACION', ['2007_3_ASCENSO_A_TITULAR_MARIN_TABORDA.pdf'], [grupo('resolucion_escalafon', { puedeCargar: false })]);
+    const [uno] = planDe('VINCULACION', ['2007_3_ASCENSO_A_TITULAR_MARIN_TABORDA.pdf'], [grupo('resolucion_escalafon', { motivoBloqueo: 'Revísalo en Editar datos.' })]);
     expect(uno.estado).toBe('rechazado');
     expect(uno.motivo).toContain('Editar datos');
   });
@@ -207,7 +209,7 @@ describe('carga masiva de soportes — controles generales', () => {
 
   it('rechaza si la carpeta no tiene el soporte o no se puede cargar', () => {
     expect(planificarCarga('EXPERIENCIA_DOCENTE', [pdf('2003_1_ESAP.pdf')], [])[0].motivo).toContain('no tiene espacio');
-    expect(planificarCarga('EXPERIENCIA_DOCENTE', [pdf('2003_1_ESAP.pdf')], [grupo('experiencia_docente', { puedeCargar: false })])[0].estado).toBe('rechazado');
+    expect(planificarCarga('EXPERIENCIA_DOCENTE', [pdf('2003_1_ESAP.pdf')], [grupo('experiencia_docente', { motivoBloqueo: 'Tu rol no tiene permiso.' })])[0].estado).toBe('rechazado');
   });
 
   it('resume el plan y no toca los archivos de entrada (simulación)', () => {

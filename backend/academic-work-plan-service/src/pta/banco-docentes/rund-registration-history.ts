@@ -3,7 +3,7 @@ import { DataSource } from 'typeorm';
 import { capturarDatosCarga } from './rund-carga-original';
 import { resolveRundActorNames, rundActorName } from './rund-actor-names';
 import * as xlsx from 'xlsx';
-import { convocatoriaKey } from './rund-convocatorias';
+import { convocatoriaKey, CONVOCATORIA_KEY_SQL, CONVOCATORIA_NAME_SQL } from './rund-convocatorias';
 
 export type RegistrationRow = {
   fila: number | null; nombre: string; documento_identidad: string | null; correo: string | null;
@@ -153,7 +153,7 @@ const EVENTS = `WITH bulk_rows AS (
         'actualizados',b.resumen->'updated','sinCambios',b.resumen->'unchanged','errores',b.resumen->'errors')) AS resumen,
     b.resumen ? 'trazabilidad' AS detalle_completo,
     CASE WHEN b.resumen->>'tipo'='RECUPERACION_INFORMATIVA' THEN 'RECUPERACION_INFORMATIVA' ELSE 'REGISTRO' END AS origen,
-    b.resumen->>'convocatoria' AS convocatoria,b.resumen->>'convocatoriaClave' AS convocatoria_clave
+    ${CONVOCATORIA_NAME_SQL} AS convocatoria,${CONVOCATORIA_KEY_SQL} AS convocatoria_clave
   FROM bulk_sources b CROSS JOIN LATERAL unnest(b.periodos) p(periodo)
   LEFT JOIN historical_counts h ON h.carga_id=b.id::text AND h.periodo IS NOT DISTINCT FROM p.periodo
   UNION ALL

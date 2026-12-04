@@ -3,8 +3,15 @@ import type { ChatbotProcessId } from '../components/chatbotProcesses';
 
 type Exchange = { question: string; answer: string; detailsUnavailable?: boolean };
 export type ChatView = 'menu' | 'conversation' | ChatbotProcessId;
-type Snapshot = { messages: Exchange[]; draft: string; busy: boolean; error: string; view: ChatView };
-const initialState: Snapshot = { messages: [], draft: '', busy: false, error: '', view: 'menu' };
+type Snapshot = {
+  messages: Exchange[];
+  draft: string;
+  busy: boolean;
+  error: string;
+  view: ChatView;
+  processFilter: string;
+};
+const initialState: Snapshot = { messages: [], draft: '', busy: false, error: '', view: 'menu', processFilter: '' };
 const followupAspects = ['Requisitos', 'Soportes', 'Plazos'];
 // El endpoint devuelve este texto cuando no puede resolver el contexto.
 const clarificationAnswer = 'Puedo orientarte sobre la plataforma y los documentos de ESAP. Indícame el módulo, el trámite o el código del documento que necesitas consultar.';
@@ -26,6 +33,7 @@ class TransientChat {
     this.listeners.forEach(listener => listener());
   }
   setDraft = (draft: string) => { if (!this.state.busy) this.update({ draft: draft.slice(0, 2000) }); };
+  setProcessFilter = (processFilter: string) => this.update({ processFilter });
   prepareFollowup = () => {
     const last = this.state.messages.at(-1);
     if (!last || this.state.draft.trim()) return;

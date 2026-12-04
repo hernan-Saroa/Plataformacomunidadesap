@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { validateProfilePhoto } from './rund-photo-validation';
+import { RUND_MAX_ARCHIVO_BYTES } from './rund-limites';
 
 const png = readFileSync(join(__dirname,'__fixtures__/profile-photo.png'));
 const jpeg = readFileSync(join(__dirname,'__fixtures__/profile-photo.jpeg'));
@@ -20,6 +21,17 @@ describe('Restricciones binarias de foto de perfil',()=>{
   const file=(buffer=png,originalname='foto.png',mimetype='image/png')=>({ buffer,originalname,mimetype });
   it('acepta PNG generado por un navegador real',()=>expect(validateProfilePhoto(file())).toEqual({ width: 200,height: 200,mime: 'image/png' }));
   it('acepta JPEG generado por un navegador real',()=>expect(validateProfilePhoto(file(jpeg,'foto.JPEG','image/jpeg'))).toEqual({ width: 200,height: 200,mime: 'image/jpeg' }));
+  it('acepta una foto válida de más de 2 MB en RUND con la misma comprobación de formato y dimensiones', () => {
+    const text = Buffer.alloc(2 * 1024 * 1024 + 12, 65);
+    text.writeUInt32BE(text.length - 12, 0);
+    text.write('tEXt', 4, 'ascii');
+    text[9] = 0;
+    repairCrc(text, 0);
+    const larger = file(Buffer.concat([png.subarray(0, -12), text, png.subarray(-12)]));
+    expect(() => validateProfilePhoto(larger)).toThrow(/2 MB/);
+    expect(validateProfilePhoto(larger, RUND_MAX_ARCHIVO_BYTES)).toMatchObject({ mime: 'image/png', width: 200, height: 200 });
+    expect(() => validateProfilePhoto(file(Buffer.alloc(RUND_MAX_ARCHIVO_BYTES + 1)), RUND_MAX_ARCHIVO_BYTES)).toThrow(/25 MB/);
+  });
   it.each([file(Buffer.from('<svg/>')),file(png,'foto.jpg','image/jpeg'),file(Buffer.alloc(2097153)),file(resizedHeader(199,200)),file(resizedHeader(200,4097)),file(png.subarray(0,40))])('rechaza formato, tamaño o dimensiones inválidas',invalid=>expect(()=>validateProfilePhoto(invalid)).toThrow());
   it('rechaza un PNG con CRC incorrecto',()=>{
     const image=Buffer.from(png); image[29]^=255;

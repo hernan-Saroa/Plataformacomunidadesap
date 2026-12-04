@@ -6,6 +6,7 @@ import {
   revisarRecategorizacionDocente, vincularRundSoporte,
 } from '../../../services/api/ptaApi';
 import { formatFechaPrueba, hoyColombiaISO } from '../../../utils/rundPeriodoPrueba';
+import { RUND_MAX_ARCHIVO_BYTES, RUND_MAX_ARCHIVO_MB } from '../../../utils/rundEvidenceRules';
 import {
   MAX_SOPORTES_RECATEGORIZACION, parsePuntaje, recategorizacionAbierta, validarDecisionRecategorizacionForm,
   validarRecategorizacionForm, type Recategorizacion,
@@ -18,13 +19,12 @@ interface Props {
   onChanged: (mensaje: string) => void;
 }
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ALLOWED_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
 const input = { boxSizing: 'border-box', width: '100%', borderRadius: 9, border: '1px solid #cbd5e1', padding: '10px 12px', font: 'inherit', fontSize: 13 } as const;
 const label = { display: 'block', marginBottom: 6, fontSize: 12, fontWeight: 700, color: '#334155' } as const;
 const errorText = { display: 'block', marginTop: 5, color: '#dc2626', fontSize: 11 } as const;
 
-const validFile = (file: File) => ALLOWED_FILE_TYPES.includes(file.type) && file.size <= MAX_FILE_SIZE;
+const validFile = (file: File) => ALLOWED_FILE_TYPES.includes(file.type) && file.size <= RUND_MAX_ARCHIVO_BYTES;
 
 /**
  * HU 2349 — Recategorización: el docente activo aporta nuevos soportes → el GGP los revisa → comité → se actualiza la información.
@@ -88,7 +88,7 @@ export function BancoDocenteRecategorizacionModal({ docente, onClose, onChanged 
     setError(null);
     const nuevos = Array.from(files || []);
     if (nuevos.some((file) => !validFile(file))) {
-      setErrors((current) => ({ ...current, soportes: 'Use archivos PDF, JPG o PNG de máximo 10 MB.' }));
+      setErrors((current) => ({ ...current, soportes: `Use archivos PDF, JPG o PNG de máximo ${RUND_MAX_ARCHIVO_MB} MB.` }));
       return;
     }
     setErrors((current) => { const next = { ...current }; delete next.soportes; return next; });
@@ -277,7 +277,7 @@ export function BancoDocenteRecategorizacionModal({ docente, onClose, onChanged 
                 <input id="recat-acta" type="file" disabled={saving} accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                   onChange={(event) => {
                     const file = event.target.files?.[0] || null;
-                    if (file && !validFile(file)) { setActaFile(null); setErrors((c) => ({ ...c, soporte: 'Use un archivo PDF, JPG o PNG de máximo 10 MB.' })); return; }
+                    if (file && !validFile(file)) { setActaFile(null); setErrors((c) => ({ ...c, soporte: `Use un archivo PDF, JPG o PNG de máximo ${RUND_MAX_ARCHIVO_MB} MB.` })); return; }
                     setActaFile(file); setErrors((c) => ({ ...c, soporte: '' }));
                   }} style={input} />
                 {actaFile && <span style={{ fontSize: 12, color: '#065f46' }}><FileText size={12} /> {actaFile.name}</span>}

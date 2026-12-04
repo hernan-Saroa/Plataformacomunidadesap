@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { apiClient } from '../../../../../shell/src/services/api';
-import { PHOTO_ACCEPT, PHOTO_API, PHOTO_HELP, PHOTO_MANAGE, photoChanged, validatePhotoFile } from '../../../../../shared/profile-photos';
+import { PHOTO_ACCEPT, PHOTO_API, PHOTO_MANAGE, photoChanged, profilePhotoHelp, validatePhotoFile } from '../../../../../shared/profile-photos';
 import { hasRundPermission } from '../../../../../shared/rund-permissions';
 import { RundPhotoPanel } from './RundPhotoPanel';
 import { X, Save, User, Briefcase, GraduationCap, Mail, ChevronRight, ChevronLeft, CheckCircle2, AlertCircle, Sparkles, Upload } from 'lucide-react';
@@ -10,6 +10,7 @@ import type { RundSuggestion } from './RundExtractionPanel';
 import { OFFICIAL_TERRITORIALES_ESAP } from '../../../../shared/territoriales-cetaps-esap';
 import { bancoDocentesColumnList } from '../../../utils/bancoDocentesWorkbook';
 import { etiquetaClaseDocente } from '../../../utils/rundPerfilCabezote';
+import { RUND_MAX_ARCHIVO_BYTES, RUND_MAX_ARCHIVO_MB } from '../../../utils/rundEvidenceRules';
 import {
   ETIQUETA_INFORMACION_ADICIONAL, ETIQUETA_INFORMACION_PRECARGADA, MAX_LONGITUD_TITULO, MAX_TITULOS_ADICIONALES_POR_NIVEL,
   NIVELES_TITULO, armarTitulosAdicionales, titulosAdicionalesDe, type NivelTitulo,
@@ -452,11 +453,11 @@ export function BancoDocenteEditModal({ docente, periodoSeleccionado, onClose, o
       return;
     }
     const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png'];
-    if (!allowedTypes.includes(file.type) || file.size > 10 * 1024 * 1024) {
+    if (!allowedTypes.includes(file.type) || file.size > RUND_MAX_ARCHIVO_BYTES) {
       setSupportFile(null);
       setFieldErrors((current) => ({
         ...current,
-        soporteEdicion: 'Use un archivo PDF, JPG o PNG de máximo 10 MB.',
+        soporteEdicion: `Use un archivo PDF, JPG o PNG de máximo ${RUND_MAX_ARCHIVO_MB} MB.`,
       }));
       return;
     }
@@ -709,11 +710,11 @@ export function BancoDocenteEditModal({ docente, periodoSeleccionado, onClose, o
                           <input type="file" accept={PHOTO_ACCEPT} disabled={saving} aria-label="Foto de perfil del nuevo docente" onChange={async event => {
                             const file = event.target.files?.[0]; event.target.value = ''; setProfilePhoto(null);
                             if (!file) return;
-                            try { await validatePhotoFile(file); setProfilePhoto(file); setError(null); }
+                            try { await validatePhotoFile(file, RUND_MAX_ARCHIVO_BYTES); setProfilePhoto(file); setError(null); }
                             catch (photoError: any) { setError(photoError.message); }
                           }} />
                         </label>
-                        <p style={{ fontSize: 12, color: '#475569' }}>{PHOTO_HELP} Se enviará a validación al guardar el docente.</p>
+                        <p style={{ fontSize: 12, color: '#475569' }}>{profilePhotoHelp(RUND_MAX_ARCHIVO_BYTES)} Se enviará a validación al guardar el docente.</p>
                         {profilePhoto && <p>{profilePhoto.name} <button type="button" onClick={() => setProfilePhoto(null)}>Quitar foto seleccionada</button></p>}
                       </div>)}
                   {/* Identification group */}
@@ -976,7 +977,7 @@ export function BancoDocenteEditModal({ docente, periodoSeleccionado, onClose, o
                     <div>
                       <SectionHeader title="Soporte de la Edición" description="Obligatorio para garantizar soporte y trazabilidad del cambio" />
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                        <FloatingField label="Soporte Documental" required error={fieldErrors.soporteEdicion} hint="PDF, JPG o PNG; máximo 10 MB.">
+                        <FloatingField label="Soporte Documental" required error={fieldErrors.soporteEdicion} hint={`PDF, JPG o PNG; máximo ${RUND_MAX_ARCHIVO_MB} MB.`}>
                           <label style={{ ...fieldStyle, minHeight: 42, display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', borderColor: fieldErrors.soporteEdicion ? '#ef4444' : '#e2e8f0' }}>
                             <Upload size={15} color="#64748b" />
                             <span style={{ color: supportFile ? '#0f172a' : '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

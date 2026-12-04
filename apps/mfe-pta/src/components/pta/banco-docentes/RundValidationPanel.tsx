@@ -18,13 +18,15 @@ import { RundConfirmarEliminacion, type ConfirmacionEliminar } from './RundConfi
 import { RundExtractionPanel } from './RundExtractionPanel';
 import { RundDatosCargaOriginal } from './RundDatosCargaOriginal';
 import { RundSoportesCodificacion } from './RundSoportesCodificacion';
-import { canUploadRundField, groupRundEvidenceOptions, hasRundData, RUND_STANDALONE_SUPPORTS } from '../../../utils/rundEvidenceData';
+import { canUploadRundField, estadoDatoSoporte, groupRundEvidenceOptions, hasRundData, RUND_STANDALONE_SUPPORTS } from '../../../utils/rundEvidenceData';
 import { rundActorName } from '../../../utils/rundActorName';
 import { rundReviewStatus } from '../../../utils/rundReviewStatus';
 import { canReturnRundBlock } from '../../../utils/rundReturnEligibility';
 import { hasRundPermission, isRundReadOnly, RUND_INCORPORATION_SUPPORTS, RUND_PROFILE_PERMISSIONS } from '../../../../../shared/rund-permissions';
 import { RundIncorporationPanel } from './RundIncorporationPanel';
 import { RundPhotoPanel } from './RundPhotoPanel';
+import { RundHistoricalFolder } from './RundHistoricalFolder';
+import { RUND_HISTORICAL_CALL } from '../../../../../shared/RundConvocatoriaField';
 import type { RundSupportGroup } from './RundSupportList';
 import './RundCheckpointEvidence.css';
 import { PHOTO_MANAGE, PHOTO_VALIDATE } from '../../../../../shared/profile-photos';
@@ -33,7 +35,7 @@ import { RUND_CARPETA_ORDEN, rundCarpeta } from '../../../utils/rundCarpetas';
 import { RUND_MAX_ARCHIVO_BYTES, RUND_MAX_ARCHIVO_MB, rundCheckpointEvidences, rundDocumentDecision, rundEvidenceDecision } from '../../../utils/rundEvidenceRules';
 import { auditCambiosOf, formatAuditValue } from './rundAuditCambios';
 import { formatFechaPrueba } from '../../../utils/rundPeriodoPrueba';
-import { esSoporteDeTitulo, NIVEL_TITULO_POR_SOPORTE } from '../../../utils/rundSoportesTabla';
+import { esSoporteDeTitulo, motivoDatoSoporte, NIVEL_TITULO_POR_SOPORTE } from '../../../utils/rundSoportesTabla';
 
 // ============================================================================
 // CATALOGO BR-039 / RUND CONSTANTS
@@ -407,6 +409,8 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
   const canValidateRund = useMemo(() => {
     return hasRundPermission(auth, 'banco-docentes.rund.validate') || hasRundPermission(auth, 'banco-docentes.rund.manage');
   }, [auth]);
+  const historical = tarjetaRund?.convocatoriaHistorica === true;
+  const canReviewItems = canValidateRund && !historical;
 
   const canRegisterIncorporation = hasRundPermission(auth, RUND_PROFILE_PERMISSIONS.INCORPORADOR) || hasRundPermission(auth, 'banco-docentes.rund.manage');
   const canManageSupport = (type: string) => canManageDocuments || canRegisterIncorporation && RUND_INCORPORATION_SUPPORTS.includes(type as any);
@@ -596,15 +600,24 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
 
   /** Without a target the file is added as another evidence; with one, that exact evidence gets a new version. */
   const handleUploadFile = async (file: File, tipoSoporte: string, campo: string, replaceTarget?: any, titulo?: string) => {
-    if (!canManageSupport(tipoSoporte) || rundActionLoading || loadingRund || loadError) return;
+    if (rundActionLoading || loadingRund || loadError) return;
+    if (!canManageSupport(tipoSoporte)) {
+      toast.error('Tu rol no tiene permiso para cargar este soporte.');
+      return;
+    }
     // Legacy evidences only have a folder file: they are replaced through their review row.
     const replaceDocumentId = replaceTarget?.documento_perfil_id;
     const replaceLegacySupportId = replaceTarget && !replaceDocumentId ? replaceTarget.id : undefined;
     const field = CATALOGO_BR039[selectedRundBloque]?.campos.find(item => item.campo === campo && item.tipoSoporte === tipoSoporte);
+    if (!field) {
+      toast.error('El soporte seleccionado no está disponible en esta sección.');
+      return;
+    }
     // Con título escrito en el formulario el backend registra el dato antes del soporte.
     const tituloEscrito = esSoporteDeTitulo(tipoSoporte) ? titulo?.trim() : '';
-    if (!field || (!tituloEscrito && !canUploadRundField(selectedRundBloque, field, tarjetaRund))) {
-      toast.error('Registre primero el dato de la fila antes de cargar su soporte.');
+    const estadoDato = estadoDatoSoporte(selectedRundBloque, field, tarjetaRund);
+    if (!tituloEscrito && estadoDato !== 'disponible') {
+      toast.error(motivoDatoSoporte([field.campo], estadoDato === 'restringido'));
       return;
     }
     if (!file.name.toLowerCase().endsWith('.pdf') || file.type !== 'application/pdf' || file.size > RUND_MAX_ARCHIVO_BYTES) {
@@ -762,7 +775,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
   };
 
   const reviewSupport = async (support: any, block: string, field: CampoDoc, estado: 'Aprobado' | 'Rechazado', observacion?: string) => {
-    if (!canValidateRund || !support || rundActionLoading || loadingRund || loadError) return;
+    if (!canReviewItems || !support || rundActionLoading || loadingRund || loadError) return;
     if (!canReviewCurrentSupport(support, block)) return;
     setRundActionLoading(`review-${support.id}`);
     try {
@@ -791,7 +804,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
     } else { void reviewSupport(support, block, field, estado); }
   };
   const reviewData = async (block:string,field:CampoDoc,estado:'Aprobado'|'Rechazado',observacion?:string) => {
-    if(!canValidateRund||rundActionLoading||loadingRund||loadError||!tarjetaRund?.docenteId)return;
+    if(!canReviewItems||rundActionLoading||loadingRund||loadError||!tarjetaRund?.docenteId)return;
     const current=rundBloques.find(item=>item.bloque===block);
     const campo=field.revisionId||field.tipoSoporte;
     const decision=current?.revisionDatos?.[campo];
@@ -807,7 +820,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
     }catch(error:any){toast.error(error?.message||'No fue posible revisar el dato.');}
     finally{setRundActionLoading(null);}
   };
-  useEffect(()=>{if(!canValidateRund){setReturnData(null);setDataReason('');}},[canValidateRund]);
+  useEffect(()=>{if(!canReviewItems){setReturnData(null);setDataReason('');setReturnSupport(null);}},[canReviewItems]);
   const evidenceNumber = (support: any, block: string) => {
     const evidences = rundCheckpointEvidences(rundBloques.find(b => b.bloque === block)?.soportes || [], support?.tipo_soporte);
     return evidences.length > 1 ? { number: evidences.findIndex(item => item.id === support?.id) + 1, total: evidences.length } : null;
@@ -816,10 +829,10 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
   const sortedRundBloques = useMemo(() => {
     const blockOrder = RUND_CARPETA_ORDEN;
     // RUND-013: los datos de contacto se gestionan en el cabezote, así que su sección de validación se oculta.
-    return rundBloques.filter(b => b.bloque !== 'CONTACTO' && b.aplica !== false && CATALOGO_BR039[b.bloque]).sort((a, b) => {
+    return rundBloques.filter(b => b.bloque !== 'CONTACTO' && (historical || b.aplica !== false) && CATALOGO_BR039[b.bloque]).sort((a, b) => {
       return blockOrder.indexOf(a.bloque) - blockOrder.indexOf(b.bloque);
     });
-  }, [rundBloques]);
+  }, [rundBloques, historical]);
 
   if (loadingRund && !tarjetaRund) {
     return <div style={{ padding: 20, textAlign: 'center', color: '#6B7280', fontSize: 13 }}>Cargando datos de RUND...</div>;
@@ -840,13 +853,15 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
   const viewerReview = viewingDoc?.review;
   const viewerSupport = viewerReview && rundBloques.find(b => b.bloque === viewerReview.block)?.soportes?.find((s: any) => s.id === viewerReview.support.id);
   // The viewer decides only on the evidence it shows, while that version is current and the row is still pending.
-  const viewerCanReview = Boolean(canValidateRund && viewingDoc && !viewingDoc.loading && !viewingDoc.error && viewerReview && viewerSupport
+  const viewerCanReview = Boolean(canReviewItems && viewingDoc && !viewingDoc.loading && !viewingDoc.error && viewerReview && viewerSupport
     && canReviewCurrentSupport(viewerReview.support, viewerReview.block)
     && rundDocumentDecision(viewerSupport, CATALOGO_BR039[viewerReview.block].campos.filter(field => field.tipoSoporte === viewerReview.field.tipoSoporte)).estado === 'Pendiente');
 
   const activeBlock = sortedRundBloques.find(block => block.bloque === selectedRundBloque);
   const activeConfig = CATALOGO_BR039[selectedRundBloque];
   const activeLabel = rundCarpeta(selectedRundBloque)?.nombre || activeConfig?.label;
+  const legacyHistoricalSupports = historical ? (activeBlock?.soportes || [])
+    .filter((support: any) => !support.documento_perfil_id && support.documento_carpeta_id) : [];
   const showExtraction = selectedRundBloque !== 'CONTACTO' && canReadExtraction && tarjetaRund.proteccion_datos?.acceso_completo === true && !loadError;
   const hasOriginalData = !!tarjetaRund.datos_carga_masiva && Object.keys(tarjetaRund.datos_carga_masiva).length > 0;
   const showSupportingTools = !!activeBlock && showExtraction;
@@ -854,14 +869,16 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
     .filter((field, index, all) => field.tipoSoporte && all.findIndex(item => item.tipoSoporte === field.tipoSoporte) === index)
     .map(field => {
       const fields = activeConfig.campos.filter(item => item.tipoSoporte === field.tipoSoporte);
-      const uploadField = fields.find(item => canUploadRundField(selectedRundBloque, item, tarjetaRund));
+      const datos = fields.map(item => ({ campo: item, estado: estadoDatoSoporte(selectedRundBloque, item, tarjetaRund) }));
+      const uploadField = datos.find(item => item.estado === 'disponible')?.campo;
+      const camposRestringidos = datos.filter(item => item.estado === 'restringido').map(item => item.campo.campo);
       // Diplomas de nivel: cada título registrado (precargado y adicionales) es una fila de la tabla.
       const nivelTitulo = selectedRundBloque === 'FORMACION' ? NIVEL_TITULO_POR_SOPORTE[field.tipoSoporte] : undefined;
       const precargado = nivelTitulo ? getDatoExtraido('FORMACION', field.campo, tarjetaRund) : null;
       const titulos = nivelTitulo
         ? [...(hasRundData(precargado) ? [String(precargado)] : []), ...titulosAdicionalesDeCampos(tarjetaRund?.bloques?.FORMACION?.campos, nivelTitulo)]
         : undefined;
-      return { field, fields, uploadField: uploadField || field, canUpload: !!uploadField, titulos,
+      return { field, fields, uploadField: uploadField || field, canUpload: !!uploadField, camposRestringidos, titulos,
         dataSummary: fields.map(item => getDatoExtraido(selectedRundBloque, item.campo, tarjetaRund))
           .filter(value => hasRundData(value)).join(' · '),
         canManage: canManageSupport(field.tipoSoporte),
@@ -947,6 +964,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
           <p style={{ margin: 0, fontSize: 13, color: '#64748B', marginTop: 4, fontWeight: 500 }}>
             ID RUND: <span style={{ color: '#0F172A' }}>{tarjetaRund.idRund}</span> · Periodo: <span style={{ color: '#0F172A' }}>{tarjetaRund.periodoCarga || currentPeriodoCarga || 'Sin periodo'}</span> · Estructura según archivo de codificación documental
           </p>
+          {historical && <p style={{ margin: '6px 0 0', fontSize: 12, color: '#1D4ED8', fontWeight: 700 }}>{RUND_HISTORICAL_CALL.nombre}</p>}
           {tarjetaRund.proteccion_datos?.acceso_completo === false && (
             <p style={{ margin: '6px 0 0', fontSize: 11, color: '#9A6700', fontWeight: 700 }}>
               Cédula enmascarada y puntaje salarial oculto según su rol.
@@ -978,6 +996,13 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
           <div style={{ fontSize: 11, color: '#64748B', marginTop: 6 }}>Contacto no requiere soporte documental.</div>
         </div>
       </div>
+
+      {historical && canManageDocuments && !readOnlyRund && <RundHistoricalFolder key={tarjetaRund.docenteId}
+        docenteId={tarjetaRund.docenteId} onChanged={async () => {
+          await fetchRundData();
+          window.dispatchEvent(new CustomEvent('rund:soporte-uploaded', { detail: { docenteId: tarjetaRund.docenteId } }));
+          onUpdated?.();
+        }} />}
 
       {/* Horizontal Tabs Layout */}
       <div style={{ display: 'flex', flexDirection: 'column', minHeight: 450 }}>
@@ -1058,7 +1083,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
         <nav className="rund-review-guide" aria-label="Pasos para revisar esta sección">
           {[
             ...(selectedRundBloque === 'CONTACTO' ? [] : [{ title: 'Consultar soportes', hint: showSupportingTools ? 'Archivos y herramientas de apoyo · opcional' : 'Archivos de apoyo · opcional', target: '.rund-documents' }]),
-            { title: canValidateRund ? 'Revisar datos' : 'Consultar datos', hint: canValidateRund ? 'Valida o solicita una corrección' : 'Consulta la información registrada', target: '.rund-data-section' },
+            { title: canReviewItems ? 'Revisar datos' : 'Consultar datos', hint: canReviewItems ? 'Valida o solicita una corrección' : 'Consulta la información registrada', target: '.rund-data-section' },
             { title: activeBlock?.estado === 'Aprobado' ? 'Consultar resultado' : canValidateRund ? 'Confirmar revisión' : 'Estado de revisión', hint: activeBlock?.estado === 'Aprobado' ? 'Esta sección ya fue aprobada' : canValidateRund ? 'Aprueba la sección al finalizar' : 'Consulta el avance de la sección', target: '.rund-review-confirmation' },
           ].map((step, index) => <button key={step.target} type="button" data-review-step={step.target} onClick={() => workspaceRef.current?.querySelector(step.target)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })}>
             <span>{index + 1}</span><div><strong>{step.title}</strong><small>{step.hint}</small></div><ChevronRight size={16} aria-hidden="true" />
@@ -1073,10 +1098,11 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
           canManage={(canManageDocuments || canRegisterIncorporation && selectedRundBloque === 'VINCULACION') && !loadError}
           allowedSupportTypes={canRegisterIncorporation && !canManageDocuments ? [...RUND_INCORPORATION_SUPPORTS] : undefined}
           revision={documentRevision}
-          onSubirMasivo={subirSoporteMasivo}
+          onSubirMasivo={historical ? undefined : subirSoporteMasivo}
           activeBlock={selectedRundBloque}
           activeBlockLabel={activeLabel}
-          renderSupportTable={({ accionesExtra }) => <RundSoportesCodificacion incrustada
+          historical={historical}
+          renderSupportTable={historical ? undefined : ({ accionesExtra }) => <RundSoportesCodificacion incrustada
             grupos={supportGroups}
             disabled={!!rundActionLoading || loadingRund || loadError}
             accionesExtra={accionesExtra}
@@ -1087,7 +1113,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
             onDelete={evidence => deleteEvidenceFromTable(evidence)}
             onEditTitle={editarTituloFila}
             onDeleteTitle={eliminarTituloFila} />}
-          supportReview={{ groups: supportGroups, canValidate: canValidateRund,
+          supportReview={historical ? undefined : { groups: supportGroups, canValidate: canReviewItems,
             disabled: !!rundActionLoading || loadingRund || loadError, busy: rundActionLoading,
             onView: (evidence, group, number) => openDocViewer(evidence.documento_carpeta_id || evidence.documentoCarpetaId || evidence.url || '',
               group.evidences.length > 1 ? group.field.documento + ' · Evidencia ' + number : group.field.documento,
@@ -1107,6 +1133,15 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
           onView={(url, name, label) => openDocViewer(url, name, label)}
           onChanged={fetchRundData}
         />}
+
+        {legacyHistoricalSupports.length > 0 && <section aria-label="Soportes conservados de la carpeta" className="rund-historical-legacy">
+          <h4>Soportes conservados de la carpeta</h4>
+          <ul>{legacyHistoricalSupports.map((support: any) => <li key={support.id}>
+            <button type="button" onClick={() => openDocViewer(support.documento_carpeta_id, support.nombre_archivo, activeLabel)}>
+              {support.nombre_archivo || 'Ver soporte'}
+            </button>
+          </li>)}</ul>
+        </section>}
 
         <RundConfirmarEliminacion confirmacion={confirmacionEliminar} onCancelar={() => setConfirmacionEliminar(null)} />
 
@@ -1139,7 +1174,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
             const canApprove = b.estado !== 'Aprobado' && !loadError;
             const canReturn = canReturnRundBlock(b);
             const dataDecisions:any[] = Object.values(b.revisionDatos||{});
-            const dataReady = !!b.revisionDatos && dataDecisions.every(decision=>decision.estado!=='Rechazado'&&(!decision.requiereRevision||decision.estado==='Aprobado'&&decision.puedeValidar));
+            const dataReady = historical || !!b.revisionDatos && dataDecisions.every(decision=>decision.estado!=='Rechazado'&&(!decision.requiereRevision||decision.estado==='Aprobado'&&decision.puedeValidar));
             const requiredData = dataDecisions.filter(decision => decision.requiereRevision);
             const approvedData = requiredData.filter(decision => decision.estado === 'Aprobado' && decision.puedeValidar).length;
             const returnedData = dataDecisions.filter(decision => decision.estado === 'Rechazado').length;
@@ -1151,7 +1186,9 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
                 
                 {b.estado === 'Aprobado' && (
                   <div style={{ padding: 16, marginBottom: 20, borderRadius: 12, background: '#ECFDF5', border: '1px solid #A7F3D0', color: '#047857', display: 'flex', gap: 10, alignItems: 'center' }}>
-                    <CheckCircle size={24} /><div><strong>Espacio aprobado</strong><div style={{ fontSize: 12, marginTop: 4 }}>Información validada por el revisor{b.fecha_revision ? ` · ${new Date(b.fecha_revision).toLocaleString('es-CO')}` : ''}. Una nueva versión requerirá otra revisión.</div></div>
+                    <CheckCircle size={24} /><div><strong>Espacio aprobado</strong><div style={{ fontSize: 12, marginTop: 4 }}>
+                      {historical ? 'Aprobación registrada para la convocatoria histórica' : 'Información validada por el revisor'}{b.fecha_revision ? ` · ${new Date(b.fecha_revision).toLocaleString('es-CO')}` : ''}.{!historical && ' Una nueva versión requerirá otra revisión.'}
+                    </div></div>
                   </div>
                 )}
                 {b.observacion && (
@@ -1165,10 +1202,10 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
                 )}
 
                 {/* Unified Validation List */}
-                <section className="rund-data-section" aria-label={`Datos de ${activeLabel}`} style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                <section className={historical ? 'rund-data-section rund-data-section--historical' : 'rund-data-section'} aria-label={`Datos de ${activeLabel}`} style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
                   <div className="rund-section-heading"><span className="rund-section-step">{b.bloque === 'CONTACTO' ? 1 : 2}</span>
-                    <div><h4>{canValidateRund ? 'Validación de datos' : 'Consulta de datos'}</h4><p>{!canValidateRund ? 'Consulta la información y su estado de revisión. Las decisiones corresponden al revisor autorizado.' : b.bloque === 'CONTACTO' ? 'Revisa los correos y teléfonos. Esta sección no requiere soportes.' : 'Comprueba la información registrada y decide sobre cada dato. Los soportes son opcionales.'}</p></div>
-                    <span className="rund-section-progress">{requiredData.length ? `${approvedData} de ${requiredData.length} datos validados` : returnedData ? `${returnedData} ${returnedData === 1 ? 'dato devuelto' : 'datos devueltos'}` : 'Sin datos pendientes de revisión'}</span>
+                    <div><h4>{canReviewItems ? 'Validación de datos' : 'Consulta de datos'}</h4><p>{historical ? 'Datos de la convocatoria histórica.' : !canReviewItems ? 'Consulta la información y su estado de revisión. Las decisiones corresponden al revisor autorizado.' : b.bloque === 'CONTACTO' ? 'Revisa los correos y teléfonos. Esta sección no requiere soportes.' : 'Comprueba la información registrada y decide sobre cada dato. Los soportes son opcionales.'}</p></div>
+                    {!historical && <span className="rund-section-progress">{requiredData.length ? `${approvedData} de ${requiredData.length} datos validados` : returnedData ? `${returnedData} ${returnedData === 1 ? 'dato devuelto' : 'datos devueltos'}` : 'Sin datos pendientes de revisión'}</span>}
                   </div>
 
                   {canRegisterIncorporation && tarjetaRund.proteccion_datos?.acceso_completo === true && b.bloque === 'VINCULACION' && !loadError && <RundIncorporationPanel
@@ -1200,7 +1237,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
                       const titulosAdicionales = nivelTitulo ? titulosAdicionalesDeCampos(tarjetaRund?.bloques?.FORMACION?.campos, nivelTitulo) : [];
 
                       return (
-                        <div key={idx} className="rund-checkpoint-row" data-state={isDerived ? 'Derivado' : dataState} style={{
+                        <div key={idx} className="rund-checkpoint-row" data-state={historical ? undefined : isDerived ? 'Derivado' : dataState} style={{
                           border: `1px solid ${dataState === 'Aprobado' ? '#A7F3D0' : dataState === 'Rechazado' ? '#FCA5A5' : '#E2E8F0'}`,
                         }}>
                           {/* Col 1: Dato */}
@@ -1213,7 +1250,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
                           </div>
 
                           {/* Col 2: Soporte Documental */}
-                          <div className="rund-checkpoint-row__evidence">
+                          {!historical && <div className="rund-checkpoint-row__evidence">
                             <span className="rund-checkpoint-reference">{!c.tipoSoporte ? c.documento : hasDoc
                               ? admittedCount + (admittedCount===1?' admitido de ':' admitidos de ') + evidences.length + (evidences.length===1?' soporte · ':' soportes · ') + c.documento
                               : 'Sin soportes admitidos'}</span>
@@ -1221,15 +1258,15 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
                               {evidences.map((evidence:any)=><div key={evidence.id}><span>{evidence.nombre_archivo||c.documento}</span>
                                 <button type="button" onClick={()=>openDocViewer(evidence.documento_carpeta_id||evidence.url||'',evidence.nombre_archivo||c.documento,c.campo)}>Ver soporte</button></div>)}
                             </details>}
-                          </div>
+                          </div>}
 
                           {/* Data decisions are separate from document admission. */}
-                          <div className="rund-checkpoint-row__status" data-empty={!dataDecision?.requiereRevision && dataState === 'Pendiente'}>
+                          {!historical && <div className="rund-checkpoint-row__status" data-empty={!dataDecision?.requiereRevision && dataState === 'Pendiente'}>
                             {isDerived?<span style={{fontSize:11,color:'#94A3B8'}}>Dato Automático</span>:RUND_STANDALONE_SUPPORTS.includes(c.tipoSoporte)?<span style={{fontSize:11,color:'#94A3B8'}}>Solo soporte documental (opcional)</span>:<div className="rund-data-decision">
                               <strong data-state={dataState}>{dataState==='Aprobado'?'Dato validado':dataState==='Rechazado'?'Dato devuelto':dataDecision?.requiereRevision===false?'Sin dato para revisar':c.tipoSoporte&&!rowHasData?'Sin dato para soportar':'Pendiente de validar el dato'}</strong>
                               {dataDecision?.observacion&&<p>{dataDecision.observacion}</p>}
                               {dataDecision?.revisadoPorNombre&&<small>Revisado por {dataDecision.revisadoPorNombre}</small>}
-                              {canValidateRund&&<div>
+                              {canReviewItems&&<div>
                                 {dataState!=='Aprobado'&&<button type="button" data-variant="approve" disabled={!dataDecision?.puedeValidar||!!rundActionLoading||loadingRund||loadError}
                                   title={!dataDecision?.puedeValidar?'Registra el dato antes de validarlo. Los soportes son opcionales.':undefined}
                                   onClick={()=>reviewData(b.bloque,c,'Aprobado')}>Validar dato</button>}
@@ -1237,7 +1274,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
                                   onClick={()=>{setReturnData({block:b.bloque,field:c});setDataReason('');}}>Devolver dato</button>
                               </div>}
                             </div>}
-                          </div>
+                          </div>}
 
                         </div>
                       );
@@ -1249,7 +1286,7 @@ export function RundValidationPanel({ docenteId, cleanPersonaId, docente, onUpda
                 <div className="rund-review-confirmation">
                   <div className="rund-section-heading"><span className="rund-section-step">{b.bloque === 'CONTACTO' ? 2 : 3}</span>
                     <div><h4>{b.estado === 'Aprobado' ? 'Revisión completada' : canValidateRund ? 'Confirmar revisión' : 'Estado de revisión'}</h4>
-                      <p>{b.estado === 'Aprobado' ? 'Esta sección ya fue aprobada.' : !canValidateRund ? 'La aprobación de esta sección corresponde al revisor autorizado.' : dataReady ? 'Los datos están listos. Puedes aprobar esta sección.' : 'Valida los datos pendientes y resuelve las devoluciones para finalizar.'}</p></div>
+                      <p>{b.estado === 'Aprobado' ? 'Esta sección ya fue aprobada.' : !canValidateRund ? 'La aprobación de esta sección corresponde al revisor autorizado.' : historical ? 'Puedes aprobar la sección histórica directamente.' : dataReady ? 'Los datos están listos. Puedes aprobar esta sección.' : 'Valida los datos pendientes y resuelve las devoluciones para finalizar.'}</p></div>
                   </div>
                   {canValidateRund && b.estado !== 'Aprobado' && !dataReady && <div className="rund-review-remaining" aria-label="Datos por resolver antes de aprobar">
                     {pendingData > 0 && <span>{pendingData} {pendingData === 1 ? 'dato pendiente de validar' : 'datos pendientes de validar'}</span>}

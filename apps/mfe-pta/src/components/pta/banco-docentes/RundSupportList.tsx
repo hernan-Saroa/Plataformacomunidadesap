@@ -11,6 +11,7 @@ export type RundSupportGroup = {
   uploadField: SupportField;
   canUpload: boolean;
   canManage: boolean;
+  camposRestringidos?: string[];
   dataSummary?: string;
   /** Solo los diplomas de nivel: títulos registrados (precargado primero, luego los adicionales). */
   titulos?: string[];

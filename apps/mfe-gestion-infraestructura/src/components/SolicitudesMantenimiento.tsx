@@ -30,6 +30,7 @@ interface SolicitudesMantenimientoProps {
   onGestionar?: (idSolicitud: string) => void;
   loading?: boolean;
   onRefresh?: () => void;
+  refreshKey?: number;
   catalogoCS?: CatalogoItem[];
 }
 
@@ -85,6 +86,7 @@ export const SolicitudesMantenimientoView: React.FC<SolicitudesMantenimientoProp
   onGestionar,
   loading,
   onRefresh,
+  refreshKey,
   catalogoCS = [],
 }) => {
   const sesionUmi = useMemo(() => obtenerSesionUMI(), []);
@@ -164,7 +166,7 @@ export const SolicitudesMantenimientoView: React.FC<SolicitudesMantenimientoProp
     let cancelado = false;
     cargarMisSolicitudes().then(() => { /* noop */ }).catch(() => { });
     return () => { cancelado = true; };
-  }, [cargarMisSolicitudes, onRefresh]);
+  }, [cargarMisSolicitudes, onRefresh, refreshKey]);
   const asignadasMi = useMemo(() => {
     const cods: string[] = Array.isArray(codigosTecnicosSesion) ? codigosTecnicosSesion : [];
     const upper = (s: any) => String(s || '').trim().toUpperCase();

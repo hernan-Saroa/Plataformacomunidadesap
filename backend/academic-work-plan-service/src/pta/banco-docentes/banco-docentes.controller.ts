@@ -8,7 +8,7 @@ import { randomUUID } from 'crypto';
 import * as xlsx from 'xlsx';
 import { BancoDocentesService } from './banco-docentes.service';
 import { DocumentTypeValidatorService } from './document-type-validator.service';
-import { sanitizeDeepStrings } from '../utils/text-sanitizer';
+import { sanitizeDeepStrings, sanitizeText } from '../utils/text-sanitizer';
 import { decodeRundCsv, normalizeRundUpload, rundContentDisposition } from './rund-text-encoding';
 import { esColumnaHorasPta, RUND_COLUMNAS_CARGA } from './rund-carga-original';
 import { Public } from '../../auth/public.decorator';
@@ -19,11 +19,12 @@ import { RundNucleosService } from './rund-nucleos.service';
 import { isTechnicalRundSupport } from './rund-expediente';
 import { rundDocumentalEnabled } from './rund-documental-feature';
 import { evidenceGroup, validateEvidenceType } from './rund-evidence-workflow';
-import { RUND_MAX_ARCHIVO_BYTES } from './rund-limites';
+import { RUND_MULTIPART_FILE_SIZE } from './rund-limites';
 import { standaloneSupportCategory } from './rund-evidence-data';
 import { RundCarpetasConfigService } from './rund-carpetas-config';
 import { RequireRundPermissions, RundReadOnlyAccess, RUND_PERMISSIONS } from './rund-permissions';
 import { isRundReadOnly, RUND_INCORPORATION_SUPPORTS } from './rund-permission-policy';
+import { RundHistoricalImportService } from './rund-historical-import.service';
 import {
   canViewRundSensitiveData,
   findRundSensitiveFields,
@@ -35,7 +36,7 @@ import {
 
 const RUND_DOCUMENT_UPLOAD_OPTIONS = {
   storage: memoryStorage(),
-  limits: { fileSize: RUND_MAX_ARCHIVO_BYTES, files: 1 },
+  limits: { fileSize: RUND_MULTIPART_FILE_SIZE, files: 1 },
 };
 
 const RUND_BULK_UPLOAD_OPTIONS = {
@@ -54,6 +55,7 @@ export class BancoDocentesController {
     @Optional() private readonly documentosService?: RundDocumentosService,
     @Optional() private readonly nucleosService?: RundNucleosService,
     @Optional() private readonly carpetasConfigService?: RundCarpetasConfigService,
+    @Optional() private readonly historicalImport?: RundHistoricalImportService,
   ) { }
 
   private get carpetasConfig(): RundCarpetasConfigService {
@@ -64,6 +66,11 @@ export class BancoDocentesController {
   private get documentos(): RundDocumentosService {
     if (!this.documentosService) throw new Error('El servicio documental RUND no está disponible.');
     return this.documentosService;
+  }
+
+  private canPublishHistoricalPhoto(req: any): boolean {
+    return getRequestRoleCodes(req?.user).includes('SUPER_ADMIN')
+      || ['banco-docentes.rund.photos.manage', 'banco-docentes.rund.photos.validate'].every(permission => req.rundPermissions?.has(permission));
   }
 
   private isLimitedIncorporator(req: any) {
@@ -276,8 +283,8 @@ export class BancoDocentesController {
   @Get('periodo-prueba/alertas')
   @Roles('GESTION_PROFESORAL', 'SUPER_ADMIN', 'super_admin')
   @RequireRundPermissions(RUND_PERMISSIONS.MANAGE)
-  async alertasPeriodoPrueba() {
-    return { success: true, data: await this.service.getAlertasPeriodoPrueba() };
+  async alertasPeriodoPrueba(@Query('periodoCarga') periodoCarga?: string) {
+    return { success: true, data: await this.service.getAlertasPeriodoPrueba(periodoCarga) };
   }
 
   /** Carpetas del expediente que aplican a cada tipo de vinculación. Solo con el permiso de configuración. */
@@ -435,7 +442,7 @@ export class BancoDocentesController {
           : xlsx.read(file.buffer, { type: 'buffer', cellDates: true });
       } catch (error) {
         if (error instanceof BadRequestException) throw error;
-        throw new BadRequestException('El archivo de carga masiva esta corrupto o no tiene un formato Excel/CSV valido.');
+        throw new BadRequestException('El archivo de carga masiva está corrupto o no tiene un formato Excel/CSV válido.');
       }
 
       if (workbook.SheetNames.length === 0) {
@@ -457,7 +464,7 @@ export class BancoDocentesController {
       const titlePeriod = titleText.match(/\b20\d{2}\s*[-_]\s*[12]\b/)?.[0];
       periodoCargaFromFile = templatePeriod ?? titlePeriod?.replace(/\s+/g, '') ?? null;
 
-      const normalizeHeader = (value: unknown) => String(value || '')
+      const normalizeHeader = (value: unknown) => sanitizeText(String(value || ''))
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-zA-Z0-9]/g, '')
@@ -1111,6 +1118,20 @@ export class BancoDocentesController {
     return { success: true, data: await this.protectSensitiveResponse(result, req, 'BLOQUES_PERFIL_RUND') };
   }
 
+  @Post(':id/carpeta-historica/vista-previa')
+  @RequireRundPermissions(RUND_PERMISSIONS.DOCUMENTS_MANAGE, RUND_PERMISSIONS.MANAGE)
+  async previsualizarCarpetaHistorica(@Param('id') id: string, @Body('archivos') files: unknown, @Req() req: any) {
+    return { success: true, data: await this.historicalImport!.preview(id, files, this.canPublishHistoricalPhoto(req)) };
+  }
+
+  @Post(':id/carpeta-historica/archivos')
+  @RequireRundPermissions(RUND_PERMISSIONS.DOCUMENTS_MANAGE, RUND_PERMISSIONS.MANAGE)
+  @UseInterceptors(FileInterceptor('file', RUND_DOCUMENT_UPLOAD_OPTIONS))
+  async cargarArchivoHistorico(@Param('id') id: string, @Body('ruta') path: string, @Body('bloque') block: string | undefined,
+    @UploadedFile() file: Express.Multer.File, @Req() req: any) {
+    return { success: true, data: await this.historicalImport!.importFile(id, path, file, this.requestActor(req), this.canPublishHistoricalPhoto(req), block) };
+  }
+
   /** Aprobar un bloque con permiso de revisión o administración RUND. */
   @Post(':id/bloques/:bloque/aprobar')
   @Roles('GESTION_PROFESORAL', 'SUPER_ADMIN', 'super_admin')
@@ -1162,7 +1183,7 @@ export class BancoDocentesController {
 
   // BR-039 — Vincular un soporte a un bloque
   @Post(':id/bloques/:bloque/soportes')
-  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: RUND_MAX_ARCHIVO_BYTES, files: 1 } }))
+  @UseInterceptors(FileInterceptor('file', RUND_DOCUMENT_UPLOAD_OPTIONS))
   @Roles('GESTION_PROFESORAL', 'SUPER_ADMIN', 'super_admin', 'ADMIN')
   @RequireRundPermissions(RUND_PERMISSIONS.DOCUMENTS_MANAGE, RUND_PERMISSIONS.INCORPORADOR, RUND_PERMISSIONS.MANAGE)
   async vincularSoporte(

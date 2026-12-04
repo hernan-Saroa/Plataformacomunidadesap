@@ -252,7 +252,7 @@ export const infraestructuraPublicService = {
       if (opts?.notas) form.append('notas', opts.notas);
 
       const xhr = new XMLHttpRequest();
-      xhr.open('POST', `${getInfraBaseUrl()}/mantenimiento/evidencias/upload`, true);
+      xhr.open('POST', `${getInfraBaseUrl()}/mantenimiento/publico/evidencias/upload`, true);
       if (opts?.onProgress && xhr.upload) {
         xhr.upload.onprogress = (ev) => {
           if (ev.lengthComputable) {

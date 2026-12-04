@@ -107,3 +107,13 @@ describe('cabezote del perfil expone la clase', () => {
     expect(cabezote.campos).toEqual(['NOMBRE_COMPLETO', 'TIPO_VINCULACION', 'CATEGORIA_ESCALAFON', 'TERRITORIAL', 'ESTADO_VINCULACION', 'PUNTAJE_SALARIAL', 'ULTIMA_EVALUACION']);
   });
 });
+
+describe('clasificación del registro individual', () => {
+  it.each([
+    ['TC', 800, 'PLANTA'], ['Tiempo Completo', 720, 'PLANTA'],
+    ['TC', 600, 'CATEDRA'], ['MT', 800, 'CATEDRA'], ['HC', 720, 'CATEDRA'],
+  ])('aplica la regla a %s y %i horas en el formulario individual', (dedicacion, horasPta, claseDocente) => {
+    expect(normalizeBancoDocentePayload({ ...FILA_BASE, canal_origen: 'MODAL', dedicacion, horasPta }))
+      .toMatchObject({ horasAsignables: horasPta, claseDocente });
+  });
+});

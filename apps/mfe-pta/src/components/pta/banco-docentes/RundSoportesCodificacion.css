@@ -25,6 +25,7 @@
 .rund-soportes__icono { display: inline-grid; place-items: center; width: 30px; height: 30px; margin-left: 6px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; color: #475569; cursor: pointer; }
 .rund-soportes__icono--peligro { color: #b91c1c; border-color: #fecaca; }
 .rund-soportes__bloqueado { font-size: 11.5px; color: #94a3b8; font-weight: 700; }
+.rund-soportes__bloqueado small { display: block; max-width: 240px; margin-top: 3px; color: #475569; font-size: 11px; font-weight: 500; white-space: normal; }
 .rund-soportes__agregar td { padding: 6px 14px 10px; background: #fcfdff; }
 .rund-soportes__agregar button { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: #1d4ed8; font-size: 12px; font-weight: 800; cursor: pointer; padding: 4px 2px; }
 .rund-soportes__agregar button:hover:not(:disabled) { text-decoration: underline; }
