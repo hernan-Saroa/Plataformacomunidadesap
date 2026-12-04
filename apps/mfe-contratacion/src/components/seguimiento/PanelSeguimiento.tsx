@@ -15,6 +15,7 @@ import {
   Titulo,
 } from '../shared/PiezasPanel';
 import { fechaLarga, hoyEnBogota } from '../shared/fechas';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -332,6 +333,7 @@ export function PanelSeguimiento({ procesoId, onCambio }: Props) {
             <Boton
               icono={<FilePlus2 className="w-3.5 h-3.5" />}
               disabled={!completo || guardando}
+              falta={faltantes(minimoCaracteres('Escribir la descripción', datos.descripcion, 5), [!!datos.fechaSoporte, 'Indicar la fecha del soporte'], [!!archivo, 'Adjuntar el soporte'])}
               onClick={cargar}
             >
               {guardando ? 'Cargando…' : 'Cargar al expediente'}

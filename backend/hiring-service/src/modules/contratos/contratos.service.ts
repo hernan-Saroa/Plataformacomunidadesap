@@ -18,6 +18,7 @@ import { AccionTraza, Trazabilidad } from '../../entities/trazabilidad.entity';
 import { Documento } from '../../entities/documento.entity';
 import { Expediente } from '../../entities/expediente.entity';
 import { ActoAdjudicacion } from '../../entities/acto-adjudicacion.entity';
+import { DeclaratoriaDesierta } from '../../entities/declaratoria-desierta.entity';
 import { aplicaArl, aplicanGarantias } from '../legalizacion/legalizacion.service';
 import { ActividadExcluida } from '../../entities/actividad.entity';
 import { InformeDefinitivo } from '../../entities/informe-definitivo.entity';
@@ -211,7 +212,7 @@ export class ContratosService {
       order: { orden: 'ASC', nombre: 'ASC' },
     });
 
-    const { adjudicado, motivo, acto } = await this.estadoDeLaAdjudicacion(
+    const { adjudicado, motivo, acto, desierto } = await this.estadoDeLaAdjudicacion(
       this.dataSource.manager,
       procesoId,
     );
@@ -244,6 +245,8 @@ export class ContratosService {
       // falta, no solo que no se puede.
       adjudicado,
       motivoNoAdjudicado: motivo,
+      // Desierto no es «falta algo»: el proceso terminó, y la pantalla lo dice así.
+      desierto,
       // Lo que fija el acto: la pantalla parte de aquí en vez de un formulario
       // en blanco, y el servidor rechaza el contrato que se aparte.
       adjudicacion: acto,
@@ -337,7 +340,8 @@ export class ContratosService {
     await this.dataSource.transaction(async (em) => {
       await this.exigirProceso(em, procesoId);
 
-      const { adjudicado, motivo, acto } = await this.estadoDeLaAdjudicacion(em, procesoId);
+      const { adjudicado, motivo, acto, desierto } = await this.estadoDeLaAdjudicacion(em, procesoId);
+      if (desierto) throw new ConflictException(motivo);
       if (!adjudicado || !acto) {
         throw new ConflictException(
           `El proceso todavía no está adjudicado: ${motivo}`,
@@ -796,8 +800,23 @@ export class ContratosService {
   }
 
   private async estadoDeLaAdjudicacion(em: EntityManager, procesoId: string) {
+    // Desierto, no hay contrato. Va primero y no se deja a la falta del acto:
+    // el mensaje tiene que decir por qué, y donde la modalidad no tiene acto
+    // (TVEC) el definitivo publicado podría pasar por adjudicación.
+    const desierta = await em
+      .getRepository(DeclaratoriaDesierta)
+      .findOne({ where: { procesoId, estado: 'VIGENTE' } });
+    if (desierta) {
+      return {
+        adjudicado: false,
+        motivo: `El proceso se declaró desierto con la resolución ${desierta.numeroActo}: sin adjudicación no hay contrato que elaborar`,
+        acto: null,
+        desierto: true,
+      };
+    }
+
     const acto = await this.adjudicacionVigente(em, procesoId);
-    return { ...evaluarAdjudicacion(acto), acto };
+    return { ...evaluarAdjudicacion(acto), acto, desierto: false };
   }
 
   /**

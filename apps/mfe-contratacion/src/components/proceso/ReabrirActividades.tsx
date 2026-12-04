@@ -7,6 +7,7 @@ import { ActividadReabrible } from '../../types';
 import { Modal } from '../shared/Modal';
 import { Boton, campo } from '../shared/PiezasPanel';
 import { SoloLectura } from '../shared/SoloLectura';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -141,6 +142,7 @@ export function ReabrirActividades({ procesoId, radicado, onCambio }: Props) {
               <Boton
                 icono={<RotateCcw className="w-3.5 h-3.5" strokeWidth={3} />}
                 disabled={!listo || enviando}
+                falta={faltantes([elegidas.size > 0, 'Elegir al menos una actividad'], minimoCaracteres('Escribir el motivo', motivo, MINIMO_MOTIVO))}
                 onClick={reabrir}
               >
                 {enviando

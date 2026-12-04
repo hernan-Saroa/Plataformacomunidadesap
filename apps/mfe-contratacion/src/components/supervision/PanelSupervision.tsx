@@ -24,6 +24,7 @@ import {
 import { ElegirSoportes } from '../shared/ElegirSoportes';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -363,6 +364,7 @@ export function PanelSupervision({ procesoId, onCambio }: Props) {
                     <Boton
                       icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
                       disabled={guardando || !evidenciaAviso}
+                      falta={faltantes([!!evidenciaAviso, 'Adjuntar la evidencia de la notificación'])}
                       onClick={avisar}
                     >
                       Guardar la constancia
@@ -523,6 +525,7 @@ export function PanelSupervision({ procesoId, onCambio }: Props) {
             <Boton
               icono={<UserCheck className="w-3.5 h-3.5" />}
               disabled={!completo || motivo.trim().length < 10 || guardando}
+              falta={faltantes([!!datos.nombre.trim(), 'Escribir el nombre del supervisor'], [!!datos.email.trim() && correoValido(datos.email), 'Escribir un correo válido del supervisor'], [!!datos.fechaDesignacion, 'Indicar la fecha de designación'], [!!acto, 'Adjuntar el memorando de reasignación'], minimoCaracteres('Escribir el motivo de la reasignación', motivo, 10))}
               onClick={() => firmaReasignacion.conFirma(reasignar)}
             >
               {guardando ? 'Reasignando…' : 'Reasignar'}
@@ -590,6 +593,7 @@ export function PanelSupervision({ procesoId, onCambio }: Props) {
             <Boton
               icono={<UserCheck className="w-3.5 h-3.5" />}
               disabled={guardando || !completo}
+              falta={faltantes([!!datos.nombre.trim(), 'Escribir el nombre del supervisor'], [!!datos.email.trim() && correoValido(datos.email), 'Escribir un correo válido del supervisor'], [!!datos.fechaDesignacion, 'Indicar la fecha de designación'], [!!acto, 'Adjuntar el memorando de designación'])}
               onClick={() => firmaDesignacion.conFirma(designar)}
             >
               Designar

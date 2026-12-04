@@ -11,6 +11,7 @@ import {
 import { Aviso, Boton, BotonSecundario, campo } from '../shared/PiezasPanel';
 import { fechaLarga, momentoConHora } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -144,7 +145,9 @@ export function PanelDesierta({ procesoId, estado, onCambio }: Props) {
       {!vigente && estado.adjudicado && (
         <Aviso tono="aviso" titulo="El proceso ya está adjudicado">
           Adjudicado y desierto a la vez es una contradicción que el expediente no puede sostener.
-          Revoca el acto de adjudicación antes de declararlo desierto.
+          {estado.adjudicadoPorDefinitivo
+            ? 'En esta modalidad adjudica el informe definitivo publicado: anúlalo en la 7.2 antes de declararlo desierto.'
+            : 'Revoca el acto de adjudicación antes de declararlo desierto.'}
         </Aviso>
       )}
 
@@ -249,6 +252,7 @@ export function PanelDesierta({ procesoId, estado, onCambio }: Props) {
                   (exigeInforme && !informeComite) ||
                   (exigeJustificacion && justificacion.trim().length === 0)
                 }
+                falta={faltantes([!!causal, 'Elegir la causal'], minimoCaracteres('Escribir el motivo', motivo, 10), [!!numeroActo.trim(), 'Escribir el número de la resolución'], [!!fechaActo, 'Indicar la fecha del acto'], [!!actoArchivo, 'Adjuntar la resolución firmada'], [!exigeInforme || !!informeComite, 'Adjuntar el informe del comité'], [!exigeJustificacion || justificacion.trim().length > 0, 'Escribir la justificación'])}
               >
                 Declarar desierto
               </Boton>
@@ -291,6 +295,7 @@ export function PanelDesierta({ procesoId, estado, onCambio }: Props) {
             icono={<Megaphone className="w-3.5 h-3.5" />}
             onClick={publicar}
             disabled={guardando || !evidencia || medio.trim().length < 10}
+            falta={faltantes(minimoCaracteres('Escribir dónde se publicó y cómo se notificó', medio, 10), [!!evidencia, 'Adjuntar el soporte de la publicación'])}
           >
             Notificar y publicar
           </Boton>

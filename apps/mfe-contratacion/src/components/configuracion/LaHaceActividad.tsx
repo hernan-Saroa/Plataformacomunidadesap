@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { contratacionService } from '../../services/contratacionService';
 import { LaHaceConfig, Puesto } from '../../types';
 import { campo } from '../shared/PiezasPanel';
+import { ConFaltantes, faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 /**
  * Donde se asignan los puestos. Un puesto no puede hacerla: en un proceso
@@ -217,14 +218,16 @@ export function LaHaceActividad({ numeral, modalidad = null, nombreModalidad, on
                 className={campo}
               />
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={guardando || nuevoPuesto.trim().length < 3}
-                  onClick={() => void crearYElegir()}
-                  className="px-3 py-1.5 text-xs font-bold rounded-md bg-[#003DA5] text-white hover:bg-blue-800 disabled:opacity-50"
-                >
-                  Crear y elegir
-                </button>
+                <ConFaltantes falta={faltantes(minimoCaracteres('Escribir el nombre del puesto', nuevoPuesto, 3))}>
+                  <button
+                    type="button"
+                    disabled={guardando || nuevoPuesto.trim().length < 3}
+                    onClick={() => void crearYElegir()}
+                    className="px-3 py-1.5 text-xs font-bold rounded-md bg-[#003DA5] text-white hover:bg-blue-800 disabled:opacity-50"
+                  >
+                    Crear y elegir
+                  </button>
+                </ConFaltantes>
                 <button
                   type="button"
                   onClick={() => setNuevoPuesto(null)}

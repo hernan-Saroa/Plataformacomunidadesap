@@ -7,6 +7,7 @@ import { HistorialRevisiones } from './HistorialRevisiones';
 import { ElegirSoportes } from './ElegirSoportes';
 import { EscalonesDeLaRonda } from './EscalonesDeLaRonda';
 import { Destino, DestinoDeDevolucion, destinoInicial } from './DestinoDeDevolucion';
+import { ConFaltantes, faltantes } from './InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -374,15 +375,17 @@ export function AprobacionDeLaActividad({
                   etiqueta="Documentos que fundan la negativa (opcional)"
                 />
                 <div className="flex flex-col gap-1.5">
-                  <button
-                    type="button"
-                    className={`${secundario} justify-center w-full !border-red-300 !text-red-700 hover:!bg-red-50`}
-                    onClick={() => a.negar(motivo, soportes)}
-                    disabled={a.guardando || !motivo.trim()}
-                  >
-                    <Ban className="w-3.5 h-3.5" aria-hidden="true" />
-                    Negar la actividad
-                  </button>
+                  <ConFaltantes falta={faltantes([!!motivo.trim(), 'Escribir por qué se niega'])} ancho>
+                    <button
+                      type="button"
+                      className={`${secundario} justify-center w-full !border-red-300 !text-red-700 hover:!bg-red-50`}
+                      onClick={() => a.negar(motivo, soportes)}
+                      disabled={a.guardando || !motivo.trim()}
+                    >
+                      <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                      Negar la actividad
+                    </button>
+                  </ConFaltantes>
                   <button
                     type="button"
                     onClick={() => setNegando(false)}
@@ -405,15 +408,17 @@ export function AprobacionDeLaActividad({
                 <DestinoDeDevolucion ronda={a.ronda} valor={destino} onCambio={setDestino} />
                 <ElegirSoportes archivos={soportes} onCambio={setSoportes} />
                 <div className="flex flex-col gap-1.5">
-                  <button
-                    type="button"
-                    className={`${secundario} justify-center w-full`}
-                    onClick={() => a.devolver(motivo, soportes, destino)}
-                    disabled={a.guardando || !motivo.trim()}
-                  >
-                    <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    Devolver
-                  </button>
+                  <ConFaltantes falta={faltantes([!!motivo.trim(), 'Escribir qué debe corregirse'])} ancho>
+                    <button
+                      type="button"
+                      className={`${secundario} justify-center w-full`}
+                      onClick={() => a.devolver(motivo, soportes, destino)}
+                      disabled={a.guardando || !motivo.trim()}
+                    >
+                      <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Devolver
+                    </button>
+                  </ConFaltantes>
                   <button
                     type="button"
                     onClick={() => setDevolviendo(false)}
@@ -428,22 +433,19 @@ export function AprobacionDeLaActividad({
                  botones en fila se parten a media palabra. */
               <div className="flex flex-col gap-1.5">
                 {puede('APROBAR') ? (
-                  <button
-                    type="button"
-                    className={`${primario} justify-center w-full`}
-                    // La firma es de la aprobación definitiva: en un escalón
-                    // intermedio no se pide.
-                    onClick={() => setAprobando(true)}
-                    disabled={a.guardando || faltanDocumentos > 0}
-                    title={
-                      faltanDocumentos > 0
-                        ? 'No se puede aprobar mientras falten formatos por cargar'
-                        : undefined
-                    }
-                  >
-                    <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
-                    {siguiente ? 'Cargar correcciones y pasar al siguiente escalón' : 'Aprobar'}
-                  </button>
+                  <ConFaltantes falta={faltanDocumentos > 0 ? [faltanDocumentos === 1 ? 'Cargar el formato que falta' : `Cargar los ${faltanDocumentos} formatos que faltan`] : null} ancho>
+                    <button
+                      type="button"
+                      className={`${primario} justify-center w-full`}
+                      // La firma es de la aprobación definitiva: en un escalón
+                      // intermedio no se pide.
+                      onClick={() => setAprobando(true)}
+                      disabled={a.guardando || faltanDocumentos > 0}
+                    >
+                      <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
+                      {siguiente ? 'Cargar correcciones y pasar al siguiente escalón' : 'Aprobar'}
+                    </button>
+                  </ConFaltantes>
                 ) : null}
                 {puede('DEVOLVER') ? (
                   <button

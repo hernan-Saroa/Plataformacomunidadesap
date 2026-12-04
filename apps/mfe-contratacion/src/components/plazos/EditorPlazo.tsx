@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
 import { ModalidadConPlazo } from '../../types';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   modalidad: ModalidadConPlazo;
@@ -99,15 +100,17 @@ export function EditorPlazo({ modalidad, onListo }: Props) {
         plazo con el que se calculó su vencimiento.
       </p>
 
-      <button
-        type="button"
-        disabled={guardando || !valido}
-        onClick={guardar}
-        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 transition-all"
-      >
-        <Check className="w-3.5 h-3.5" strokeWidth={3} />
-        Guardar plazo
-      </button>
+      <ConFaltantes falta={faltantes([valido, 'Escribir un número entero entre 1 y 365'])}>
+        <button
+          type="button"
+          disabled={guardando || !valido}
+          onClick={guardar}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 transition-all"
+        >
+          <Check className="w-3.5 h-3.5" strokeWidth={3} />
+          Guardar plazo
+        </button>
+      </ConFaltantes>
     </div>
   );
 }

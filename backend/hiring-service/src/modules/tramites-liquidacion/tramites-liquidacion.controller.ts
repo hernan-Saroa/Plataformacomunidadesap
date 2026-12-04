@@ -113,6 +113,15 @@ export class TramitesLiquidacionController {
     return this.service.bandeja(getHiringAccess(req));
   }
 
+  @Get('tramites-liquidacion/por-radicar')
+  @ApiOperation({
+    summary: 'Procesos en la etapa 9 sin liquidación ni cierre radicados',
+    description: 'Se radican desde la bandeja; cada uno dice su clase y qué le falta. Radicar abre la etapa 10.',
+  })
+  porRadicar(@Req() req: any) {
+    return this.service.porRadicar(getHiringAccess(req));
+  }
+
   @Get('tramites-liquidacion/contrato')
   @ApiOperation({
     summary: 'Buscar un contrato de la plataforma por número',

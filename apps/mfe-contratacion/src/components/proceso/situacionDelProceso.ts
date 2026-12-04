@@ -25,6 +25,8 @@ export type Momento =
   | 'ejecucion'
   | 'terminado'
   | 'negado'
+  // Declarado desierto en la etapa 7: terminó sin adjudicación.
+  | 'desierto'
   // Plan Anual de Adquisiciones (migración 097): una revisión por cambio del
   // PAA lo detiene, o lo canceló.
   | 'detenido'
@@ -239,6 +241,19 @@ export function situacionDelProceso(entrada: EntradaSituacion): Situacion {
       quien: null,
       teToca: false,
       espera: 'Se canceló por un cambio del Plan Anual de Adquisiciones',
+    };
+  }
+  // Declarado desierto, la etapa 7 queda en «No aplica» y el riel la cuenta
+  // como terminada: sin esto, lo siguiente sería la 8.1 y le diría «te toca»
+  // a quien genera contratos, para un contrato que el servidor no deja hacer.
+  if (entrada.estadoProceso === 'DESIERTO') {
+    return {
+      ...base(null),
+      momento: 'desierto',
+      titulo: 'Proceso declarado desierto',
+      quien: null,
+      teToca: false,
+      espera: 'Terminó sin adjudicación: no hay contrato que suscribir ni ejecutar',
     };
   }
   if (entrada.detenidoPorPaa) {
@@ -486,6 +501,8 @@ export function situacionTrasAprobar(entrada: EntradaSituacion, numeral: string)
 /** «Verificar disponibilidad presupuestal · Dirección Financiera», o el fin. */
 export function destinoDeLaSituacion(s: Situacion): string {
   if (s.momento === 'terminado') return 'El proceso queda sin pasos pendientes';
-  if (s.momento === 'negado' || s.momento === 'cancelado') return 'El proceso termina';
+  if (s.momento === 'negado' || s.momento === 'cancelado' || s.momento === 'desierto') {
+    return 'El proceso termina';
+  }
   return s.quien ? `${s.titulo} · ${s.quien}` : s.titulo;
 }
