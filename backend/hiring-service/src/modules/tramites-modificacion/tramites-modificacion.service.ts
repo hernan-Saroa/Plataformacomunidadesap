@@ -746,8 +746,11 @@ export class TramitesModificacionService {
    * devolver al que envió la cierra —en la revisión vuelve al área, en el
    * visto bueno a quien elaboró la minuta—; negar termina la modificación.
    */
-  async decidir(id: string, dto: DecidirEnTramiteDto, acceso: HiringAccess) {
+  async decidir(id: string, dto: DecidirEnTramiteDto, acceso: HiringAccess, soportes: ArchivoSubido[] = []) {
     const observaciones = dto.observaciones?.trim() || null;
+    if (soportes.length && dto.accion === 'APROBAR') {
+      throw new BadRequestException('Aprobar no lleva soportes: se adjuntan al devolver o al negar');
+    }
     if (dto.accion !== 'APROBAR' && !observaciones) {
       throw new BadRequestException(
         dto.accion === 'DEVOLVER' ? 'Di qué hay que corregir para devolverla' : 'Di por qué se niega la modificación',
@@ -806,13 +809,19 @@ export class TramitesModificacionService {
       }
       await this.guardar(em, tramite);
       const devueltoA = tras.devueltoA ? ronda.escalones.find((e) => e.orden === tras.devueltoA)?.nombre : null;
+      const guardados = await this.guardarSoportes(em, tramite.id, soportes, acceso);
       await this.evento(
         em,
         tramite.id,
         dto.accion,
         acceso,
         observaciones,
-        { fase: ronda.fase, escalon: escalon.nombre, ...(devueltoA ? { devueltoA } : {}) },
+        {
+          fase: ronda.fase,
+          escalon: escalon.nombre,
+          ...(devueltoA ? { devueltoA } : {}),
+          ...(guardados.length ? { soportes: guardados.map((d) => ({ id: d.id, nombre: d.nombre })) } : {}),
+        },
         ronda.id,
         escalon.orden,
       );
@@ -1513,6 +1522,36 @@ export class TramitesModificacionService {
         subidoPor: acceso.userName,
       }),
     );
+  }
+
+  /**
+   * Los soportes de una devolución o una negativa (163): cada uno es un
+   * documento suelto del trámite, no una versión de otro. El evento dice cuáles.
+   */
+  private async guardarSoportes(em: EntityManager, tramiteId: string, archivos: ArchivoSubido[], acceso: HiringAccess) {
+    const repo = em.getRepository(DocumentoTramiteModificacion);
+    const guardados: DocumentoTramiteModificacion[] = [];
+    for (const archivo of archivos) {
+      guardados.push(
+        await repo.save(
+          repo.create({
+            tramiteId,
+            clase: 'SOPORTE',
+            requisitoId: null,
+            nombre: archivo.originalname,
+            archivoUrl: `hiring/files/${archivo.filename}`,
+            archivoNombreOriginal: archivo.originalname,
+            archivoMimeType: archivo.mimetype,
+            archivoTamano: archivo.size,
+            hashSha256: archivo.hash,
+            version: 1,
+            vigente: true,
+            subidoPor: acceso.userName,
+          }),
+        ),
+      );
+    }
+    return guardados;
   }
 
   private evento(

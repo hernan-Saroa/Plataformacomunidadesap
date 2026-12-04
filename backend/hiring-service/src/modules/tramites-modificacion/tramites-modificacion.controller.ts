@@ -199,9 +199,18 @@ export class TramitesModificacionController {
   }
 
   @Post(':id/decidir')
+  @UseInterceptors(AnyFilesInterceptor(CARGA))
+  @ApiConsumes('multipart/form-data', 'application/json')
   @ApiOperation({ summary: 'Aprobar, devolver (al que envió o a un escalón anterior) o negar el escalón pendiente' })
-  decidir(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DecidirEnTramiteDto, @Req() req: any) {
-    return this.service.decidir(id, dto, getHiringAccess(req));
+  decidir(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DecidirEnTramiteDto,
+    @UploadedFiles() files: any[] = [],
+    @Req() req: any,
+  ) {
+    // Llega en JSON o, con soportes de la devolución (163), en multipart con
+    // los archivos en `files`.
+    return conArchivos(files ?? [], (soportes) => this.service.decidir(id, dto, getHiringAccess(req), soportes));
   }
 
   @Post(':id/correccion')
