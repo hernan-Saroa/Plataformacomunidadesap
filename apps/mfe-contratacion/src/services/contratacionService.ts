@@ -229,6 +229,25 @@ export function textoDelError(mensaje: unknown): string | null {
   return texto;
 }
 
+/**
+ * La decisión de un escalón en un trámite: JSON, o multipart si lleva los
+ * soportes de la devolución o de la negativa (163).
+ */
+function cuerpoDeDecision(
+  accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR',
+  observaciones: string | undefined,
+  devolverA: number | null | undefined,
+  soportes: File[],
+): string | FormData {
+  if (!soportes.length) return JSON.stringify({ accion, observaciones, devolverA: devolverA ?? undefined });
+  const cuerpo = new FormData();
+  cuerpo.append('accion', accion);
+  if (observaciones) cuerpo.append('observaciones', observaciones);
+  if (devolverA != null) cuerpo.append('devolverA', String(devolverA));
+  soportes.forEach((archivo) => cuerpo.append('files', archivo));
+  return cuerpo;
+}
+
 async function pedir<T>(ruta: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
@@ -2568,12 +2587,24 @@ export const contratacionService = {
   tramiteModificacion: (id: string) => pedir<TramiteModificacionDetalle>(`/modificaciones/${id}`),
 
   /** Radica: los datos como JSON y un archivo por documento, con el id del requisito como campo. */
-  radicarModificacion: (datos: RadicarModificacion, documentos: Record<string, File>) => {
+  /** Los adicionales (MEJ-006) van en el campo `adicional`, sin requisito. */
+  radicarModificacion: (datos: RadicarModificacion, documentos: Record<string, File>, adicionales: File[] = []) => {
     const cuerpo = new FormData();
     cuerpo.append('datos', JSON.stringify(datos));
     for (const [requisitoId, archivo] of Object.entries(documentos)) cuerpo.append(requisitoId, archivo);
+    adicionales.forEach((archivo) => cuerpo.append('adicional', archivo));
     return pedir<TramiteModificacionDetalle>('/modificaciones', { method: 'POST', body: cuerpo });
   },
+
+  /** Documentos que ninguna fila pide, durante el trámite (MEJ-006). */
+  adjuntarAdicionalesModificacion: (id: string, archivos: File[]) => {
+    const cuerpo = new FormData();
+    archivos.forEach((archivo) => cuerpo.append('files', archivo));
+    return pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/adicionales`, { method: 'POST', body: cuerpo });
+  },
+
+  retirarAdicionalModificacion: (id: string, documentoId: string) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/adicionales/${documentoId}`, { method: 'DELETE' }),
 
   subirDocumentoModificacion: (id: string, requisitoId: string, archivo: File) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/documentos/${requisitoId}`, {
@@ -2601,10 +2632,16 @@ export const contratacionService = {
     }),
 
   /** Sin `devolverA`, devolver va a quien envió; con él, a ese escalón anterior (157). */
-  decidirModificacion: (id: string, accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
+  decidirModificacion: (
+    id: string,
+    accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR',
+    observaciones?: string,
+    devolverA?: number | null,
+    soportes: File[] = [],
+  ) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/decidir`, {
       method: 'POST',
-      body: JSON.stringify({ accion, observaciones, devolverA: devolverA ?? undefined }),
+      body: cuerpoDeDecision(accion, observaciones, devolverA, soportes),
     }),
 
   /** El escalón que revisa corrige un documento; sin requisito, la minuta (157). */
@@ -2737,10 +2774,16 @@ export const contratacionService = {
       body: JSON.stringify({ observaciones }),
     }),
 
-  decidirLiquidacion: (id: string, accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
+  decidirLiquidacion: (
+    id: string,
+    accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR',
+    observaciones?: string,
+    devolverA?: number | null,
+    soportes: File[] = [],
+  ) =>
     pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/decidir`, {
       method: 'POST',
-      body: JSON.stringify({ accion, observaciones, devolverA: devolverA ?? undefined }),
+      body: cuerpoDeDecision(accion, observaciones, devolverA, soportes),
     }),
 
   /** El escalón que revisa corrige un documento; sin requisito, el acta (157). */

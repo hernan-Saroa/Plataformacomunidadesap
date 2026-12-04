@@ -11,6 +11,7 @@ import {
   TramiteModificacionDetalle,
 } from '../../types';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
+import { ElegirSoportes } from '../shared/ElegirSoportes';
 import { hoyEnBogota } from '../shared/fechas';
 import { faltantes, InfoAyuda, minimoCaracteres } from '../shared/InfoAyuda';
 import { CamposContratoPasado, camposQueFaltan, datosParaEnviar, fechasFueraDeOrden, seLePide } from './ContratoPasado';
@@ -62,6 +63,7 @@ export function RadicarModificacion({
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [cambios, setCambios] = useState<Record<string, CambioARadicar>>({});
   const [justificacion, setJustificacion] = useState('');
+  const [adicionales, setAdicionales] = useState<File[]>([]);
   const [origen, setOrigen] = useState<'PLATAFORMA' | 'PASADO'>('PLATAFORMA');
   const [valoresPasado, setValoresPasado] = useState<Record<string, string>>({});
   const [archivos, setArchivos] = useState<Record<string, File | null>>({});
@@ -161,6 +163,7 @@ export function RadicarModificacion({
           ...(pasado ? { datosContrato: datosParaEnviar(camposPasado, valoresPasado) } : {}),
         },
         Object.fromEntries(Object.entries(archivos).filter(([id, f]) => f && requisitos.some((r) => r.id === id))) as Record<string, File>,
+        adicionales,
       );
       toast.success(`Modificación radicada: ${tramite.radicado}`);
       onRadicada(tramite);
@@ -517,6 +520,17 @@ export function RadicarModificacion({
               onElegir={(f) => setArchivos((a) => ({ ...a, [r.id]: f }))}
             />
           ))}
+          {/* Lo que ninguna fila pide —una cotización, un concepto financiero—,
+              como «Adjuntar otros documentos» en la etapa 3 (MEJ-006 de QA, 04/12). */}
+          <div className="pt-1 space-y-1">
+            <p className="text-xs font-bold text-gray-600 m-0">Documentos adicionales</p>
+            <ElegirSoportes
+              archivos={adicionales}
+              onCambio={setAdicionales}
+              etiqueta="Añadir documentos adicionales (opcional)"
+              nombreAccesible="Documentos adicionales"
+            />
+          </div>
         </section>
       )}
 

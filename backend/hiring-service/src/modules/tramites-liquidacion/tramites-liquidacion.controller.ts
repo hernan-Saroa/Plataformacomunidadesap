@@ -216,9 +216,18 @@ export class TramitesLiquidacionController {
   }
 
   @Post('tramites-liquidacion/:id/decidir')
+  @UseInterceptors(AnyFilesInterceptor(CARGA))
+  @ApiConsumes('multipart/form-data', 'application/json')
   @ApiOperation({ summary: 'Aprobar o devolver (al que envió o a un escalón anterior) el escalón pendiente (liquidación)' })
-  decidir(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DecidirEnTramiteDto, @Req() req: any) {
-    return this.service.decidir(id, dto, getHiringAccess(req));
+  decidir(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DecidirEnTramiteDto,
+    @UploadedFiles() files: any[] = [],
+    @Req() req: any,
+  ) {
+    // Llega en JSON o, con soportes de la devolución (163), en multipart con
+    // los archivos en `files`.
+    return conArchivos(files ?? [], (soportes) => this.service.decidir(id, dto, getHiringAccess(req), soportes));
   }
 
   @Post('tramites-liquidacion/:id/correccion')

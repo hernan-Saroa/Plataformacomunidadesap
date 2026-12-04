@@ -777,8 +777,11 @@ export class TramitesLiquidacionService {
    * devolver al que envió la cierra —en la revisión vuelve al área, en el
    * visto bueno a quien ajusta el acta—. La liquidación no se niega.
    */
-  async decidir(id: string, dto: DecidirEnTramiteDto, acceso: HiringAccess) {
+  async decidir(id: string, dto: DecidirEnTramiteDto, acceso: HiringAccess, soportes: ArchivoSubido[] = []) {
     const observaciones = dto.observaciones?.trim() || null;
+    if (soportes.length && dto.accion === 'APROBAR') {
+      throw new BadRequestException('Aprobar no lleva soportes: se adjuntan al devolver o al negar');
+    }
     if (dto.accion === 'NEGAR') throw new BadRequestException('La liquidación no se niega: se devuelve o el área desiste');
     if (dto.accion === 'DEVOLVER' && !observaciones) throw new BadRequestException('Di qué hay que corregir para devolverla');
 
@@ -825,13 +828,19 @@ export class TramitesLiquidacionService {
       else if (tras.resultado === 'DEVUELTA') tramite.estado = ronda.fase === 'REVISION' ? 'DEVUELTA' : 'ACTA';
       await this.guardar(em, tramite);
       const devueltoA = tras.devueltoA ? ronda.escalones.find((e) => e.orden === tras.devueltoA)?.nombre : null;
+      const guardados = await this.guardarSoportes(em, tramite.id, soportes, acceso);
       await this.evento(
         em,
         tramite.id,
         dto.accion,
         acceso,
         observaciones,
-        { fase: ronda.fase, escalon: escalon.nombre, ...(devueltoA ? { devueltoA } : {}) },
+        {
+          fase: ronda.fase,
+          escalon: escalon.nombre,
+          ...(devueltoA ? { devueltoA } : {}),
+          ...(guardados.length ? { soportes: guardados.map((d) => ({ id: d.id, nombre: d.nombre })) } : {}),
+        },
         ronda.id,
         escalon.orden,
       );
@@ -1586,6 +1595,7 @@ export class TramitesLiquidacionService {
       nombre: d.nombre,
       archivoUrl: d.archivoUrl,
       archivoNombreOriginal: d.archivoNombreOriginal,
+      mimeType: d.archivoMimeType,
       version: d.version,
       vigente: d.vigente,
       subidoPor: d.subidoPor,
@@ -1631,6 +1641,36 @@ export class TramitesLiquidacionService {
         subidoPor: acceso.userName,
       }),
     );
+  }
+
+  /**
+   * Los soportes de una devolución o una negativa (163): cada uno es un
+   * documento suelto del trámite, no una versión de otro. El evento dice cuáles.
+   */
+  private async guardarSoportes(em: EntityManager, tramiteId: string, archivos: ArchivoSubido[], acceso: HiringAccess) {
+    const repo = em.getRepository(DocumentoTramiteLiquidacion);
+    const guardados: DocumentoTramiteLiquidacion[] = [];
+    for (const archivo of archivos) {
+      guardados.push(
+        await repo.save(
+          repo.create({
+            tramiteId,
+            clase: 'SOPORTE',
+            requisitoId: null,
+            nombre: archivo.originalname,
+            archivoUrl: `hiring/files/${archivo.filename}`,
+            archivoNombreOriginal: archivo.originalname,
+            archivoMimeType: archivo.mimetype,
+            archivoTamano: archivo.size,
+            hashSha256: archivo.hash,
+            version: 1,
+            vigente: true,
+            subidoPor: acceso.userName,
+          }),
+        ),
+      );
+    }
+    return guardados;
   }
 
   private evento(

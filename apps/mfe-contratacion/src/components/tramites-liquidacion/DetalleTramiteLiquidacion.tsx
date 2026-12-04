@@ -3,15 +3,16 @@ import { Ban, ExternalLink, Inbox, Lock, RotateCcw, Send, Stamp, Upload, X } fro
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
-import { DocumentoTramiteLiquidacion, TramiteLiquidacionDetalle } from '../../types';
+import { TramiteLiquidacionDetalle } from '../../types';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
-import { DocumentoVisible, VisorDocumento, documentoSePuedeVer, verODescargar } from '../shared/VisorDocumento';
+import { DocumentoVisible, VisorDocumento, verODescargar } from '../shared/VisorDocumento';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
 import { DatosContratoPasado } from '../tramites-modificacion/ContratoPasado';
 import { faltantes } from '../shared/InfoAyuda';
-import { AsignarPuestos, CorregirEnRevision, DecidirEscalon, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { AsignarPuestos, AvisoDeDevolucion, CorregirEnRevision, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
+import { DocumentosDelTramite } from '../tramites-cadena/DocumentosDelTramite';
 
 export const COLOR_ESTADO_LIQUIDACION: Record<string, string> = {
   RADICADA: 'bg-blue-50 text-blue-800 border-blue-200',
@@ -46,6 +47,9 @@ const NOMBRE_ACCION: Record<string, string> = {
   CORREO_SUPERVISOR: 'Correo al supervisor',
   DESISTIR: 'Desistió',
 };
+
+/** Lo que produce el trámite, con el nombre que se lee en Documentos. */
+const NOMBRES_DE_CLASE: Record<string, string> = { ACTA: 'Acta de liquidación', ACTA_FIRMADA: 'Acta firmada', PAZ_Y_SALVO: 'Soporte del paz y salvo', EVIDENCIA_SECOP: 'Evidencia en SECOP II' };
 
 const Tarjeta = ({ titulo, children }: { titulo: string; children: React.ReactNode }) => (
   <section className="bg-white border border-gray-200 rounded-xl px-4 py-4 space-y-2.5">
@@ -120,17 +124,12 @@ export function DetalleTramiteLiquidacion({
 
   const a = t.acciones;
   const cierre = t.clase === 'CIERRE';
-  const visible = (d: DocumentoTramiteLiquidacion): DocumentoVisible => ({
-    nombre: d.archivoNombreOriginal ?? d.nombre,
-    descargaUrl: d.archivoUrl,
-    detalle: `${d.subidoPor ?? ''} · ${momento(d.createdAt)}`,
-  });
-  // Un Excel se descarga directo: el visor no lo pinta (BUG-009 de QA, 03/12).
-  const ver = (d: DocumentoTramiteLiquidacion) => verODescargar(visible(d), setVisto);
-  const verbo = (d: DocumentoTramiteLiquidacion) => (documentoSePuedeVer(visible(d)) ? 'Ver' : 'Descargar');
 
-  const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
-    hacer(() => contratacionService.decidirLiquidacion(t.id, accion, observaciones, devolverA), accion === 'APROBAR' ? 'Aprobado' : 'Devuelta');
+  const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null, soportes: File[] = []) =>
+    hacer(
+      () => contratacionService.decidirLiquidacion(t.id, accion, observaciones, devolverA, soportes),
+      accion === 'APROBAR' ? 'Aprobado' : 'Devuelta',
+    );
 
   const devolverAlArea = async () => {
     const motivo = await dialogo.pedirMotivo({
@@ -201,7 +200,7 @@ export function DetalleTramiteLiquidacion({
     secopUrl: secop.secopUrl.trim() || undefined,
   });
 
-  const otrosDocumentos = t.documentos.filter((d) => d.clase !== 'REQUISITO');
+  const otrosDocumentos = t.documentos.filter((d) => d.clase !== 'REQUISITO' && d.clase !== 'SOPORTE');
   const viva = t.rondas.find((r) => r.estado === 'EN_CURSO');
   const pasado = !!t.contratoPasado;
   const algoMeToca =
@@ -290,6 +289,8 @@ export function DetalleTramiteLiquidacion({
         <section className="bg-white border-2 border-[#003DA5] rounded-xl px-4 py-4 space-y-3">
           <h3 className="text-[13px] font-extrabold text-[#003DA5] m-0">Te toca</h3>
 
+          <AvisoDeDevolucion eventos={t.eventos} documentos={t.documentos} onVer={(d) => verODescargar(d, setVisto)} />
+
           {(a.recibir || a.rechazar) && (
             <div className="space-y-2">
               <p className="text-[11.5px] text-slate-600 m-0">
@@ -330,7 +331,6 @@ export function DetalleTramiteLiquidacion({
               alQueEnvio={a.escalonPendiente.fase === 'REVISION' ? 'El área (vuelve a radicar)' : `Quien ajusta el acta${t.abogadoNombre ? ` (${t.abogadoNombre})` : ''}`}
               ocupado={ocupado}
               onDecidir={decidir}
-              pedirMotivoNegar={async () => null}
             />
           )}
 
@@ -460,38 +460,14 @@ export function DetalleTramiteLiquidacion({
       )}
 
       <Tarjeta titulo="Documentos">
-        {t.requisitos.map((r) => (
-          <div key={r.id} className="space-y-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[12px] font-semibold text-slate-800">{r.nombre}</span>
-              {r.obligatorio && <span className="text-[10px] font-bold text-red-700">obligatorio</span>}
-              {r.documento ? (
-                <button type="button" className="text-[11.5px] font-bold text-[#003DA5] hover:underline" onClick={() => ver(r.documento!)}>
-                  {verbo(r.documento)}{r.documento.version > 1 ? ` (versión ${r.documento.version})` : ''}
-                </button>
-              ) : (
-                <span className="text-[11px] text-slate-500">sin cargar</span>
-              )}
-            </div>
-            {a.corregirDocumentos && (
-              <ReemplazarDocumento
-                onSubir={(f) => hacer(() => contratacionService.subirDocumentoLiquidacion(t.id, r.id, f), 'Documento cargado')}
-                ocupado={ocupado}
-                id={r.id}
-              />
-            )}
-          </div>
-        ))}
-        {otrosDocumentos.length > 0 && (
-          <div className="pt-2 border-t border-gray-100 space-y-1">
-            {otrosDocumentos.map((d) => (
-              <div key={d.id} className={`flex items-center gap-2 ${d.vigente ? '' : 'opacity-60'}`}>
-                <span className="text-[12px] text-slate-700">{d.nombre}{d.version > 1 ? ` · versión ${d.version}` : ''}</span>
-                <button type="button" className="text-[11.5px] font-bold text-[#003DA5] hover:underline" onClick={() => ver(d)}>{verbo(d)}</button>
-              </div>
-            ))}
-          </div>
-        )}
+        <DocumentosDelTramite
+          requisitos={t.requisitos}
+          documentos={t.documentos}
+          nombresDeClase={NOMBRES_DE_CLASE}
+          puedeCargar={!!a.corregirDocumentos && !ocupado}
+          onSubir={(requisitoId, f) => hacer(() => contratacionService.subirDocumentoLiquidacion(t.id, requisitoId, f), 'Documento cargado')}
+          onVer={(d) => verODescargar(d, setVisto)}
+        />
       </Tarjeta>
 
       {t.rondas.length > 0 && (
@@ -501,14 +477,7 @@ export function DetalleTramiteLiquidacion({
       )}
 
       <Tarjeta titulo="Historial">
-        {t.eventos.map((e) => (
-          <div key={e.id}>
-            <p className="text-[11.5px] text-slate-700 m-0">
-              <strong>{e.por}</strong> · {NOMBRE_ACCION[e.accion] ?? e.accion} · <span className="text-slate-500">{momento(e.at)}</span>
-            </p>
-            {e.observaciones && <p className="text-[11.5px] text-slate-600 m-0 pl-3 whitespace-pre-line">{e.observaciones}</p>}
-          </div>
-        ))}
+        <HistorialDelTramite eventos={t.eventos} nombres={NOMBRE_ACCION} documentos={t.documentos} onVer={(d) => verODescargar(d, setVisto)} />
       </Tarjeta>
 
       {a.desistir && (
@@ -519,21 +488,6 @@ export function DetalleTramiteLiquidacion({
 
       <VisorDocumento documento={visto} onClose={() => setVisto(null)} />
       {dialogo.elemento}
-    </div>
-  );
-}
-
-/** Cargar o reemplazar un documento requerido, mientras el área puede corregir. */
-function ReemplazarDocumento({ onSubir, ocupado, id }: { onSubir: (f: File) => void; ocupado: boolean; id: string }) {
-  const [archivo, setArchivo] = useState<File | null>(null);
-  return (
-    <div className="flex items-end gap-2 flex-wrap pl-3">
-      <SelectorArchivo etiqueta="Cargar otra versión" archivo={archivo} onElegir={setArchivo} obligatorio={false} id={`liq-reemplazo-${id}`} />
-      {archivo && (
-        <BotonSecundario icono={<Upload className="w-3.5 h-3.5" />} disabled={ocupado} onClick={() => { onSubir(archivo); setArchivo(null); }}>
-          Subir
-        </BotonSecundario>
-      )}
     </div>
   );
 }
