@@ -73,7 +73,22 @@ export function validarDatosPasado(
         datos[campo.codigo] = texto.slice(0, campo.tipo === 'PARRAFO' ? 4000 : 500);
     }
   }
+  const problemaDeFechas = fechasFueraDeOrden(campos, datos);
+  if (problemaDeFechas) problemas.push(problemaDeFechas);
   return { datos, problemas };
+}
+
+/**
+ * Un contrato no termina antes de firmarse. Los dos campos son de la siembra
+ * de la 156 y su código no cambia; si uno está apagado o vacío no hay nada que
+ * comparar. Las fechas van como AAAA-MM-DD, así que se comparan como texto.
+ */
+function fechasFueraDeOrden(campos: CampoPasado[], datos: Record<string, string | number>): string | null {
+  const firma = datos.fecha_suscripcion;
+  const fin = datos.fecha_terminacion;
+  if (typeof firma !== 'string' || typeof fin !== 'string' || fin >= firma) return null;
+  const etiqueta = (codigo: string) => campos.find((c) => c.codigo === codigo)?.etiqueta.toLowerCase() ?? codigo;
+  return `La ${etiqueta('fecha_terminacion')} no puede ser anterior a la ${etiqueta('fecha_suscripcion')}`;
 }
 
 /** minúsculas, sin tildes y con guiones bajos: el código de un campo nuevo. */
