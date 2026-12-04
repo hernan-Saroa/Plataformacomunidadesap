@@ -349,7 +349,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
                   )
                 }
               >
-                Perfeccionar
+                Enviar minuta definitiva
               </Boton>
             </div>
           )}
