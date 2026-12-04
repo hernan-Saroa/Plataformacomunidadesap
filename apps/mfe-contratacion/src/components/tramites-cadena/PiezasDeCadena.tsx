@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowUpDown, Ban, Check, ClipboardCheck, Paperclip, PencilLine, RotateCcw, Undo2, Upload, UserCheck } from 'lucide-react';
+import { ArrowUpDown, Ban, Check, ClipboardCheck, Inbox, Paperclip, PencilLine, RotateCcw, Undo2, Upload, UserCheck } from 'lucide-react';
 
 import { AccionModificacion, ParaAsignarTramite, PuestoOcupado, RondaDeTramite } from '../../types';
 import { Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
@@ -402,6 +402,90 @@ export function AvisoDeDevolucion({
       ) : null}
       <SoportesDelEvento evento={e} documentos={documentos} onVer={onVer} />
       <p className="text-[10.5px] text-amber-700 m-0 tabular-nums">{momento(e.at)}</p>
+    </div>
+  );
+}
+
+// ------------------------------------------------- notificación recibida --
+
+/**
+ * «Dar por recibida» la notificación de un contrato pasado, en línea: una nota
+ * para el área y, si se quiere, evidencias de lo que se tramitó por fuera
+ * (el otrosí firmado, el acta, la publicación…). Nada de eso es obligatorio.
+ * `junto` va al lado del botón mientras el formulario está cerrado (el
+ * «Proceso no válido»).
+ */
+export function DarPorRecibida({
+  ocupado,
+  onRecibir,
+  junto,
+}: {
+  ocupado: boolean;
+  onRecibir: (nota: string | undefined, evidencias: File[]) => void;
+  junto?: React.ReactNode;
+}) {
+  const [abierto, setAbierto] = useState(false);
+  const [nota, setNota] = useState('');
+  const [evidencias, setEvidencias] = useState<File[]>([]);
+
+  if (!abierto) {
+    return (
+      <div className="flex items-center gap-2 flex-wrap">
+        <Boton
+          icono={<Inbox className="w-3.5 h-3.5" />}
+          disabled={ocupado}
+          onClick={() => {
+            setNota('');
+            setEvidencias([]);
+            setAbierto(true);
+          }}
+        >
+          Dar por recibida
+        </Boton>
+        {junto}
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-[#003DA5]/25 bg-white px-4 py-3.5 space-y-2.5">
+      <p className="text-[12.5px] font-bold text-[#00307f] m-0">Dar por recibida</p>
+      <p className="text-[11px] text-slate-500 m-0">El trámite sigue por fuera de la plataforma; aquí queda el registro.</p>
+      <textarea
+        rows={3}
+        value={nota}
+        onChange={(e) => setNota(e.target.value)}
+        placeholder="Nota para el área (opcional)"
+        aria-label="Nota para el área"
+        className={campo}
+      />
+      <ElegirSoportes
+        archivos={evidencias}
+        onCambio={setEvidencias}
+        etiqueta="Adjuntar evidencias (opcional)"
+        nombreAccesible="Evidencias de lo tramitado por fuera"
+      />
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          className={primario}
+          disabled={ocupado}
+          onClick={() => {
+            onRecibir(nota.trim() || undefined, evidencias);
+            setAbierto(false);
+          }}
+        >
+          <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
+          Confirmar
+        </button>
+        <button
+          type="button"
+          onClick={() => setAbierto(false)}
+          className="text-[11.5px] font-bold text-slate-500 hover:text-slate-700 py-1"
+        >
+          Cancelar
+        </button>
+      </div>
     </div>
   );
 }

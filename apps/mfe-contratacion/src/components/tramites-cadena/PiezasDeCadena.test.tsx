@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import { AsignarPuestos, DecidirEscalon, devolucionPendiente, EventoDeTramite, HistorialDelTramite } from './PiezasDeCadena';
+import { AsignarPuestos, DarPorRecibida, DecidirEscalon, devolucionPendiente, EventoDeTramite, HistorialDelTramite } from './PiezasDeCadena';
 
 /**
  * Las piezas de las cadenas en los trámites (157): los puestos y los destinos
@@ -147,5 +147,28 @@ describe('AsignarPuestos', () => {
       { puestoId: 'p-abogado', usuarioId: 'u1' },
       { puestoId: 'p-lider', usuarioId: 'u2' },
     ]);
+  });
+});
+
+/** La notificación de un contrato pasado se da por recibida con evidencias opcionales. */
+describe('DarPorRecibida', () => {
+  it('se confirma sin nota ni evidencias', async () => {
+    const onRecibir = vi.fn();
+    render(<DarPorRecibida ocupado={false} onRecibir={onRecibir} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Dar por recibida' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+    expect(onRecibir).toHaveBeenCalledWith(undefined, []);
+  });
+
+  it('lleva la nota y las evidencias que se adjunten', async () => {
+    const onRecibir = vi.fn();
+    render(<DarPorRecibida ocupado={false} onRecibir={onRecibir} junto={<button type="button">Proceso no válido</button>} />);
+    expect(screen.getByRole('button', { name: 'Proceso no válido' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Dar por recibida' }));
+    await userEvent.type(screen.getByLabelText('Nota para el área'), 'Tramitada por fuera');
+    const otrosi = new File(['x'], 'otrosi-firmado.pdf', { type: 'application/pdf' });
+    await userEvent.upload(screen.getByLabelText('Evidencias de lo tramitado por fuera'), otrosi);
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+    expect(onRecibir).toHaveBeenCalledWith('Tramitada por fuera', [otrosi]);
   });
 });

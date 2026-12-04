@@ -739,7 +739,11 @@ export class TramitesModificacionService {
     return guardados;
   }
 
-  async recibir(id: string, dto: RecibirNotificacionDto, acceso: HiringAccess) {
+  /**
+   * Dar por recibida la notificación de un contrato pasado. Las evidencias de
+   * lo tramitado por fuera son opcionales: quedan como soportes del evento.
+   */
+  async recibir(id: string, dto: RecibirNotificacionDto, acceso: HiringAccess, evidencias: ArchivoSubido[] = []) {
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       await this.exigirAccion(acceso, 'decidir', 'Da por recibida una notificación quien asigna las modificaciones');
@@ -753,7 +757,15 @@ export class TramitesModificacionService {
       tramite.recibidaPor = acceso.userName;
       tramite.recibidaAt = new Date();
       await this.guardar(em, tramite);
-      await this.evento(em, tramite.id, 'RECIBIR', acceso, tramite.notaRecibido);
+      const guardados = await this.guardarSoportes(em, tramite.id, evidencias, acceso);
+      await this.evento(
+        em,
+        tramite.id,
+        'RECIBIR',
+        acceso,
+        tramite.notaRecibido,
+        guardados.length ? { soportes: guardados.map((d) => ({ id: d.id, nombre: d.nombre })) } : {},
+      );
     });
 
     const tramite = await this.exigirTramite(this.dataSource.manager, id);

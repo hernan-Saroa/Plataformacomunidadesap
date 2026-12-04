@@ -192,9 +192,19 @@ export class TramitesLiquidacionController {
   }
 
   @Post('tramites-liquidacion/:id/recibir')
-  @ApiOperation({ summary: 'Dar por recibida la liquidación o el cierre de un contrato pasado' })
-  recibirPasado(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RecibirLiquidacionPasadoDto, @Req() req: any) {
-    return this.service.recibirPasado(id, dto, getHiringAccess(req));
+  @UseInterceptors(AnyFilesInterceptor(CARGA))
+  @ApiConsumes('multipart/form-data', 'application/json')
+  @ApiOperation({
+    summary: 'Dar por recibida la liquidación o el cierre de un contrato pasado',
+    description: 'Llega en JSON o, con evidencias opcionales de lo tramitado por fuera, en multipart con los archivos en `files`.',
+  })
+  recibirPasado(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RecibirLiquidacionPasadoDto,
+    @UploadedFiles() files: any[] = [],
+    @Req() req: any,
+  ) {
+    return conArchivos(files ?? [], (evidencias) => this.service.recibirPasado(id, dto, getHiringAccess(req), evidencias));
   }
 
   @Post('tramites-liquidacion/:id/no-valida')

@@ -621,8 +621,11 @@ export class TramitesLiquidacionService {
     return this.detalle(id, acceso);
   }
 
-  /** Contratación da por recibida la notificación de un contrato pasado y la tramita por fuera. */
-  async recibirPasado(id: string, dto: RecibirLiquidacionPasadoDto, acceso: HiringAccess) {
+  /**
+   * Contratación da por recibida la notificación de un contrato pasado y la
+   * tramita por fuera. Las evidencias son opcionales: soportes del evento.
+   */
+  async recibirPasado(id: string, dto: RecibirLiquidacionPasadoDto, acceso: HiringAccess, evidencias: ArchivoSubido[] = []) {
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirPasadoPendiente(em, id, acceso);
       if (tramite.clase === 'CIERRE') {
@@ -633,7 +636,15 @@ export class TramitesLiquidacionService {
       tramite.recibidaPor = acceso.userName;
       tramite.recibidaAt = new Date();
       await this.guardar(em, tramite);
-      await this.evento(em, tramite.id, 'RECIBIR', acceso, tramite.notaRecibido);
+      const guardados = await this.guardarSoportes(em, tramite.id, evidencias, acceso);
+      await this.evento(
+        em,
+        tramite.id,
+        'RECIBIR',
+        acceso,
+        tramite.notaRecibido,
+        guardados.length ? { soportes: guardados.map((d) => ({ id: d.id, nombre: d.nombre })) } : {},
+      );
     });
     const tramite = await this.exigirTramite(this.dataSource.manager, id);
     await this.avisarA(
