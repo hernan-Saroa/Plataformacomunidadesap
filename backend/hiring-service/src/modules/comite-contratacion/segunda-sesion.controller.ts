@@ -79,6 +79,71 @@ export class SegundaSesionController {
     }
   }
 
+  @Post('estudio-previo/:codigo/incorporar')
+  @ApiOperation({
+    summary: 'Incorporar tal cual un documento del estudio previo al pliego definitivo',
+    description:
+      'La fila apunta al mismo documento de la 3.1: no se copia ni se duplica en el expediente (AJU-007).',
+  })
+  incorporarDelEstudioPrevio(
+    @Param('id', ParseUUIDPipe) procesoId: string,
+    @Param('codigo') codigo: string,
+    @Req() req: any,
+  ) {
+    return this.service.incorporarDelEstudioPrevio(procesoId, codigo, getHiringAccess(req));
+  }
+
+  @Post('estudio-previo/:codigo/version')
+  @UseInterceptors(
+    FileInterceptor(
+      'file',
+      opcionesDeCarga(MIME_DOCUMENTOS, 'Los documentos del proceso se cargan en PDF, Word o Excel'),
+    ),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Cargar una versión nueva de un documento del estudio previo para el pliego definitivo',
+    description:
+      'Queda enlazada al documento original de la 3.1, que no cambia. Exige `observacion` (qué cambió). La versión anterior del pliego queda en el historial (AJU-007).',
+  })
+  async versionDelEstudioPrevio(
+    @Param('id', ParseUUIDPipe) procesoId: string,
+    @Param('codigo') codigo: string,
+    @UploadedFile() file: any,
+    @Body('observacion') observacion: string | undefined,
+    @Req() req: any,
+  ) {
+    if (!file) throw new BadRequestException('Adjunta la versión nueva del documento');
+
+    const ruta = join(STORAGE_PATH, file.filename);
+    try {
+      return await this.service.versionDelEstudioPrevio(
+        procesoId,
+        codigo,
+        file,
+        await sha256Archivo(ruta),
+        observacion,
+        getHiringAccess(req),
+      );
+    } catch (error) {
+      await unlink(ruta).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  @Post('estudio-previo/:codigo/quitar')
+  @ApiOperation({
+    summary: 'Quitar del pliego definitivo un documento del estudio previo',
+    description: 'No borra nada: queda en el historial y el documento de la 3.1 sigue donde estaba.',
+  })
+  quitarDelEstudioPrevio(
+    @Param('id', ParseUUIDPipe) procesoId: string,
+    @Param('codigo') codigo: string,
+    @Req() req: any,
+  ) {
+    return this.service.quitarDelEstudioPrevio(procesoId, codigo, getHiringAccess(req));
+  }
+
   @Post('enviar')
   @ApiOperation({
     summary: 'Enviar el pliego definitivo a revisión',

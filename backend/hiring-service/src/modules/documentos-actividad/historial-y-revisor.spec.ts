@@ -2,6 +2,7 @@ import { ConflictException } from '@nestjs/common';
 
 import { DocumentosActividadService } from './documentos-actividad.service';
 import { Documento } from '../../entities/documento.entity';
+import { DocumentoPliegoDefinitivo } from '../../entities/documento-pliego-definitivo.entity';
 import { DocumentoProceso } from '../../entities/documento-proceso.entity';
 import { Expediente } from '../../entities/expediente.entity';
 import { ProcesoActividad } from '../../entities/proceso-actividad.entity';
@@ -70,6 +71,7 @@ function montar() {
     [ProcesoActividad, { findOne: async () => ({ id: 'pa-1' }) }],
     [Revision, { find: async () => revisiones }],
   ]);
+  repos.set(DocumentoPliegoDefinitivo, { find: async () => [] });
   const em = { getRepository: (entidad: any) => repos.get(entidad) };
   const service = new DocumentosActividadService({ manager: em } as never, {} as never);
   Object.assign(service as any, {
@@ -119,6 +121,7 @@ describe('lista de documentos · historial y observaciones del revisor', () => {
         { createQueryBuilder: () => ({ where: () => ({ getCount: async () => 1 }) }) },
       ],
     ]);
+    repos.set(DocumentoPliegoDefinitivo, { find: async () => [] });
     const em = { getRepository: (entidad: any) => repos.get(entidad) };
     const service = new DocumentosActividadService(
       { transaction: async (cb: any) => cb(em) } as never,

@@ -289,7 +289,7 @@ describe('HU EFDS-1155 · recepción de ofertas (actividad 6.1)', () => {
 
     it('da la actividad 6.1 por cumplida al cerrar', async () => {
       const proceso = await abrirYVencer();
-      await ofertas.cerrar(proceso.id, gestor);
+      await ofertas.cerrar(proceso.id, gestor, 'No se recibió ninguna oferta dentro del plazo');
 
       const [fila] = await dataSource.query(
         `SELECT estado FROM hiring.proceso_actividades WHERE proceso_id = $1 AND numeral = '6.1'`,
@@ -337,15 +337,21 @@ describe('HU EFDS-1155 · recepción de ofertas (actividad 6.1)', () => {
       expect(segundo.oferentes).toHaveLength(1);
     });
 
-    it('cierra también una recepción sin ofertas', async () => {
+    it('cierra también una recepción sin ofertas, con su justificación (AJU-008)', async () => {
       const proceso = await abrirYVencer();
 
-      const estado = await ofertas.cerrar(proceso.id, gestor);
+      // Sin ofertas, cerrar exige decir por qué: casi siempre es un olvido.
+      await expect(ofertas.cerrar(proceso.id, gestor)).rejects.toThrow(/explica por qué/i);
+      await expect(ofertas.cerrar(proceso.id, gestor, 'corto')).rejects.toThrow(/explica por qué/i);
+      expect((await ofertas.estado(proceso.id)).recepcion!.estado).toBe('ABIERTA');
+
+      const estado = await ofertas.cerrar(proceso.id, gestor, 'No se recibió ninguna oferta dentro del plazo');
 
       // Que no llegara ninguna oferta es el hecho que hay que registrar;
       // declarar desierto el proceso es otra historia.
       expect(estado.listaPublicada).toBe(true);
       expect(estado.oferentes).toHaveLength(0);
+      expect(estado.recepcion!.justificacionCierre).toBe('No se recibió ninguna oferta dentro del plazo');
     });
 
     it('con la lista publicada no admite nuevas ofertas ni retiros', async () => {
@@ -363,7 +369,7 @@ describe('HU EFDS-1155 · recepción de ofertas (actividad 6.1)', () => {
 
     it('no deja mover el plazo de una recepción cerrada', async () => {
       const proceso = await abrirYVencer();
-      await ofertas.cerrar(proceso.id, gestor);
+      await ofertas.cerrar(proceso.id, gestor, 'No se recibió ninguna oferta dentro del plazo');
 
       await expect(
         ofertas.fijarPlazo(proceso.id, { vencimiento: `${hoy()}T23:00:00-05:00` }, gestor),

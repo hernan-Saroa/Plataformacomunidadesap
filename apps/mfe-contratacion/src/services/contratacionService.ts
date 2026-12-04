@@ -462,6 +462,9 @@ export const contratacionService = {
       numero: string;
       valor: number;
       fechaExpedicion: string;
+      /** Solo si el prefijo del rubro no es C ni A (AJU-004). */
+      tipoRubro?: string;
+      justificacionTipoRubro?: string;
       firma?: EvidenciaFirmaOtp;
       /** En falso queda cargado sin enviar la 4.2, para agregar otros (152). */
       enviar?: boolean;
@@ -474,6 +477,8 @@ export const contratacionService = {
     cuerpo.append('numero', datos.numero);
     cuerpo.append('valor', String(datos.valor));
     cuerpo.append('fechaExpedicion', datos.fechaExpedicion);
+    if (datos.tipoRubro) cuerpo.append('tipoRubro', datos.tipoRubro);
+    if (datos.justificacionTipoRubro) cuerpo.append('justificacionTipoRubro', datos.justificacionTipoRubro);
     if (datos.enviar !== undefined) cuerpo.append('enviar', String(datos.enviar));
     if (datos.firma) cuerpo.append('firma', JSON.stringify(datos.firma));
     return pedir<Cdp>(`/procesos/${procesoId}/cdp/cargue`, { method: 'POST', body: cuerpo });
@@ -491,6 +496,9 @@ export const contratacionService = {
       numero: string;
       valor: number;
       fechaExpedicion: string;
+      /** Solo si el prefijo del rubro no es C ni A (AJU-004). */
+      tipoRubro?: string;
+      justificacionTipoRubro?: string;
       firma?: EvidenciaFirmaOtp;
       enviar?: boolean;
     },
@@ -502,6 +510,8 @@ export const contratacionService = {
     cuerpo.append('numero', datos.numero);
     cuerpo.append('valor', String(datos.valor));
     cuerpo.append('fechaExpedicion', datos.fechaExpedicion);
+    if (datos.tipoRubro) cuerpo.append('tipoRubro', datos.tipoRubro);
+    if (datos.justificacionTipoRubro) cuerpo.append('justificacionTipoRubro', datos.justificacionTipoRubro);
     if (datos.enviar !== undefined) cuerpo.append('enviar', String(datos.enviar));
     if (datos.firma) cuerpo.append('firma', JSON.stringify(datos.firma));
     return pedir<Cdp>(`/procesos/${procesoId}/cdp/cargue/${cdpId}`, { method: 'PUT', body: cuerpo });
@@ -532,7 +542,15 @@ export const contratacionService = {
    */
   registrarCdpDesdeElEstudioPrevio: (
     procesoId: string,
-    datos: { numero: string; valor: number; rubro: string; fechaExpedicion: string; cdpId?: string },
+    datos: {
+      numero: string;
+      valor: number;
+      rubro: string;
+      fechaExpedicion: string;
+      cdpId?: string;
+      tipoRubro?: string;
+      justificacionTipoRubro?: string;
+    },
     archivo: File | null,
   ) => {
     const cuerpo = new FormData();
@@ -542,6 +560,8 @@ export const contratacionService = {
     cuerpo.append('valor', String(datos.valor));
     cuerpo.append('rubro', datos.rubro);
     cuerpo.append('fechaExpedicion', datos.fechaExpedicion);
+    if (datos.tipoRubro) cuerpo.append('tipoRubro', datos.tipoRubro);
+    if (datos.justificacionTipoRubro) cuerpo.append('justificacionTipoRubro', datos.justificacionTipoRubro);
     return pedir<CdpDelEstudioPrevio>(`/procesos/${procesoId}/estudio-previo/cdp/registro`, {
       method: 'POST',
       body: cuerpo,
@@ -718,8 +738,12 @@ export const contratacionService = {
     pedir<EstadoOfertas>(`/procesos/${procesoId}/ofertas/${oferenteId}`, { method: 'DELETE' }),
 
   /** Cierra la recepción al vencimiento y con ello publica la lista. */
-  cerrarRecepcion: (procesoId: string) =>
-    pedir<EstadoOfertas>(`/procesos/${procesoId}/ofertas/cerrar`, { method: 'POST' }),
+  /** Sin ofertas exige la justificación (AJU-008); con ofertas no hace falta. */
+  cerrarRecepcion: (procesoId: string, justificacion?: string) =>
+    pedir<EstadoOfertas>(`/procesos/${procesoId}/ofertas/cerrar`, {
+      method: 'POST',
+      body: JSON.stringify(justificacion ? { justificacion } : {}),
+    }),
 
   // -------------------------- etapa 6 · comité evaluador (6.2) --------------
 
@@ -1089,6 +1113,27 @@ export const contratacionService = {
     pedir<EstadoSegundaSesion>(
       `/procesos/${procesoId}/segunda-sesion-comite/documentos/${encodeURIComponent(codigo)}`,
       { method: 'POST', body: conArchivo({}, archivo) },
+    ),
+
+  /** Lleva tal cual al pliego definitivo un documento del estudio previo (AJU-007). */
+  incorporarDelEstudioPrevio: (procesoId: string, codigo: string) =>
+    pedir<EstadoSegundaSesion>(
+      `/procesos/${procesoId}/segunda-sesion-comite/estudio-previo/${encodeURIComponent(codigo)}/incorporar`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
+  /** Versión nueva de un documento del estudio previo, enlazada al original (AJU-007). */
+  versionDelEstudioPrevio: (procesoId: string, codigo: string, archivo: File, observacion: string) =>
+    pedir<EstadoSegundaSesion>(
+      `/procesos/${procesoId}/segunda-sesion-comite/estudio-previo/${encodeURIComponent(codigo)}/version`,
+      { method: 'POST', body: conArchivo({ observacion }, archivo) },
+    ),
+
+  /** Saca del pliego definitivo un documento del estudio previo; queda en el historial. */
+  quitarDelEstudioPrevio: (procesoId: string, codigo: string) =>
+    pedir<EstadoSegundaSesion>(
+      `/procesos/${procesoId}/segunda-sesion-comite/estudio-previo/${encodeURIComponent(codigo)}/quitar`,
+      { method: 'POST', body: JSON.stringify({}) },
     ),
 
   /** Envía el pliego definitivo a su cadena: lo hace quien ocupa el puesto de la 5.6.1. */
