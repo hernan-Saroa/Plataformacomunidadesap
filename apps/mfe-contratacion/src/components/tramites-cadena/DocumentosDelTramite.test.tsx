@@ -41,6 +41,33 @@ describe('DocumentosDelTramite', () => {
     expect(screen.queryByRole('button', { name: 'Subir' })).not.toBeInTheDocument();
   });
 
+  it('añade documentos adicionales y solo ofrece retirar los que uno cargó (MEJ-006)', async () => {
+    const onAdjuntar = vi.fn().mockResolvedValue(undefined);
+    const onRetirar = vi.fn().mockResolvedValue(undefined);
+    render(
+      <DocumentosDelTramite
+        requisitos={[]}
+        documentos={[
+          { ...doc('c1', 'OTRO', 1, true), retirable: true },
+          { ...doc('c2', 'OTRO', 1, true), retirable: false },
+        ]}
+        nombresDeClase={{}}
+        puedeCargar={false}
+        onSubir={vi.fn()}
+        onVer={() => undefined}
+        adicionales={{ puede: true, onAdjuntar, onRetirar }}
+      />,
+    );
+    expect(screen.getByText('Otros documentos adjuntos')).toBeInTheDocument();
+    expect(screen.getAllByTitle('Retirar del expediente')).toHaveLength(1);
+    await userEvent.click(screen.getByTitle('Retirar del expediente'));
+    expect(onRetirar).toHaveBeenCalledWith('c1');
+
+    const cotizacion = new File(['x'], 'cotizacion.pdf', { type: 'application/pdf' });
+    await userEvent.upload(screen.getByLabelText('Documentos adicionales'), [cotizacion]);
+    expect(onAdjuntar).toHaveBeenCalledWith([cotizacion]);
+  });
+
   it('la minuta muestra la versión vigente y el historial empieza por la más reciente (MEJ-010)', async () => {
     render(
       <DocumentosDelTramite

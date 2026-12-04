@@ -5082,6 +5082,8 @@ export interface TramiteModificacionResumen {
 export interface DocumentoTramiteModificacion {
   id: string;
   clase: 'REQUISITO' | 'MINUTA' | 'MINUTA_FIRMADA' | 'EVIDENCIA_SECOP' | 'OTRO' | 'SOPORTE';
+  /** Solo en un adicional (OTRO): si quien mira lo puede retirar, porque lo cargó (MEJ-006). */
+  retirable?: boolean;
   requisitoId: string | null;
   nombre: string;
   archivoUrl: string;
@@ -5152,6 +5154,8 @@ export interface TramiteModificacionDetalle extends TramiteModificacionResumen {
     pideRp: boolean;
     publicar: boolean;
     desistir: boolean;
+    /** Adjuntar documentos adicionales: quien participa, con el trámite en curso (MEJ-006). */
+    adjuntar?: boolean;
   };
 }
 

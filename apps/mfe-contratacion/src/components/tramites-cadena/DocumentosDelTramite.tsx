@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { FileText } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { FileText, Plus, Trash2 } from 'lucide-react';
 
 import { DocumentoDeLaActividad, VersionSustituida } from '../../types';
 import { AccionesArchivo, FilaDocumento, HistorialDeVersiones } from '../shared/ListaDeDocumentos';
@@ -88,6 +88,7 @@ export function DocumentosDelTramite({
   puedeCargar,
   onSubir,
   onVer,
+  adicionales,
 }: {
   requisitos: RequisitoDeTramite[];
   documentos: DocumentoDeTramite[];
@@ -96,8 +97,35 @@ export function DocumentosDelTramite({
   puedeCargar: boolean;
   onSubir: (requisitoId: string, archivo: File) => Promise<unknown>;
   onVer: (d: DocumentoVisible) => void;
+  /**
+   * Los documentos adicionales, los que ninguna fila pide (MEJ-006 de QA,
+   * 04/12): como «Adjuntar otros documentos» en las actividades. Sin esto el
+   * trámite no los ofrece.
+   */
+  adicionales?: {
+    puede: boolean;
+    onAdjuntar: (archivos: File[]) => Promise<unknown>;
+    onRetirar: (documentoId: string) => Promise<unknown>;
+  };
 }) {
   const [subiendo, setSubiendo] = useState<string | null>(null);
+  const inputAdicional = useRef<HTMLInputElement>(null);
+  const adjuntar = async (archivos: File[]) => {
+    setSubiendo('adicional');
+    try {
+      await adicionales!.onAdjuntar(archivos);
+    } finally {
+      setSubiendo(null);
+    }
+  };
+  const retirar = async (documentoId: string) => {
+    setSubiendo(documentoId);
+    try {
+      await adicionales!.onRetirar(documentoId);
+    } finally {
+      setSubiendo(null);
+    }
+  };
   const subir = async (requisitoId: string, archivo: File) => {
     setSubiendo(requisitoId);
     try {
@@ -107,7 +135,8 @@ export function DocumentosDelTramite({
     }
   };
 
-  const producidos = documentos.filter((d) => d.clase !== 'REQUISITO' && d.clase !== 'SOPORTE');
+  const producidos = documentos.filter((d) => !['REQUISITO', 'SOPORTE', 'OTRO'].includes(d.clase));
+  const otros = documentos.filter((d) => d.clase === 'OTRO' && d.vigente);
   const clases = [...new Set(producidos.map((d) => d.clase))];
 
   return (
@@ -161,6 +190,69 @@ export function DocumentosDelTramite({
           </div>
         );
       })}
+
+      {otros.length > 0 && (
+        <div className="space-y-1.5 pt-1">
+          <p className="text-[11px] font-bold text-slate-500 m-0">Otros documentos adjuntos</p>
+          {otros.map((d) => (
+            <div key={d.id} className="flex items-center gap-2.5 rounded-lg border border-gray-200 bg-white px-3 py-2">
+              <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[11.5px] font-semibold text-slate-800 m-0 truncate">{d.archivoNombreOriginal ?? d.nombre}</p>
+                <p className="text-[10.5px] text-slate-500 m-0 tabular-nums">
+                  {dia(d.createdAt)}
+                  {d.subidoPor ? <> · <NombrePersona correo={d.subidoPor} /></> : null}
+                </p>
+              </div>
+              <AccionesArchivo
+                nombre={d.archivoNombreOriginal ?? d.nombre}
+                descargaUrl={d.archivoUrl}
+                mimeType={d.mimeType}
+                detalle={d.subidoPor ?? undefined}
+                onVer={onVer}
+              />
+              {adicionales?.puede && d.retirable && (
+                <button
+                  type="button"
+                  disabled={subiendo !== null}
+                  onClick={() => retirar(d.id)}
+                  title="Retirar del expediente"
+                  className="shrink-0 p-1 rounded-md text-slate-400 hover:text-amber-700 hover:bg-amber-50 disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {adicionales?.puede && (
+        <div className="pt-0.5">
+          <input
+            ref={inputAdicional}
+            type="file"
+            multiple
+            className="hidden"
+            accept=".pdf,.doc,.docx,.xls,.xlsx"
+            aria-label="Documentos adicionales"
+            onChange={(e) => {
+              const elegidos = Array.from(e.target.files ?? []);
+              e.target.value = '';
+              if (elegidos.length) adjuntar(elegidos);
+            }}
+          />
+          <button
+            type="button"
+            disabled={subiendo !== null}
+            onClick={() => inputAdicional.current?.click()}
+            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-500 hover:text-[#003DA5] transition-colors disabled:opacity-50"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            {subiendo === 'adicional' ? 'Cargando…' : 'Añadir documentos adicionales'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

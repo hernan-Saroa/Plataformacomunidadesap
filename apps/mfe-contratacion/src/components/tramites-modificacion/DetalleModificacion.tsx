@@ -48,6 +48,8 @@ const NOMBRE_ACCION: Record<string, string> = {
   PUBLICAR: 'Cargó la publicación en SECOP',
   CORREO_SUPERVISOR: 'Correo al supervisor',
   DESISTIR: 'Desistió',
+  ADJUNTAR: 'Adjuntó documentos adicionales',
+  RETIRAR_ADICIONAL: 'Retiró un documento adicional',
 };
 
 /** Lo que produce el trámite, con el nombre que se lee en Documentos. */
@@ -426,6 +428,15 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
           puedeCargar={!!a.corregirDocumentos && !ocupado}
           onSubir={(requisitoId, f) => hacer(() => contratacionService.subirDocumentoModificacion(t.id, requisitoId, f), 'Documento cargado')}
           onVer={(d) => verODescargar(d, setVisto)}
+          adicionales={{
+            puede: !!a.adjuntar,
+            onAdjuntar: (archivos) =>
+              hacer(
+                () => contratacionService.adjuntarAdicionalesModificacion(t.id, archivos),
+                archivos.length === 1 ? 'Documento adjuntado' : `${archivos.length} documentos adjuntados`,
+              ),
+            onRetirar: (documentoId) => hacer(() => contratacionService.retirarAdicionalModificacion(t.id, documentoId), 'Documento retirado'),
+          }}
         />
       </Tarjeta>
 

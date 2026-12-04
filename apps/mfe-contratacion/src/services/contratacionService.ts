@@ -2587,12 +2587,24 @@ export const contratacionService = {
   tramiteModificacion: (id: string) => pedir<TramiteModificacionDetalle>(`/modificaciones/${id}`),
 
   /** Radica: los datos como JSON y un archivo por documento, con el id del requisito como campo. */
-  radicarModificacion: (datos: RadicarModificacion, documentos: Record<string, File>) => {
+  /** Los adicionales (MEJ-006) van en el campo `adicional`, sin requisito. */
+  radicarModificacion: (datos: RadicarModificacion, documentos: Record<string, File>, adicionales: File[] = []) => {
     const cuerpo = new FormData();
     cuerpo.append('datos', JSON.stringify(datos));
     for (const [requisitoId, archivo] of Object.entries(documentos)) cuerpo.append(requisitoId, archivo);
+    adicionales.forEach((archivo) => cuerpo.append('adicional', archivo));
     return pedir<TramiteModificacionDetalle>('/modificaciones', { method: 'POST', body: cuerpo });
   },
+
+  /** Documentos que ninguna fila pide, durante el trámite (MEJ-006). */
+  adjuntarAdicionalesModificacion: (id: string, archivos: File[]) => {
+    const cuerpo = new FormData();
+    archivos.forEach((archivo) => cuerpo.append('files', archivo));
+    return pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/adicionales`, { method: 'POST', body: cuerpo });
+  },
+
+  retirarAdicionalModificacion: (id: string, documentoId: string) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/adicionales/${documentoId}`, { method: 'DELETE' }),
 
   subirDocumentoModificacion: (id: string, requisitoId: string, archivo: File) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/documentos/${requisitoId}`, {

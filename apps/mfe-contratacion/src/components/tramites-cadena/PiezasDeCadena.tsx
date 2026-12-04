@@ -318,6 +318,8 @@ export interface DocumentoDeTramite {
   vigente: boolean;
   subidoPor: string | null;
   createdAt: string;
+  /** En un adicional: si quien mira lo puede retirar. */
+  retirable?: boolean;
 }
 
 /** Lo que pasa la página después de una devolución: si llega una de estas, el aviso ya no aplica. */
