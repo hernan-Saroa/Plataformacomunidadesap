@@ -138,7 +138,7 @@ export class TramiteLiquidacion {
   updatedAt: Date;
 }
 
-export type ClaseDocumentoLiquidacion = 'REQUISITO' | 'ACTA' | 'ACTA_FIRMADA' | 'PAZ_Y_SALVO' | 'EVIDENCIA_SECOP';
+export type ClaseDocumentoLiquidacion = 'REQUISITO' | 'ACTA' | 'ACTA_FIRMADA' | 'PAZ_Y_SALVO' | 'EVIDENCIA_SECOP' | 'SOPORTE';
 
 @Entity('documentos_tramite_liquidacion', { schema: 'hiring' })
 export class DocumentoTramiteLiquidacion {

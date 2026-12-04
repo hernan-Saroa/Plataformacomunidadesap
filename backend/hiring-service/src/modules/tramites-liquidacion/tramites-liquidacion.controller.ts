@@ -192,9 +192,19 @@ export class TramitesLiquidacionController {
   }
 
   @Post('tramites-liquidacion/:id/recibir')
-  @ApiOperation({ summary: 'Dar por recibida la liquidación o el cierre de un contrato pasado' })
-  recibirPasado(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RecibirLiquidacionPasadoDto, @Req() req: any) {
-    return this.service.recibirPasado(id, dto, getHiringAccess(req));
+  @UseInterceptors(AnyFilesInterceptor(CARGA))
+  @ApiConsumes('multipart/form-data', 'application/json')
+  @ApiOperation({
+    summary: 'Dar por recibida la liquidación o el cierre de un contrato pasado',
+    description: 'Llega en JSON o, con evidencias opcionales de lo tramitado por fuera, en multipart con los archivos en `files`.',
+  })
+  recibirPasado(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RecibirLiquidacionPasadoDto,
+    @UploadedFiles() files: any[] = [],
+    @Req() req: any,
+  ) {
+    return conArchivos(files ?? [], (evidencias) => this.service.recibirPasado(id, dto, getHiringAccess(req), evidencias));
   }
 
   @Post('tramites-liquidacion/:id/no-valida')
@@ -216,9 +226,18 @@ export class TramitesLiquidacionController {
   }
 
   @Post('tramites-liquidacion/:id/decidir')
+  @UseInterceptors(AnyFilesInterceptor(CARGA))
+  @ApiConsumes('multipart/form-data', 'application/json')
   @ApiOperation({ summary: 'Aprobar o devolver (al que envió o a un escalón anterior) el escalón pendiente (liquidación)' })
-  decidir(@Param('id', ParseUUIDPipe) id: string, @Body() dto: DecidirEnTramiteDto, @Req() req: any) {
-    return this.service.decidir(id, dto, getHiringAccess(req));
+  decidir(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DecidirEnTramiteDto,
+    @UploadedFiles() files: any[] = [],
+    @Req() req: any,
+  ) {
+    // Llega en JSON o, con soportes de la devolución (163), en multipart con
+    // los archivos en `files`.
+    return conArchivos(files ?? [], (soportes) => this.service.decidir(id, dto, getHiringAccess(req), soportes));
   }
 
   @Post('tramites-liquidacion/:id/correccion')

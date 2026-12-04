@@ -174,7 +174,7 @@ export function lugarDe(alcance: Pick<Alcance, 'etapa' | 'numeral' | 'tramite'>)
 /** La fila de alcance que corresponde a un lugar escrito como texto. */
 export function alcanceDeLugar(accion: Accion, lugar: string): Alcance {
   if (!esDestinoValido(lugar)) {
-    throw new Error(`«${lugar}» no es un lugar: se espera TODO, E3, 7.2 o INC.1`);
+    throw new Error(`«${lugar}» no es un lugar: se espera TODO, E3, 7.2 o un trámite (${TRAMITES.join(', ')})`);
   }
   const etapa = PATRON_ETAPA.exec(lugar);
   return {

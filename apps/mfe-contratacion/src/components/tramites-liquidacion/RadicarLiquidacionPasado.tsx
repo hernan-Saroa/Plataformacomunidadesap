@@ -6,7 +6,7 @@ import { contratacionService } from '../../services/contratacionService';
 import { ClaseTramiteLiquidacion, ParaRadicarLiquidacionPasado, TramiteLiquidacionDetalle } from '../../types';
 import { Aviso, Boton, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { faltantes, InfoAyuda } from '../shared/InfoAyuda';
-import { CamposContratoPasado, camposQueFaltan, datosParaEnviar } from '../tramites-modificacion/ContratoPasado';
+import { CamposContratoPasado, camposQueFaltan, datosParaEnviar, fechasFueraDeOrden } from '../tramites-modificacion/ContratoPasado';
 
 const CLASES: { valor: ClaseTramiteLiquidacion; titulo: string; ayuda: string }[] = [
   { valor: 'LIQUIDACION', titulo: 'Liquidación', ayuda: 'Cualquier contrato que no sea PSPAG.' },
@@ -50,8 +50,10 @@ export function RadicarLiquidacionPasado({
   const campos = catalogo?.campos ?? [];
   const requisitos = catalogo?.requisitos ?? [];
   const faltanDatos = camposQueFaltan(campos, valores);
+  const errorDeFechas = fechasFueraDeOrden(campos, valores);
   const faltanDocs = requisitos.filter((r) => r.obligatorio && !archivos[r.id]).map((r) => r.nombre);
-  const listo = !!catalogo && numero.trim().length > 0 && faltanDatos.length === 0 && faltanDocs.length === 0;
+  const listo =
+    !!catalogo && numero.trim().length > 0 && faltanDatos.length === 0 && !errorDeFechas && faltanDocs.length === 0;
   const nombreClase = clase === 'CIERRE' ? 'el cierre' : 'la liquidación';
 
   const radicar = async () => {
@@ -183,6 +185,7 @@ export function RadicarLiquidacionPasado({
               ? [
                   ...faltantes([numero.trim().length > 0, 'Escribir el número del contrato']),
                   ...faltanDatos.map((d) => `Llenar «${d}»`),
+                  ...(errorDeFechas ? [`Corregir las fechas: ${errorDeFechas.charAt(0).toLowerCase()}${errorDeFechas.slice(1)}`] : []),
                   ...faltanDocs.map((d) => `Cargar «${d}»`),
                 ]
               : undefined

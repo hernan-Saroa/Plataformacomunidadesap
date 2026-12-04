@@ -346,45 +346,64 @@ export class DeclaratoriaDesiertaService extends AdjudicacionBase {
    */
   async revocar(procesoId: string, dto: RevocarDesiertaDto, acceso: HiringAccess) {
     await this.dataSource.transaction(async (em) => {
-      const proceso = await this.exigirProceso(em, procesoId);
-
-      const declaratoria = await this.declaratoriaVigente(em, procesoId);
-      if (!declaratoria) {
+      const revocada = await this.revocarEn(em, procesoId, dto.motivo, acceso);
+      if (!revocada) {
         throw new NotFoundException('El proceso no tiene declaratoria desierta vigente');
       }
-
-      declaratoria.estado = 'REVOCADA';
-      declaratoria.revocadaAt = new Date();
-      declaratoria.revocadaPor = acceso.userName;
-      declaratoria.motivoRevocacion = dto.motivo.trim();
-      await em.save(declaratoria);
-
-      await this.cerrarProceso(em, proceso, 'EN_CURSO');
-      // Vuelve a BORRADOR solo lo que el proceso adelanta: la 7.1.1 de una
-      // licitación que no es de obra, o lo que la modalidad excluye, sigue en
-      // NO_APLICA en vez de quedar como pendiente para siempre.
-      for (const numeral of NUMERALES_ETAPA_7) {
-        if (await this.motivoNoAplica(em, proceso, numeral)) continue;
-        await this.marcarActividad(em, procesoId, numeral, false, acceso);
-      }
-
-      await this.traza(
-        em,
-        procesoId,
-        declaratoria.id,
-        'declaratoria_desierta',
-        'REVOCAR_DECLARATORIA',
-        acceso,
-        {
-          numeroActo: declaratoria.numeroActo,
-          motivo: dto.motivo.trim(),
-          // Si ya se había notificado, revocar afecta a quien la conoció.
-          estabaNotificada: !!declaratoria.notificadaAt,
-        },
-      );
     });
 
     return this.estado(procesoId);
+  }
+
+  /**
+   * La revocatoria dentro de una transacción ajena.
+   *
+   * La usa la reapertura de la 6.1: reabrir la recepción de un proceso
+   * declarado desierto por no tener ofertas quita el fundamento de la
+   * declaratoria, y las dos cosas tienen que pasar juntas o ninguna. Devuelve
+   * false si no había declaratoria vigente que revocar.
+   */
+  async revocarEn(
+    em: EntityManager,
+    procesoId: string,
+    motivo: string,
+    acceso: HiringAccess,
+  ): Promise<boolean> {
+    const proceso = await this.exigirProceso(em, procesoId);
+
+    const declaratoria = await this.declaratoriaVigente(em, procesoId);
+    if (!declaratoria) return false;
+
+    declaratoria.estado = 'REVOCADA';
+    declaratoria.revocadaAt = new Date();
+    declaratoria.revocadaPor = acceso.userName;
+    declaratoria.motivoRevocacion = motivo.trim();
+    await em.save(declaratoria);
+
+    await this.cerrarProceso(em, proceso, 'EN_CURSO');
+    // Vuelve a BORRADOR solo lo que el proceso adelanta: la 7.1.1 de una
+    // licitación que no es de obra, o lo que la modalidad excluye, sigue en
+    // NO_APLICA en vez de quedar como pendiente para siempre.
+    for (const numeral of NUMERALES_ETAPA_7) {
+      if (await this.motivoNoAplica(em, proceso, numeral)) continue;
+      await this.marcarActividad(em, procesoId, numeral, false, acceso);
+    }
+
+    await this.traza(
+      em,
+      procesoId,
+      declaratoria.id,
+      'declaratoria_desierta',
+      'REVOCAR_DECLARATORIA',
+      acceso,
+      {
+        numeroActo: declaratoria.numeroActo,
+        motivo: motivo.trim(),
+        // Si ya se había notificado, revocar afecta a quien la conoció.
+        estabaNotificada: !!declaratoria.notificadaAt,
+      },
+    );
+    return true;
   }
 
   // ----------------------------------------------------------- auxiliares --

@@ -384,8 +384,8 @@ export function DetalleProceso({
     const flujoActual: PasoDelFlujo[] = (catalogo.length > 0 ? catalogo : ACTIVIDADES_ETAPA_3)
       .filter((act: any) => act.numeral !== NUMERAL_REVISION)
       // Lo que no está en el riel tampoco se ofrece como siguiente paso: la
-      // 5.4 y la 10.3 se registran dentro de la 5.3 y la 10.2, y las adendas y
-      // las modificaciones tienen su botón en la cabecera.
+      // 5.4 y la 10.3 se registran dentro de la 5.3 y la 10.2, y las adendas tienen
+      // su botón en la cabecera y las modificaciones van en su propio módulo.
       .filter(
         (act: any) =>
           ![NUMERAL_PUBLICACION_WEB, NUMERAL_CIERRE_FINANCIERO, NUMERAL_ADENDAS, NUMERAL_MODIFICACIONES].includes(
@@ -740,16 +740,10 @@ export function DetalleProceso({
   const actividades = delCatalogo;
 
   /**
-   * Las modificaciones (9.5) no van en el riel.
-   *
-   * El riel cuenta una secuencia, y una prórroga, una adición o una suspensión
-   * no son un paso de ella: caben en cualquier momento de la ejecución. En el
-   * riel se leían como «lo siguiente después de los pagos», así que se abren
-   * desde su propio botón en la cabecera, igual que el expediente.
+   * Las modificaciones (9.5) no van en el riel ni en la cabecera: se radican y
+   * se consultan solo en su propio módulo, el trámite de Modificaciones (BUG-015
+   * de QA, 04/12). El panel heredado del proceso se retiró.
    */
-  const modificaciones =
-    actividades.find((a) => a.numeral === NUMERAL_MODIFICACIONES && a.estado !== 'no_aplica') ??
-    null;
   // La publicación en la página web (5.4) se registra dentro de la 5.3: es una
   // sola actividad de publicación con dos evidencias (revisión de QA de
   // EFDS-1150). Sigue existiendo para guardar su constancia.
@@ -1082,35 +1076,6 @@ export function DetalleProceso({
               >
                 <FilePen className="w-3.5 h-3.5" />
                 Adendas
-              </button>
-            )}
-
-            {/* Desde que la ejecución arrancó, o mirando la etapa 9 o la 10.
-                No se pregunta por `datos.proceso.etapa`: en la base se queda
-                atrás —hay contratos en ejecución con el proceso en la 5— y el
-                botón no salía nunca. Antes de eso no hay nada que modificar.
-                Mirando la etapa 9 sin acta de inicio se abre igual, como
-                cualquier actividad del riel: el panel queda de solo lectura y
-                dice qué falta. */}
-            {modificaciones && (modificaciones.disponible || etapaVista >= 9) && (
-              <button
-                type="button"
-                onClick={() => trabajarEn(NUMERAL_MODIFICACIONES)}
-                aria-pressed={expandida === NUMERAL_MODIFICACIONES}
-                title={
-                  modificaciones.disponible
-                    ? 'Prórroga, adición, cesión, suspensión y demás modificaciones del contrato'
-                    : modificaciones.detalle ?? 'Todavía no se puede modificar el contrato'
-                }
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold
-                  border transition-colors ${
-                    expandida === NUMERAL_MODIFICACIONES
-                      ? 'bg-[#E0EDFF] border-[#003DA5]/30 text-[#003DA5]'
-                      : 'bg-white border-gray-200 text-slate-600 hover:border-[#003DA5]/30 hover:text-[#003DA5]'
-                  }`}
-              >
-                <FilePen className="w-3.5 h-3.5" />
-                Modificaciones
               </button>
             )}
 

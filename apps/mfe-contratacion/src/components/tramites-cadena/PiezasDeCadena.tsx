@@ -1,9 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Ban, Check, PencilLine, RotateCcw, Upload, UserCheck } from 'lucide-react';
+import { ArrowUpDown, Ban, Check, ClipboardCheck, Inbox, Paperclip, PencilLine, RotateCcw, Undo2, Upload, UserCheck } from 'lucide-react';
 
 import { AccionModificacion, ParaAsignarTramite, PuestoOcupado, RondaDeTramite } from '../../types';
 import { Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { momento } from '../shared/fechas';
+import { ElegirDestino } from '../shared/DestinoDeDevolucion';
+import { ElegirSoportes } from '../shared/ElegirSoportes';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
+import { AccionesArchivo } from '../shared/ListaDeDocumentos';
+import { DocumentoVisible } from '../shared/VisorDocumento';
+
+/** Los mismos botones que la decisión de una actividad (AprobacionDeLaActividad). */
+const boton =
+  'inline-flex items-center gap-1.5 px-3 py-1.5 text-[11.5px] font-bold rounded-md transition-all disabled:opacity-50 disabled:cursor-not-allowed';
+const primario = `${boton} bg-[#003DA5] text-white hover:bg-[#00307f]`;
+const secundario = `${boton} border border-slate-300 bg-white text-slate-700 hover:border-[#003DA5] hover:text-[#003DA5]`;
 
 /**
  * Las piezas que comparten las modificaciones y la liquidación desde que su
@@ -109,9 +120,14 @@ export const PuestosDelTramite = ({ puestos }: { puestos?: PuestoOcupado[] }) =>
 // ------------------------------------------------------------ decidir --
 
 /**
- * Aprobar, devolver o negar el escalón que espera. Devolver pregunta a quién
- * cuando el escalón puede devolver a escalones anteriores: el destino sale de
- * la cadena, no de un papel fijo.
+ * Aprobar, devolver o negar el escalón que espera, con el mismo formato que la
+ * decisión de una actividad del proceso: una tarjeta «Tu decisión», los
+ * botones apilados y cada gesto con su formulario y su «Cancelar».
+ *
+ * Aprobar pide antes las observaciones, opcionales (MEJ-007 de QA, 04/12);
+ * devolver pide qué corregir, a quién y deja adjuntar soportes (163); negar,
+ * el motivo y sus soportes. El destino de la devolución sale de la cadena, no
+ * de un papel fijo: primero el escalón más cercano y quien envió al final.
  */
 export function DecidirEscalon({
   acciones,
@@ -122,7 +138,6 @@ export function DecidirEscalon({
   alQueEnvio,
   ocupado,
   onDecidir,
-  pedirMotivoNegar,
 }: {
   acciones: AccionModificacion[];
   escalon: string;
@@ -132,93 +147,390 @@ export function DecidirEscalon({
   /** Cómo se llama «al que envió» en esta fase: el área, el abogado… */
   alQueEnvio: string;
   ocupado: boolean;
-  onDecidir: (accion: AccionModificacion, observaciones?: string, devolverA?: number | null) => void;
-  /** Negar pide el motivo con el diálogo de la pantalla. */
-  pedirMotivoNegar: () => Promise<string | null>;
+  onDecidir: (accion: AccionModificacion, observaciones?: string, devolverA?: number | null, soportes?: File[]) => void;
 }) {
-  const [devolviendo, setDevolviendo] = useState(false);
-  const destinos = [
-    ...(devuelveAlQueEnvio !== false ? [{ valor: '', nombre: alQueEnvio }] : []),
-    ...devuelveAEscalones.map((d) => ({ valor: String(d.orden), nombre: `Escalón ${d.orden}: ${d.nombre}` })),
+  const [gesto, setGesto] = useState<'APROBAR' | 'DEVOLVER' | 'NEGAR' | null>(null);
+  const destinos: { escalon: number | null; nombre: string }[] = [
+    ...[...devuelveAEscalones]
+      .sort((a, b) => b.orden - a.orden)
+      .map((d) => ({ escalon: d.orden, nombre: `Escalón ${d.orden}: ${d.nombre}` })),
+    ...(devuelveAlQueEnvio !== false ? [{ escalon: null, nombre: alQueEnvio }] : []),
   ];
-  const [destino, setDestino] = useState(destinos[0]?.valor ?? '');
-  const [motivo, setMotivo] = useState('');
+  const [destino, setDestino] = useState<number | null>(destinos[0]?.escalon ?? null);
+  const [texto, setTexto] = useState('');
+  const [soportes, setSoportes] = useState<File[]>([]);
 
-  useEffect(() => {
-    setDestino(destinos[0]?.valor ?? '');
-  }, [devuelveAlQueEnvio, devuelveAEscalones.length]);
-
-  const negar = async () => {
-    const m = await pedirMotivoNegar();
-    if (m) onDecidir('NEGAR', m);
+  const abrir = (g: 'APROBAR' | 'DEVOLVER' | 'NEGAR') => {
+    setTexto('');
+    setSoportes([]);
+    setDestino(destinos[0]?.escalon ?? null);
+    setGesto(g);
+  };
+  const cerrar = () => setGesto(null);
+  const listo = (accion: AccionModificacion, devolverA?: number | null) => {
+    onDecidir(accion, texto.trim() || undefined, devolverA, soportes);
+    setGesto(null);
   };
 
+  const cancelar = (
+    <button type="button" onClick={cerrar} className="text-[11.5px] font-bold text-slate-500 hover:text-slate-700 py-1">
+      Cancelar
+    </button>
+  );
+
   return (
-    <div className="space-y-2">
-      <p className="text-[11.5px] text-slate-600 m-0">
-        {fase === 'REVISION' ? 'Revisión' : 'Visto bueno'} · escalón «{escalon}»
-      </p>
-      <div className="flex gap-2 flex-wrap">
-        {acciones.includes('APROBAR') && (
-          <Boton icono={<Check className="w-3.5 h-3.5" />} disabled={ocupado} onClick={() => onDecidir('APROBAR')}>
-            Aprobar
-          </Boton>
-        )}
-        {acciones.includes('DEVOLVER') && destinos.length > 0 && (
-          <BotonSecundario icono={<RotateCcw className="w-3.5 h-3.5" />} disabled={ocupado} onClick={() => setDevolviendo((d) => !d)}>
-            Devolver
-          </BotonSecundario>
-        )}
-        {acciones.includes('NEGAR') && (
-          <BotonSecundario icono={<Ban className="w-3.5 h-3.5" />} disabled={ocupado} onClick={negar}>
-            Negar
-          </BotonSecundario>
-        )}
+    <div className="rounded-xl border border-[#003DA5]/25 bg-white overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
+      <div className="flex items-start gap-2.5 px-4 py-3 bg-[#EFF5FF] border-b border-[#003DA5]/15">
+        <ClipboardCheck className="w-4 h-4 text-[#003DA5] mt-0.5 flex-shrink-0" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <p className="text-[12.5px] font-bold text-[#00307f] m-0">Tu decisión</p>
+          <p className="text-[11px] text-[#1E40AF]/80 m-0 mt-0.5">
+            {fase === 'REVISION' ? 'Revisión' : 'Visto bueno'} · escalón «{escalon}»
+          </p>
+        </div>
       </div>
 
-      {devolviendo && (
-        <div className="border border-amber-200 bg-amber-50/50 rounded-lg p-3 space-y-2">
-          {destinos.length > 1 ? (
-            <div>
-              <label htmlFor="devolver-a" className="block text-xs font-bold text-gray-600 mb-1.5">
-                A quién se lo devuelves
-              </label>
-              <select id="devolver-a" className={campo} value={destino} onChange={(e) => setDestino(e.target.value)}>
-                {destinos.map((d) => (
-                  <option key={d.valor} value={d.valor}>
-                    {d.nombre}
-                  </option>
-                ))}
-              </select>
+      <div className="px-4 py-3.5 space-y-2.5">
+        {gesto === 'APROBAR' ? (
+          <>
+            <textarea
+              rows={3}
+              value={texto}
+              onChange={(e) => setTexto(e.target.value)}
+              placeholder="Observaciones o concepto (opcional)"
+              aria-label="Observaciones de la aprobación"
+              className={campo}
+            />
+            <p className="text-[11px] text-slate-500 m-0">Lo que escribas queda en el historial del trámite, con tu nombre.</p>
+            <div className="flex flex-col gap-1.5">
+              <button type="button" className={`${primario} justify-center w-full`} disabled={ocupado} onClick={() => listo('APROBAR')}>
+                <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
+                Confirmar la aprobación
+              </button>
+              {cancelar}
             </div>
-          ) : (
-            <p className="text-[11.5px] text-slate-700 m-0">Se le devuelve a: <strong>{destinos[0].nombre}</strong></p>
-          )}
-          <p className="text-[11px] text-slate-500 m-0">
-            {destino
-              ? 'La revisión sigue abierta: decide otra vez ese escalón y, cuando apruebe, te vuelve a ti.'
-              : 'La ronda se cierra; al reenviarse, la cadena empieza otra vez desde el primer escalón.'}
-          </p>
-          <div>
-            <label htmlFor="devolver-motivo" className="block text-xs font-bold text-gray-600 mb-1.5">
-              Qué hay que corregir <span className="text-red-600">*</span>
-            </label>
-            <textarea id="devolver-motivo" rows={3} className={campo} value={motivo} onChange={(e) => setMotivo(e.target.value)} />
+          </>
+        ) : gesto === 'DEVOLVER' ? (
+          <>
+            <textarea
+              rows={3}
+              value={texto}
+              onChange={(e) => setTexto(e.target.value)}
+              placeholder="Qué debe corregirse"
+              aria-label="Observaciones de la devolución"
+              className={campo}
+            />
+            <ElegirDestino destinos={destinos} valor={destino} onCambio={setDestino} />
+            <ElegirSoportes archivos={soportes} onCambio={setSoportes} />
+            <div className="flex flex-col gap-1.5">
+              <ConFaltantes falta={faltantes([!!texto.trim(), 'Escribir qué debe corregirse'])} ancho>
+                <button
+                  type="button"
+                  className={`${secundario} justify-center w-full`}
+                  disabled={ocupado || !texto.trim()}
+                  onClick={() => listo('DEVOLVER', destino)}
+                >
+                  <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Devolver
+                </button>
+              </ConFaltantes>
+              {cancelar}
+            </div>
+          </>
+        ) : gesto === 'NEGAR' ? (
+          <>
+            <p className="text-[11.5px] text-red-700 m-0 leading-relaxed">
+              Negar no es devolver: no hay nada que corregir y el trámite termina aquí sin perfeccionarse.
+            </p>
+            <textarea
+              rows={3}
+              value={texto}
+              onChange={(e) => setTexto(e.target.value)}
+              placeholder="Por qué se niega: queda en el expediente y le llega a quien la radicó"
+              aria-label="Motivo de la negativa"
+              className={campo}
+            />
+            <ElegirSoportes archivos={soportes} onCambio={setSoportes} etiqueta="Documentos que fundan la negativa (opcional)" />
+            <div className="flex flex-col gap-1.5">
+              <ConFaltantes falta={faltantes([!!texto.trim(), 'Escribir por qué se niega'])} ancho>
+                <button
+                  type="button"
+                  className={`${secundario} justify-center w-full !border-red-300 !text-red-700 hover:!bg-red-50`}
+                  disabled={ocupado || !texto.trim()}
+                  onClick={() => listo('NEGAR')}
+                >
+                  <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                  Negar
+                </button>
+              </ConFaltantes>
+              {cancelar}
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            {acciones.includes('APROBAR') && (
+              <button type="button" className={`${primario} justify-center w-full`} disabled={ocupado} onClick={() => abrir('APROBAR')}>
+                <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
+                Aprobar
+              </button>
+            )}
+            {acciones.includes('DEVOLVER') && destinos.length > 0 && (
+              <button type="button" className={`${secundario} justify-center w-full`} disabled={ocupado} onClick={() => abrir('DEVOLVER')}>
+                <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                {destinos.length === 1 && destinos[0].escalon === null ? 'Devolver a quien la envió' : 'Devolver'}
+              </button>
+            )}
+            {acciones.includes('NEGAR') && (
+              <button type="button" className={`${secundario} justify-center w-full`} disabled={ocupado} onClick={() => abrir('NEGAR')}>
+                <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                Negar
+              </button>
+            )}
           </div>
-          <BotonSecundario
-            icono={<RotateCcw className="w-3.5 h-3.5" />}
-            disabled={ocupado || motivo.trim().length < 10}
-            onClick={() => {
-              onDecidir('DEVOLVER', motivo.trim(), destino ? Number(destino) : null);
-              setDevolviendo(false);
-              setMotivo('');
-            }}
-          >
-            Devolver
-          </BotonSecundario>
-        </div>
-      )}
+        )}
+      </div>
     </div>
+  );
+}
+
+// -------------------------------------------------- lo que se devolvió --
+
+/** Un evento del trámite, como lo traen la modificación y la liquidación. */
+export interface EventoDeTramite {
+  id: string;
+  accion: string;
+  observaciones: string | null;
+  detalle: Record<string, unknown>;
+  por: string | null;
+  at: string;
+}
+
+/** Un documento del trámite, en lo que comparten la modificación y la liquidación. */
+export interface DocumentoDeTramite {
+  id: string;
+  clase: string;
+  requisitoId: string | null;
+  nombre: string;
+  archivoUrl: string;
+  archivoNombreOriginal: string | null;
+  mimeType?: string | null;
+  version: number;
+  vigente: boolean;
+  subidoPor: string | null;
+  createdAt: string;
+  /** En un adicional: si quien mira lo puede retirar. */
+  retirable?: boolean;
+}
+
+/** Lo que pasa la página después de una devolución: si llega una de estas, el aviso ya no aplica. */
+const RESUELVE_LA_DEVOLUCION = new Set(['APROBAR', 'DEVOLVER', 'NEGAR', 'REENVIAR', 'ENVIAR_MINUTA', 'ENVIAR_ACTA', 'DESISTIR']);
+
+/** La última devolución que sigue pendiente de atender, o null. */
+export function devolucionPendiente(eventos: EventoDeTramite[]): EventoDeTramite | null {
+  for (let i = eventos.length - 1; i >= 0; i--) {
+    const e = eventos[i];
+    if (e.accion === 'DEVOLVER') return e;
+    if (RESUELVE_LA_DEVOLUCION.has(e.accion)) return null;
+  }
+  return null;
+}
+
+/** Los soportes que lleva un evento (163), con su documento. */
+function soportesDe(evento: EventoDeTramite, documentos: DocumentoDeTramite[]): DocumentoDeTramite[] {
+  const ids = Array.isArray(evento.detalle?.soportes) ? (evento.detalle.soportes as { id: string }[]).map((s) => s.id) : [];
+  return documentos.filter((d) => ids.includes(d.id));
+}
+
+/** Los soportes de un evento, con ver y descargar. */
+function SoportesDelEvento({
+  evento,
+  documentos,
+  onVer,
+}: {
+  evento: EventoDeTramite;
+  documentos: DocumentoDeTramite[];
+  onVer: (d: DocumentoVisible) => void;
+}) {
+  const soportes = soportesDe(evento, documentos);
+  if (!soportes.length) return null;
+  return (
+    <ul className="list-none m-0 p-0 space-y-1">
+      {soportes.map((d) => (
+        <li key={d.id} className="flex items-center gap-1.5 rounded-md border border-amber-200 bg-white px-2 py-1">
+          <Paperclip className="w-3.5 h-3.5 text-amber-600 flex-shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate text-[11.5px] text-slate-700" title={d.nombre}>
+            {d.nombre}
+          </span>
+          <AccionesArchivo
+            nombre={d.archivoNombreOriginal ?? d.nombre}
+            descargaUrl={d.archivoUrl}
+            mimeType={d.mimeType}
+            detalle={`Soporte de ${evento.por ?? 'la decisión'}`}
+            onVer={onVer}
+          />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * «Te la devolvió»: a quien le toca corregir, arriba, quién devolvió, qué pidió
+ * y lo que adjuntó. Como en las actividades del proceso; antes había que bajar
+ * al historial para leer el motivo.
+ */
+export function AvisoDeDevolucion({
+  eventos,
+  documentos,
+  onVer,
+}: {
+  eventos: EventoDeTramite[];
+  documentos: DocumentoDeTramite[];
+  onVer: (d: DocumentoVisible) => void;
+}) {
+  const e = devolucionPendiente(eventos);
+  if (!e) return null;
+  return (
+    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 space-y-1.5">
+      <p className="text-[12px] font-bold text-amber-800 m-0 flex items-center gap-1.5">
+        <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+        Te la devolvió {e.por ?? 'la revisión'}
+        {typeof e.detalle?.escalon === 'string' ? <span className="font-normal"> · escalón «{e.detalle.escalon}»</span> : null}
+      </p>
+      {e.observaciones ? (
+        <p className="text-[12px] text-amber-900 m-0 leading-relaxed whitespace-pre-wrap">{e.observaciones}</p>
+      ) : null}
+      <SoportesDelEvento evento={e} documentos={documentos} onVer={onVer} />
+      <p className="text-[10.5px] text-amber-700 m-0 tabular-nums">{momento(e.at)}</p>
+    </div>
+  );
+}
+
+// ------------------------------------------------- notificación recibida --
+
+/**
+ * «Dar por recibida» la notificación de un contrato pasado, en línea: una nota
+ * para el área y, si se quiere, evidencias de lo que se tramitó por fuera
+ * (el otrosí firmado, el acta, la publicación…). Nada de eso es obligatorio.
+ * `junto` va al lado del botón mientras el formulario está cerrado (el
+ * «Proceso no válido»).
+ */
+export function DarPorRecibida({
+  ocupado,
+  onRecibir,
+  junto,
+}: {
+  ocupado: boolean;
+  onRecibir: (nota: string | undefined, evidencias: File[]) => void;
+  junto?: React.ReactNode;
+}) {
+  const [abierto, setAbierto] = useState(false);
+  const [nota, setNota] = useState('');
+  const [evidencias, setEvidencias] = useState<File[]>([]);
+
+  if (!abierto) {
+    return (
+      <div className="flex items-center gap-2 flex-wrap">
+        <Boton
+          icono={<Inbox className="w-3.5 h-3.5" />}
+          disabled={ocupado}
+          onClick={() => {
+            setNota('');
+            setEvidencias([]);
+            setAbierto(true);
+          }}
+        >
+          Dar por recibida
+        </Boton>
+        {junto}
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-[#003DA5]/25 bg-white px-4 py-3.5 space-y-2.5">
+      <p className="text-[12.5px] font-bold text-[#00307f] m-0">Dar por recibida</p>
+      <p className="text-[11px] text-slate-500 m-0">El trámite sigue por fuera de la plataforma; aquí queda el registro.</p>
+      <textarea
+        rows={3}
+        value={nota}
+        onChange={(e) => setNota(e.target.value)}
+        placeholder="Nota para el área (opcional)"
+        aria-label="Nota para el área"
+        className={campo}
+      />
+      <ElegirSoportes
+        archivos={evidencias}
+        onCambio={setEvidencias}
+        etiqueta="Adjuntar evidencias (opcional)"
+        nombreAccesible="Evidencias de lo tramitado por fuera"
+      />
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          className={primario}
+          disabled={ocupado}
+          onClick={() => {
+            onRecibir(nota.trim() || undefined, evidencias);
+            setAbierto(false);
+          }}
+        >
+          <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
+          Confirmar
+        </button>
+        <button
+          type="button"
+          onClick={() => setAbierto(false)}
+          className="text-[11.5px] font-bold text-slate-500 hover:text-slate-700 py-1"
+        >
+          Cancelar
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ historial --
+
+/**
+ * El historial del trámite, lo más reciente primero (MEJ-009 de QA, 04/12),
+ * con un botón para verlo al revés. Las decisiones muestran sus soportes.
+ */
+export function HistorialDelTramite({
+  eventos,
+  nombres,
+  documentos,
+  onVer,
+}: {
+  eventos: EventoDeTramite[];
+  nombres: Record<string, string>;
+  documentos: DocumentoDeTramite[];
+  onVer: (d: DocumentoVisible) => void;
+}) {
+  const [recientesPrimero, setRecientesPrimero] = useState(true);
+  const lista = recientesPrimero ? [...eventos].reverse() : eventos;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setRecientesPrimero((r) => !r)}
+        className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-[#003DA5]"
+      >
+        <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
+        {recientesPrimero ? 'Más recientes primero' : 'Más antiguos primero'}
+      </button>
+      {lista.map((e) => (
+        <div key={e.id} className="space-y-1">
+          <p className="text-[11.5px] text-slate-700 m-0">
+            <strong>{e.por}</strong> · {nombres[e.accion] ?? e.accion} · <span className="text-slate-500">{momento(e.at)}</span>
+          </p>
+          {e.observaciones && <p className="text-[11.5px] text-slate-600 m-0 pl-3 whitespace-pre-line">{e.observaciones}</p>}
+          <div className="pl-3">
+            <SoportesDelEvento evento={e} documentos={documentos} onVer={onVer} />
+          </div>
+        </div>
+      ))}
+    </>
   );
 }
 

@@ -22,6 +22,21 @@ export function camposQueFaltan(campos: CampoContratoPasado[], valores: Record<s
   return campos.filter((c) => c.obligatorio && !(valores[c.codigo] ?? '').trim()).map((c) => c.etiqueta);
 }
 
+/**
+ * Un contrato no termina antes de firmarse. Los códigos son los de la siembra
+ * de la 156 y no cambian; el backend dice lo mismo al radicar.
+ */
+export function fechasFueraDeOrden(campos: CampoContratoPasado[], valores: Record<string, string>): string | null {
+  const etiqueta = (codigo: string) => campos.find((c) => c.codigo === codigo)?.etiqueta.toLowerCase();
+  const firma = etiqueta('fecha_suscripcion');
+  const fin = etiqueta('fecha_terminacion');
+  if (!firma || !fin) return null;
+  const desde = (valores.fecha_suscripcion ?? '').trim();
+  const hasta = (valores.fecha_terminacion ?? '').trim();
+  if (!desde || !hasta || hasta >= desde) return null;
+  return `La ${fin} no puede ser anterior a la ${firma}`;
+}
+
 /** Lo que se envía: solo lo llenado, con los números como número. */
 export function datosParaEnviar(campos: CampoContratoPasado[], valores: Record<string, string>): Record<string, string | number> {
   const datos: Record<string, string | number> = {};
@@ -57,6 +72,7 @@ export function CamposContratoPasado({
   if (campos.length === 0) {
     return <p className="text-[11.5px] text-slate-500 m-0">Configuración no pide datos del contrato: basta con el número.</p>;
   }
+  const errorDeFechas = fechasFueraDeOrden(campos, valores);
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
       {campos.map((c) => {
@@ -78,13 +94,25 @@ export function CamposContratoPasado({
               <input
                 id={id}
                 type={TIPO_DE_ENTRADA[c.tipo]}
-                min={c.tipo === 'NUMERO' || c.tipo === 'MONEDA' ? 0 : undefined}
+                min={
+                  c.tipo === 'NUMERO' || c.tipo === 'MONEDA'
+                    ? 0
+                    : c.codigo === 'fecha_terminacion'
+                      ? valores.fecha_suscripcion || undefined
+                      : undefined
+                }
+                aria-invalid={c.codigo === 'fecha_terminacion' && !!errorDeFechas ? true : undefined}
                 className={campo}
                 value={valores[c.codigo] ?? ''}
                 onChange={(e) => onCambiar(c.codigo, e.target.value)}
               />
             )}
             {c.ayuda && <p className="text-[10.5px] text-slate-500 mt-1 mb-0">{c.ayuda}</p>}
+            {c.codigo === 'fecha_terminacion' && errorDeFechas && (
+              <p role="alert" className="text-[10.5px] font-bold text-red-700 mt-1 mb-0">
+                {errorDeFechas}
+              </p>
+            )}
           </div>
         );
       })}

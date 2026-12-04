@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Archive, Building2, CalendarClock, CalendarRange, Coins, FileText, FilePen, FileSignature, FileSpreadsheet, Grid3x3, Landmark, ListOrdered, Route, Settings, Shield, ShieldCheck, Users, Workflow } from 'lucide-react';
+import { AlertTriangle, Archive, Building2, CalendarClock, CalendarRange, Coins, FileText, FilePen, FileSignature, FileSpreadsheet, FlaskConical, Grid3x3, Landmark, ListOrdered, Route, Settings, Shield, ShieldCheck, Users, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -25,7 +25,9 @@ import { VistaSalarioMinimo } from '../salario-minimo/VistaSalarioMinimo';
 import { VistaPlazosPublicacion } from '../plazos/VistaPlazosPublicacion';
 import { VistaCondicionesMipyme } from '../mipyme/VistaCondicionesMipyme';
 import { BibliotecaFormatos } from './BibliotecaFormatos';
+import { OpcionesDeDesarrollo } from './OpcionesDeDesarrollo';
 import { useAlcance } from '../../auth/alcance';
+import { PERMISOS } from '../../auth/permisos';
 import { PETICIONES, Peticion } from './peticiones';
 
 const PESTANAS = [
@@ -46,6 +48,7 @@ const PESTANAS = [
   { clave: 'plazos' as const, etiqueta: 'Plazos', titulo: 'Días hábiles de publicidad del proyecto de pliego por modalidad', icono: CalendarClock },
   { clave: 'mipyme' as const, etiqueta: 'MIPYME', titulo: 'Condiciones que habilitan limitar la convocatoria', icono: Building2 },
   { clave: 'plantillas' as const, etiqueta: 'Plantillas', titulo: 'Formatos aprobados del Sistema Integrado de Gestión', icono: FileText },
+  { clave: 'desarrollo' as const, etiqueta: 'Desarrollo', titulo: 'Opciones para probar el flujo sin esperar plazos reales', icono: FlaskConical },
 ];
 
 type Pestana = (typeof PESTANAS)[number]['clave'];
@@ -57,6 +60,8 @@ const GRUPOS: { nombre: string; claves: Pestana[] }[] = [
   { nombre: 'Presupuesto', claves: ['cdp', 'paa'] },
   // Antes eran entradas sueltas del menú del módulo, aparte de estas pestañas.
   { nombre: 'Parámetros y formatos', claves: ['salario', 'plazos', 'mipyme', 'plantillas'] },
+  // Solo para quien tiene la llave de pruebas (contratacion.plazo.terminar).
+  { nombre: 'Desarrollo', claves: ['desarrollo'] },
 ];
 
 /** Qué se abrió: la actividad, y la columna desde la que se llegó si fue una celda. */
@@ -75,7 +80,7 @@ interface Seleccion {
  */
 export function VistaConfiguracion() {
   const [pestana, setPestana] = useState<Pestana>('matriz');
-  const { puede } = useAlcance();
+  const { puede, tiene } = useAlcance();
   const [seleccion, setSeleccion] = useState<Seleccion | null>(null);
   const [fila, setFila] = useState<FilaMatriz | null>(null);
   const [modalidades, setModalidades] = useState<Modalidad[]>([]);
@@ -158,7 +163,12 @@ export function VistaConfiguracion() {
   // todo el que configura actividades.
   const grupos = GRUPOS.map((g) => ({
     nombre: g.nombre,
-    pestanas: PESTANAS.filter((p) => g.claves.includes(p.clave) && (p.clave !== 'paa' || puede('ver', 'PAA'))),
+    pestanas: PESTANAS.filter(
+      (p) =>
+        g.claves.includes(p.clave) &&
+        (p.clave !== 'paa' || puede('ver', 'PAA')) &&
+        (p.clave !== 'desarrollo' || tiene(PERMISOS.plazoTerminar)),
+    ),
   })).filter((g) => g.pestanas.length > 0);
   const grupoActual = grupos.find((g) => g.pestanas.some((p) => p.clave === pestana)) ?? grupos[0];
 
@@ -266,6 +276,7 @@ export function VistaConfiguracion() {
       {pestana === 'plazos' && <VistaPlazosPublicacion />}
       {pestana === 'mipyme' && <VistaCondicionesMipyme />}
       {pestana === 'plantillas' && <BibliotecaFormatos />}
+      {pestana === 'desarrollo' && <OpcionesDeDesarrollo />}
 
       <Modal
         isOpen={seleccion !== null}

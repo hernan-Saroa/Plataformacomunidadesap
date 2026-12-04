@@ -7,6 +7,7 @@ import { contratacionService } from '../../services/contratacionService';
 import { ParametroAlerta } from '../../types';
 import { Modal } from '../shared/Modal';
 import { CLAVE_CUANTIA_COMITE } from '../configuracion/CuantiaDelComite';
+import { CLAVE_EXIGIR_FIN_PLAZO } from '../configuracion/OpcionesDeDesarrollo';
 import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 /** Cómo se llama cada plazo y cómo se lee su valor. */
@@ -37,10 +38,12 @@ const PLAZO: Record<string, { nombre: string; valor: (n: number) => string }> = 
 };
 
 /**
- * La cuantía del comité se guarda en la misma tabla, pero no es una alerta:
- * decide si la 3.7 se convoca. Se configura en Configuración → Comité.
+ * La cuantía del comité y las opciones de desarrollo se guardan en la misma
+ * tabla, pero no son alertas: se configuran en Configuración → Comité y
+ * Configuración → Desarrollo.
  */
-const esPlazoDeAlerta = (p: ParametroAlerta) => p.clave !== CLAVE_CUANTIA_COMITE;
+const esPlazoDeAlerta = (p: ParametroAlerta) =>
+  p.clave !== CLAVE_CUANTIA_COMITE && p.clave !== CLAVE_EXIGIR_FIN_PLAZO;
 
 const nombreDe = (p: ParametroAlerta) => PLAZO[p.clave]?.nombre ?? p.clave;
 const valorDe = (p: ParametroAlerta) => PLAZO[p.clave]?.valor(p.valor) ?? String(p.valor);

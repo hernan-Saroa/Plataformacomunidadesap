@@ -175,26 +175,53 @@ export function PanelOfertas({ procesoId, onCambio, onIrAAdendas }: Props) {
     }
   };
 
+  /**
+   * Cerrar siempre se confirma: congela la lista y no tiene vuelta atrás
+   * (AJU-008). Sin ofertas, además, se advierte en rojo y se pide decir por
+   * qué no hay ninguna —casi siempre es un olvido: las que llegaron a
+   * ventanilla no se transcribieron—, y la justificación queda con el cierre.
+   */
   const cerrar = async () => {
-    // Cerrar sin ofertas no tiene vuelta atrás y casi siempre es un olvido:
-    // las que llegaron a ventanilla todavía no se transcribieron. Se pregunta
-    // antes, y si hay una a medio registrar se dice, porque esa también se pierde.
-    if (estado && estado.oferentes.length === 0) {
-      const aMedias = registrando && (!!soporte || !!nombre.trim() || !!identificacion.trim());
-      const seguro = await dialogo.confirmar({
+    if (!estado) return;
+    const cuantas = estado.oferentes.length;
+    const aMedias = registrando && (!!soporte || !!nombre.trim() || !!identificacion.trim());
+    const pendiente = aMedias ? ' La oferta que tienes a medio registrar no se guarda.' : '';
+
+    let justificacion: string | undefined;
+    if (cuantas === 0) {
+      const datos = await dialogo.pedirDatos({
         titulo: 'Cerrar la recepción sin ofertas',
-        descripcion: `No se ha registrado ninguna oferta. Si cierras ahora, la lista se publica vacía y ya no se podrán registrar las que hayan llegado a la entidad.${
-          aMedias ? ' La oferta que tienes a medio registrar no se guarda.' : ''
-        } ¿Confirmas que no se recibió ninguna?`,
+        descripcion: `Al cerrar, la lista se publica vacía y ya no se podrán registrar ofertas.${pendiente}`,
+        alerta: {
+          titulo: 'No hay ninguna oferta registrada',
+          texto:
+            'El proceso se cerrará sin ofertas y quedará para declararse desierto. Si llegaron ofertas a la entidad, cancela y regístralas antes de cerrar.',
+        },
+        campos: [
+          {
+            nombre: 'justificacion',
+            etiqueta: 'Por qué se cierra sin ofertas',
+            placeholder: 'Ej.: vencido el plazo no se radicó ninguna oferta en la ventanilla ni por correo',
+            ayuda: 'Queda en el expediente con el cierre.',
+          },
+        ],
         confirmar: 'Cerrar sin ofertas',
         tono: 'peligro',
+      });
+      if (!datos) return;
+      justificacion = datos.justificacion;
+    } else {
+      const seguro = await dialogo.confirmar({
+        titulo: 'Cerrar la recepción de ofertas',
+        descripcion: `Se publica la lista con ${cuantas} ${cuantas === 1 ? 'oferta' : 'ofertas'} y ya no admite cambios: no se podrán registrar ni retirar ofertas.${pendiente}`,
+        confirmar: 'Cerrar y publicar la lista',
       });
       if (!seguro) return;
     }
 
     setGuardando(true);
     try {
-      const tras = await contratacionService.cerrarRecepcion(procesoId);
+      const tras = await contratacionService.cerrarRecepcion(procesoId, justificacion);
       setEstado(tras);
       toast.success(
         tras.oferentes.length > 0
@@ -341,6 +368,11 @@ export function PanelOfertas({ procesoId, onCambio, onIrAAdendas }: Props) {
           Cerrada el {momentoConHora(recepcion.cerradaAt!)}
           {recepcion.cerradaPor ? ` por ${recepcion.cerradaPor}` : ''}. La lista ya no admite
           cambios.
+          {recepcion.justificacionCierre ? (
+            <span className="block mt-1">
+              Se cerró sin ofertas: «{recepcion.justificacionCierre}»
+            </span>
+          ) : null}
         </Aviso>
       ) : null}
 

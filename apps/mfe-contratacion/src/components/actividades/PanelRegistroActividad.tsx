@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CircleSlash, Eye, FilePlus2, History, Undo2 } from 'lucide-react';
+import { CircleSlash, Download, Eye, FilePlus2, History, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -17,7 +17,7 @@ import {
 import { Permitido } from '../shared/Permitido';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { FirmaOtpModal } from '../shared/FirmaOtpModal';
-import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
+import { DocumentoVisible, VisorDocumento, documentoSePuedeVer, verODescargar } from '../shared/VisorDocumento';
 import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
@@ -293,12 +293,21 @@ export function PanelRegistroActividad({
             <button
               type="button"
               onClick={() =>
-                setViendo({ nombre: registro.soporte!.nombre, descargaUrl: registro.soporte!.url })
+                verODescargar({ nombre: registro.soporte!.nombre, descargaUrl: registro.soporte!.url }, setViendo)
               }
               className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-[#003DA5] hover:underline"
             >
-              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-              Ver el soporte
+              {documentoSePuedeVer({ nombre: registro.soporte.nombre, descargaUrl: registro.soporte.url }) ? (
+                <>
+                  <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                  Ver el soporte
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  Descargar el soporte
+                </>
+              )}
             </button>
           )}
           <VisorDocumento documento={viendo} onClose={() => setViendo(null)} />
