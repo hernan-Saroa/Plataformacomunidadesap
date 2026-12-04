@@ -601,17 +601,21 @@ export class CadenaAprobacionService {
             c.abiertaPorId === (acceso.userId || null),
         )
       : undefined;
-    // Dónde puede devolver quien mira: el área y los escalones que su escalón nombra.
+    // Dónde puede devolver quien mira: los escalones que su escalón nombra,
+    // del más cercano al más lejano, y al final el área. El primero es el que
+    // la pantalla deja elegido: casi siempre se devuelve al escalón de antes
+    // —la Directora, al abogado estructurador— (MEJ-005 de QA, 03/12).
     const destinos =
       pendiente && puedo('DEVOLVER')
         ? [
-            ...(pendiente.devuelveAlArea !== false
-              ? [{ escalon: null as number | null, nombre: ronda.iniciadaPor ? `Quien envió (${ronda.iniciadaPor})` : 'Quien envió' }]
-              : []),
             ...(pendiente.devuelveAEscalones ?? [])
               .map((o) => escalones.find((e) => e.orden === o))
               .filter((e): e is EscalonRonda => !!e)
+              .sort((a, b) => b.orden - a.orden)
               .map((e) => ({ escalon: e.orden as number | null, nombre: `${e.orden}. ${e.nombre}` })),
+            ...(pendiente.devuelveAlArea !== false
+              ? [{ escalon: null as number | null, nombre: ronda.iniciadaPor ? `Quien envió (${ronda.iniciadaPor})` : 'Quien envió' }]
+              : []),
           ]
         : [];
     const devueltaPor = (orden: number) => {

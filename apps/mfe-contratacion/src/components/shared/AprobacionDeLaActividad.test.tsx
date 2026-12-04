@@ -462,11 +462,11 @@ describe('AprobacionDeLaActividad · cadena de escalones', () => {
 
   it('en un escalón intermedio aprobar pasa al siguiente, y lo dice', async () => {
     montar(
-      estado({ estado: 'EN_REVISION', puedoAprobar: true, acciones: ['APROBAR', 'DEVOLVER'], ronda: ronda(['APROBAR', 'DEVOLVER']) }),
+      estado({ estado: 'EN_REVISION', puedoAprobar: true, acciones: ['APROBAR'], ronda: ronda(['APROBAR']) }),
       'decision',
     );
 
-    expect(await screen.findByRole('button', { name: /Cargar correcciones y pasar al siguiente escalón/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Pasar al siguiente escalón' })).toBeInTheDocument();
     expect(screen.getByText(/sigue el escalón 3/)).toBeInTheDocument();
     expect(screen.getByText(/escalón 2 de 3: Coordinador/)).toBeInTheDocument();
   });
@@ -493,20 +493,20 @@ describe('AprobacionDeLaActividad · cadena de escalones', () => {
     expect(screen.queryByText(/correcciones/i)).toBeNull();
   });
 
-  it('al aprobar deja escribir observaciones y adjuntar soportes (113)', async () => {
+  it('el escalón que solo pasa carga las correcciones a la vista y confirma (MEJ-004)', async () => {
     montar(
-      estado({ estado: 'EN_REVISION', puedoAprobar: true, acciones: ['APROBAR', 'DEVOLVER'], ronda: ronda(['APROBAR', 'DEVOLVER']) }),
+      estado({ estado: 'EN_REVISION', puedoAprobar: true, acciones: ['APROBAR'], ronda: ronda(['APROBAR']) }),
       'decision',
     );
     const aprobar = vi.spyOn(contratacionService, 'aprobarActividad').mockResolvedValue({} as never);
     const subir = vi.spyOn(contratacionService, 'subirSoporteDevolucion').mockResolvedValue({} as never);
 
-    await userEvent.click(await screen.findByRole('button', { name: /Cargar correcciones y pasar al siguiente escalón/ }));
-    await userEvent.type(screen.getByLabelText(/Observaciones de la aprobación/), 'Revisado el pliego, sin reparos');
     const archivo = new File(['x'], 'concepto.pdf', { type: 'application/pdf' });
-    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
-    await userEvent.upload(input, archivo);
-    await userEvent.click(screen.getByRole('button', { name: /Pasar al siguiente escalón/ }));
+    await userEvent.upload(await screen.findByLabelText('Documentos con las correcciones'), archivo);
+    await userEvent.click(screen.getByRole('button', { name: 'Pasar al siguiente escalón' }));
+    await userEvent.type(screen.getByLabelText(/Observaciones de la aprobación/), 'Revisado el pliego, sin reparos');
+    expect(screen.getByText(/Correcciones que pasan: concepto\.pdf/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
 
     await waitFor(() =>
       expect(aprobar).toHaveBeenCalledWith(PROCESO, '5.9', 'Revisado el pliego, sin reparos', undefined),
@@ -514,12 +514,35 @@ describe('AprobacionDeLaActividad · cadena de escalones', () => {
     expect(subir).toHaveBeenCalledWith(PROCESO, '5.9', archivo);
   });
 
+  it('pasar sin adjuntar correcciones pregunta antes (MEJ-004)', async () => {
+    montar(
+      estado({ estado: 'EN_REVISION', puedoAprobar: true, acciones: ['APROBAR'], ronda: ronda(['APROBAR']) }),
+      'decision',
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Pasar al siguiente escalón' }));
+    expect(screen.getByText('No adjuntaste correcciones')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByLabelText(/Observaciones de la aprobación/)).toBeNull();
+  });
+
+  it('el escalón intermedio que puede devolver aprueba sin cargar correcciones (BUG-013, 5.6.1)', async () => {
+    montar(
+      estado({ estado: 'EN_REVISION', puedoAprobar: true, acciones: ['APROBAR', 'DEVOLVER', 'NEGAR'], ronda: ronda(['APROBAR', 'DEVOLVER', 'NEGAR']) }),
+      'decision',
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Aprobar$/ }));
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Confirmar' })).toBeInTheDocument();
+  });
+
   it('solo ofrece negar donde el escalón lo tiene permitido', async () => {
     const { unmount } = montar(
       estado({ estado: 'EN_REVISION', puedoAprobar: true, acciones: ['APROBAR', 'DEVOLVER'], ronda: ronda(['APROBAR', 'DEVOLVER']) }),
       'decision',
     );
-    await screen.findByRole('button', { name: /pasar al siguiente escalón/ });
+    await screen.findByRole('button', { name: /^Aprobar$/ });
     expect(screen.queryByRole('button', { name: /^Negar/ })).toBeNull();
     unmount();
 

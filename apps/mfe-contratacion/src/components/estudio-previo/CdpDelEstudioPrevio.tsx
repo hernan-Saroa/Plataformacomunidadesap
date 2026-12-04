@@ -5,6 +5,9 @@ import { toast } from 'sonner';
 import { contratacionService } from '../../services/contratacionService';
 import { Cdp, CdpDelEstudioPrevio as EstadoCdpDelEstudio } from '../../types';
 import { frenteAlEstimado } from '../cdp/PanelCdp';
+import { CampoTipoRubro } from '../cdp/CampoTipoRubro';
+import { CertificadoDelCdp } from '../cdp/CertificadoDelCdp';
+import { TipoRubro, datosTipoRubro, rotuloTipoRubro, tipoRubroCompleto } from '../cdp/tipoRubro';
 import { useDialogo } from '../shared/useDialogo';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { faltantes } from '../shared/InfoAyuda';
@@ -39,7 +42,7 @@ function situacion(cdp: Cdp): { titulo: string; detalle: string; tono: 'ok' | 'a
       titulo: `CDP ${cdp.numero} cargado`,
       detalle: `Por ${pesos(cdp.valor)} del ${cdp.fechaExpedicion}${
         cdp.rubro ? `, contra el rubro ${cdp.rubro}` : ''
-      }. Lo cargó ${cdp.expedidoPor ?? 'el área'}.`,
+      }${rotuloTipoRubro(cdp.tipoRubro) ? ` (${rotuloTipoRubro(cdp.tipoRubro)!.toLowerCase()})` : ''}. Lo cargó ${cdp.expedidoPor ?? 'el área'}.`,
       tono: 'ok',
     };
   }
@@ -70,6 +73,9 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
 
   const [valorTexto, setValorTexto] = useState('');
   const [rubro, setRubro] = useState('');
+  /** Solo cuenta si el prefijo del rubro no es C ni A (AJU-004). */
+  const [tipoRubro, setTipoRubro] = useState<TipoRubro | ''>('');
+  const [justificacionRubro, setJustificacionRubro] = useState('');
   const [numero, setNumero] = useState('');
   const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
   const [soporte, setSoporte] = useState<File | null>(null);
@@ -102,6 +108,8 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
     const sugerido = valorEstimado ? Math.max(Math.round(valorEstimado) - otros, 0) : 0;
     setValorTexto(base?.valor ? String(base.valor) : sugerido > 0 ? String(sugerido) : '');
     setRubro(base?.rubro ?? '');
+    setTipoRubro(base?.tipoRubro ?? '');
+    setJustificacionRubro(base?.tipoRubroJustificacion ?? '');
     setNumero(base?.numero ?? '');
     setFecha(base?.fechaExpedicion ?? new Date().toISOString().slice(0, 10));
     setSoporte(null);
@@ -124,7 +132,11 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
   const valor = aNumero(valorTexto);
   const frente = formulario ? frenteAlEstimado(valor, valorEstimado, sumaDe(corrigiendo?.id)) : null;
   const registroCompleto =
-    !!numero.trim() && valor !== null && !!rubro.trim() && !!fecha && (!!corrigiendo || !!soporte);
+    !!numero.trim() &&
+    valor !== null &&
+    tipoRubroCompleto(rubro, tipoRubro, justificacionRubro) &&
+    !!fecha &&
+    (!!corrigiendo || !!soporte);
 
   const registrar = () =>
     ejecutar(
@@ -135,6 +147,7 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
             numero: numero.trim(),
             valor: valor!,
             rubro: rubro.trim(),
+            ...datosTipoRubro(rubro, tipoRubro, justificacionRubro),
             fechaExpedicion: fecha,
             cdpId: corrigiendo?.id,
           },
@@ -195,6 +208,7 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
                 <Aviso tono={s.tono} titulo={s.titulo}>
                   {s.detalle}
                 </Aviso>
+                <CertificadoDelCdp cdp={cdp} />
                 {estado.puedeGestionar && !formulario && (
                   <div className="flex items-center gap-2 flex-wrap">
                     {cdp.origen === 'REGISTRADO_EN_ETAPA_3' && !enEdicion && (
@@ -287,6 +301,14 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
               onChange={(e) => setFecha(e.target.value)}
               aria-label="Fecha de expedición"
               className={campo}
+            />
+            <CampoTipoRubro
+              id="cdp-31"
+              rubro={rubro}
+              elegido={tipoRubro}
+              justificacion={justificacionRubro}
+              onElegir={setTipoRubro}
+              onJustificar={setJustificacionRubro}
             />
           </div>
           {frente && (

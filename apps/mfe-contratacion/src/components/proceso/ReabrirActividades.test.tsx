@@ -42,6 +42,18 @@ describe('ReabrirActividades', () => {
     expect(onCambio).toHaveBeenCalled();
   });
 
+  it('avisa que reabrir la 6.1 reabre la recepción y revoca el desierto', async () => {
+    const aviso =
+      'Reabre la recepción de ofertas: se pueden registrar ofertas. Además revoca la declaratoria desierta.';
+    vi.spyOn(contratacionService, 'reaperturas').mockResolvedValue([
+      { numeral: '6.1', nombre: 'Cierre del proceso y recepción de ofertas', etapa: 6, estado: 'APROBADO', reapertura: null, aviso },
+    ]);
+    render(<ReabrirActividades procesoId="p-1" radicado="CTO-1" onCambio={vi.fn()} />);
+
+    await userEvent.click(screen.getByRole('button', { name: /Reabrir/ }));
+    expect(await screen.findByText(aviso)).toBeInTheDocument();
+  });
+
   it('sin motivo no deja reabrir', async () => {
     vi.spyOn(contratacionService, 'reaperturas').mockResolvedValue(lista);
     render(<ReabrirActividades procesoId="p-1" radicado="CTO-1" onCambio={vi.fn()} />);

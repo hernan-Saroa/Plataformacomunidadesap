@@ -1,4 +1,5 @@
 import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
+import type { TipoRubro } from '../modules/cdp/tipo-rubro';
 
 /**
  * SOLICITADO → VERIFICADO → EXPEDIDO
@@ -59,6 +60,16 @@ export class Cdp {
 
   @Column({ length: 160, nullable: true })
   rubro: string | null;
+
+  /**
+   * Tipo del rubro (160, AJU-004): por el prefijo del código —C inversión, A
+   * funcionamiento— o elegido y justificado cuando el prefijo es otro.
+   */
+  @Column({ name: 'tipo_rubro', type: 'varchar', length: 20, nullable: true })
+  tipoRubro: TipoRubro | null;
+
+  @Column({ name: 'tipo_rubro_justificacion', type: 'text', nullable: true })
+  tipoRubroJustificacion: string | null;
 
   @Column({ name: 'fecha_expedicion', type: 'date', nullable: true })
   fechaExpedicion: string | null;

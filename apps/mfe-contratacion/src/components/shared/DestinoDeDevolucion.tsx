@@ -5,11 +5,13 @@ import { RondaDeAprobacion } from '../../types';
 /** A dónde se devuelve: `null` es quien envió; un número, el escalón de la cadena (149). */
 export type Destino = number | null;
 
-/** El destino con el que arranca la devolución: quien envió, si se puede; si no, el primero. */
+/**
+ * El destino que se deja elegido al abrir la devolución: el primero de la
+ * lista. El servidor la ordena del escalón más cercano al más lejano y deja el
+ * área al final (MEJ-005 de QA, 03/12).
+ */
 export function destinoInicial(ronda: RondaDeAprobacion | null | undefined): Destino {
-  const destinos = ronda?.destinos ?? [];
-  if (!destinos.length || destinos.some((d) => d.escalon === null)) return null;
-  return destinos[0].escalon;
+  return ronda?.destinos?.[0]?.escalon ?? null;
 }
 
 /**
@@ -32,7 +34,23 @@ export function DestinoDeDevolucion({
   valor: Destino;
   onCambio: (d: Destino) => void;
 }) {
-  const destinos = ronda?.destinos ?? [];
+  return <ElegirDestino destinos={ronda?.destinos ?? []} valor={valor} onCambio={onCambio} />;
+}
+
+/**
+ * La misma elección con los destinos dados: la usan también los trámites de
+ * modificación y de liquidación, que arman su lista desde la cadena del
+ * trámite. Van del escalón más cercano al más lejano y quien envió al final.
+ */
+export function ElegirDestino({
+  destinos,
+  valor,
+  onCambio,
+}: {
+  destinos: { escalon: number | null; nombre: string }[];
+  valor: Destino;
+  onCambio: (d: Destino) => void;
+}) {
   if (destinos.length === 0) return null;
 
   const ayuda =

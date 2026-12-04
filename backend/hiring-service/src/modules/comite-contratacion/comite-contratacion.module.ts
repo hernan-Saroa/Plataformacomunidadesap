@@ -23,6 +23,7 @@ import { CierreActividadModule } from '../cierre-actividad/cierre-actividad.modu
 import { AprobacionModule } from '../aprobacion/aprobacion.module';
 import { DocumentosActividadModule } from '../documentos-actividad/documentos-actividad.module';
 import { DocumentoProceso } from '../../entities/documento-proceso.entity';
+import { DocumentoPliegoDefinitivo } from '../../entities/documento-pliego-definitivo.entity';
 
 @Module({
   imports: [
@@ -39,6 +40,8 @@ import { DocumentoProceso } from '../../entities/documento-proceso.entity';
       Trazabilidad,
       Revision,
       DocumentoProceso,
+      // Lo que el pliego definitivo toma del estudio previo (162, AJU-007).
+      DocumentoPliegoDefinitivo,
     ]),
     // Quién transcribe lo que decidió el comité es el abogado repartido en la 3.3.
     ParticipacionModule,

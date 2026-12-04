@@ -136,4 +136,9 @@ describe('la liquidación se radica cuando termina el plazo de ejecución (AJUST
     expect(porQueSigueVigente('TERMINADO', '2026-12-31', '2026-11-30')).toBeNull();
     expect(porQueSigueVigente('EJECUCION', null, '2026-11-30')).toBeNull();
   });
+
+  it('con la opción de desarrollo apagada se radica aunque el plazo siga corriendo (164)', () => {
+    expect(porQueSigueVigente('EJECUCION', '2026-12-31', '2026-11-30', false)).toBeNull();
+    expect(porQueSigueVigente('EJECUCION', '2026-12-31', '2026-11-30', true)).toMatch(/31\/12\/2026/);
+  });
 });

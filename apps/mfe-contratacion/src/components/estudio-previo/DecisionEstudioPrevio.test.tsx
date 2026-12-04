@@ -47,7 +47,7 @@ describe('DecisionEstudioPrevio', () => {
     expect(onDecidido).toHaveBeenCalled();
   });
 
-  it('un escalón que aprueba adjunta varios documentos a su decisión', async () => {
+  it('un escalón que solo pasa carga sus correcciones en la vista y confirma (MEJ-004)', async () => {
     const aprobar = vi.spyOn(contratacionService, 'aprobar').mockResolvedValue({} as never);
     const subir = vi
       .spyOn(contratacionService, 'subirSoporteDevolucion')
@@ -57,19 +57,59 @@ describe('DecisionEstudioPrevio', () => {
         procesoId="p-1"
         onDecidido={vi.fn()}
         variante="tarjeta"
-        siguiente="2. Jefe de la oficina jurídica"
+        acciones={['APROBAR']}
+        siguiente="2. Abogado revisor"
       />,
     );
 
-    await userEvent.click(screen.getByRole('button', { name: /Cargar correcciones y pasar al siguiente escalón/ }));
+    // La carga está a la vista, antes de pulsar.
     const concepto = new File(['x'], 'concepto.pdf', { type: 'application/pdf' });
     const visto = new File(['y'], 'visto-bueno.docx', { type: 'application/msword' });
     await userEvent.upload(screen.getByLabelText('Documentos con las correcciones'), [concepto, visto]);
     await userEvent.click(screen.getByRole('button', { name: 'Pasar al siguiente escalón' }));
+    expect(screen.getByText(/Correcciones que pasan con el estudio: concepto\.pdf, visto-bueno\.docx/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
 
     expect(aprobar).toHaveBeenCalledWith('p-1', undefined, undefined);
     expect(subir).toHaveBeenNthCalledWith(1, 'p-1', '3.1', concepto);
     expect(subir).toHaveBeenNthCalledWith(2, 'p-1', '3.1', visto);
+  });
+
+  it('pasar sin correcciones pregunta antes, por si se olvidó adjuntarlas (MEJ-004)', async () => {
+    const aprobar = vi.spyOn(contratacionService, 'aprobar').mockResolvedValue({} as never);
+    render(
+      <DecisionEstudioPrevio
+        procesoId="p-1"
+        onDecidido={vi.fn()}
+        variante="tarjeta"
+        acciones={['APROBAR']}
+        siguiente="2. Abogado revisor"
+      />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Pasar al siguiente escalón' }));
+    expect(screen.getByText('No adjuntaste correcciones')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Pasar sin correcciones' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+
+    expect(aprobar).toHaveBeenCalledWith('p-1', undefined, undefined);
+  });
+
+  it('el escalón intermedio que puede devolver aprueba sin cargar correcciones (BUG-013)', async () => {
+    render(
+      <DecisionEstudioPrevio
+        procesoId="p-1"
+        onDecidido={vi.fn()}
+        variante="tarjeta"
+        acciones={['APROBAR', 'DEVOLVER']}
+        siguiente="4. Jefe"
+      />,
+    );
+
+    expect(screen.queryByLabelText('Documentos con las correcciones')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Aprobar' }));
+    expect(screen.queryByLabelText('Documentos con las correcciones')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Confirmar' })).toBeInTheDocument();
   });
 
   it('al aprobar dice a dónde pasa el proceso', async () => {

@@ -56,6 +56,20 @@ describe('contratos pasados (156)', () => {
     ]);
   });
 
+  it('no deja que el contrato termine antes de firmarse', () => {
+    const campos = [
+      campo({ codigo: 'fecha_suscripcion', etiqueta: 'Fecha de suscripción', tipo: 'FECHA' }),
+      campo({ codigo: 'fecha_terminacion', etiqueta: 'Fecha de terminación', tipo: 'FECHA' }),
+    ];
+    expect(validarDatosPasado(campos, { fecha_suscripcion: '2026-12-05', fecha_terminacion: '2026-12-04' }).problemas).toEqual([
+      'La fecha de terminación no puede ser anterior a la fecha de suscripción',
+    ]);
+    expect(validarDatosPasado(campos, { fecha_suscripcion: '2026-12-05', fecha_terminacion: '2026-12-05' }).problemas).toEqual([]);
+    expect(validarDatosPasado(campos, { fecha_terminacion: '2020-01-01' }).problemas).toEqual([]);
+    // Con la terminación apagada en ese trámite no hay qué comparar.
+    expect(validarDatosPasado(campos.slice(0, 1), { fecha_suscripcion: '2026-12-05', fecha_terminacion: '2026-12-04' }).problemas).toEqual([]);
+  });
+
   it('el código de un campo nuevo sale de la etiqueta', () => {
     expect(codigoDeCampo('Número de póliza ')).toBe('numero_de_poliza');
   });

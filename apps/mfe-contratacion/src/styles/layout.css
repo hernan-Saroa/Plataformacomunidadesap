@@ -1115,3 +1115,8 @@
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
+
+/* Lista desplegable del selector múltiple de Configuración (MEJ-002 de QA, 03/12). */
+.selector-multiple-lista {
+  max-height: 14rem;
+}
