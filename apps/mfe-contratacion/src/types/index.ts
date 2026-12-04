@@ -143,6 +143,11 @@ export interface Cdp {
   numero: string | null;
   valor: number | null;
   rubro: string | null;
+  /** Por el prefijo (C inversión, A funcionamiento) o elegido y justificado (160, AJU-004). */
+  tipoRubro?: 'INVERSION' | 'FUNCIONAMIENTO' | 'SERVICIO_DEUDA' | 'OTRO' | null;
+  tipoRubroJustificacion?: string | null;
+  /** El certificado cargado, para consultarlo o descargarlo (AJU-005). */
+  soporte?: { nombre: string; descargaUrl: string | null; mimeType: string | null } | null;
   fechaExpedicion: string | null;
   vigenciaFiscal: number | null;
   estado: EstadoCdp;
@@ -668,6 +673,40 @@ export interface DocumentoDelPliegoDefinitivo {
   nuevaVersion: boolean;
 }
 
+/** Lo que el pliego definitivo lleva de un documento del estudio previo (162, AJU-007). */
+export interface VersionEnElPliego {
+  id: string;
+  /** Falso: el mismo documento de la 3.1, reutilizado. */
+  nuevaVersion: boolean;
+  nombre: string;
+  descargaUrl: string | null;
+  mimeType: string | null;
+  /** Qué cambió, en una versión nueva. */
+  observacion: string | null;
+  registradoPor: string | null;
+  registradoAt: string;
+  retiradoAt: string | null;
+  retiradoPor: string | null;
+}
+
+/** Un documento cargado del estudio previo (3.1) visto desde el pliego definitivo. */
+export interface DocumentoDelEstudioEnElPliego {
+  codigo: string;
+  nombre: string;
+  /** El de la 3.1, que no cambia. */
+  original: {
+    nombre: string;
+    descargaUrl: string | null;
+    mimeType: string | null;
+    subidoPor: string | null;
+    cargadoAt: string;
+  };
+  incorporado: boolean;
+  vigente: VersionEnElPliego | null;
+  /** Lo que el pliego llevó antes, de lo más nuevo a lo más viejo. */
+  historial: VersionEnElPliego[];
+}
+
 /** Pliego definitivo y segunda sesión del Comité — actividad 5.6.1 (113). */
 export interface EstadoSegundaSesion {
   aplica: boolean;
@@ -678,6 +717,8 @@ export interface EstadoSegundaSesion {
   /** Cuándo se registró la publicación del proyecto de pliego (5.3). */
   publicadoEl: string | null;
   documentos: DocumentoDelPliegoDefinitivo[];
+  /** Los del estudio previo, reutilizados o en versión nueva (162, AJU-007). */
+  documentosEstudioPrevio?: DocumentoDelEstudioEnElPliego[];
   /** Si quien mira sube versiones: le toca y el pliego no está en revisión ni aprobado. */
   puedeAjustar: boolean;
   /** Si quien mira puede retirarlo de revisión: le toca y está en revisión. */
@@ -1054,6 +1095,8 @@ export interface RecepcionOfertas {
   estadoPlazo: 'VIGENTE' | 'POR_VENCER' | 'VENCIDO' | 'SIN_PLAZO';
   cerradaAt: string | null;
   cerradaPor: string | null;
+  /** Por qué se cerró sin ninguna oferta (161, AJU-008). */
+  justificacionCierre?: string | null;
 }
 
 /** Cómo va una etapa del cronograma de la 5.2 (135). */
@@ -5027,6 +5070,8 @@ export interface TramiteModificacionResumen {
   secopNumero: string | null;
   secopUrl: string | null;
   notaRecibido: string | null;
+  recibidaPor?: string | null;
+  recibidaAt?: string | null;
   motivoCierre: string | null;
   radicadaPor: string | null;
   radicadaAt: string;
@@ -5036,11 +5081,14 @@ export interface TramiteModificacionResumen {
 
 export interface DocumentoTramiteModificacion {
   id: string;
-  clase: 'REQUISITO' | 'MINUTA' | 'MINUTA_FIRMADA' | 'EVIDENCIA_SECOP' | 'OTRO';
+  clase: 'REQUISITO' | 'MINUTA' | 'MINUTA_FIRMADA' | 'EVIDENCIA_SECOP' | 'OTRO' | 'SOPORTE';
+  /** Solo en un adicional (OTRO): si quien mira lo puede retirar, porque lo cargó (MEJ-006). */
+  retirable?: boolean;
   requisitoId: string | null;
   nombre: string;
   archivoUrl: string;
   archivoNombreOriginal: string | null;
+  mimeType?: string | null;
   version: number;
   vigente: boolean;
   subidoPor: string | null;
@@ -5106,6 +5154,8 @@ export interface TramiteModificacionDetalle extends TramiteModificacionResumen {
     pideRp: boolean;
     publicar: boolean;
     desistir: boolean;
+    /** Adjuntar documentos adicionales: quien participa, con el trámite en curso (MEJ-006). */
+    adjuntar?: boolean;
   };
 }
 
@@ -5176,6 +5226,8 @@ export interface TramiteLiquidacionResumen {
   contratoId: string | null;
   contratoPasado?: boolean;
   notaRecibido?: string | null;
+  recibidaPor?: string | null;
+  recibidaAt?: string | null;
   estado: EstadoTramiteLiquidacion;
   estadoNombre: string;
   abogadoNombre: string | null;
@@ -5196,11 +5248,12 @@ export interface TramiteLiquidacionResumen {
 
 export interface DocumentoTramiteLiquidacion {
   id: string;
-  clase: 'REQUISITO' | 'ACTA' | 'ACTA_FIRMADA' | 'PAZ_Y_SALVO' | 'EVIDENCIA_SECOP';
+  clase: 'REQUISITO' | 'ACTA' | 'ACTA_FIRMADA' | 'PAZ_Y_SALVO' | 'EVIDENCIA_SECOP' | 'SOPORTE';
   requisitoId: string | null;
   nombre: string;
   archivoUrl: string;
   archivoNombreOriginal: string | null;
+  mimeType?: string | null;
   version: number;
   vigente: boolean;
   subidoPor: string | null;
@@ -5285,4 +5338,6 @@ export interface ActividadReabrible {
   etapa: number;
   estado: string;
   reapertura: { motivo: string; por: string; porId: string | null; at: string } | null;
+  /** Lo que reabrirla arrastra además de devolverla (la 6.1 reabre la recepción). */
+  aviso?: string | null;
 }

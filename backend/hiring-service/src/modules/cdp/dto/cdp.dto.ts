@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsIn,
   IsInt,
   IsISO8601,
   IsNotEmpty,
@@ -14,6 +15,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 
+import { TIPOS_RUBRO, TipoRubro } from '../tipo-rubro';
 import { FirmaDelMultipart, FirmaOtpDto } from '../../cierre-actividad/dto/firma-otp.dto';
 
 /**
@@ -28,6 +30,21 @@ export class CargarCdpDto {
   @IsNotEmpty({ message: 'El rubro presupuestal es obligatorio' })
   @MaxLength(160)
   rubro: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Tipo del rubro, solo cuando el código no empieza por C (inversión) ni A (funcionamiento): con esos prefijos se deduce y esto se ignora',
+    enum: Object.keys(TIPOS_RUBRO),
+  })
+  @IsOptional()
+  @IsIn(Object.keys(TIPOS_RUBRO), { message: 'El tipo de rubro no es uno de los previstos' })
+  tipoRubro?: TipoRubro;
+
+  @ApiPropertyOptional({ description: 'Por qué se eligió ese tipo, cuando el prefijo no es C ni A' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  justificacionTipoRubro?: string;
 
   @ApiProperty({ description: 'Número del CDP asignado por la Dirección Financiera', example: 'CDP-2026-0451' })
   @IsString()
@@ -112,6 +129,21 @@ export class RegistrarCdpExistenteDto {
   @IsNotEmpty({ message: 'El rubro presupuestal es obligatorio' })
   @MaxLength(160)
   rubro: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Tipo del rubro, solo cuando el código no empieza por C (inversión) ni A (funcionamiento): con esos prefijos se deduce y esto se ignora',
+    enum: Object.keys(TIPOS_RUBRO),
+  })
+  @IsOptional()
+  @IsIn(Object.keys(TIPOS_RUBRO), { message: 'El tipo de rubro no es uno de los previstos' })
+  tipoRubro?: TipoRubro;
+
+  @ApiPropertyOptional({ description: 'Por qué se eligió ese tipo, cuando el prefijo no es C ni A' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  justificacionTipoRubro?: string;
 
   @ApiProperty({ description: 'Fecha de expedición (YYYY-MM-DD)', example: '2026-08-06' })
   @IsISO8601({ strict: true }, { message: 'La fecha debe tener formato AAAA-MM-DD' })

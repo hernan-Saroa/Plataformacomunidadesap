@@ -209,7 +209,7 @@ export class TramiteModificacion {
   updatedAt: Date;
 }
 
-export type ClaseDocumentoTramite = 'REQUISITO' | 'MINUTA' | 'MINUTA_FIRMADA' | 'EVIDENCIA_SECOP' | 'OTRO';
+export type ClaseDocumentoTramite = 'REQUISITO' | 'MINUTA' | 'MINUTA_FIRMADA' | 'EVIDENCIA_SECOP' | 'OTRO' | 'SOPORTE';
 
 @Entity('documentos_tramite_modificacion', { schema: 'hiring' })
 export class DocumentoTramiteModificacion {

@@ -11,9 +11,10 @@ import {
   TramiteModificacionDetalle,
 } from '../../types';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
+import { ElegirSoportes } from '../shared/ElegirSoportes';
 import { hoyEnBogota } from '../shared/fechas';
 import { faltantes, InfoAyuda, minimoCaracteres } from '../shared/InfoAyuda';
-import { CamposContratoPasado, camposQueFaltan, datosParaEnviar, seLePide } from './ContratoPasado';
+import { CamposContratoPasado, camposQueFaltan, datosParaEnviar, fechasFueraDeOrden, seLePide } from './ContratoPasado';
 
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
@@ -62,6 +63,7 @@ export function RadicarModificacion({
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [cambios, setCambios] = useState<Record<string, CambioARadicar>>({});
   const [justificacion, setJustificacion] = useState('');
+  const [adicionales, setAdicionales] = useState<File[]>([]);
   const [origen, setOrigen] = useState<'PLATAFORMA' | 'PASADO'>('PLATAFORMA');
   const [valoresPasado, setValoresPasado] = useState<Record<string, string>>({});
   const [archivos, setArchivos] = useState<Record<string, File | null>>({});
@@ -96,6 +98,7 @@ export function RadicarModificacion({
   const contratoListo = pasado ? numero.trim().length > 0 : !!vinculado;
   const camposPasado = catalogo?.campos ?? [];
   const faltanDatos = pasado ? camposQueFaltan(camposPasado, valoresPasado) : [];
+  const errorDeFechas = pasado ? fechasFueraDeOrden(camposPasado, valoresPasado) : null;
 
   const elegirOrigen = (o: 'PLATAFORMA' | 'PASADO') => {
     setOrigen(o);
@@ -144,7 +147,7 @@ export function RadicarModificacion({
 
   const faltan = requisitos.filter((r) => r.obligatorio && !archivos[r.id]).map((r) => r.nombre);
   const listo =
-    contratoListo && faltanDatos.length === 0 && elegidos.length > 0 && justificacion.trim().length >= 10 && faltan.length === 0;
+    contratoListo && faltanDatos.length === 0 && !errorDeFechas && elegidos.length > 0 && justificacion.trim().length >= 10 && faltan.length === 0;
 
   const radicar = async () => {
     if (!listo) return;
@@ -160,6 +163,7 @@ export function RadicarModificacion({
           ...(pasado ? { datosContrato: datosParaEnviar(camposPasado, valoresPasado) } : {}),
         },
         Object.fromEntries(Object.entries(archivos).filter(([id, f]) => f && requisitos.some((r) => r.id === id))) as Record<string, File>,
+        adicionales,
       );
       toast.success(`Modificación radicada: ${tramite.radicado}`);
       onRadicada(tramite);
@@ -516,6 +520,17 @@ export function RadicarModificacion({
               onElegir={(f) => setArchivos((a) => ({ ...a, [r.id]: f }))}
             />
           ))}
+          {/* Lo que ninguna fila pide —una cotización, un concepto financiero—,
+              como «Adjuntar otros documentos» en la etapa 3 (MEJ-006 de QA, 04/12). */}
+          <div className="pt-1 space-y-1">
+            <p className="text-xs font-bold text-gray-600 m-0">Documentos adicionales</p>
+            <ElegirSoportes
+              archivos={adicionales}
+              onCambio={setAdicionales}
+              etiqueta="Añadir documentos adicionales (opcional)"
+              nombreAccesible="Documentos adicionales"
+            />
+          </div>
         </section>
       )}
 
@@ -527,6 +542,7 @@ export function RadicarModificacion({
             disabled={!listo || enviando}
             falta={[
               ...faltanDatos.map((d) => `Llenar «${d}» del contrato`),
+              ...(errorDeFechas ? [`Corregir las fechas: ${errorDeFechas.charAt(0).toLowerCase()}${errorDeFechas.slice(1)}`] : []),
               ...faltantes(
                 [elegidos.length > 0, 'Elegir al menos un tipo de modificación'],
                 minimoCaracteres('Escribir la justificación', justificacion, 10),

@@ -1,5 +1,6 @@
 import { DocumentosActividadService } from './documentos-actividad.service';
 import { Documento } from '../../entities/documento.entity';
+import { DocumentoPliegoDefinitivo } from '../../entities/documento-pliego-definitivo.entity';
 import { DocumentoProceso } from '../../entities/documento-proceso.entity';
 import { DocumentoRequerido } from '../../entities/documento-requerido.entity';
 import { Expediente } from '../../entities/expediente.entity';
@@ -58,6 +59,7 @@ function montar() {
     [ProcesoActividad, { findOne: async () => ({ id: 'pa-1' }) }],
     [Revision, { find: async () => [] }],
   ]);
+  repos.set(DocumentoPliegoDefinitivo, { find: async () => [] });
   const em = { getRepository: (entidad: any) => repos.get(entidad) };
   const service = new DocumentosActividadService({ manager: em } as never, {} as never);
   Object.assign(service as any, {
