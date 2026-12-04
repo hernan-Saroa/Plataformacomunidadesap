@@ -10,7 +10,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { DatosContratoPasado } from './ContratoPasado';
 import { useDialogo } from '../shared/useDialogo';
 import { faltantes } from '../shared/InfoAyuda';
-import { AsignarPuestos, CorregirEnRevision, DecidirEscalon, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { AsignarPuestos, CorregirEnRevision, AvisoDeDevolucion, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
 
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
@@ -130,20 +130,11 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
   const ver = (d: DocumentoTramiteModificacion) => verODescargar(visible(d), setVisto);
   const verbo = (d: DocumentoTramiteModificacion) => (documentoSePuedeVer(visible(d)) ? 'Ver' : 'Descargar');
 
-  const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
+  const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null, soportes: File[] = []) =>
     hacer(
-      () => contratacionService.decidirModificacion(t.id, accion, observaciones, devolverA),
+      () => contratacionService.decidirModificacion(t.id, accion, observaciones, devolverA, soportes),
       accion === 'APROBAR' ? 'Aprobado' : accion === 'DEVOLVER' ? 'Devuelta' : 'Modificación negada',
     );
-
-  const pedirMotivoNegar = () =>
-    dialogo.pedirMotivo({
-      titulo: 'Negar la modificación',
-      descripcion: 'La modificación termina sin perfeccionarse. Queda el registro con el motivo.',
-      etiqueta: 'Por qué se niega',
-      confirmar: 'Negar la modificación',
-      tono: 'peligro',
-    });
 
   const desistir = async () => {
     const motivo = await dialogo.pedirMotivo({
@@ -193,7 +184,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
     await hacer(() => contratacionService.reenviarModificacion(t.id, nota || undefined), 'Reenviada a revisión');
   };
 
-  const minutas = t.documentos.filter((d) => d.clase !== 'REQUISITO');
+  const minutas = t.documentos.filter((d) => d.clase !== 'REQUISITO' && d.clase !== 'SOPORTE');
   const viva = t.rondas.find((r) => r.estado === 'EN_CURSO');
 
   return (
@@ -253,6 +244,8 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
         <section className="bg-white border-2 border-[#003DA5] rounded-xl px-4 py-4 space-y-3">
           <h3 className="text-[13px] font-extrabold text-[#003DA5] m-0">Te toca</h3>
 
+          <AvisoDeDevolucion eventos={t.eventos} documentos={t.documentos} onVer={(d) => verODescargar(d, setVisto)} />
+
           {(a.recibir || a.rechazar) && (
             <div className="flex items-center gap-2 flex-wrap">
               {a.recibir && (
@@ -286,7 +279,6 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
               alQueEnvio={a.escalonPendiente.fase === 'REVISION' ? 'El área (vuelve a radicar)' : `Quien elaboró la minuta${t.abogadoNombre ? ` (${t.abogadoNombre})` : ''}`}
               ocupado={ocupado}
               onDecidir={decidir}
-              pedirMotivoNegar={pedirMotivoNegar}
             />
           )}
 
@@ -472,14 +464,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
       )}
 
       <Tarjeta titulo="Historial">
-        {t.eventos.map((e) => (
-          <div key={e.id}>
-            <p className="text-[11.5px] text-slate-700 m-0">
-              <strong>{e.por}</strong> · {NOMBRE_ACCION[e.accion] ?? e.accion} · <span className="text-slate-500">{momento(e.at)}</span>
-            </p>
-            {e.observaciones && <p className="text-[11.5px] text-slate-600 m-0 pl-3 whitespace-pre-line">{e.observaciones}</p>}
-          </div>
-        ))}
+        <HistorialDelTramite eventos={t.eventos} nombres={NOMBRE_ACCION} documentos={t.documentos} onVer={(d) => verODescargar(d, setVisto)} />
       </Tarjeta>
 
       {a.desistir && (

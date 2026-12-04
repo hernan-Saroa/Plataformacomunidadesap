@@ -5081,11 +5081,12 @@ export interface TramiteModificacionResumen {
 
 export interface DocumentoTramiteModificacion {
   id: string;
-  clase: 'REQUISITO' | 'MINUTA' | 'MINUTA_FIRMADA' | 'EVIDENCIA_SECOP' | 'OTRO';
+  clase: 'REQUISITO' | 'MINUTA' | 'MINUTA_FIRMADA' | 'EVIDENCIA_SECOP' | 'OTRO' | 'SOPORTE';
   requisitoId: string | null;
   nombre: string;
   archivoUrl: string;
   archivoNombreOriginal: string | null;
+  mimeType?: string | null;
   version: number;
   vigente: boolean;
   subidoPor: string | null;
@@ -5243,11 +5244,12 @@ export interface TramiteLiquidacionResumen {
 
 export interface DocumentoTramiteLiquidacion {
   id: string;
-  clase: 'REQUISITO' | 'ACTA' | 'ACTA_FIRMADA' | 'PAZ_Y_SALVO' | 'EVIDENCIA_SECOP';
+  clase: 'REQUISITO' | 'ACTA' | 'ACTA_FIRMADA' | 'PAZ_Y_SALVO' | 'EVIDENCIA_SECOP' | 'SOPORTE';
   requisitoId: string | null;
   nombre: string;
   archivoUrl: string;
   archivoNombreOriginal: string | null;
+  mimeType?: string | null;
   version: number;
   vigente: boolean;
   subidoPor: string | null;

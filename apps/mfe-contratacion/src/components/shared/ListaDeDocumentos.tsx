@@ -419,7 +419,7 @@ function DocumentosDeConsulta({ documentos }: { documentos: DocumentoDeLaActivid
 }
 
 /** Un documento de la lista, con su plantilla, su estado y su carga. */
-function FilaDocumento({
+export function FilaDocumento({
   documento,
   ocupada,
   puedeTocar,
@@ -702,7 +702,7 @@ function FilaAdicional({
 const dia = (iso: string) => new Date(iso).toLocaleDateString('es-CO');
 
 /** Ver y descargar, los dos iconos que acompañan a cualquier archivo. */
-function AccionesArchivo({
+export function AccionesArchivo({
   nombre,
   descargaUrl,
   mimeType,
@@ -803,7 +803,7 @@ function ObservacionesDelRevisor({
  * la lista no había forma de verla: quien revisaba una corrección no podía
  * comparar con lo que había devuelto.
  */
-function HistorialDeVersiones({
+export function HistorialDeVersiones({
   versiones,
   onVer,
 }: {

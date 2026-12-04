@@ -34,7 +34,23 @@ export function DestinoDeDevolucion({
   valor: Destino;
   onCambio: (d: Destino) => void;
 }) {
-  const destinos = ronda?.destinos ?? [];
+  return <ElegirDestino destinos={ronda?.destinos ?? []} valor={valor} onCambio={onCambio} />;
+}
+
+/**
+ * La misma elección con los destinos dados: la usan también los trámites de
+ * modificación y de liquidación, que arman su lista desde la cadena del
+ * trámite. Van del escalón más cercano al más lejano y quien envió al final.
+ */
+export function ElegirDestino({
+  destinos,
+  valor,
+  onCambio,
+}: {
+  destinos: { escalon: number | null; nombre: string }[];
+  valor: Destino;
+  onCambio: (d: Destino) => void;
+}) {
   if (destinos.length === 0) return null;
 
   const ayuda =
