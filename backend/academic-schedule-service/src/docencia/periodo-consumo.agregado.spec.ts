@@ -1,5 +1,6 @@
 import { Client } from 'pg';
 import { DocenciaService } from './docencia.service';
+import { AcumuladoService } from '../asignaciones/acumulado.service';
 
 const { crearAsignatura, crearPeriodo, unico } = require('../../test/catalogo-qa.cjs');
 
@@ -14,6 +15,7 @@ conBaseConfigurada('EFDS-1375: consumo por periodo sobre PostgreSQL', () => {
   const grupos: string[] = [];
   const franjas: string[] = [];
   let primero: string;
+  let todos: string[] = [];
 
   beforeAll(async () => {
     client = new Client({ host: process.env.DB_HOST || '127.0.0.1', port: Number(process.env.DB_PORT || 55432),
@@ -36,6 +38,10 @@ conBaseConfigurada('EFDS-1375: consumo por periodo sobre PostgreSQL', () => {
       VALUES ($1,2097,NULL,'personalizado','Interperiodo QA','2097-07-01','2097-07-31','planeacion') RETURNING id`,
       [`Q${u.slice(-5)}I`])).rows[0].id);
     primero = periodos[0];
+    todos = periodos;
+    // Fila del RUND para el acumulado del portal (cátedra: tope 304 h).
+    await client.query(`INSERT INTO academic_work_plan."Docente" ("personaId","territorialId","tipoVinculacion",dedicacion,"horasAsignables","updatedAt")
+      VALUES ($1,'QA','Cátedra','Cátedra',0,NOW())`, [docente]);
     const asig = await crearAsignatura(client);
     for (const [i,periodo] of [periodos[0],periodos[0],periodos[1],periodos[2]].entries()) {
       const grupo = (await client.query(`INSERT INTO "academic-schedule".grupo
@@ -84,5 +90,28 @@ conBaseConfigurada('EFDS-1375: consumo por periodo sobre PostgreSQL', () => {
       expect(await ver(docente)).toBe(0);
       expect(await ver(otroDocente)).toBe(20);
     } finally {await client.query('ROLLBACK TO SAVEPOINT movimiento');}
+  });
+  it('PORTAL: el acumulado por periodo es la misma cifra que valida el servidor, también tras reasignar', async () => {
+    const acumulado = new AcumuladoService({ query: async (sql: string, p: any[]) => (await client.query(sql, p)).rows } as any, servicio);
+    const porId = async () => new Map((await acumulado.consumo('9900137591', null)).porPeriodo.map((x) => [x.idPeriodo, x]));
+    const delServidor = async (idPeriodo: string) =>
+      (await servicio.porGrupo(docente, 'Cátedra', null, undefined, undefined, idPeriodo)).reduce((t, g) => t + g.horas, 0);
+    let periodos = await porId();
+    expect(periodos.size).toBe(3);
+    // Regular + virtual del mismo semestre: un solo periodo, con sus dos ofertas.
+    expect(periodos.get(primero)).toMatchObject({ horas: 40, tope: 304, disponible: 264, excedido: false });
+    expect(periodos.get(primero)!.ofertas.map((o) => o.tipoOferta).sort()).toEqual(['creditos_virtual', 'periodo_regular']);
+    // Otro semestre e interperiodo: independientes.
+    expect(periodos.get(todos[1])!.horas).toBe(20);
+    expect(periodos.get(todos[2])!.horas).toBe(20);
+    for (const id of todos) expect(periodos.get(id)!.horas).toBe(await delServidor(id));
+    await client.query('SAVEPOINT portal');
+    try {
+      await client.query(`UPDATE "academic-schedule".franja_horaria SET id_docente=$1 WHERE id_grupo=$2`, [otroDocente, grupos[0]]);
+      periodos = await porId();
+      expect(periodos.get(primero)!.horas).toBe(20);
+      expect(periodos.get(primero)!.horas).toBe(await delServidor(primero));
+      expect(periodos.get(todos[1])!.horas).toBe(20);
+    } finally { await client.query('ROLLBACK TO SAVEPOINT portal'); }
   });
 });

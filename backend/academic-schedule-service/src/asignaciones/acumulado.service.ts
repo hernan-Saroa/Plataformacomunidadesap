@@ -35,6 +35,44 @@ export interface ConsumoPorOferta {
   horas: number;
 }
 
+/**
+ * Consumo de UN periodo frente al tope (EFDS-1375). Es la cifra que valida el servidor:
+ * las ofertas regular y virtual del mismo periodo suman juntas, y cada periodo
+ * (semestre o interperiodo) tiene su propio tope.
+ */
+export interface ConsumoPorPeriodo {
+  idPeriodo: string | null;
+  periodo: string | null;
+  /** Suma de las ofertas del periodo. */
+  horas: number;
+  tope: number;
+  /** Cuánto queda en ESE periodo. Negativo = excedido. */
+  disponible: number;
+  excedido: boolean;
+  /** Las ofertas que componen el periodo, con sus horas. */
+  ofertas: ConsumoPorOferta[];
+}
+
+/**
+ * Agrupa el desglose por oferta en periodos, con la MISMA clave con que el servidor valida
+ * el tope (`COALESCE(id_periodo_academico, id_periodo)`, ver DocenciaService.total). Ordenado
+ * por código de periodo.
+ */
+export function consumoPorPeriodo(porOferta: readonly ConsumoPorOferta[], tope: number): ConsumoPorPeriodo[] {
+  const porId = new Map<string, ConsumoPorPeriodo>();
+  for (const o of porOferta) {
+    const clave = o.idPeriodo ?? '';
+    const actual = porId.get(clave)
+      ?? { idPeriodo: o.idPeriodo, periodo: o.periodo, horas: 0, tope, disponible: tope, excedido: false, ofertas: [] };
+    actual.horas = Math.round((actual.horas + Number(o.horas)) * 10) / 10;
+    actual.disponible = Math.round((tope - actual.horas) * 10) / 10;
+    actual.excedido = actual.horas > tope;
+    actual.ofertas.push(o);
+    porId.set(clave, actual);
+  }
+  return [...porId.values()].sort((a, b) => String(a.periodo ?? '').localeCompare(String(b.periodo ?? '')));
+}
+
 export interface AcumuladoDocente {
   documento: string;
   nombre: string;
@@ -43,10 +81,16 @@ export interface AcumuladoDocente {
   tope: number;
   /** Horas de investigación/extensión ya comprometidas (RN-06), inalterables. */
   horasInvestigacion: number;
-  /** Suma transversal de todas las asignaciones vigentes. */
+  /**
+   * Suma de TODAS las asignaciones vigentes (todos los periodos, o solo el del grupo si se pidió
+   * con `?grupo=`). Desde EFDS-1375 el tope es POR PERIODO: para comparar con el tope use
+   * `porPeriodo`, no este total.
+   */
   totalAsignado: number;
-  /** Cuánto queda antes del tope. Negativo = ya excedido. */
+  /** `tope - totalAsignado`. Solo es el disponible real cuando la respuesta es de un periodo. */
   disponible: number;
+  /** Consumo por periodo frente al tope: lo que valida el servidor (EFDS-1375). */
+  porPeriodo: ConsumoPorPeriodo[];
   /** Desglose por oferta académica (periodo). La dimensión de EFDS-1375. */
   porOferta: ConsumoPorOferta[];
 }
@@ -118,6 +162,7 @@ export class AcumuladoService {
       horasInvestigacion: Number(drow.investigacion ?? 0),
       totalAsignado,
       disponible: tope - totalAsignado,
+      porPeriodo: consumoPorPeriodo(porOferta, tope),
       porOferta,
     };
   }
