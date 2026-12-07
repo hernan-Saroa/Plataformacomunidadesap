@@ -363,8 +363,9 @@ export interface AcumuladoDocente {
   porOferta: ConsumoPorOferta[];
 }
 
-export function getAcumulado(documento: string): Promise<AcumuladoDocente> {
-  return pedirJson<AcumuladoDocente>(`${BASE_ASIGN}/acumulado/${encodeURIComponent(documento)}`, { method: 'GET' });
+export function getAcumulado(documento: string, idGrupo?: string): Promise<AcumuladoDocente> {
+  const contexto = idGrupo ? `?grupo=${encodeURIComponent(idGrupo)}` : '';
+  return pedirJson<AcumuladoDocente>(`${BASE_ASIGN}/acumulado/${encodeURIComponent(documento)}${contexto}`, { method: 'GET' });
 }
 
 export function eliminarSesion(idFranja: string): Promise<{ eliminado: true }> {

@@ -63,7 +63,7 @@ export class AcumuladoService {
    * asignatura (cálculo único). Sin él, el contrato responde 401 y esto falla
    * cerrado (503): no se inventa un acumulado.
    */
-  async consumo(documento: string, token: string | null): Promise<AcumuladoDocente> {
+  async consumo(documento: string, token: string | null, idGrupo?: string): Promise<AcumuladoDocente> {
     const limpio = String(documento ?? '').trim();
     const docFilas = await this.dataSource.query(
       `SELECT p.id_person             AS id_docente,
@@ -91,7 +91,10 @@ export class AcumuladoService {
     // EFDS-2306: la docencia sale de la FRANJA (registro único), con las horas
     // del cálculo único del contrato y el reparto por días entre docentes. Antes
     // se sumaba asignacion_docente y lo tomado en el portal no contaba.
-    const grupos = await this.docencia.porGrupo(drow.id_docente, drow.vinculacion ?? null, token);
+    const periodo = idGrupo ? await this.docencia.periodoDeAsignacion(idGrupo) : undefined;
+    const grupos = idGrupo
+      ? await this.docencia.porGrupo(drow.id_docente, drow.vinculacion ?? null, token, undefined, undefined, periodo)
+      : await this.docencia.porGrupo(drow.id_docente, drow.vinculacion ?? null, token);
 
     // Consumo por oferta (periodo y tipo de oferta). Es la dimensión de EFDS-1375.
     const porClave = new Map<string, ConsumoPorOferta>();
