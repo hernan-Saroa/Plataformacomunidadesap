@@ -148,6 +148,7 @@ export function PanelSeguimiento({ procesoId, onCambio }: Props) {
                 {estado.contrato.ejecucionDesde
                   ? ` desde el ${fechaLarga(estado.contrato.ejecucionDesde)}`
                   : ''}
+                {estado.contrato.terminaEl ? ` hasta el ${fechaLarga(estado.contrato.terminaEl)}` : ''}
               </p>
               <p className="text-[11.5px] text-emerald-900 m-0 mt-0.5 leading-relaxed break-words">
                 {estado.contrato.numero} · {estado.contrato.objeto}

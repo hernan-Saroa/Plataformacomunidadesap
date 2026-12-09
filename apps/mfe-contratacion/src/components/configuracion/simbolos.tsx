@@ -117,6 +117,7 @@ export function sigla(codigo: string): string {
     MINIMA_CUANTIA: 'MC',
     REGIMEN_ESPECIAL_092: 'RE',
     CONTRATACION_DIRECTA: 'CD',
+    CONTRATACION_DIRECTA_PN: 'CDPN',
   };
   return mapa[codigo] ?? codigo.slice(0, 3);
 }

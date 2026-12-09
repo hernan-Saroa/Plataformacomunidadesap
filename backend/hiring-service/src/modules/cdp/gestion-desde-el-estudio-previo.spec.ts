@@ -43,7 +43,7 @@ describe('CdpService · gestión desde el estudio previo', () => {
   const registro = { numero: 'CDP-7', valor: 2_000_000, rubro: 'A-02', fechaExpedicion: '2026-10-01' };
 
   const montar = (
-    opciones: { cdp?: Partial<Cdp> | null; obligatorio?: boolean; etapa?: number; cargue?: string } = {},
+    opciones: { cdp?: Partial<Cdp> | null; obligatorio?: boolean; etapa?: number; cargue?: string; sinEtapa4?: boolean } = {},
   ) => {
     const proceso = {
       id: 'p-1',
@@ -81,6 +81,7 @@ describe('CdpService · gestión desde el estudio previo', () => {
     const service = new CdpService(dataSource, cierre as any, {} as any);
 
     jest.spyOn(service, 'aplicaCdp').mockResolvedValue(true);
+    jest.spyOn(service, 'recorreLaEtapa4').mockResolvedValue(opciones.sinEtapa4 ? false : true);
     jest.spyOn(service, 'cdpsDelProceso').mockResolvedValue(cdp ? [cdp] : []);
     jest.spyOn(service, 'exigeCdpAntesDeRadicar').mockResolvedValue(opciones.obligatorio ?? false);
     jest.spyOn(service, 'instanciarEtapa4').mockResolvedValue([]);
@@ -228,6 +229,19 @@ describe('CdpService · gestión desde el estudio previo', () => {
   });
 
   describe('al cerrarse la etapa 3', () => {
+    it('sin etapa 4 (Persona Natural, 165): no la abre ni cambia la etapa del proceso', async () => {
+      const { service, em, proceso, cierre } = montar({
+        cdp: { estado: 'EXPEDIDO', origen: 'REGISTRADO_EN_ETAPA_3' },
+        sinEtapa4: true,
+      });
+
+      await service.abrirEtapa4SiCerroLaEtapa3(em, 'p-1', acceso);
+
+      expect(proceso.etapa).toBe(3);
+      expect(service.instanciarEtapa4).not.toHaveBeenCalled();
+      expect(cierre.resolverCierre).not.toHaveBeenCalled();
+    });
+
     it('con el CDP cargado por el área: pasa a la etapa 4 y da por atendida la 4.2', async () => {
       const { service, em, proceso, cierre, guardados } = montar({
         cdp: { estado: 'EXPEDIDO', origen: 'REGISTRADO_EN_ETAPA_3' },

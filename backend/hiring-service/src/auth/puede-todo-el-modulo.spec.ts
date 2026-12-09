@@ -64,12 +64,16 @@ const SIN_DECORADOR: Record<string, string> = {
   'EstudioPrevioController.obtener': 'participación · pendiente de decidir',
   'EstudioPrevioController.revisiones': 'participación · pendiente de decidir',
   'EstudioPrevioController.expediente': 'participación · pendiente de decidir',
+  // El .ZIP del expediente (168) se descarga con el mismo acceso que su consulta.
+  'EstudioPrevioController.expedienteZip': 'participación · pendiente de decidir, como el expediente',
   // Módulo de Modificaciones (150): lo decide la persona del trámite, no la
   // clase de usuario. Radica el área o quien creó el proceso; el escalón lo
   // decide el abogado o el revisor asignados, o el rol del escalón; la minuta
   // y la publicación son del abogado asignado; corregir, firmar y desistir, del área.
   'TramitesModificacionController.radicar': 'editar MOD o quien creó el proceso',
   'TramitesModificacionController.subirDocumento': 'el área que radicó',
+  'TramitesModificacionController.adjuntar': 'el área que radicó o el escalón que corrige',
+  'TramitesModificacionController.retirarAdicional': 'solo quien lo cargó',
   'TramitesModificacionController.decidir': 'el responsable del escalón pendiente',
   'TramitesModificacionController.reenviar': 'el área que radicó',
   'TramitesModificacionController.enviarMinuta': 'el abogado asignado',

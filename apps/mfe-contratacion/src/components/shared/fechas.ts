@@ -1,3 +1,5 @@
+import type { PlazoDelContrato } from '../../types';
+
 /**
  * Fechas de los paneles de actividad.
  *
@@ -20,6 +22,32 @@ export function plazoEnMeses(dias: unknown): string | null {
   const meses = Math.round((n / 30) * 2) / 2;
   const texto = meses.toLocaleString('es-CO', { maximumFractionDigits: 1 });
   return `aproximadamente ${texto} ${meses === 1 ? 'mes' : 'meses'}`;
+}
+
+/**
+ * El último día de ejecución de un plazo contado desde `inicio` (170, MEJ-016).
+ *
+ * Las mismas reglas que el servidor (`finPropuesto`): el día de inicio cuenta;
+ * seis meses desde el 15 de marzo terminan el 14 de septiembre, y si el mes de
+ * llegada no tiene ese día, el último del mes. Con fecha cierta, esa.
+ */
+export function ultimoDiaDeEjecucion(inicio: string, plazo: PlazoDelContrato | null | undefined): string | null {
+  if (!plazo || !/^\d{4}-\d{2}-\d{2}$/.test(inicio)) return null;
+  if (plazo.fechaFin) return plazo.fechaFin;
+  const d = new Date(`${inicio}T00:00:00Z`);
+  const aYmd = (x: Date) => x.toISOString().slice(0, 10);
+  if (plazo.unidad && plazo.unidad !== 'DIAS' && plazo.cantidad) {
+    const meses = plazo.unidad === 'MESES' ? plazo.cantidad : plazo.cantidad * 12;
+    const dia = d.getUTCDate();
+    const destino = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + meses, 1));
+    const ultimo = new Date(Date.UTC(destino.getUTCFullYear(), destino.getUTCMonth() + 1, 0)).getUTCDate();
+    destino.setUTCDate(dia > ultimo ? ultimo : dia - 1);
+    return aYmd(destino);
+  }
+  const dias = plazo.unidad === 'DIAS' && plazo.cantidad ? plazo.cantidad : plazo.dias;
+  if (!dias || dias <= 0) return null;
+  d.setUTCDate(d.getUTCDate() + dias - 1);
+  return aYmd(d);
 }
 
 /** Los campos del estudio previo que son un plazo en días (AJU-002). */
