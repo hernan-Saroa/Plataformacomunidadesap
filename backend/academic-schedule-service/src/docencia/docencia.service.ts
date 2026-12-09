@@ -1,10 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 import { ContratoClient, type CalculoHoras } from '../asignaciones/contrato-client.js';
 import { repartoPorDias, type FranjaReparto, type ReglaReparto } from './reparto.js';
-import { sqlPeriodoNoCerrado } from '../periodos/periodo-ref.js';
+import { condicionPeriodoGrupo, parsearPeriodo, sqlPeriodoNoCerrado } from '../periodos/periodo-ref.js';
 import { SQL_MODALIDADES_SIN_AULA } from '../grupos/grupo.entity.js';
 
 /** Docencia de un docente en un grupo, derivada de las franjas. */
@@ -88,7 +88,10 @@ export class DocenciaService {
     token: string | null,
     excluirGrupo?: string,
     incluirFranja?: string,
+    idPeriodo?: string,
   ): Promise<DocenciaGrupo[]> {
+    const periodo = parsearPeriodo(idPeriodo);
+    if (idPeriodo && !periodo) throw new BadRequestException('El periodo indicado no es válido.');
     const grupos: any[] = await this.dataSource.query(
       `SELECT DISTINCT g.id_grupo::text                                   AS "idGrupo",
               a.codigo                                                    AS "codigoAsignatura",
@@ -104,8 +107,9 @@ export class DocenciaService {
         WHERE (f.id_docente = $1 OR f.id_franja = $3::uuid)
           AND ($2::uuid IS NULL OR g.id_grupo <> $2::uuid)
           -- Lo de un periodo CERRADO ya no es carga vigente: no cuenta contra el tope del nuevo.
-          AND ${sqlPeriodoNoCerrado()}`,
-      [idDocente, excluirGrupo ?? null, incluirFranja ?? null],
+          AND ${sqlPeriodoNoCerrado()}
+          ${periodo ? `AND ${condicionPeriodoGrupo('g', periodo, 4)}` : ''}`,
+      [idDocente, excluirGrupo ?? null, incluirFranja ?? null, ...(periodo ? [periodo.id] : [])],
     );
     // Grupos VIRTUALES asignados que aún no tienen horario (063): el docente lo define en
     // «Mi programación». Mientras tanto se le reservan las horas del plan, para que el tope
@@ -125,8 +129,9 @@ export class DocenciaService {
         WHERE ad.id_docente = $1 AND g.modalidad IN (${SQL_MODALIDADES_SIN_AULA})
           AND NOT EXISTS (SELECT 1 FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo)
           AND ($2::uuid IS NULL OR g.id_grupo <> $2::uuid)
-          AND ${sqlPeriodoNoCerrado()}`,
-      [idDocente, excluirGrupo ?? null],
+          AND ${sqlPeriodoNoCerrado()}
+          ${periodo ? `AND ${condicionPeriodoGrupo('g', periodo, 3)}` : ''}`,
+      [idDocente, excluirGrupo ?? null, ...(periodo ? [periodo.id] : [])],
     );
     if (!grupos.length && !porDefinir.length) return [];
 
@@ -235,8 +240,25 @@ export class DocenciaService {
   async total(
     idDocente: string, vinculacion: string | null, token: string | null, excluirGrupo?: string, incluirFranja?: string,
   ): Promise<number> {
-    const grupos = await this.porGrupo(idDocente, vinculacion, token, excluirGrupo, incluirFranja);
+    // Todas las escrituras ya aportan el grupo o la franja evaluados. Su periodo
+    // determina el cupo, también al definir el horario de un grupo virtual.
+    const idPeriodo = excluirGrupo || incluirFranja
+      ? await this.periodoDeAsignacion(excluirGrupo, incluirFranja) : undefined;
+    const grupos = await this.porGrupo(idDocente, vinculacion, token, excluirGrupo, incluirFranja, idPeriodo);
     return redondear(grupos.reduce((s, g) => s + g.horas, 0));
+  }
+
+  async periodoDeAsignacion(idGrupo?: string, idFranja?: string): Promise<string> {
+    const filas = await this.dataSource.query(
+      `SELECT COALESCE(g.id_periodo_academico::text, g.id_periodo::text) AS periodo
+         FROM "academic-schedule".grupo g
+        WHERE g.id_grupo = $1::uuid OR g.id_grupo = (
+          SELECT f.id_grupo FROM "academic-schedule".franja_horaria f WHERE f.id_franja = $2::uuid)`,
+      [idGrupo ?? null, idFranja ?? null],
+    );
+    const periodo = filas[0]?.periodo;
+    if (!parsearPeriodo(periodo)) throw new NotFoundException('No se pudo resolver el periodo de la asignación.');
+    return periodo;
   }
 }
 

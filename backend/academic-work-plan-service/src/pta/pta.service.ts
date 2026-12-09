@@ -53,6 +53,7 @@ import {
 } from './docencia-programacion';
 import { etapasComplementaria, tipoAprobacionComplementaria, complementariasHistoricas,
   COMPLEMENTARIAS_FLUJO_SECUENCIAL, COMPLEMENTARIAS_FLUJO_LEGACY } from './utils/complementarias-flujo';
+import { rolAutorizado } from './auth/rol-autorizado';
 
 type SavePtaInput = Record<string, any>;
 type DocenteResolutionOptions = { fallbackTerritorial?: string; adminEdit?: boolean; periodo?: string; paraCreacion?: boolean };
@@ -10050,7 +10051,8 @@ export class PtaService {
 
     const actorId = auth.userId || coalesceString(body?.aprobadorId, body?.aprobador_id);
     const actorNombre = auth.name || coalesceString(body?.aprobadorNombre, body?.aprobador_nombre);
-    const actorRol = coalesceString(body?.aprobadorRol, body?.aprobador_rol) || (auth.roles || []).join(', ') || null;
+    // EFDS-2485: el rol lo resuelve el servidor (el que otorga el permiso del componente), no la pantalla.
+    const actorRol = rolAutorizado(auth.rolesDetalle, componente) || (auth.roles || []).join(', ') || null;
     const comentarios = coalesceString(body?.comentarios, body?.observaciones);
 
     // Bloqueo de re-decisión, acotado al PAR (territorial, nivel) — no al
@@ -10145,7 +10147,8 @@ export class PtaService {
       row.estado = estado;
       row.actorId = actorId;
       row.actorNombre = actorNombre;
-      row.actorRol = actorRol;
+      // Cada par con el rol que autoriza SU nivel (pregrado y posgrado pueden venir de roles distintos).
+      row.actorRol = rolAutorizado(auth.rolesDetalle, componente, nivel) || actorRol;
       row.comentarios = comentarios;
       row.fechaDecision = new Date();
       row = await this.ptaTerritorialApprovalRepo.save(row);
@@ -11087,7 +11090,10 @@ export class PtaService {
     // fallback al body para compatibilidad.
     approval.aprobadorId = auth.userId || coalesceString(body?.aprobadorId, body?.aprobador_id);
     approval.aprobadorNombre = auth.name || coalesceString(body?.aprobadorNombre, body?.aprobador_nombre);
-    approval.aprobadorRol = coalesceString(body?.aprobadorRol, body?.aprobador_rol) || (auth.roles || []).join(', ') || null;
+    // EFDS-2485: el rol con el que se aprobó lo determina el servidor: el rol de la cuenta que otorga
+    // el permiso de este componente. El rótulo que envía la pantalla ya no se usa (mostraba «Docente»
+    // para roles que no están entre sus perfiles fijos, o el primer rol de una cuenta con varios).
+    approval.aprobadorRol = rolAutorizado(auth.rolesDetalle, componente) || (auth.roles || []).join(', ') || null;
     approval.comentarios = coalesceString(body?.comentarios, body?.observaciones);
     approval.fechaAprobacion = new Date();
     // Nueva decisión del revisor: la respuesta del docente al ciclo anterior queda
@@ -11412,18 +11418,15 @@ export class PtaService {
         try {
           // Mismo body que enviaría la aprobación/devolución individual (ver
           // ejecutarAprobacionComponente en PTADetallePanelBackoffice.tsx): la
-          // identidad real (aprobadorId/aprobadorNombre) la impone auth server-side
-          // igual que allá, pero aprobadorRol sí se respeta desde el body — sin
-          // pasarlo, la trazabilidad de un componente aprobado/devuelto en lote
-          // mostraría el rol crudo del token en vez del mismo rótulo que dejaría
-          // la acción individual.
+          // identidad real (aprobadorId/aprobadorNombre) y, desde EFDS-2485, también
+          // el rol los impone auth server-side igual que allá: el lote y la acción
+          // individual dejan el mismo rol, el que otorga el permiso del componente.
           const decisionRegistrada = await this.aprobarComponente(ptaId, {
             componente,
             estado: decision,
             comentarios: body?.comentarios,
             aprobadorId: body?.aprobadorId,
             aprobadorNombre: body?.aprobadorNombre,
-            aprobadorRol: body?.aprobadorRol,
             ...(componente === 'academica_territorial' ? { _soloParesRevisados: true } : {}),
           }, auth);
           resultados.push({ ptaId, componente, estado: decision,

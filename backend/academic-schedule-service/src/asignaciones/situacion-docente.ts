@@ -169,3 +169,28 @@ export function resolverSituacion(
     aviso: null,
   };
 }
+
+/** Evalúa la situación durante el ciclo programado, con límites inclusivos. */
+export function resolverSituacionEnGrupo(
+  categoria: string | null | undefined,
+  descripcion: string | null | undefined,
+  grupo: { fechaInicio: string | null; fechaFin: string | null },
+): SituacionResuelta {
+  // Sin ciclo, RN-10 informa el bloqueo. No se sustituye por la fecha actual.
+  const referencia = new Date(`${grupo.fechaInicio || '0001-01-01'}T00:00:00`);
+  const situacion = resolverSituacion(categoria, descripcion, referencia);
+  if (!situacion.asignable && ['ano_sabatico', 'comision'].includes(situacion.categoria || '')) {
+    // El RUND suele traer solo «hasta». No se infiere un inicio de la fecha de resolución.
+    const desde = normalizar(descripcion).match(/desde\s+(\d{1,2})[/-](\d{1,2})[/-](\d{4})/);
+    if (desde && grupo.fechaFin) {
+      const inicio = `${desde[3]}-${desde[2].padStart(2, '0')}-${desde[1].padStart(2, '0')}`;
+      const fecha = new Date(`${inicio}T00:00:00Z`);
+      if (!Number.isNaN(fecha.getTime()) && fecha.toISOString().slice(0, 10) === inicio
+        && (!situacion.vigenteHasta || inicio <= situacion.vigenteHasta)
+        && grupo.fechaFin < inicio) {
+        return { ...situacion, asignable: true, motivo: null };
+      }
+    }
+  }
+  return situacion;
+}

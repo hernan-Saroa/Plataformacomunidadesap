@@ -15,6 +15,29 @@ const operations = () => [
   () => ChatbotService.enviarMensaje('id', 'Hola'),
 ];
 
+describe('reportes de uso del chatbot', () => {
+  const report = {
+    desde: '2026-06-04', hasta: '2026-06-10', canal: 'todos', total: 0,
+    canales: { temporal: 0, historial: 0 }, verificadas: 0, vacios: 0, valoraciones: 0, correctas: 0,
+    serie: [], consultas: [], categorias: [], vaciosPorTema: [], resultados: [],
+  };
+
+  it('mantiene la compatibilidad con reportes que todavía no incluyen comparación', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => report }));
+    await expect(ChatbotService.reportarUso(7, 'todos')).resolves.toEqual(report);
+  });
+
+  it.each([
+    { hasta: '2026-06-31' },
+    { desde: '2026-07-04' },
+    { canal: 'historial' },
+    { serie: [{ fecha: '2026-99-10', total: 0 }] },
+  ])('rechaza datos de calendario o filtro incompatibles con el reporte solicitado (%j)', async change => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ...report, ...change }) }));
+    await expect(ChatbotService.reportarUso(7, 'todos')).rejects.toMatchObject({ reason: 'response' });
+  });
+});
+
 describe('cliente autenticado del chatbot', () => {
   it('renueva la cookie ante un 401 inicial y recupera la consulta sin mostrar una sesión vencida', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce({ ok: false, status: 401 })

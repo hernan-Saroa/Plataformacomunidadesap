@@ -904,14 +904,17 @@ export function BackofficeApp({ onLogout, onBackToSystemSelector, onSystemChange
       case 'chatbot':
         return (
           <ChatbotFullPageScope>
-          <Suspense fallback={<ModuleLoader />}>
-            <ChatbotModule
-              apiBaseUrl={config.API_BASE_URL}
-              userEmail={currentUser.email}
-              userId={currentUser.personId}
-              userName={currentUser.name}
-            />
-          </Suspense>
+            {messages => <Suspense fallback={<ModuleLoader />}>
+              <ChatbotModule
+                apiBaseUrl={config.API_BASE_URL}
+                userEmail={currentUser.email}
+                userId={currentUser.personId}
+                userName={currentUser.name}
+                messages={messages}
+                canEditMessages={userPermissionsList.includes('chatbot.mensajes.edit')}
+                canViewMetrics={userPermissionsList.includes('chatbot.metricas.read')}
+              />
+            </Suspense>}
           </ChatbotFullPageScope>
         );
 

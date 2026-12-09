@@ -9,7 +9,7 @@ import {
   type GrupoParaAsignar,
   type MotivoRechazo,
 } from './reglas-asignacion.js';
-import { resolverSituacion } from './situacion-docente.js';
+import { resolverSituacion, resolverSituacionEnGrupo } from './situacion-docente.js';
 import { topeDeDocencia } from './tope.js';
 import { ContratoClient } from './contrato-client.js';
 import { DocenciaService } from '../docencia/docencia.service.js';
@@ -351,7 +351,10 @@ export class AsignacionesService {
    */
   async consultarDocente(documento: string, idGrupo?: string, token?: string | null): Promise<DocenteConsulta> {
     const docente = await this.cargarDocente(documento);
-    const situacion = resolverSituacion(docente.categoriaRaw, docente.situacionRaw);
+    const grupo = idGrupo ? await this.cargarGrupo(idGrupo, 0) : null;
+    const situacion = grupo
+      ? resolverSituacionEnGrupo(docente.categoriaRaw, docente.situacionRaw, grupo)
+      : resolverSituacion(docente.categoriaRaw, docente.situacionRaw);
 
     const base: DocenteConsulta = {
       documento: String(documento).trim(),
@@ -370,11 +373,10 @@ export class AsignacionesService {
       },
     };
 
-    if (!idGrupo) return base;
+    if (!grupo) return base;
 
     docente.situacionAsignable = situacion.asignable;
     docente.situacionMotivo = situacion.motivo;
-    const grupo = await this.cargarGrupo(idGrupo, 0);
     const { motivos } = await this.evaluar(docente, grupo, token ?? null);
 
     return { ...base, motivos, asignableAlGrupo: motivos.length === 0, horasImpacto: grupo.horasRequeridas };
@@ -414,11 +416,30 @@ export class AsignacionesService {
     }
 
     const docente = await this.cargarDocente(dto.documento);
-    const situacion = resolverSituacion(docente.categoriaRaw, docente.situacionRaw);
+    return this.conTopeDeDocentes([docente.idDocente], () => this.asignarCargado(dto, docente, token));
+  }
+
+  /**
+   * Un docente a la vez, con la MISMA llave del Portal Docente (`tope-docente:<id_person>`):
+   * dos asignaciones simultáneas del mismo docente —o una asignación y una toma en el portal—
+   * se serializan, y la segunda calcula el acumulado con lo que la primera ya confirmó. Sin esto
+   * las dos validaban el tope a la vez y entre ambas lo pasaban. Las llaves van ordenadas para
+   * que dos operaciones con varios docentes no se bloqueen entre sí.
+   */
+  private conTopeDeDocentes<T>(idsDocente: string[], operacion: () => Promise<T>): Promise<T> {
+    const llaves = [...new Set(idsDocente.map(String))].sort();
+    return this.dataSource.transaction(async (m) => {
+      for (const id of llaves) await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`tope-docente:${id}`]);
+      return operacion();
+    });
+  }
+
+  private async asignarCargado(dto: AsignarDocenteDto, docente: DocenteCargado, token?: string | null): Promise<ResultadoAsignacion> {
+    const grupo = await this.cargarGrupo(dto.idGrupo, 0, dto.franjas);
+    const situacion = resolverSituacionEnGrupo(docente.categoriaRaw, docente.situacionRaw, grupo);
     docente.situacionAsignable = situacion.asignable;
     docente.situacionMotivo = situacion.motivo;
 
-    const grupo = await this.cargarGrupo(dto.idGrupo, 0, dto.franjas);
     // Solo un grupo VIRTUAL se asigna sin horario (063); uno presencial sin franjas no tiene
     // nada que dictar todavía: se rechaza en vez de grabar una asignación de 0 horas.
     if (!grupo.todas.length && !grupo.horarioPorDefinir) {
@@ -500,14 +521,27 @@ export class AsignacionesService {
       pares.set(documento, [...(pares.get(documento) ?? []), ...franjas]);
     }
 
+    const docentes = new Map<string, DocenteCargado>();
+    for (const documento of pares.keys()) docentes.set(documento, await this.cargarDocente(documento)); // 404: nada se escribió
+    return this.conTopeDeDocentes([...docentes.values()].map((d) => d.idDocente), () => this.asignarMultipleCargado(dto, pares, docentes, token));
+  }
+
+  private async asignarMultipleCargado(
+    dto: { idGrupo: string; asignadoPor?: string | null; observaciones?: string | null },
+    pares: Map<string, string[]>,
+    docentes: Map<string, DocenteCargado>,
+    token?: string | null,
+  ): Promise<{ asignado: true; resultados: Array<{ documento: string; franjas: string[]; avisos: string[] }> }
+    | { asignado: false; errores: Array<{ documento: string; nombre: string | null; motivos: MotivoRechazo[] }> }> {
     const errores: Array<{ documento: string; nombre: string | null; motivos: MotivoRechazo[] }> = [];
     const aplicar: Array<{ idDocente: string; documento: string; franjas: string[]; avisos: string[] }> = [];
     for (const [documento, franjas] of pares) {
-      const docente = await this.cargarDocente(documento); // 404 si no existe: nada se escribió
-      const situacion = resolverSituacion(docente.categoriaRaw, docente.situacionRaw);
+      const docente = docentes.get(documento)!;
+      const grupo = await this.cargarGrupo(dto.idGrupo, 0, franjas); // 400 si alguna franja no es del grupo
+      const situacion = resolverSituacionEnGrupo(docente.categoriaRaw, docente.situacionRaw, grupo);
       docente.situacionAsignable = situacion.asignable;
       docente.situacionMotivo = situacion.motivo;
-      const grupo = await this.cargarGrupo(dto.idGrupo, 0, franjas); // 400 si alguna franja no es del grupo
+
       if (!grupo.todas.length) {
         throw new BadRequestException('El grupo no tiene franjas: defina su horario antes de asignar docentes.');
       }
@@ -623,7 +657,7 @@ export class AsignacionesService {
 
     const candidatos: Candidato[] = [];
     for (const docente of docentes) {
-      const situacion = resolverSituacion(docente.categoriaRaw, docente.situacionRaw);
+      const situacion = resolverSituacionEnGrupo(docente.categoriaRaw, docente.situacionRaw, grupo);
       docente.situacionAsignable = situacion.asignable;
       docente.situacionMotivo = situacion.motivo;
       const evaluado = { ...grupo };

@@ -13,12 +13,14 @@ export interface ChatbotFloatingButtonProps {
   userId?: string;
   userName?: string;
   currentModule?: string;
+  messages?: Record<string, string>;
   onOpenFullModule?: () => void;
+  onVisibilityChange?: (visible: boolean) => void;
 }
 
 export const ChatbotFloatingButton: React.FC<ChatbotFloatingButtonProps> = ({
   mode = 'authenticated', onLogin, hidden = false, apiBaseUrl, isActive,
-  userEmail, userId, userName, currentModule, onOpenFullModule,
+  userEmail, userId, userName, currentModule, messages, onOpenFullModule, onVisibilityChange,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
@@ -33,6 +35,12 @@ export const ChatbotFloatingButton: React.FC<ChatbotFloatingButtonProps> = ({
   const titleId = useId();
   const reducedMotion = useReducedMotion();
   const suppressed = hidden || currentModule === 'chatbot' || !isActive;
+
+  useEffect(() => {
+    if (!onVisibilityChange || !isOpen || suppressed) return;
+    onVisibilityChange(true);
+    return () => onVisibilityChange(false);
+  }, [isOpen, suppressed, onVisibilityChange]);
 
   useLayoutEffect(() => {
     // Mantener la conversación montada durante la salida sin dejar controles
@@ -121,7 +129,7 @@ export const ChatbotFloatingButton: React.FC<ChatbotFloatingButtonProps> = ({
       <div className="esap-chatbot-widget__content">
         <Suspense fallback={<p role="status" className="esap-chatbot-widget__loading">Iniciando asistente…</p>}>
           <ChatbotRemoteModule mode={mode} onLogin={onLogin ? () => { minimize(false); onLogin(); } : undefined}
-            apiBaseUrl={apiBaseUrl} userEmail={userEmail} userId={userId} userName={userName}
+            apiBaseUrl={apiBaseUrl} userEmail={userEmail} userId={userId} userName={userName} messages={messages}
             isWidget onClose={() => minimize()} />
         </Suspense>
       </div>

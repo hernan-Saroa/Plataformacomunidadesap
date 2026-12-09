@@ -1,16 +1,40 @@
 import services = require('./platform-services.json');
 import { documentCode, interpretQuery } from './query-language';
 
+const contractingManual = /\bmanual (?:de )?contratacion\b/;
+const externalAuthority = /\b(?:municip\w*|alcaldia|gobernacion)\b/;
+const contractingManualPage = 'https://www.esap.edu.co/esap/organigrama/direccion-nacional/oficina-de-planeacion/manual-de-contratacion-juridica/';
+const manualLink = `[Manual de Contratación de la ESAP](${contractingManualPage})`;
+
+export function contractingManualReference(question: string): string | undefined {
+  const text = interpretQuery(question);
+  if (!contractingManual.test(text) || externalAuthority.test(text)) return undefined;
+  return `No tengo un pasaje verificado del manual para responder esa pregunta. Puedes consultar su publicación oficial en el ${manualLink}.`;
+}
+
+const documentation = /\b(?:objetivos?|alcance|normativa|normas?|requisitos?|soportes?|plazos?|contenido|manual(?:es)?|reglamentos?|instructivos?|politicas?|procedimientos?|documentacion|formatos?|guias?|protocolos?|fases?|etapas?)\b|segun\s+isolucion/;
+const workflow = /\b(?:quien(?:es)?\s+(?:aprueb\w*|valida\w*|firma\w*)|como\s+se\s+(?:aprueb\w*|valida\w*|firma\w*|verifica\w*)|responsables?|criterios?|aprobaciones?)\b/;
+
+export function contractingManualNavigation(question: string): string | undefined {
+  const text = interpretQuery(question);
+  if (!contractingManual.test(text) || externalAuthority.test(text) || workflow.test(text) || documentCode.test(text)) return undefined;
+  const rest = text.replace(contractingManual, '').replace(/^[¿¡\s]+|[?.!\s]+$/g, '');
+  if (documentation.test(rest) || /\b(?:isolucion|resume|resumen|explica|establece|contiene|que dice)\b/.test(rest)) return undefined;
+  if (!/^(?:(?:juridica|estatal)\s*)?(?:de (?:la )?esap)?$/.test(rest)
+    && !/\b(?:donde|enlace|link|descarga\w*|consulta\w*|busco|acced\w*|obtener)\b/.test(rest)) return undefined;
+  return `Puedes consultar el ${manualLink} en la página oficial de la ESAP. Allí encontrarás la resolución publicada y el histórico de resoluciones de contratación.`;
+}
+
 // El contrato de build contrasta este catálogo con la portada, rutas y formularios.
 // Orientación de uso: no consulta expedientes ni ejecuta trámites.
 export function platformGuidance(question: string): string | undefined {
+  const manual = contractingManualNavigation(question);
+  if (manual) return manual;
   const text = interpretQuery(question);
   const laborCertificate = /\b(?:certific\w*|constancias?)\b/.test(text) && /\blaboral(?:es)?\b/.test(text);
   const laborVerification = laborCertificate && /\b(?:valid\w*|verific\w*|autenticidad|qr)\b/.test(text);
   const pensionCertificate = /\b(?:cetil|pensional\w*|pensiones?|tiempo laborado)\b/.test(text);
   const navigation = /\b(?:donde|como|abrir|ingresar|acceder|necesito|quiero|solicito|busco|pedir|sacar|obtener|bajar|solicitar|descargar)\b|^¿?(?:consultar\b|(?:certificados? laboral(?:es)?|(?:verificacion|certificacion|certificados?) de (?:titulos?(?: academicos?)?|grados?|graduad[oa]s?))[?.!\s]*$)/.test(text);
-  const documentation = /\b(?:objetivos?|alcance|normativa|normas?|requisitos?|soportes?|plazos?|contenido|manual(?:es)?|reglamentos?|instructivos?|politicas?|procedimientos?|documentacion|formatos?|guias?|protocolos?|fases?|etapas?)\b|segun\s+isolucion/;
-  const workflow = /\b(?:quien(?:es)?\s+(?:aprueb\w*|valida\w*|firma\w*)|como\s+se\s+(?:aprueb\w*|valida\w*|firma\w*|verifica\w*)|responsables?|criterios?|aprobaciones?)\b/;
   if (documentation.test(text) || documentCode.test(text) || pensionCertificate) return undefined;
   if (laborVerification && !/\b(?:autenticar|validar identidad|codigo de validacion|correo)\b/.test(text)) {
     return 'Sí. Para verificar un certificado laboral emitido por la ESAP, escanea el **código QR del certificado**. El código abre la página de verificación del documento. Si te refieres a la validación de identidad durante la solicitud, sigue las instrucciones que muestra el formulario de **Certificados Laborales**.';
