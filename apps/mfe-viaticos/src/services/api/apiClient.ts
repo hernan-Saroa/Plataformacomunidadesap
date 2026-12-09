@@ -116,7 +116,7 @@ export class ApiClient {
     });
 
     if (!response.ok) {
-      throw new Error(`API error ${response.status}: ${response.statusText}`);
+      await this.parseErrorResponse(response);
     }
 
     const text = await response.text();

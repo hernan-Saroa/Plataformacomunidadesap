@@ -44,8 +44,13 @@ interface AuthenticatedRequest extends Request {
 export class LiquidationConfigController {
   constructor(private readonly configService: LiquidationConfigService) {}
 
-  private obtenerUsuarioModificador(req: AuthenticatedRequest): string {
-    return req?.user?.username || (req?.user as any)?.email || req?.user?.userId || 'Administrador del Sistema';
+  private obtenerUsuarioModificador(req?: AuthenticatedRequest): string {
+    return (
+      (req?.user as any)?.email ||
+      req?.user?.username ||
+      req?.user?.userId ||
+      'Administrador del Sistema'
+    );
   }
 
   // ==================== ESCALAS ====================
@@ -53,6 +58,16 @@ export class LiquidationConfigController {
   @Get('escalas')
   obtenerEscalas() {
     return this.configService.obtenerEscalas();
+  }
+
+  @Get('escalas/auditoria')
+  obtenerAuditoriaEscalas() {
+    return this.configService.obtenerAuditoriaEscalas();
+  }
+
+  @Get('escalas/:id/auditoria')
+  obtenerAuditoriaEscalaPorId(@Param('id') id: string) {
+    return this.configService.obtenerAuditoriaEscalas(Number(id));
   }
 
   @Post('escalas')
