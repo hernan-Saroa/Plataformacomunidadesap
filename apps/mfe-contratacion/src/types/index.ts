@@ -110,6 +110,11 @@ export interface CdpDelEstudioPrevio {
   /** Si la modalidad exige el CDP cargado para enviar el estudio previo. */
   obligatorio: boolean;
   /**
+   * Si la modalidad tiene etapa 4. Sin ella (Persona Natural, 165) el CDP solo
+   * se carga aquí y es el que respalda el registro presupuestal.
+   */
+  recorreEtapa4?: boolean;
+  /**
    * El CDP en curso. Desde la 103 se carga ya expedido; uno solicitado o
    * verificado solo puede venir de antes, cuando el aplicativo lo tramitaba.
    */

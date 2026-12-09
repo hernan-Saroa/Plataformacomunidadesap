@@ -976,6 +976,8 @@ export class CdpService {
     return {
       aplica,
       obligatorio,
+      /** Sin etapa 4 (Persona Natural, 165) el CDP solo se carga aquí. */
+      recorreEtapa4: await this.recorreLaEtapa4(proceso.modalidad, manager),
       /** El primero, para quien todavía lee uno solo. */
       cdp: cdps[0] ?? null,
       /** Todos los CDP en curso (152): se pueden cargar uno o más, cada uno con su certificado. */
