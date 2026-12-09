@@ -12,7 +12,7 @@ function fixture(url: string) {
 }
 
 describe('Auditoría del chatbot temporal', () => {
-  it.each(['/chatbot/api/v1/public/consultas', '/services/chatbot/api/v1/public/consultas/'])('conserva auditoría técnica sin persistir preguntas ni respuestas en %s', async path => {
+  it.each(['/chatbot/api/v1/public/consultas', '/services/chatbot/api/v1/public/consultas/', '/services/chatbot/api/v1/public/valoraciones'])('conserva auditoría técnica sin persistir contenido en %s', async path => {
     const { audit, interceptor, context } = fixture(path+'?pregunta=mensaje-temporal');
     await lastValueFrom(interceptor.intercept(context as any, { handle: () => of({ respuesta: 'respuesta-temporal' }) }));
     const record = audit.logRequest.mock.calls[0][0];

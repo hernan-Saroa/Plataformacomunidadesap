@@ -1,5 +1,5 @@
 import React, { useId, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { ArrowLeft, ArrowRight, Bot, ChevronRight, Info, MessageCircle, Plus, Search, Send, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bot, ChevronRight, Info, MessageCircle, Plus, Search, Send, ThumbsDown, ThumbsUp, X } from 'lucide-react';
 import { ChatMessageText } from './ChatMessageText';
 import { chatbotProcesses, isProcessTitleClearlyUnrelated, type ChatbotProcess } from './chatbotProcesses';
 import { defaultMessages } from './chatbotMessages';
@@ -125,6 +125,16 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
               {message.detailsUnavailable
                 ? 'No tengo detalles adicionales para esta consulta. Puedes preguntar por otro aspecto del trámite.'
                 : message.plainText ? message.answer : <ChatMessageText text={message.answer} />}
+              {message.ratingToken && <div className="esap-chatbot-rating" role="group" aria-label="Valorar respuesta">
+                {message.rating === 'saved' ? <span role="status">Gracias por valorar la respuesta.</span> : <>
+                  <span>¿La respuesta fue correcta?</span>
+                  <button type="button" aria-label="Sí, fue correcta" disabled={message.rating === 'saving'}
+                    onClick={() => void session.rate(message.ratingToken!, true)}><ThumbsUp size={15} aria-hidden="true" /></button>
+                  <button type="button" aria-label="No fue correcta" disabled={message.rating === 'saving'}
+                    onClick={() => void session.rate(message.ratingToken!, false)}><ThumbsDown size={15} aria-hidden="true" /></button>
+                  {message.rating === 'error' && <span role="status">No pudimos registrar la valoración. Intenta de nuevo.</span>}
+                </>}
+              </div>}
             </div>
           </article>)}
         </div>

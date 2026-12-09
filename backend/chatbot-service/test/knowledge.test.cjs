@@ -54,6 +54,26 @@ test('la activación pública independiente impide consultar documentos sin auto
   assert(result.contenido.includes('No pude verificar el enlace'));
 });
 
+test('el enlace oficial del Manual funciona con cualquier modo y las preguntas de contenido consultan Isolución', async () => {
+  const question = '¿Dónde consulto el Manual de Contratación de la ESAP?';
+  for (const [enabled, mode, publicEnabled] of [['false', 'true', 'false'], ['true', 'true', 'false'], ['true', 'true', 'true'], ['true', 'false', 'true']]) {
+    const f = fixture({ CHATBOT_AI_ENABLED: enabled, CHATBOT_AI_FAST_MODE: mode, CHATBOT_ISOLUCION_PUBLIC_ENABLED: publicEnabled });
+    const result = await f.service.answer(question, 'public');
+    assert.equal(result.metadatos.motor, 'plataforma-verificada');
+    assert.match(result.contenido, /esap\.edu\.co\/.*\/manual-de-contratacion-juridica\//);
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.aiCalls.length, 0);
+    if (enabled === 'true' && publicEnabled === 'true') {
+      f.source.search = async (query, audience) => { f.calls.push([query, audience]); return []; };
+      const details = '¿Qué requisitos establece el Manual de Contratación de la ESAP?';
+      const answer = await f.service.answer(details, 'public');
+      assert.deepEqual(f.calls, [[details, 'public']]);
+      assert.equal(answer.metadatos.estado_fuente, 'sin_coincidencias');
+    }
+    f.service.onModuleDestroy();
+  }
+});
+
 test('fichas sin texto no producen pasos inventados ni se envían a la IA', async () => {
   const f = fixture();
   f.source.search = async () => [{ ...sample, extracto: '' }];

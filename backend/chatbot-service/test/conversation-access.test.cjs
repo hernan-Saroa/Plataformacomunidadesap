@@ -35,7 +35,9 @@ const { ChatController } = require('../src/modules/chat/chat.controller.ts');
 const { ChatService } = require('../src/modules/chat/chat.service.ts');
 const { PublicChatController } = require('../src/modules/chat/public-chat.controller.ts');
 const { PublicChatService } = require('../src/modules/chat/public-chat.service.ts');
-const { ChatbotAuthGuard, ChatbotEditMessagesGuard, READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES } = require('../src/auth/chatbot-auth.guard.ts');
+const { ChatbotAuthGuard, ChatbotEditMessagesGuard, ChatbotMetricsGuard, READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES, VIEW_CHATBOT_METRICS } = require('../src/auth/chatbot-auth.guard.ts');
+const { ChatbotMetricsService } = require('../src/modules/chat/chatbot-metrics.service.ts');
+const { ChatbotMetricsController } = require('../src/modules/chat/chatbot-metrics.controller.ts');
 const { ChatbotMessagesController } = require('../src/modules/chat/chatbot-messages.controller.ts');
 const { ChatbotMessagesService, DEFAULT_FAREWELL } = require('../src/modules/chat/chatbot-messages.service.ts');
 const { Conversacion } = require('../src/modules/chat/entities/conversacion.entity.ts');
@@ -115,6 +117,8 @@ conversationRepo.manager = {
     }
   },
 };
+const usageRows = [];
+const usageVotes = new Map();
 const dataSource = { query: async (sql, params) => {
   if (sql.includes('FROM auth.module')) {
     assert.deepEqual(params, ['chatbot']);
@@ -130,8 +134,21 @@ const dataSource = { query: async (sql, params) => {
     }
     return [structuredClone(messageSettings)];
   }
+  if (sql.includes('INSERT INTO chatbot.usage_daily')) {
+    usageRows.push(...JSON.parse(params[0]));
+    return [];
+  }
+  if (sql.includes('FROM chatbot.usage_daily')) return usageRows
+    .filter(row => row.day >= params[0] && row.day <= params[1])
+    .map(row => ({ ...row, channel: 'temporal' }));
+  if (sql.includes('FROM chatbot.mensaje m')) return [];
+  if (sql.includes('INSERT INTO chatbot.usage_vote')) {
+    if (!usageVotes.has(params[0])) usageVotes.set(params[0], params[2]);
+    return [];
+  }
+  if (sql.includes('FROM chatbot.usage_vote')) return [{ total: usageVotes.size, correct: [...usageVotes.values()].filter(Boolean).length }];
   authSql = sql;
-  assert.deepEqual(params.slice(1), [READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES]);
+  assert.deepEqual(params.slice(1), [READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES, VIEW_CHATBOT_METRICS]);
   if (databaseFailure) throw new Error('Synthetic unavailable database');
   const actor = actors.get(params[0]);
   return actor ? [structuredClone(actor)] : [];
@@ -141,8 +158,9 @@ before(async () => {
   class TestModule {}
   Module({
     imports: [JwtModule.register({}), HealthModule],
-    controllers: [ChatController, PublicChatController, ChatbotMessagesController],
-    providers: [ChatService, ChatbotAuthGuard, ChatbotEditMessagesGuard, ChatbotEnabledGuard, PublicChatService, ChatbotMessagesService,
+    controllers: [ChatController, PublicChatController, ChatbotMessagesController, ChatbotMetricsController],
+    providers: [ChatService, ChatbotAuthGuard, ChatbotEditMessagesGuard, ChatbotMetricsGuard, ChatbotEnabledGuard,
+      PublicChatService, ChatbotMessagesService, ChatbotMetricsService,
       { provide: IsolucionService, useValue: documentSource },
       { provide: DocumentReaderService, useValue: {
         cached: (source) => source,
@@ -172,8 +190,9 @@ beforeEach(() => {
   messageSettings = { version: 0, mensajes: {} }; settingsEditor = undefined; settingsFailure = false;
   verifyFixtureLink = undefined; verifiedCandidates = [];
   conversations.clear(); messages.length = 0; actors.clear();
+  usageRows.length = 0; usageVotes.clear();
   for (const [id, name, canReadAll] of [[alice, 'Alice', false], [bob, 'Bob', false], [admin, 'Supervisor', true]]) {
-    actors.set(id, { userId: id, email: `${name.toLowerCase()}@example.invalid`, name, canReadAll, canEditMessages: false });
+    actors.set(id, { userId: id, email: `${name.toLowerCase()}@example.invalid`, name, canReadAll, canEditMessages: false, canViewMetrics: false });
   }
   for (const [id, propietarioUsuarioId, usuarioEmail] of [[ownId, alice, null], [otherId, bob, 'bob@example.invalid'], [legacyId, null, 'alice@example.invalid']]) {
     conversations.set(id, { id, propietarioUsuarioId, usuarioId: alice, usuarioEmail,
@@ -522,7 +541,7 @@ test('la orientación pública no consulta ni escribe historial aunque se envíe
       contenido, usuarioId: admin, conversacionId: otherId, todos: true,
     } });
     assert.equal(response.status, 200);
-    assert.deepEqual(Object.keys(response.data), ['respuesta']);
+    assert.deepEqual(Object.keys(response.data), ['respuesta', 'tokenValoracion']);
     assert.equal(typeof response.data.respuesta, 'string');
     assert(!response.data.respuesta.includes('bob@example.invalid'));
   }
@@ -539,6 +558,89 @@ test('valida las consultas públicas antes de procesarlas', async () => {
     assert.equal((await request('/public/consultas', { method: 'POST', body: { contenido } })).status, 400);
   }
   assert.equal((await request('/public/consultas', { method: 'POST', body: {} })).status, 400);
+});
+
+test('las métricas agregan consultas sin texto y requieren el permiso vigente de reportes', async () => {
+  const question = '¿Dónde solicito viáticos? María persona@example.invalid';
+  const { data } = await request('/public/consultas', { method: 'POST', body: { contenido: question } });
+  assert.equal(usageRows.length, 1);
+  assert.equal(usageRows[0].topic, 'viaticos');
+  assert(!JSON.stringify(usageRows).includes('persona@example.invalid'));
+  assert.equal(messages.length, 0);
+  assert.equal((await request('/chat/metricas')).status, 401);
+  assert.equal((await request('/chat/metricas', { actor: admin })).status, 403);
+  const token = tokenFor(alice);
+  actors.get(alice).canViewMetrics = true;
+  const report = await request('/api/v1/chat/metricas?dias=7&canal=temporal', { token });
+  assert.equal(report.status, 200);
+  assert.equal(report.data.total, 1);
+  assert.equal(report.data.verificadas, 1);
+  assert.equal(report.data.comparacion.total, 0);
+  assert.equal(report.data.consultas[0].respaldadas, 1);
+  assert.equal(report.data.serie.length, 7);
+  assert.deepEqual(report.data.canales, { temporal: 1, historial: 0 });
+  assert.equal((await request('/chat/metricas?dias=999', { token })).status, 400);
+  assert.equal((await request('/chat/metricas?canal=otro', { token })).status, 400);
+  assert.equal((await request('/chat/metricas', { token: data.tokenValoracion })).status, 401);
+  assert.equal((await request('/chat/conversaciones?todos=true', { token })).status, 403);
+  actors.get(alice).canViewMetrics = false;
+  assert.equal((await request('/chat/metricas', { token })).status, 403);
+});
+
+test('compara rangos consecutivos sin mezclar las consultas ni los resultados del período anterior', async () => {
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const daysAgo = offset => new Date(Date.parse(today + 'T00:00:00Z') - offset * 86_400_000).toISOString().slice(0, 10);
+  usageRows.push(
+    { day: today, topic: 'viaticos', outcome: 'vacio', total: 2 },
+    { day: today, topic: 'viaticos', outcome: 'indisponible', total: 1 },
+    { day: daysAgo(7), topic: 'acceso', outcome: 'verificada', total: 6 },
+    { day: daysAgo(13), topic: 'acceso', outcome: 'vacio', total: 2 },
+    { day: daysAgo(14), topic: 'titulos', outcome: 'verificada', total: 99 },
+  );
+  actors.get(alice).canViewMetrics = true;
+  const { data, status } = await request('/chat/metricas?dias=7&canal=temporal', { actor: alice });
+  assert.equal(status, 200);
+  assert.equal(data.total, 3);
+  assert.equal(data.vacios, 2);
+  assert.deepEqual(data.comparacion, { desde: daysAgo(13), hasta: daysAgo(7), total: 8, respaldadas: 6, vacios: 2, indisponibles: 0 });
+  assert.deepEqual(data.consultas.map(({ id, total, vacios, indisponibles }) => ({ id, total, vacios, indisponibles })),
+    [{ id: 'viaticos', total: 3, vacios: 2, indisponibles: 1 }]);
+  assert.deepEqual(data.serie.at(-1), { fecha: today, total: 3, respaldadas: 0, vacios: 2, indisponibles: 1 });
+  assert.equal(data.categorias[0].vacios, 2);
+});
+
+test('la captura reintenta el lote cuando PostgreSQL confirma que lo abortó', { timeout: 1500 }, async () => {
+  const accepted = [];
+  const attempts = [];
+  let finish;
+  const wrote = new Promise(resolve => { finish = resolve; });
+  const metrics = new ChatbotMetricsService({ query: async (sql, [batch]) => {
+    assert.match(sql, /ORDER BY day, topic, outcome/);
+    attempts.push(batch);
+    if (attempts.length === 1) throw Object.assign(new Error('Escritura abortada'), { code: '40P01' });
+    accepted.push(...JSON.parse(batch));
+    if (accepted.length === 2) finish();
+  } }, jwt);
+  metrics.record('Consulta sobre viáticos', { estado_fuente: 'sin_coincidencias' }, false);
+  metrics.record('Consulta sobre contraseñas', { motor: 'plataforma-verificada' }, false);
+  await wrote;
+  assert.equal(attempts[0], attempts[1]);
+  assert.deepEqual(accepted.map(({ topic, total }) => ({ topic, total })), [{ topic: 'viaticos', total: 1 }, { topic: 'acceso', total: 1 }]);
+});
+
+test('acepta una valoración anónima por respuesta y conserva la primera decisión al reintentar', async () => {
+  const { data } = await request('/public/consultas', { method: 'POST', body: { contenido: 'Solicitar viáticos' } });
+  const vote = (token, correcta) => request('/api/v1/public/valoraciones', { method: 'POST', body: { token, correcta } });
+  assert.equal((await vote(tokenFor(alice), true)).status, 400);
+  assert.equal((await vote(data.tokenValoracion, 'true')).status, 400);
+  assert.equal((await vote(data.tokenValoracion, true)).status, 200);
+  assert.equal((await vote(data.tokenValoracion, false)).status, 200);
+  actors.get(alice).canViewMetrics = true;
+  const { data: report } = await request('/chat/metricas?canal=temporal', { actor: alice });
+  assert.equal(report.correctas, 1);
+  assert.equal(report.valoraciones, 1);
+  const { data: history } = await request('/chat/metricas?canal=historial', { actor: alice });
+  assert.equal(history.valoraciones, 0);
 });
 
 test('las consultas temporales funcionan sin JWT configurado y sin crear conversaciones', async () => {
@@ -568,7 +670,7 @@ test('la consulta privada interpreta la abreviatura y conserva el texto original
   assert.equal(documentSearchCalls, 0);
 });
 
-test('el gateway abre exclusivamente los dos métodos públicos del chatbot', async () => {
+test('el gateway abre exclusivamente las operaciones públicas del chatbot', async () => {
   const { JwtAuthGuard } = require('../../api-gateway/src/auth/jwt-auth.guard.ts');
   const parent = Object.getPrototypeOf(JwtAuthGuard.prototype);
   const original = parent.canActivate;
@@ -579,10 +681,11 @@ test('el gateway abre exclusivamente los dos métodos públicos del chatbot', as
     for (const prefix of ['', '/services']) {
       assert.equal(guard.canActivate(context('GET', `${prefix}/chatbot/api/v1/public/config?test=1`)), true);
       assert.equal(guard.canActivate(context('POST', `${prefix}/chatbot/api/v1/public/consultas/`)), true);
+      assert.equal(guard.canActivate(context('POST', `${prefix}/chatbot/api/v1/public/valoraciones`)), true);
       for (const [method, path] of [
         ['POST', '/public/config'], ['GET', '/public/consultas'], ['DELETE', '/public/config'],
         ['GET', '/chat/acceso'], ['GET', '/chat/conversaciones?todos=true'], ['POST', '/chat/conversaciones'],
-        ['GET', '/chat/mensajes-config'], ['PUT', '/chat/mensajes-config'],
+        ['GET', '/chat/mensajes-config'], ['PUT', '/chat/mensajes-config'], ['GET', '/chat/metricas'], ['GET', '/public/valoraciones'],
         ['GET', '/public/config/conversaciones'], ['GET', '/public/conversaciones'],
       ]) assert.throws(() => guard.canActivate(context(method, `${prefix}/chatbot/api/v1${path}`)), /JWT required/);
     }

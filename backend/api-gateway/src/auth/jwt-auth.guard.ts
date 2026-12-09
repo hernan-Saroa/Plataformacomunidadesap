@@ -86,6 +86,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     // Solo disponibilidad y orientación sin historial. Las conversaciones conservan JWT.
     { method: /^GET$/i, path: /^\/chatbot\/api\/v1\/public\/config\/?(?:\?.*)?$/i },
     { method: /^POST$/i, path: /^\/chatbot\/api\/v1\/public\/consultas\/?(?:\?.*)?$/i },
+    { method: /^POST$/i, path: /^\/chatbot\/api\/v1\/public\/valoraciones\/?(?:\?.*)?$/i },
     // Catálogos y ubicaciones públicas de Gestión de Infraestructura UMI.
     // Limitado estrictamente por método HTTP para permitir el formulario de radicación pública
     // sin exponer endpoints administrativos (POST/PATCH/DELETE de sedes, espacios o bandeja UMI).

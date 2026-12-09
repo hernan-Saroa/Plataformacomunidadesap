@@ -4,7 +4,7 @@ import { DocumentSource, IsolucionService, searchTerms } from '../isolucion/isol
 import { institutionalGuidance } from '../chat/institutional-guidance';
 import { DocumentReaderService } from './document-reader.service';
 import { INSUFFICIENT_DOCUMENT_EVIDENCE, OllamaService } from './ollama.service';
-import { platformGuidance } from '../chat/platform-guidance';
+import { contractingManualNavigation, platformGuidance } from '../chat/platform-guidance';
 import { briefDocumentAnswer, documentMetadataAnswer, DOCUMENT_SOURCE_UNAVAILABLE, FastKnowledge, noDocumentMatches, unavailableDocumentSource } from './fast-knowledge';
 import { contentPolicy, contextQuestion, isContextFollowup, isScopeClarification, safeHistory } from '../chat/content-policy';
 import { relevantSources, safeGeneratedAnswer } from './evidence-policy';
@@ -55,6 +55,8 @@ export class KnowledgeAnswerService implements OnModuleInit, OnModuleDestroy {
     const query = contextQuestion(question, history);
     if (policy && (!isScopeClarification(policy) || !enabled || !this.isolucion.isSearchEnabled()
       || (query === question && isContextFollowup(question)) || !evidenceTerms(query).length)) return policy;
+    const manual = !policy && contractingManualNavigation(question);
+    if (manual) return { contenido: manual, metadatos: { motor: 'plataforma-verificada', fuentes: [] } };
     if (!enabled) {
       return { contenido: institutionalGuidance(question, 'general'), metadatos: { motor: 'esap-knowledge-base' } };
     }

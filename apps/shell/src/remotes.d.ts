@@ -145,6 +145,7 @@ declare module 'chatbot/Module' {
     isWidget?: boolean;
     messages?: Record<string, string>;
     canEditMessages?: boolean;
+    canViewMetrics?: boolean;
   }>;
   export { Module as ChatbotModule };
   export default Module;

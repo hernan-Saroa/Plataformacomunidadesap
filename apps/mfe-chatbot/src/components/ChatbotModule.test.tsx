@@ -96,6 +96,93 @@ it('nueva conversación limpia las vistas compartidas y enfoca la entrada', asyn
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
+it('muestra el tablero solo en la vista autorizada y conserva el borrador al volver al chat', async () => {
+  const report = {
+    desde: '2026-06-04', hasta: '2026-06-10', canal: 'todos', total: 4,
+    canales: { temporal: 3, historial: 1 }, verificadas: 2, vacios: 1, valoraciones: 2, correctas: 1,
+    serie: [{ fecha: '2026-06-04', total: 4 }],
+    consultas: [{ id: 'viaticos', nombre: 'Solicitud de viáticos', total: 4 }], categorias: [],
+    vaciosPorTema: [{ id: 'viaticos', nombre: 'Solicitud de viáticos', total: 1 }], resultados: [],
+  };
+  fetchMock.mockResolvedValue({ ok: true, json: async () => report });
+  const view = render(component());
+  expect(screen.queryByRole('tab', { name: 'Métricas y reportes' })).toBeNull();
+  view.rerender(component({ isWidget: true, canViewMetrics: true }));
+  expect(screen.queryByRole('tab', { name: 'Métricas y reportes' })).toBeNull();
+  view.rerender(component({ canViewMetrics: true, canEditMessages: true }));
+  const assistantTab = screen.getByRole('tab', { name: 'Asistente' });
+  expect(screen.getByRole('button', { name: 'Editar mensajes' })).toBeTruthy();
+  fireEvent.change(input(), { target: { value: 'Borrador' } });
+  expect(fetchMock).not.toHaveBeenCalled();
+  fireEvent.keyDown(assistantTab, { key: 'ArrowRight' });
+  expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Métricas y reportes' }));
+  await screen.findByRole('heading', { name: 'Detalle de consultas' });
+  expect(screen.getByText('1 respuesta correcta de 2 valoraciones')).toBeTruthy();
+  expect(fetchMock.mock.calls[0][0]).toMatch(/\/chat\/metricas\?dias=30&canal=todos$/);
+  expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'include', cache: 'no-store' });
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Exportar CSV' }).disabled).toBe(false);
+  fetchMock.mockImplementation(() => new Promise(() => {}));
+  fireEvent.change(screen.getByLabelText('Canal'), { target: { value: 'historial' } });
+  await waitFor(() => expect(fetchMock.mock.calls[1][0]).toMatch(/canal=historial$/));
+  fireEvent.change(screen.getByLabelText('Canal'), { target: { value: 'todos' } });
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Exportar CSV' }).disabled).toBe(true);
+  expect(screen.queryByRole('heading', { name: 'Detalle de consultas' })).toBeNull();
+  fireEvent.click(assistantTab);
+  expect(input().value).toBe('Borrador');
+});
+
+it('compara períodos y permite ordenar, buscar y cambiar el detalle de métricas', async () => {
+  const viaticos = { id: 'viaticos', nombre: 'Solicitud de viáticos', total: 8, vacios: 3, respaldadas: 4 };
+  const acceso = { id: 'acceso', nombre: 'Recuperación de acceso', total: 12, vacios: 0, respaldadas: 10 };
+  const report = {
+    desde: '2026-06-04', hasta: '2026-06-10', canal: 'todos', total: 20,
+    canales: { temporal: 18, historial: 2 }, verificadas: 14, vacios: 3, valoraciones: 0, correctas: 0,
+    comparacion: { desde: '2026-05-28', hasta: '2026-06-03', total: 10, vacios: 1, respaldadas: 7 },
+    serie: [{ fecha: '2026-06-10', total: 20, vacios: 3, respaldadas: 14 }],
+    consultas: [acceso, viaticos],
+    categorias: [{ ...viaticos, id: 'financiera', nombre: 'Gestión financiera' }, { ...acceso, id: 'plataforma', nombre: 'Plataforma' }],
+    vaciosPorTema: [{ id: viaticos.id, nombre: viaticos.nombre, total: viaticos.vacios }],
+    resultados: [{ id: 'verificada', nombre: 'Respuesta respaldada', total: 14 }, { id: 'vacio', nombre: 'Vacío documental', total: 3 },
+      { id: 'indisponible', nombre: 'Fuente no disponible', total: 3 }],
+  };
+  fetchMock.mockResolvedValue({ ok: true, json: async () => report });
+  render(component({ canViewMetrics: true }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Métricas y reportes' }));
+  const table = await screen.findByRole('table', { name: 'Consultas por tema' });
+  expect(screen.getByText('+100 % vs. período anterior')).toBeTruthy();
+  expect(screen.getByText('+5 pp vs. período anterior')).toBeTruthy();
+  expect(screen.getByText('Fuente no disponible')).toBeTruthy();
+  const rowNames = () => within(table).getAllByRole('rowheader').map(cell => cell.textContent);
+  expect(rowNames()).toEqual([acceso.nombre, viaticos.nombre]);
+  fireEvent.click(within(table).getByRole('button', { name: 'Vacíos' }));
+  expect(rowNames()).toEqual([viaticos.nombre, acceso.nombre]);
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar por tema' }), { target: { value: 'recuperacion' } });
+  expect(rowNames()).toEqual([acceso.nombre]);
+  fireEvent.click(screen.getByRole('button', { name: 'Revisar vacíos' }));
+  const filtered = screen.getByRole('table', { name: 'Consultas por tema' });
+  expect(within(filtered).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual([viaticos.nombre]);
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Solo con vacíos' }).checked).toBe(true);
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Detalle de consultas' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Por categoría' }));
+  expect(within(screen.getByRole('table', { name: 'Consultas por categoría' })).getByText('Gestión financiera')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Por día' }));
+  expect(within(screen.getByRole('table', { name: 'Consultas por día' })).getByRole('rowheader').textContent).toMatch(/10 de jun/);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it('envía una valoración desde el chat temporal sin reutilizar la pregunta ni la respuesta', async () => {
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ respuesta: 'Una respuesta', tokenValoracion: 'token-de-prueba' }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ registrado: true }) });
+  render(component());
+  send('Consulta personal');
+  fireEvent.click(await screen.findByRole('button', { name: 'Sí, fue correcta' }));
+  expect(await screen.findByText('Gracias por valorar la respuesta.')).toBeTruthy();
+  expect(fetchMock.mock.calls[1][0]).toMatch(/\/public\/valoraciones$/);
+  expect(fetchMock.mock.calls[1][1]).toMatchObject({
+    credentials: 'omit', body: JSON.stringify({ token: 'token-de-prueba', correcta: true }),
+  });
+});
+
 it('las sugerencias llenan el campo y no envían consultas automáticamente', () => {
   render(component({isWidget:true}));
   fireEvent.click(screen.getByRole('button',{name:'Gestión Financiera'}));

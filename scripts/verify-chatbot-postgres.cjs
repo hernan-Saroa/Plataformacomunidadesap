@@ -21,6 +21,13 @@ const guardSource = fs.readFileSync(path.join(root, 'backend/chatbot-service/src
 const authQuery = guardSource.match(/dataSource\.query\(\s*`([\s\S]*?)`/)[1].replaceAll('auth.', 'pg_temp.');
 const permission = 'chatbot.conversaciones.read_all';
 const editPermission = 'chatbot.mensajes.edit';
+const metricsPermission = 'chatbot.metricas.read';
+const metricsMigration = fs.readFileSync(path.join(root, 'backend/chatbot-service/db/migrations/006_chatbot_usage_reports.sql'), 'utf8')
+  .replace(/^BEGIN;\s*$|^COMMIT;\s*$/gm, '').replaceAll('CREATE TABLE IF NOT EXISTS', 'CREATE TEMP TABLE IF NOT EXISTS')
+  .replaceAll('auth.', 'pg_temp.').replaceAll('chatbot.usage_', 'pg_temp.usage_');
+const metricsSource = fs.readFileSync(path.join(root, 'backend/chatbot-service/src/modules/chat/chatbot-metrics.service.ts'), 'utf8');
+const historyQuery = metricsSource.match(/const historySql = String\.raw\x60([\s\S]+?)\x60/)[1].replaceAll('chatbot.', 'pg_temp.');
+const tallyQuery = metricsSource.match(/\x60(INSERT INTO chatbot\.usage_daily[\s\S]+?)\x60/)[1].replaceAll('chatbot.', 'pg_temp.');
 const publicSource = fs.readFileSync(path.join(root, 'backend/chatbot-service/src/modules/chat/public-chat.service.ts'), 'utf8');
 const availabilityQuery = publicSource.match(/dataSource\.query\('([^']+)'/)[1].replaceAll('auth.', 'pg_temp.');
 
@@ -63,8 +70,8 @@ const availabilityQuery = publicSource.match(/dataSource\.query\('([^']+)'/)[1].
     assert.equal(grants.length, 1); assert.equal(grants[0].id_rol, superRole);
     assert.equal((await client.query('SELECT propietario_usuario_id FROM pg_temp.conversacion WHERE id=$1', [legacy])).rows[0].propietario_usuario_id, null);
 
-    const resolveActor = async () => (await client.query(authQuery, [user, permission, editPermission])).rows[0];
-    assert.deepEqual(await resolveActor(), { userId: user, email: 'synthetic@example.invalid', name: 'Persona ficticia', canReadAll: true, canEditMessages: false });
+    const resolveActor = async () => (await client.query(authQuery, [user, permission, editPermission, metricsPermission])).rows[0];
+    assert.deepEqual(await resolveActor(), { userId: user, email: 'synthetic@example.invalid', name: 'Persona ficticia', canReadAll: true, canEditMessages: false, canViewMetrics: false });
     for (const table of ['role_permissions', 'permission', 'role', 'user_roles']) {
       await client.query(`UPDATE pg_temp.${table} SET is_active=false`);
       assert.equal((await resolveActor()).canReadAll, false, `${table} inactivo debe retirar lectura global`);
@@ -111,7 +118,38 @@ const availabilityQuery = publicSource.match(/dataSource\.query\('([^']+)'/)[1].
     assert.equal((await resolveActor()).canEditMessages, false);
     assert.deepEqual((await client.query('SELECT version, mensajes, updated_by FROM pg_temp.message_settings')).rows,
       [{ version: 1, mensajes, updated_by: user }]);
-    console.log('PASS: migraciones idempotentes, historial conservado, permisos independientes, revocación y publicación por versión en tablas temporales de PostgreSQL.');
+
+    await client.query(metricsMigration);
+    await client.query(metricsMigration);
+    assert.equal((await resolveActor()).canViewMetrics, false);
+    await client.query('UPDATE pg_temp.user_roles SET id_rol = $1 WHERE id_user = $2', [superRole, user]);
+    assert.equal((await resolveActor()).canViewMetrics, true);
+    await client.query('DELETE FROM pg_temp.role_permissions WHERE id_permission = (SELECT id_permission FROM pg_temp.permission WHERE code = $1)', [metricsPermission]);
+    await client.query(metricsMigration);
+    assert.equal((await resolveActor()).canViewMetrics, false);
+
+    await client.query('CREATE TEMP TABLE mensaje (id UUID, conversacion_id UUID, rol TEXT, contenido TEXT, created_at TIMESTAMPTZ, metadatos JSONB)');
+    const records = [
+      ['user', 'Consulta sobre viáticos de la persona ficticia synthetic@example.invalid', '2026-06-11T04:59:59.999Z', {}],
+      ['assistant', 'No hay evidencia', '2026-06-11T05:00:00.000Z', { estado_fuente: 'solo_metadatos' }],
+      ['user', 'Otra consulta sobre viáticos', '2026-06-11T05:00:00.010Z', {}],
+      ['assistant', 'Documento disponible', '2026-06-11T05:00:00.011Z', { estado_fuente: 'consultada', motor: 'ollama-isolucion' }],
+    ];
+    for (const [role, content, timestamp, metadata] of records) {
+      await client.query('INSERT INTO pg_temp.mensaje VALUES ($1, $2, $3, $4, $5, $6)', [randomUUID(), owned, role, content, timestamp, metadata]);
+    }
+    const rangeArgs = ['2026-06-10', '2026-06-10', ['viaticos'], ['\\yviaticos\\y'], ['solo_metadatos'], ['no_disponible'], ['ollama-isolucion']];
+    const history = await client.query(historyQuery, rangeArgs);
+    assert.deepEqual(history.rows, [{ day: '2026-06-10', topic: 'viaticos', outcome: 'vacio', channel: 'historial', total: '1' }]);
+    const counts = [{ day: '2026-06-10', topic: 'viaticos', outcome: 'verificada', total: 2 }];
+    await client.query(tallyQuery, [JSON.stringify(counts)]);
+    await client.query(tallyQuery, [JSON.stringify(counts)]);
+    assert.equal((await client.query('SELECT total FROM pg_temp.usage_daily')).rows[0].total, '4');
+    const vote = randomUUID();
+    await client.query('INSERT INTO pg_temp.usage_vote VALUES ($1, $2, true)', [vote, '2026-06-10']);
+    await client.query('INSERT INTO pg_temp.usage_vote VALUES ($1, $2, false) ON CONFLICT (response_id) DO NOTHING', [vote, '2026-06-10']);
+    assert.deepEqual((await client.query('SELECT correct FROM pg_temp.usage_vote')).rows, [{ correct: true }]);
+    console.log('PASS: migraciones idempotentes, permisos revocables, historial agregado, conteos y valoraciones comprobados en PostgreSQL.');
   } finally {
     await client.query('ROLLBACK');
     await client.end();

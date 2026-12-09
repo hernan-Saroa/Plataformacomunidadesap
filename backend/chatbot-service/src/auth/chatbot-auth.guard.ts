@@ -6,6 +6,7 @@ import { DataSource } from 'typeorm';
 
 export const READ_ALL_CONVERSATIONS = 'chatbot.conversaciones.read_all';
 export const EDIT_CHATBOT_MESSAGES = 'chatbot.mensajes.edit';
+export const VIEW_CHATBOT_METRICS = 'chatbot.metricas.read';
 
 export interface ChatbotAuthContext {
   userId: string;
@@ -13,9 +14,20 @@ export interface ChatbotAuthContext {
   name?: string;
   canReadAll: boolean;
   canEditMessages: boolean;
+  canViewMetrics: boolean;
 }
 
 export type ChatbotRequest = Request & { chatbotAuth: ChatbotAuthContext };
+
+@Injectable()
+export class ChatbotMetricsGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    if (context.switchToHttp().getRequest<ChatbotRequest>().chatbotAuth?.canViewMetrics !== true) {
+      throw new ForbiddenException('No tienes permiso para consultar las métricas del chatbot.');
+    }
+    return true;
+  }
+}
 
 @Injectable()
 export class ChatbotEditMessagesGuard implements CanActivate {
@@ -70,20 +82,21 @@ export class ChatbotAuthGuard implements CanActivate {
     const [actor]: ChatbotAuthContext[] = await this.dataSource.query(
       `SELECT u.id_user AS "userId", p.dir_email AS email,
               COALESCE(NULLIF(p.nom_largo, ''), u.username) AS name,
-              permissions."canReadAll", permissions."canEditMessages"
+              permissions."canReadAll", permissions."canEditMessages", permissions."canViewMetrics"
          FROM auth."user" u
          LEFT JOIN auth.personas p ON p.id_person = u.id_person
          CROSS JOIN LATERAL (
                 SELECT COALESCE(bool_or(ap.code = $2), false) AS "canReadAll",
-                       COALESCE(bool_or(ap.code = $3), false) AS "canEditMessages"
+                       COALESCE(bool_or(ap.code = $3), false) AS "canEditMessages",
+                       COALESCE(bool_or(ap.code = $4), false) AS "canViewMetrics"
                  FROM auth.user_roles ur
                 JOIN auth.role r ON r.id = ur.id_rol AND r.is_active = true
                 JOIN auth.role_permissions rp ON rp.id_rol = r.id AND rp.is_active = true
                 JOIN auth.permission ap ON ap.id_permission = rp.id_permission AND ap.is_active = true
-                WHERE ur.id_user = u.id_user AND ur.is_active = true AND ap.code IN ($2, $3)
+                WHERE ur.id_user = u.id_user AND ur.is_active = true AND ap.code IN ($2, $3, $4)
          ) permissions
         WHERE u.id_user = $1::uuid AND u.is_active = true`,
-      [userId, READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES],
+      [userId, READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES, VIEW_CHATBOT_METRICS],
     );
     if (!actor) throw new UnauthorizedException('La cuenta no está activa.');
 
