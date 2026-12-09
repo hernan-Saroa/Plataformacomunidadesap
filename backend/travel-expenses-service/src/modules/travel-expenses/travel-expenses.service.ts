@@ -219,6 +219,52 @@ export class TravelExpensesService implements OnModuleInit {
     await this.asegurarRolYPermisosComisionado().catch((err) =>
       this.logger.warn(`[onModuleInit] No se pudo asegurar rol COMISIONADO: ${err?.message}`),
     );
+    await this.asegurarRestriccionTipoDocumentoSoporte().catch((err) =>
+      this.logger.warn(
+        `[onModuleInit] No se pudo verificar/eliminar CHECK heredado en documentos_soporte.tipo_documento: ${err?.message}`,
+      ),
+    );
+  }
+
+  /**
+   * Elimina de forma idempotente el CHECK constraint heredado de `002_schema.sql`
+   * sobre `travel_expenses.documentos_soporte.tipo_documento`, que restringía
+   * los valores a ('CDP','RUT','CERT_BANCARIA','SEGURIDAD_SOCIAL','CONTRATO_SECOP')
+   * e impedía cargar FACTURA (Factura Electrónica) y demás tipos parametrizados.
+   */
+  private async asegurarRestriccionTipoDocumentoSoporte(): Promise<void> {
+    if (typeof this.dataSource?.query !== 'function') {
+      return;
+    }
+    await this.dataSource.query(`
+      DO $$
+      DECLARE
+        v_constraint_name TEXT;
+      BEGIN
+        IF EXISTS (
+          SELECT 1
+          FROM information_schema.tables
+          WHERE table_schema = 'travel_expenses'
+            AND table_name = 'documentos_soporte'
+        ) THEN
+          FOR v_constraint_name IN
+            SELECT c.conname
+            FROM pg_constraint c
+            JOIN pg_class t ON t.oid = c.conrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            WHERE n.nspname = 'travel_expenses'
+              AND t.relname = 'documentos_soporte'
+              AND c.contype = 'c'
+              AND pg_get_constraintdef(c.oid) ILIKE '%tipo_documento%'
+          LOOP
+            EXECUTE format(
+              'ALTER TABLE travel_expenses.documentos_soporte DROP CONSTRAINT IF EXISTS %I',
+              v_constraint_name
+            );
+          END LOOP;
+        END IF;
+      END $$;
+    `);
   }
 
   private sincronizarItinerario(dto: {
@@ -4864,14 +4910,32 @@ if (dto.costoEstimadoTiquete !== undefined) {
 
     const entity = this.documentoRepo.create({
       solicitudId,
-      tipoDocumento: dto.tipoDocumento,
+      tipoDocumento: String(dto.tipoDocumento || '').trim(),
       nombreArchivoOriginal,
       nombreArchivoSeguro: nombreArchivoSeguro,
       urlRepositorio,
       tipoMime,
     });
 
-    const guardado = await this.documentoRepo.save(entity);
+    let guardado: DocumentoSoporteEntity;
+    try {
+      guardado = await this.documentoRepo.save(entity);
+    } catch (errSave: any) {
+      const pgCode = errSave?.driverError?.code || errSave?.code;
+      const errMsg = String(errSave?.message || '');
+      const esCheckTipoDocumento =
+        pgCode === '23514' ||
+        /documentos_soporte.*tipo_documento|tipo_documento.*check/i.test(errMsg);
+      if (esCheckTipoDocumento && typeof this.dataSource?.query === 'function') {
+        this.logger.warn(
+          `[subirDocumento] Detectado CHECK heredado en documentos_soporte.tipo_documento al guardar "${entity.tipoDocumento}". Eliminando restricción y reintentando.`,
+        );
+        await this.asegurarRestriccionTipoDocumentoSoporte();
+        guardado = await this.documentoRepo.save(entity);
+      } else {
+        throw errSave;
+      }
+    }
 
     // Si el documento cargado es certificación bancaria, asociar de inmediato
     // el soporte a la cuenta bancaria del comisionado (por número de cuenta)
