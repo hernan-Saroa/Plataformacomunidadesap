@@ -72,6 +72,8 @@ const SIN_DECORADOR: Record<string, string> = {
   // y la publicación son del abogado asignado; corregir, firmar y desistir, del área.
   'TramitesModificacionController.radicar': 'editar MOD o quien creó el proceso',
   'TramitesModificacionController.subirDocumento': 'el área que radicó',
+  'TramitesModificacionController.adjuntar': 'el área que radicó o el escalón que corrige',
+  'TramitesModificacionController.retirarAdicional': 'solo quien lo cargó',
   'TramitesModificacionController.decidir': 'el responsable del escalón pendiente',
   'TramitesModificacionController.reenviar': 'el área que radicó',
   'TramitesModificacionController.enviarMinuta': 'el abogado asignado',
