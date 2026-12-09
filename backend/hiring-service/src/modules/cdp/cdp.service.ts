@@ -85,6 +85,18 @@ export const NUMERAL_DOCUMENTOS = '5.1';
  */
 export const MODALIDAD_CONTRATACION_DIRECTA = 'CONTRATACION_DIRECTA';
 
+/** Contratación Directa – Persona Natural (165): modalidad aparte de la general. */
+export const MODALIDAD_CONTRATACION_DIRECTA_PN = 'CONTRATACION_DIRECTA_PN';
+
+/** Las dos directas: la general y la de persona natural. */
+export const MODALIDADES_DIRECTAS: ReadonlySet<string> = new Set([
+  MODALIDAD_CONTRATACION_DIRECTA,
+  MODALIDAD_CONTRATACION_DIRECTA_PN,
+]);
+
+/** El registro presupuestal: donde la modalidad lo expide, lleva CDP. */
+const NUMERAL_RP = '8.3';
+
 /**
  * Etapas con actividades ya construidas.
  *
@@ -248,15 +260,29 @@ export class CdpService {
    * Se resuelve contra la matriz y no con una constante: enajenación por
    * subasta es hoy la única exenta, pero la exclusión es un dato de la matriz y
    * mañana puede cambiar sin tocar código.
+   *
+   * Lleva CDP la que recorre la etapa 4 o la que expide RP (8.3): el registro
+   * presupuestal compromete lo que el CDP certificó, así que donde hay RP tiene
+   * que haber CDP aunque no haya etapa 4. Es el caso de Contratación Directa –
+   * Persona Natural (165), que carga el CDP en el estudio previo y pasa de la
+   * etapa 3 a la 8.
    */
   async aplicaCdp(modalidad: string | null, em?: EntityManager): Promise<boolean> {
     if (!modalidad) return true;
+    if (await this.recorreLaEtapa4(modalidad, em)) return true;
+    const sinRp = await (em ?? this.dataSource.manager)
+      .getRepository(ActividadExcluida)
+      .count({ where: { modalidad, numeral: NUMERAL_RP } });
+    return sinRp === 0;
+  }
+
+  /** Si la modalidad tiene alguna actividad de la etapa 4. */
+  async recorreLaEtapa4(modalidad: string | null, em?: EntityManager): Promise<boolean> {
+    if (!modalidad) return true;
     const repo = (em ?? this.dataSource.manager).getRepository(ActividadExcluida);
-    const excluidas = await repo.count({
-      where: { modalidad, numeral: In(await this.numeralesEtapa4(em)) },
-    });
-    // Excluida de todas las actividades de la etapa: la modalidad no lleva CDP.
-    return excluidas === 0;
+    const numerales = await this.numeralesEtapa4(em);
+    const excluidas = await repo.count({ where: { modalidad, numeral: In(numerales) } });
+    return excluidas < numerales.length;
   }
 
   private async numeralesEtapa4(em?: EntityManager): Promise<string[]> {
@@ -1234,7 +1260,7 @@ export class CdpService {
     const manager = em ?? this.dataSource.manager;
     const proceso = await this.exigirProceso(manager, procesoId);
 
-    if (proceso.modalidad !== MODALIDAD_CONTRATACION_DIRECTA) return;
+    if (!MODALIDADES_DIRECTAS.has(proceso.modalidad ?? '')) return;
 
     const respaldo = await this.estadoRespaldo(procesoId, em);
     if (respaldo.puedeAbrirse) return;
@@ -1343,7 +1369,8 @@ export class CdpService {
     // Un proceso negado o cerrado no sigue: lo que terminó fue la
     // contratación, no la etapa.
     if (!proceso || proceso.estado !== 'EN_CURSO') return;
-    if (!(await this.aplicaCdp(proceso.modalidad, em))) return;
+    // Sin etapa 4 (Persona Natural, 165) el CDP ya quedó en el estudio previo.
+    if (!(await this.recorreLaEtapa4(proceso.modalidad, em))) return;
     if (!(await this.etapa3Cerrada(em, proceso))) return;
 
     await this.instanciarEtapa4(em, proceso);

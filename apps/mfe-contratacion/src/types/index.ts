@@ -2340,9 +2340,10 @@ export interface EstadoContratoProceso {
   desierto?: boolean;
   /** Lo que fija el acto vigente de la 7.3: el contrato no puede apartarse. */
   adjudicacion: {
-    /** De dónde sale: «el acto RES-1» o «el informe definitivo (7.2)» donde no hay acto. */
+    /** De dónde sale: «el acto RES-1», «el informe definitivo (7.2)» o «el estudio previo» (Persona Natural). */
     fuente: string;
-    valor: number;
+    /** Tope del contrato; nulo si nada lo fija. */
+    valor: number | null;
     contratista: {
       nombre: string;
       documento: string | null;

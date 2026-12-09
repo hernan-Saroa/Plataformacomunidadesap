@@ -51,6 +51,9 @@ export const NOMBRE_CLASE: Record<ClaseTramiteLiquidacion, string> = {
 
 // ------------------------------------------------------------- la clase --
 
+/** Contratación Directa – Persona Natural (165): sus contratos se cierran. */
+export const MODALIDAD_PERSONA_NATURAL = 'CONTRATACION_DIRECTA_PN';
+
 /** La causal de la directa que es PSPAG (causales_contratacion). */
 export const CAUSAL_PSPAG = 'DIRECTA_SERVICIOS_PROFESIONALES';
 
@@ -63,7 +66,14 @@ export const CAUSAL_PSPAG = 'DIRECTA_SERVICIOS_PROFESIONALES';
  * sola no basta: la misma causal admite trabajos artísticos con persona
  * jurídica, y esos sí se liquidan.
  */
-export function claseDelContrato(causal: string | null, tipoContratista: string | null): ClaseTramiteLiquidacion {
+export function claseDelContrato(
+  causal: string | null,
+  tipoContratista: string | null,
+  modalidad: string | null = null,
+): ClaseTramiteLiquidacion {
+  // Contratación Directa – Persona Natural (165) es PSPAG por definición, y
+  // como no recorre la 3.6 no tiene causal registrada.
+  if (modalidad === MODALIDAD_PERSONA_NATURAL) return 'CIERRE';
   return causal === CAUSAL_PSPAG && tipoContratista === 'NATURAL' ? 'CIERRE' : 'LIQUIDACION';
 }
 

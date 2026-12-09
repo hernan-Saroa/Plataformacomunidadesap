@@ -714,10 +714,13 @@ export class DocumentosActividadService {
       // manos de quien la envió se suelta el vínculo y el CDP queda «sin
       // soporte», que la 4.2 ya sabe ofrecer cargar; en revisión o aprobada,
       // es la evidencia de lo que se decidió y no se quita.
+      // Sin 4.2 —Persona Natural (165) carga el CDP en la 3.1— manda el
+      // estado del estudio previo.
       const [cargue] = await em.query(
-        `SELECT pa.estado
+        `SELECT COALESCE(p42.estado, p31.estado) AS estado
            FROM hiring.cdp c
-           JOIN hiring.proceso_actividades pa ON pa.proceso_id = c.proceso_id AND pa.numeral = '4.2'
+           LEFT JOIN hiring.proceso_actividades p42 ON p42.proceso_id = c.proceso_id AND p42.numeral = '4.2'
+           LEFT JOIN hiring.proceso_actividades p31 ON p31.proceso_id = c.proceso_id AND p31.numeral = '3.1'
           WHERE c.documento_id = $1`,
         [documento.id],
       );
@@ -725,7 +728,7 @@ export class DocumentosActividadService {
         throw new ConflictException(
           cargue.estado === 'APROBADO'
             ? 'Es el soporte del CDP ya aprobado: no se retira del expediente'
-            : 'Es el soporte del CDP y la 4.2 está en revisión: retírala de aprobación para cambiarlo',
+            : 'Es el soporte del CDP y está en revisión: retírala de aprobación para cambiarlo',
         );
       }
       await em.query(
