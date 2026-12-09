@@ -1475,6 +1475,8 @@ export interface DocumentoRequeridoConfig {
   tramiteLiquidacion?: 'LIQUIDACION' | 'CIERRE' | null;
   /** Solo en la 9.5 y la 10.2: a qué contratos se pide (156). */
   contratoPasado?: AlcanceContratoPasado;
+  /** Categoría (168): la carpeta en la que va en el .ZIP del expediente. */
+  categoriaId?: string | null;
   orden: number;
   activo: boolean;
   confirmado: boolean;
@@ -1489,6 +1491,14 @@ export interface DocumentoRequeridoConfig {
     version: string;
     tieneArchivo: boolean;
   } | null;
+}
+
+/** Categoría de documentos (168): una carpeta del .ZIP del expediente, «1. ANTECEDENTES». */
+export interface CategoriaDocumento {
+  id: string;
+  nombre: string;
+  orden: number;
+  activa: boolean;
 }
 
 /** Lo que se envía al crear o corregir un documento requerido. */
@@ -1506,6 +1516,7 @@ export interface DatosDocumentoRequerido {
   contratoPasado?: AlcanceContratoPasado;
   orden?: number;
   activo?: boolean;
+  categoriaId?: string | null;
 }
 
 export interface PlantillaFormato {

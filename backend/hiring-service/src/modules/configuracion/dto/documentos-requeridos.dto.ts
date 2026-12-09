@@ -7,6 +7,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -94,6 +95,14 @@ class CamposDocumentoRequerido {
   @IsIn(['AMBOS', 'PLATAFORMA', 'PASADO'])
   contratoPasado?: 'AMBOS' | 'PLATAFORMA' | 'PASADO';
 
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Categoría (168): la carpeta en la que va en el .ZIP del expediente. null la quita.',
+  })
+  @IsOptional()
+  @IsUUID()
+  categoriaId?: string | null;
+
   @ApiPropertyOptional({ description: 'Posición en la lista de la actividad.' })
   @IsOptional()
   @IsInt()
@@ -138,4 +147,40 @@ export class CopiarDocumentoRequeridoDto {
   @IsNotEmpty()
   @MaxLength(20)
   numeral: string;
+}
+
+/** Una categoría de documentos nueva (168). */
+export class CrearCategoriaDocumentoDto {
+  @ApiProperty({ example: 'ANTECEDENTES' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  nombre: string;
+
+  @ApiPropertyOptional({ description: 'Número de la carpeta en el .ZIP; al final si no se indica.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  orden?: number;
+}
+
+/** Renombrar, reordenar o retirar una categoría. */
+export class ActualizarCategoriaDocumentoDto {
+  @ApiPropertyOptional({ example: 'ANTECEDENTES' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  nombre?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  orden?: number;
+
+  @ApiPropertyOptional({ description: 'false la retira: no se ofrece, pero los documentos la conservan.' })
+  @IsOptional()
+  @IsBoolean()
+  activa?: boolean;
 }

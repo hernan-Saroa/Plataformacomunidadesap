@@ -91,6 +91,10 @@ export class DocumentoRequerido {
   @Column({ default: 0 })
   orden: number;
 
+  /** Carpeta en la que va en el .ZIP del expediente (168); null, «Sin categoría». */
+  @Column({ name: 'categoria_id', type: 'uuid', nullable: true })
+  categoriaId: string | null;
+
   @Column({ default: true })
   activo: boolean;
 

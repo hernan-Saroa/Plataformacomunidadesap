@@ -28,6 +28,7 @@ import {
 import { DocumentoVisible, VisorDocumento, sePuedeVer } from './VisorDocumento';
 import { useSoloLectura } from './SoloLectura';
 import { NombrePersona } from './NombrePersona';
+import { DescargarTodoZip } from './DescargarTodoZip';
 
 interface Props {
   procesoId: string;
@@ -254,6 +255,11 @@ export function ListaDeDocumentos({
           </div>
         </div>
 
+        <div className="flex items-center gap-2 shrink-0">
+        {/* Todo lo cargado, de una vez y por categoría (168, MEJ-014). */}
+        {(aEntregar.some((d) => d.cargado) || estado.adicionales.length > 0) && (
+          <DescargarTodoZip procesoId={procesoId} numeral={numeral} />
+        )}
         {obligatorios.length > 0 && (
           <span
             className={`text-[10.5px] font-bold rounded-md px-1.5 py-0.5 shrink-0 ${
@@ -265,6 +271,7 @@ export function ListaDeDocumentos({
               : `${faltan === 1 ? 'Falta' : 'Faltan'} ${faltan} de ${obligatorios.length} obligatorios`}
           </span>
         )}
+        </div>
       </div>
 
       {delRevisor.length > 0 && (

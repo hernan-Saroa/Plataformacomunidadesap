@@ -8,16 +8,20 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   Req,
+  Res,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { diskStorage } from 'multer';
-import { extname, join } from 'path';
+import { extname, join, resolve, sep } from 'path';
 import { createHash, randomBytes } from 'crypto';
-import { createReadStream } from 'fs';
+import { createReadStream, existsSync } from 'fs';
+import type { Response } from 'express';
+import archiver = require('archiver');
 
 import { EstudioPrevioService } from './estudio-previo.service';
 import {
@@ -32,6 +36,7 @@ import { Puede } from '../../auth/puede.guard';
 import { MAX_BYTES_ADJUNTO, NOMBRE_EN_UTF8, MIME_DOCUMENTOS, opcionesDeCarga } from '../archivos';
 import { RegistrarCdpExistenteDto } from '../cdp/dto/cdp.dto';
 import { RetirarCdpDto } from './dto/estudio-previo.dto';
+import { disposicionConNombre } from './files.controller';
 
 
 const STORAGE_PATH = process.env.HIRING_STORAGE_PATH || './uploads';
@@ -226,6 +231,40 @@ export class EstudioPrevioController {
   @ApiOperation({ summary: 'Documentos del expediente electrónico del proceso' })
   expediente(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.expediente(id);
+  }
+
+  /**
+   * Todo el expediente en un .ZIP (168, MEJ-014), una carpeta por categoría.
+   * Se arma en streaming: un expediente grande no se carga entero en memoria.
+   */
+  @Get(':id/expediente/zip')
+  @ApiOperation({ summary: 'Descargar todos los documentos vigentes del expediente en un .ZIP, por categoría' })
+  async expedienteZip(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res() res: Response,
+    @Query('numeral') numeral?: string,
+  ) {
+    const { nombre, entradas } = await this.service.paqueteDelExpediente(id, numeral?.trim() || null);
+    const base = resolve(STORAGE_PATH);
+    const zip = archiver('zip', { zlib: { level: 6 } });
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', disposicionConNombre('attachment', nombre));
+    zip.on('error', (err: Error) => res.destroy(err));
+    zip.pipe(res);
+    const faltan: string[] = [];
+    for (const e of entradas) {
+      const ruta = resolve(join(base, e.enDisco));
+      if (ruta.startsWith(base + sep) && existsSync(ruta)) zip.file(ruta, { name: e.ruta });
+      else faltan.push(e.ruta);
+    }
+    // Lo que el expediente registra y el disco ya no tiene se dice, no se calla.
+    if (faltan.length) {
+      zip.append(
+        `Estos documentos están registrados en el expediente pero su archivo ya no está en el servidor:\r\n\r\n${faltan.join('\r\n')}\r\n`,
+        { name: 'LEEME - archivos no disponibles.txt' },
+      );
+    }
+    await zip.finalize();
   }
 
   @Post(':id/estudio-previo/documentos')

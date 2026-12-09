@@ -52,6 +52,10 @@ describe('DocumentosQuePide', () => {
         activo: true,
       },
     ]);
+    vi.spyOn(contratacionService, 'categoriasDocumento').mockResolvedValue([
+      { id: 'cat-1', nombre: 'ANTECEDENTES', orden: 1, activa: true },
+      { id: 'cat-2', nombre: 'VIEJA', orden: 9, activa: false },
+    ]);
     vi.spyOn(contratacionService, 'catalogoActividades').mockResolvedValue([
       { etapa: 5, actividades: [{ numeral: '5.4', nombre: 'Aviso', etapa: 5 }] },
     ] as never);
@@ -124,6 +128,9 @@ describe('DocumentosQuePide', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Mínima Cuantía' }));
     await userEvent.click(screen.getByRole('button', { name: /Elegir tipologías/ }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'Suministro' }));
+    // La categoría es la carpeta del .ZIP (168); las retiradas no se ofrecen.
+    expect(screen.queryByRole('option', { name: /VIEJA/ })).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('Categoría'), 'cat-1');
     await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
 
     await waitFor(() =>
@@ -136,6 +143,7 @@ describe('DocumentosQuePide', () => {
         informativo: false,
         modalidades: ['MINIMA_CUANTIA'],
         tipologias: ['Suministro'],
+        categoriaId: 'cat-1',
       }),
     );
   });

@@ -1,11 +1,14 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource, EntityManager, In } from 'typeorm';
 
 import { Actividad } from '../../entities/actividad.entity';
+import { CategoriaDocumento } from '../../entities/categoria-documento.entity';
 import { DocumentoRequerido } from '../../entities/documento-requerido.entity';
 import { Plantilla } from '../../entities/plantilla.entity';
 import {
+  ActualizarCategoriaDocumentoDto,
   ActualizarDocumentoRequeridoDto,
+  CrearCategoriaDocumentoDto,
   CrearDocumentoRequeridoDto,
 } from './dto/documentos-requeridos.dto';
 
@@ -98,6 +101,7 @@ export class DocumentosRequeridosService {
         tiposModificacion: f.tiposModificacion ?? [],
         tramiteLiquidacion: f.tramiteLiquidacion ?? null,
         contratoPasado: f.contratoPasado ?? 'AMBOS',
+        categoriaId: f.categoriaId ?? null,
         orden: f.orden,
         activo: f.activo,
         confirmado: f.confirmado,
@@ -127,8 +131,10 @@ export class DocumentosRequeridosService {
       const plantillaCodigo = dto.plantillaCodigo?.trim() || null;
       exigirArchivoSiEsDeConsulta(informativo, plantillaCodigo);
 
+      await this.exigirCategoria(em, dto.categoriaId);
       const fila = em.getRepository(DocumentoRequerido).create({
         numeral,
+        categoriaId: dto.categoriaId ?? null,
         codigo: codigoLibre(
           codigoDesdeNombre(nombre),
           existentes.map((e) => e.codigo),
@@ -177,6 +183,10 @@ export class DocumentosRequeridosService {
       if (dto.tiposModificacion !== undefined) fila.tiposModificacion = dto.tiposModificacion;
       if (dto.tramiteLiquidacion !== undefined) fila.tramiteLiquidacion = dto.tramiteLiquidacion;
       if (dto.contratoPasado !== undefined) fila.contratoPasado = dto.contratoPasado;
+      if (dto.categoriaId !== undefined) {
+        await this.exigirCategoria(em, dto.categoriaId);
+        fila.categoriaId = dto.categoriaId ?? null;
+      }
       if (dto.orden !== undefined) fila.orden = dto.orden;
       if (dto.activo !== undefined) fila.activo = dto.activo;
 
@@ -226,6 +236,7 @@ export class DocumentosRequeridosService {
           tiposModificacion: origen.tiposModificacion,
           tramiteLiquidacion: origen.tramiteLiquidacion,
           contratoPasado: origen.contratoPasado,
+          categoriaId: origen.categoriaId,
           orden: Math.max(0, ...existentes.map((e) => e.orden)) + 10,
           activo: true,
           confirmado: true,
@@ -233,6 +244,62 @@ export class DocumentosRequeridosService {
         } as Partial<DocumentoRequerido>),
       );
     });
+  }
+
+  // ----------------------------------------------------- categorías (168) --
+
+  /** Las categorías, activas y retiradas, en el orden de sus carpetas. */
+  listarCategorias() {
+    return this.dataSource.getRepository(CategoriaDocumento).find({
+      order: { orden: 'ASC', nombre: 'ASC' },
+    });
+  }
+
+  async crearCategoria(dto: CrearCategoriaDocumentoDto, quien: string) {
+    const repo = this.dataSource.getRepository(CategoriaDocumento);
+    const nombre = dto.nombre.trim();
+    await this.exigirNombreDeCategoriaLibre(nombre);
+    const todas = await repo.find();
+    return repo.save(
+      repo.create({
+        nombre,
+        orden: dto.orden ?? Math.max(0, ...todas.map((c) => c.orden)) + 1,
+        activa: true,
+        updatedBy: quien,
+      }),
+    );
+  }
+
+  async actualizarCategoria(id: string, dto: ActualizarCategoriaDocumentoDto, quien: string) {
+    const repo = this.dataSource.getRepository(CategoriaDocumento);
+    const categoria = await repo.findOne({ where: { id } });
+    if (!categoria) throw new NotFoundException('La categoría no existe');
+    if (dto.nombre !== undefined) {
+      const nombre = dto.nombre.trim();
+      if (nombre.toLowerCase() !== categoria.nombre.toLowerCase()) await this.exigirNombreDeCategoriaLibre(nombre);
+      categoria.nombre = nombre;
+    }
+    if (dto.orden !== undefined) categoria.orden = dto.orden;
+    if (dto.activa !== undefined) categoria.activa = dto.activa;
+    categoria.updatedBy = quien;
+    return repo.save(categoria);
+  }
+
+  private async exigirNombreDeCategoriaLibre(nombre: string) {
+    const repetida = await this.dataSource
+      .getRepository(CategoriaDocumento)
+      .createQueryBuilder('c')
+      .where('lower(c.nombre) = lower(:nombre)', { nombre })
+      .getOne();
+    if (repetida) throw new ConflictException(`Ya existe la categoría «${repetida.nombre}»`);
+  }
+
+  /** Que la categoría exista y esté activa; null o ausente no se valida. */
+  private async exigirCategoria(em: EntityManager, id: string | null | undefined) {
+    if (!id) return;
+    const categoria = await em.getRepository(CategoriaDocumento).findOne({ where: { id } });
+    if (!categoria) throw new BadRequestException('La categoría elegida no existe');
+    if (!categoria.activa) throw new BadRequestException(`La categoría «${categoria.nombre}» está retirada`);
   }
 
   private async exigirActividad(em: EntityManager, numeral: string) {
