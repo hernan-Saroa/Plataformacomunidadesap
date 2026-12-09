@@ -102,6 +102,9 @@ export class DocumentosRequeridosService {
         tramiteLiquidacion: f.tramiteLiquidacion ?? null,
         contratoPasado: f.contratoPasado ?? 'AMBOS',
         categoriaId: f.categoriaId ?? null,
+        controlaVigencia: f.controlaVigencia,
+        vigenciaDias: f.vigenciaDias ?? null,
+        vigenciaTipoDias: f.vigenciaTipoDias ?? null,
         orden: f.orden,
         activo: f.activo,
         confirmado: f.confirmado,
@@ -132,9 +135,15 @@ export class DocumentosRequeridosService {
       exigirArchivoSiEsDeConsulta(informativo, plantillaCodigo);
 
       await this.exigirCategoria(em, dto.categoriaId);
+      const vigencia = vigenciaValida(
+        informativo ? false : (dto.controlaVigencia ?? false),
+        dto.vigenciaDias ?? null,
+        dto.vigenciaTipoDias ?? null,
+      );
       const fila = em.getRepository(DocumentoRequerido).create({
         numeral,
         categoriaId: dto.categoriaId ?? null,
+        ...vigencia,
         codigo: codigoLibre(
           codigoDesdeNombre(nombre),
           existentes.map((e) => e.codigo),
@@ -187,6 +196,21 @@ export class DocumentosRequeridosService {
         await this.exigirCategoria(em, dto.categoriaId);
         fila.categoriaId = dto.categoriaId ?? null;
       }
+      if (
+        dto.controlaVigencia !== undefined ||
+        dto.vigenciaDias !== undefined ||
+        dto.vigenciaTipoDias !== undefined ||
+        fila.informativo
+      ) {
+        Object.assign(
+          fila,
+          vigenciaValida(
+            fila.informativo ? false : (dto.controlaVigencia ?? fila.controlaVigencia),
+            dto.vigenciaDias !== undefined ? dto.vigenciaDias : fila.vigenciaDias,
+            dto.vigenciaTipoDias !== undefined ? dto.vigenciaTipoDias : fila.vigenciaTipoDias,
+          ),
+        );
+      }
       if (dto.orden !== undefined) fila.orden = dto.orden;
       if (dto.activo !== undefined) fila.activo = dto.activo;
 
@@ -237,6 +261,9 @@ export class DocumentosRequeridosService {
           tramiteLiquidacion: origen.tramiteLiquidacion,
           contratoPasado: origen.contratoPasado,
           categoriaId: origen.categoriaId,
+          controlaVigencia: origen.controlaVigencia,
+          vigenciaDias: origen.vigenciaDias,
+          vigenciaTipoDias: origen.vigenciaTipoDias,
           orden: Math.max(0, ...existentes.map((e) => e.orden)) + 10,
           activo: true,
           confirmado: true,
@@ -324,4 +351,23 @@ export class DocumentosRequeridosService {
       );
     }
   }
+}
+
+/**
+ * La vigencia de un documento (169): activada, con días y cómo contarlos; o
+ * apagada, sin restos. Los de consulta no la llevan: no se cargan.
+ */
+export function vigenciaValida(
+  activa: boolean,
+  dias: number | null,
+  tipo: 'HABILES' | 'CALENDARIO' | null,
+): Pick<DocumentoRequerido, 'controlaVigencia' | 'vigenciaDias' | 'vigenciaTipoDias'> {
+  if (!activa) return { controlaVigencia: false, vigenciaDias: null, vigenciaTipoDias: null };
+  if (!dias || dias < 1) {
+    throw new BadRequestException('Indica cuántos días vale el documento desde su expedición');
+  }
+  if (tipo !== 'HABILES' && tipo !== 'CALENDARIO') {
+    throw new BadRequestException('Indica si la vigencia se cuenta en días hábiles o calendario');
+  }
+  return { controlaVigencia: true, vigenciaDias: dias, vigenciaTipoDias: tipo };
 }

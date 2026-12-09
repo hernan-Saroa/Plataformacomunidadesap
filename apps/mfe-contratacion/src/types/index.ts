@@ -1339,6 +1339,12 @@ export interface DocumentoCargado {
 }
 
 /**
+ * Por qué un documento de la lista traba la actividad (169): un obligatorio
+ * sin cargar, uno vencido o un opcional ni cargado ni marcado «No aplica».
+ */
+export type MotivoPendiente = 'SIN_CARGAR' | 'VENCIDO' | 'SIN_RESOLVER';
+
+/**
  * Un documento que la actividad pide, con lo que se haya entregado de él
  * (EFDS-2066).
  *
@@ -1361,7 +1367,13 @@ export interface DocumentoDeLaActividad {
    * equipo aún no ha contrastado con el formato oficial.
    */
   confirmado: boolean;
-  estado: 'PENDIENTE' | 'CARGADO';
+  estado: 'PENDIENTE' | 'CARGADO' | 'NO_APLICA';
+  /** Si controla vigencia (169): cuántos días vale y cómo se cuentan. */
+  vigencia?: { dias: number; tipo: 'HABILES' | 'CALENDARIO' } | null;
+  /** El «No aplica» de un opcional (169), con su justificación. */
+  noAplica?: { justificacion: string; marcadoPor: string | null; marcadoAt: string } | null;
+  /** Si traba la actividad y por qué (169); null si está resuelto. */
+  pendiente?: MotivoPendiente | null;
   /** La plantilla en blanco; null si el documento no tiene. */
   plantilla: {
     codigo: string;
@@ -1379,6 +1391,10 @@ export interface DocumentoDeLaActividad {
     mimeType?: string | null;
     subidoPor: string | null;
     cargadoAt: string;
+    /** Fecha de expedición y hasta cuándo vale, si controla vigencia (169). */
+    fechaExpedicion?: string | null;
+    venceEl?: string | null;
+    vencido?: boolean;
   } | null;
   /** Las versiones que se sustituyeron, de la más reciente a la más vieja. */
   anteriores?: VersionSustituida[];
@@ -1445,7 +1461,7 @@ export interface EstadoDocumentosActividad {
   /** Lo que se cargó para la modalidad anterior y la lista de ahora no pide. */
   deOtraModalidad?: DocumentoDeOtraModalidad[];
   /** Los obligatorios que todavía no están. */
-  faltantes: { codigo: string; nombre: string }[];
+  faltantes: { codigo: string; nombre: string; motivo?: MotivoPendiente }[];
   completo: boolean;
   /** Si quien mira puede cargar y retirar; lo resuelve el servidor. */
   puedeCargar: boolean;
@@ -1477,6 +1493,10 @@ export interface DocumentoRequeridoConfig {
   contratoPasado?: AlcanceContratoPasado;
   /** Categoría (168): la carpeta en la que va en el .ZIP del expediente. */
   categoriaId?: string | null;
+  /** Vigencia (169): al cargarlo se pide la fecha de expedición. */
+  controlaVigencia?: boolean;
+  vigenciaDias?: number | null;
+  vigenciaTipoDias?: 'HABILES' | 'CALENDARIO' | null;
   orden: number;
   activo: boolean;
   confirmado: boolean;
@@ -1517,6 +1537,9 @@ export interface DatosDocumentoRequerido {
   orden?: number;
   activo?: boolean;
   categoriaId?: string | null;
+  controlaVigencia?: boolean;
+  vigenciaDias?: number | null;
+  vigenciaTipoDias?: 'HABILES' | 'CALENDARIO' | null;
 }
 
 export interface PlantillaFormato {
@@ -4510,7 +4533,7 @@ export type AlCorregir = 'DIRECTO' | 'EN_ORDEN';
 
 /** Un cambio anotado en una corrección hecha en la revisión (149). */
 export interface CambioDeCorreccion {
-  accion: 'CARGAR' | 'ANULAR' | 'RETIRAR' | 'REEMPLAZAR' | 'DATOS';
+  accion: 'CARGAR' | 'ANULAR' | 'RETIRAR' | 'REEMPLAZAR' | 'DATOS' | 'NO_APLICA' | 'QUITAR_NO_APLICA';
   documento?: string | null;
   archivo?: string | null;
   at: string;

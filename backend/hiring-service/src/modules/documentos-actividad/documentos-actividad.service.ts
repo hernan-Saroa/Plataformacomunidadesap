@@ -16,6 +16,8 @@ import { CadenaAprobacionService } from '../cadena-aprobacion/cadena-aprobacion.
 import { Documento } from '../../entities/documento.entity';
 import { DocumentoPliegoDefinitivo } from '../../entities/documento-pliego-definitivo.entity';
 import { DocumentoProceso } from '../../entities/documento-proceso.entity';
+import { DocumentoNoAplica } from '../../entities/documento-no-aplica.entity';
+import { DiaNoHabil } from '../../entities/dia-no-habil.entity';
 import { DocumentoRequerido } from '../../entities/documento-requerido.entity';
 import { Expediente } from '../../entities/expediente.entity';
 import { Plantilla } from '../../entities/plantilla.entity';
@@ -32,9 +34,22 @@ import {
   aplicaAlProceso,
   ESTADOS_CERRADOS,
   GuardiaDeDocumentos,
-  obligatoriosPendientes,
+  hoyEnBogota,
+  MotivoPendiente,
+  nombreDelPendiente,
+  pendientesDeLaLista,
+  venceEl,
   vigentesAlCierre,
 } from './requisitos';
+
+/**
+ * Un documento que traba la actividad (169): el requisito, con el nombre ya
+ * dicho para los mensajes —«(vencido el …)»— y por qué traba.
+ */
+export type PendienteDeLaLista = DocumentoRequerido & { motivo: MotivoPendiente; vencio?: string };
+
+/** Lo mínimo para justificar un «No aplica»: más que un «n/a». */
+const JUSTIFICACION_MINIMA = 10;
 
 /** Un archivo ya recibido por multer. */
 export interface ArchivoRecibido {
@@ -62,7 +77,17 @@ export interface DocumentoDeLaActividad {
    * corresponde saber de dónde sale la exigencia.
    */
   confirmado: boolean;
-  estado: 'PENDIENTE' | 'CARGADO';
+  estado: 'PENDIENTE' | 'CARGADO' | 'NO_APLICA';
+  /** Si controla vigencia (169): cuántos días y cómo se cuentan. */
+  vigencia: { dias: number; tipo: 'HABILES' | 'CALENDARIO' } | null;
+  /** El «No aplica» de un opcional (169), con su justificación. */
+  noAplica: {
+    justificacion: string;
+    marcadoPor: string | null;
+    marcadoAt: string;
+  } | null;
+  /** Si traba la actividad y por qué (169); null si está resuelto. */
+  pendiente: MotivoPendiente | null;
   /** La plantilla en blanco; null si el requisito no tiene o no se ha subido. */
   plantilla: {
     codigo: string;
@@ -83,6 +108,10 @@ export interface DocumentoDeLaActividad {
     mimeType: string | null;
     subidoPor: string | null;
     cargadoAt: string;
+    /** Fecha de expedición y hasta cuándo vale, si controla vigencia (169). */
+    fechaExpedicion: string | null;
+    venceEl: string | null;
+    vencido: boolean;
   } | null;
   /**
    * Las versiones que se sustituyeron, de la más reciente a la más vieja.
@@ -266,14 +295,41 @@ export class DocumentosActividadService {
     procesoId: string,
     numeral: string,
     em?: EntityManager,
-  ): Promise<DocumentoRequerido[]> {
+  ): Promise<PendienteDeLaLista[]> {
     const manager = em ?? this.dataSource.manager;
     const requeridos = await this.requeridosDe(procesoId, numeral, manager);
     const entregados = await this.vigentesDe(manager, procesoId, numeral);
-    return obligatoriosPendientes(
+    const noAplica = await this.noAplicaDe(manager, procesoId, numeral);
+    return pendientesDeLaLista(
       requeridos,
-      entregados.map((e) => e.codigo),
+      entregados,
+      noAplica.map((n) => n.codigo),
+      hoyEnBogota(),
+      await this.festivos(manager, requeridos),
+    ).map(({ requisito, motivo, vencio }) =>
+      Object.assign(Object.create(Object.getPrototypeOf(requisito)), requisito, {
+        nombre: nombreDelPendiente(requisito.nombre, motivo, vencio),
+        motivo,
+        vencio,
+      }),
     );
+  }
+
+  /** Los «No aplica» vigentes de la actividad (169). */
+  private noAplicaDe(em: EntityManager, procesoId: string, numeral: string) {
+    return em.getRepository(DocumentoNoAplica).find({
+      where: { procesoId, numeral, anuladoAt: IsNull() },
+    });
+  }
+
+  /**
+   * Los festivos del calendario de la entidad, solo si algún requisito cuenta
+   * su vigencia en días hábiles: los demás no los necesitan.
+   */
+  private async festivos(em: EntityManager, requeridos: DocumentoRequerido[]): Promise<Set<string>> {
+    if (!requeridos.some((r) => r.controlaVigencia && r.vigenciaTipoDias === 'HABILES')) return new Set();
+    const dias = await em.getRepository(DiaNoHabil).find();
+    return new Set(dias.map((d) => String(d.fecha).slice(0, 10)));
   }
 
   // -------------------------------------------------------------- consulta --
@@ -308,10 +364,21 @@ export class DocumentosActividadService {
         })
       : [];
     const porId = new Map(archivos.map((d) => [d.id, d]));
+    const marcas = await this.noAplicaDe(em, procesoId, numeral);
+    const hoy = hoyEnBogota();
+    const festivos = await this.festivos(em, requeridos);
+    const pendientes = new Map(
+      pendientesDeLaLista(requeridos, vigentes, marcas.map((m) => m.codigo), hoy, festivos).map((p) => [
+        p.requisito.codigo,
+        p,
+      ]),
+    );
 
     const documentos: DocumentoDeLaActividad[] = await Promise.all(
       requeridos.map(async (req) => {
         const entregado = vigentes.find((v) => v.codigo === req.codigo);
+        const marca = entregado ? undefined : marcas.find((m) => m.codigo === req.codigo);
+        const vence = entregado?.fechaExpedicion ? venceEl(req, entregado.fechaExpedicion, festivos) : null;
         const archivo = entregado ? porId.get(entregado.documentoId) : undefined;
         const sustituidas = entregas
           .filter((e) => e.codigo === req.codigo && e.anuladoAt)
@@ -326,7 +393,19 @@ export class DocumentosActividadService {
           obligatorio: req.obligatorio,
           informativo: req.informativo,
           confirmado: req.confirmado,
-          estado: entregado ? 'CARGADO' : 'PENDIENTE',
+          estado: entregado ? 'CARGADO' : marca ? 'NO_APLICA' : 'PENDIENTE',
+          vigencia:
+            req.controlaVigencia && req.vigenciaDias && req.vigenciaTipoDias
+              ? { dias: req.vigenciaDias, tipo: req.vigenciaTipoDias }
+              : null,
+          noAplica: marca
+            ? {
+                justificacion: marca.justificacion,
+                marcadoPor: marca.marcadoPor ?? null,
+                marcadoAt: marca.createdAt.toISOString(),
+              }
+            : null,
+          pendiente: pendientes.get(req.codigo)?.motivo ?? null,
           plantilla: plantilla
             ? {
                 codigo: plantilla.codigo,
@@ -349,6 +428,9 @@ export class DocumentosActividadService {
                 mimeType: archivo?.archivoMimeType ?? null,
                 subidoPor: entregado.cargadoPor ?? null,
                 cargadoAt: entregado.createdAt.toISOString(),
+                fechaExpedicion: entregado.fechaExpedicion ?? null,
+                venceEl: vence,
+                vencido: !!vence && vence < hoy,
               }
             : null,
           anteriores: sustituidas.map((e) => {
@@ -431,10 +513,12 @@ export class DocumentosActividadService {
       };
     });
 
-    const faltantes = obligatoriosPendientes(
-      documentos,
-      documentos.filter((d) => d.cargado).map((d) => d.codigo),
-    );
+    const faltantes = documentos
+      .filter((d) => d.pendiente)
+      .map((d) => {
+        const p = pendientes.get(d.codigo)!;
+        return { codigo: d.codigo, nombre: nombreDelPendiente(d.nombre, p.motivo, p.vencio), motivo: p.motivo };
+      });
 
     return {
       numeral,
@@ -444,8 +528,8 @@ export class DocumentosActividadService {
       adicionales,
       soportesDelRevisor,
       deOtraModalidad,
-      faltantes: faltantes.map((f) => ({ codigo: f.codigo, nombre: f.nombre })),
-      /** Si no falta ningún obligatorio. */
+      faltantes,
+      /** Si no queda nada por resolver: obligatorios, vencidos y opcionales (169). */
       completo: faltantes.length === 0,
       /*
        * Si quien mira puede cargar y retirar.
@@ -489,6 +573,8 @@ export class DocumentosActividadService {
     hash: string,
     acceso: HiringAccess,
     em?: EntityManager,
+    /** Fecha de expedición, `YYYY-MM-DD`: obligatoria si el requisito controla vigencia (169). */
+    fechaExpedicion?: string | null,
   ): Promise<Documento> {
     const trabajo = async (m: EntityManager) => {
       await this.exigirProceso(m, procesoId);
@@ -518,6 +604,9 @@ export class DocumentosActividadService {
           throw new ConflictException(
             `${requisito.nombre} ya está cargado. Sustitúyelo si necesitas cambiarlo.`,
           );
+        }
+        if (requisito.controlaVigencia) {
+          await this.exigirVigente(m, requisito, fechaExpedicion);
         }
       }
 
@@ -557,7 +646,14 @@ export class DocumentosActividadService {
             codigo: requisito.codigo,
             documentoId: documento.id,
             cargadoPor: acceso.userName,
+            fechaExpedicion: requisito.controlaVigencia ? fechaExpedicion! : null,
           }),
+        );
+        // Cargarlo resuelve el «No aplica» que tuviera (169): deja de hacer falta.
+        await m.update(
+          DocumentoNoAplica,
+          { procesoId, numeral, codigo: requisito.codigo, anuladoAt: IsNull() },
+          { anuladoAt: new Date(), anuladoPor: acceso.userName },
         );
       }
 
@@ -566,6 +662,7 @@ export class DocumentosActividadService {
         documento: requisito?.codigo ?? null,
         formato: plantilla ? `${plantilla.codigo} v${plantilla.version}` : null,
         archivo: archivo.originalname,
+        ...(requisito?.controlaVigencia ? { fechaExpedicion } : {}),
         ...(correccion ? { correccion: correccion.id } : {}),
       });
 
@@ -582,6 +679,143 @@ export class DocumentosActividadService {
     };
 
     return em ? trabajo(em) : this.dataSource.transaction(trabajo);
+  }
+
+  /**
+   * Que la fecha de expedición exista, no sea futura y el documento siga
+   * vigente hoy (169). Un certificado vencido no se acepta: se pide uno nuevo.
+   */
+  private async exigirVigente(
+    em: EntityManager,
+    requisito: DocumentoRequerido,
+    fechaExpedicion: string | null | undefined,
+  ) {
+    if (!fechaExpedicion || !/^\d{4}-\d{2}-\d{2}$/.test(fechaExpedicion)) {
+      throw new BadRequestException(
+        `${requisito.nombre} controla vigencia: indica su fecha de expedición`,
+      );
+    }
+    const hoy = hoyEnBogota();
+    if (fechaExpedicion > hoy) {
+      throw new BadRequestException('La fecha de expedición no puede ser posterior a hoy');
+    }
+    const vence = venceEl(requisito, fechaExpedicion, await this.festivos(em, [requisito]));
+    if (vence && vence < hoy) {
+      const tipo = requisito.vigenciaTipoDias === 'HABILES' ? 'hábiles' : 'calendario';
+      throw new BadRequestException(
+        `${requisito.nombre} vale ${requisito.vigenciaDias} días ${tipo} desde su expedición: el que adjuntas venció el ${vence}. Carga uno expedido más recientemente.`,
+      );
+    }
+  }
+
+  /**
+   * Marca un documento opcional «No aplica», con la justificación (169).
+   *
+   * Desde la 169 un opcional no se deja en blanco: o se carga o se dice por
+   * qué no hace falta, y hasta entonces la actividad no avanza. Corre con las
+   * mismas reglas que cargar —la guardia de la actividad, la corrección en
+   * revisión— porque, para el expediente, es otra manera de resolver la fila.
+   */
+  async marcarNoAplica(
+    procesoId: string,
+    numeral: string,
+    codigo: string,
+    justificacion: string,
+    acceso: HiringAccess,
+  ) {
+    const texto = (justificacion ?? '').trim();
+    if (texto.length < JUSTIFICACION_MINIMA) {
+      throw new BadRequestException(
+        `Escribe por qué no aplica (al menos ${JUSTIFICACION_MINIMA} caracteres): queda en el expediente`,
+      );
+    }
+    return this.dataSource.transaction(async (em) => {
+      await this.exigirProceso(em, procesoId);
+      const correccion = await this.correccionDe(em, procesoId, numeral, acceso);
+      if (!correccion) await this.guardias.get(numeral)?.antesDeCambiar?.(em, procesoId, 'cargar', acceso);
+      await exigirExpedienteAbierto(em, procesoId);
+
+      const requisito = (await this.requeridosDe(procesoId, numeral, em)).find((r) => r.codigo === codigo);
+      if (!requisito) {
+        throw new BadRequestException(
+          `El documento "${codigo}" no está entre los que la actividad ${numeral} pide a este proceso`,
+        );
+      }
+      if (requisito.informativo) {
+        throw new BadRequestException(`${requisito.nombre} es solo de consulta: no hay nada que marcar`);
+      }
+      if (requisito.obligatorio) {
+        throw new BadRequestException(`${requisito.nombre} es obligatorio: hay que cargarlo`);
+      }
+      const cargado = await em.getRepository(DocumentoProceso).findOne({
+        where: { procesoId, numeral, codigo, anuladoAt: IsNull() },
+      });
+      if (cargado) {
+        throw new ConflictException(`${requisito.nombre} ya está cargado: no se puede marcar «No aplica»`);
+      }
+      const previa = await em.getRepository(DocumentoNoAplica).findOne({
+        where: { procesoId, numeral, codigo, anuladoAt: IsNull() },
+      });
+      if (previa) {
+        throw new ConflictException(`${requisito.nombre} ya está marcado «No aplica»`);
+      }
+
+      const marca = await em.save(
+        em.create(DocumentoNoAplica, {
+          procesoId,
+          numeral,
+          codigo,
+          justificacion: texto,
+          marcadoPor: acceso.userName,
+        }),
+      );
+      await this.traza(em, procesoId, marca.id, 'GUARDAR', acceso, {
+        numeral,
+        documento: codigo,
+        noAplica: texto,
+        ...(correccion ? { correccion: correccion.id } : {}),
+      });
+      if (correccion) {
+        await this.cadenas.anotarCambio(em, correccion, {
+          accion: 'NO_APLICA',
+          documento: requisito.nombre,
+        });
+      } else {
+        await this.guardias.get(numeral)?.despuesDeCambiar?.(em, procesoId, acceso);
+      }
+      return { id: marca.id, codigo, justificacion: texto };
+    });
+  }
+
+  /** Deshace el «No aplica»: la marca se anula, no se borra (169). */
+  async quitarNoAplica(procesoId: string, numeral: string, codigo: string, acceso: HiringAccess) {
+    await this.dataSource.transaction(async (em) => {
+      await this.exigirProceso(em, procesoId);
+      const correccion = await this.correccionDe(em, procesoId, numeral, acceso);
+      if (!correccion) await this.guardias.get(numeral)?.antesDeCambiar?.(em, procesoId, 'anular', acceso);
+      await exigirExpedienteAbierto(em, procesoId);
+
+      const marca = await em.getRepository(DocumentoNoAplica).findOne({
+        where: { procesoId, numeral, codigo, anuladoAt: IsNull() },
+      });
+      if (!marca) throw new NotFoundException('Ese documento no está marcado «No aplica»');
+      marca.anuladoAt = new Date();
+      marca.anuladoPor = acceso.userName;
+      await em.save(marca);
+
+      await this.traza(em, procesoId, marca.id, 'ANULAR', acceso, {
+        numeral,
+        documento: codigo,
+        noAplica: null,
+        ...(correccion ? { correccion: correccion.id } : {}),
+      });
+      if (correccion) {
+        await this.cadenas.anotarCambio(em, correccion, { accion: 'QUITAR_NO_APLICA', documento: codigo });
+      } else {
+        await this.guardias.get(numeral)?.despuesDeCambiar?.(em, procesoId, acceso);
+      }
+    });
+    return { quitado: true };
   }
 
   /**

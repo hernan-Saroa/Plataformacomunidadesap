@@ -131,6 +131,11 @@ describe('DocumentosQuePide', () => {
     // La categoría es la carpeta del .ZIP (168); las retiradas no se ofrecen.
     expect(screen.queryByRole('option', { name: /VIEJA/ })).toBeNull();
     await userEvent.selectOptions(screen.getByLabelText('Categoría'), 'cat-1');
+    // Vigencia (169): activarla pide los días antes de dejar guardar.
+    await userEvent.click(screen.getByLabelText(/Controla vigencia/));
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText('Días de vigencia'), '30');
+    await userEvent.selectOptions(screen.getByLabelText('Tipo de días'), 'HABILES');
     await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
 
     await waitFor(() =>
@@ -144,6 +149,9 @@ describe('DocumentosQuePide', () => {
         modalidades: ['MINIMA_CUANTIA'],
         tipologias: ['Suministro'],
         categoriaId: 'cat-1',
+        controlaVigencia: true,
+        vigenciaDias: 30,
+        vigenciaTipoDias: 'HABILES',
       }),
     );
   });

@@ -103,6 +103,24 @@ class CamposDocumentoRequerido {
   @IsUUID()
   categoriaId?: string | null;
 
+  @ApiPropertyOptional({
+    description: 'Vigencia (169): al cargarlo se pide la fecha de expedición y no se acepta vencido.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  controlaVigencia?: boolean;
+
+  @ApiPropertyOptional({ nullable: true, description: 'Cuántos días vale desde su expedición.' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  vigenciaDias?: number | null;
+
+  @ApiPropertyOptional({ enum: ['HABILES', 'CALENDARIO'], nullable: true })
+  @IsOptional()
+  @IsIn(['HABILES', 'CALENDARIO'])
+  vigenciaTipoDias?: 'HABILES' | 'CALENDARIO' | null;
+
   @ApiPropertyOptional({ description: 'Posición en la lista de la actividad.' })
   @IsOptional()
   @IsInt()

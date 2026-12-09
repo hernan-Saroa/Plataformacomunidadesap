@@ -51,6 +51,10 @@ interface Borrador {
   tipologias: string[];
   /** Carpeta del .ZIP (168); vacío, sin categoría. */
   categoriaId: string;
+  /** Vigencia (169): días desde la expedición y cómo se cuentan. */
+  controlaVigencia: boolean;
+  vigenciaDias: string;
+  vigenciaTipoDias: 'HABILES' | 'CALENDARIO';
 }
 
 const VACIO: Borrador = {
@@ -62,6 +66,9 @@ const VACIO: Borrador = {
   modalidades: [],
   tipologias: [],
   categoriaId: '',
+  controlaVigencia: false,
+  vigenciaDias: '',
+  vigenciaTipoDias: 'CALENDARIO',
 };
 
 /**
@@ -232,6 +239,9 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
       modalidades: b.modalidades,
       tipologias: b.tipologias,
       categoriaId: b.categoriaId || null,
+      controlaVigencia: !b.informativo && b.controlaVigencia,
+      vigenciaDias: !b.informativo && b.controlaVigencia ? Number(b.vigenciaDias) : null,
+      vigenciaTipoDias: !b.informativo && b.controlaVigencia ? b.vigenciaTipoDias : null,
     };
     setOcupado(id);
     try {
@@ -466,6 +476,9 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
                     modalidades: fila.modalidades,
                     tipologias: fila.tipologias,
                     categoriaId: fila.categoriaId ?? '',
+                    controlaVigencia: !!fila.controlaVigencia,
+                    vigenciaDias: fila.vigenciaDias ? String(fila.vigenciaDias) : '',
+                    vigenciaTipoDias: fila.vigenciaTipoDias ?? 'CALENDARIO',
                   }}
                   formatos={formatos}
                   modalidades={modalidades}
@@ -662,6 +675,9 @@ function Fila({
               const categoria = categorias.find((c) => c.id === fila.categoriaId);
               return categoria ? ` · Carpeta ${carpetaDe(categoria)}` : ' · Sin categoría';
             })()}
+            {fila.controlaVigencia &&
+              fila.vigenciaDias &&
+              ` · Vigencia ${fila.vigenciaDias} días ${fila.vigenciaTipoDias === 'HABILES' ? 'hábiles' : 'calendario'}`}
           </p>
         </div>
 
@@ -824,6 +840,8 @@ function Formulario({
     }
   };
 
+  const vigenciaIncompleta = !b.informativo && b.controlaVigencia && !(Number(b.vigenciaDias) >= 1);
+
   return (
     <div className="rounded-lg border border-[#003DA5] bg-white px-3.5 py-3 space-y-3">
       <label className="block">
@@ -953,6 +971,46 @@ function Formulario({
         </label>
       )}
 
+      {/* Vigencia (169): al cargarlo se pide la fecha de expedición y no se acepta vencido. */}
+      {!b.informativo && (
+        <div className="rounded-lg border border-gray-200 bg-white px-3 py-2 space-y-2">
+          <label className="flex items-center gap-2 text-xs font-semibold text-gray-700">
+            <input
+              type="checkbox"
+              checked={b.controlaVigencia}
+              onChange={(e) => setB({ ...b, controlaVigencia: e.target.checked })}
+            />
+            Controla vigencia
+            <span className="font-normal text-gray-500">
+              (al cargarlo se pide la fecha de expedición y no se acepta vencido)
+            </span>
+          </label>
+          {b.controlaVigencia && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-700">
+              <span>Vale</span>
+              <input
+                type="number"
+                min={1}
+                aria-label="Días de vigencia"
+                value={b.vigenciaDias}
+                onChange={(e) => setB({ ...b, vigenciaDias: e.target.value })}
+                className="w-20 rounded-md border border-gray-300 px-2 py-1 text-xs"
+              />
+              <select
+                aria-label="Tipo de días"
+                value={b.vigenciaTipoDias}
+                onChange={(e) => setB({ ...b, vigenciaTipoDias: e.target.value as 'HABILES' | 'CALENDARIO' })}
+                className="rounded-md border border-gray-300 px-2 py-1 text-xs"
+              >
+                <option value="CALENDARIO">días calendario</option>
+                <option value="HABILES">días hábiles</option>
+              </select>
+              <span>desde su expedición.</span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Selectores con buscador en vez de dos muros de casillas en fila
           (MEJ-002 de QA, 03/12). Sin ninguna elegida, aplica a todas. */}
       <SelectorMultiple
@@ -981,10 +1039,10 @@ function Formulario({
         >
           Cancelar
         </button>
-        <ConFaltantes falta={faltantes([!!b.nombre.trim(), 'Escribir el nombre del documento'], [!(b.informativo && !b.plantillaCodigo), 'Un documento de consulta necesita el archivo que se va a ofrecer'])}>
+        <ConFaltantes falta={faltantes([!!b.nombre.trim(), 'Escribir el nombre del documento'], [!(b.informativo && !b.plantillaCodigo), 'Un documento de consulta necesita el archivo que se va a ofrecer'], [!vigenciaIncompleta, 'Indicar cuántos días vale el documento'])}>
           <button
             type="button"
-            disabled={ocupado || !b.nombre.trim() || (b.informativo && !b.plantillaCodigo)}
+            disabled={ocupado || !b.nombre.trim() || (b.informativo && !b.plantillaCodigo) || vigenciaIncompleta}
             onClick={() => onGuardar(b)}
             className="rounded-lg bg-[#003DA5] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           >

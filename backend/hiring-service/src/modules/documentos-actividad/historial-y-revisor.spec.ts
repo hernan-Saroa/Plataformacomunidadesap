@@ -2,6 +2,7 @@ import { ConflictException } from '@nestjs/common';
 
 import { DocumentosActividadService } from './documentos-actividad.service';
 import { Documento } from '../../entities/documento.entity';
+import { DocumentoNoAplica } from '../../entities/documento-no-aplica.entity';
 import { DocumentoPliegoDefinitivo } from '../../entities/documento-pliego-definitivo.entity';
 import { DocumentoProceso } from '../../entities/documento-proceso.entity';
 import { Expediente } from '../../entities/expediente.entity';
@@ -72,6 +73,7 @@ function montar(permisos: { editar?: boolean; corrige?: boolean } = {}) {
     [Revision, { find: async () => revisiones }],
   ]);
   repos.set(DocumentoPliegoDefinitivo, { find: async () => [] });
+  repos.set(DocumentoNoAplica, { find: async () => [] });
   const em = { getRepository: (entidad: any) => repos.get(entidad) };
   const alcance = { puedeEn: jest.fn(async () => !!permisos.editar) };
   const cadenas = { puedeCorregir: jest.fn(async () => !!permisos.corrige) };
@@ -124,6 +126,7 @@ describe('lista de documentos · historial y observaciones del revisor', () => {
       ],
     ]);
     repos.set(DocumentoPliegoDefinitivo, { find: async () => [] });
+  repos.set(DocumentoNoAplica, { find: async () => [] });
     const em = { getRepository: (entidad: any) => repos.get(entidad) };
     const service = new DocumentosActividadService(
       { transaction: async (cb: any) => cb(em) } as never,

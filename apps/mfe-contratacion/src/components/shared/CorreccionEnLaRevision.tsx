@@ -22,6 +22,10 @@ export function textoDelCambio(c: CambioDeCorreccion): string {
       return `Reemplazó ${que}`;
     case 'DATOS':
       return `Cambió ${c.documento ?? 'los datos'}`;
+    case 'NO_APLICA':
+      return `Marcó ${que} «No aplica»`;
+    case 'QUITAR_NO_APLICA':
+      return `Quitó el «No aplica» de ${que}`;
   }
 }
 
