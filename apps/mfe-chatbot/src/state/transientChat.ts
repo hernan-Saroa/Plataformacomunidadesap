@@ -1,7 +1,7 @@
 import { ChatbotHttpError, ChatbotServiceError, createChatbotService, resolveChatbotGatewayBaseUrl } from '../services/chatbot.service';
 import type { ChatbotProcessId } from '../components/chatbotProcesses';
 
-type Exchange = { question: string; answer: string; detailsUnavailable?: boolean };
+type Exchange = { question: string; answer: string; detailsUnavailable?: boolean; plainText?: boolean };
 export type ChatView = 'menu' | 'conversation' | ChatbotProcessId;
 type Snapshot = {
   messages: Exchange[];
@@ -69,7 +69,7 @@ class TransientChat {
       const detailsUnavailable = isGuidedFollowup(question) && history.length > 0
         && (answer.trim() === clarificationAnswer
           || messages.slice(messages.lastIndexOf(history[0])).some(message => message.answer.trim() === answer.trim()));
-      this.update({ messages: [...messages, { question, answer, detailsUnavailable }], draft: '', view: 'conversation' });
+      this.update({ messages: [...messages, { question, answer, detailsUnavailable, plainText: result.tipo === 'despedida' }], draft: '', view: 'conversation' });
     } catch (failure) {
       if (revision !== this.revision) return;
       this.update({ error: failure instanceof ChatbotHttpError && failure.status === 404

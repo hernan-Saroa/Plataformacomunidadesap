@@ -143,6 +143,8 @@ declare module 'chatbot/Module' {
     initialConversationId?: string;
     onClose?: () => void;
     isWidget?: boolean;
+    messages?: Record<string, string>;
+    canEditMessages?: boolean;
   }>;
   export { Module as ChatbotModule };
   export default Module;

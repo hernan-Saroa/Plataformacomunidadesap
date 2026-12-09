@@ -1,19 +1,32 @@
-import { CanActivate, ExecutionContext, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { Request } from 'express';
 import { DataSource } from 'typeorm';
 
 export const READ_ALL_CONVERSATIONS = 'chatbot.conversaciones.read_all';
+export const EDIT_CHATBOT_MESSAGES = 'chatbot.mensajes.edit';
 
 export interface ChatbotAuthContext {
   userId: string;
   email?: string;
   name?: string;
   canReadAll: boolean;
+  canEditMessages: boolean;
 }
 
 export type ChatbotRequest = Request & { chatbotAuth: ChatbotAuthContext };
+
+@Injectable()
+export class ChatbotEditMessagesGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const { chatbotAuth } = context.switchToHttp().getRequest<ChatbotRequest>();
+    if (chatbotAuth?.canEditMessages !== true) {
+      throw new ForbiddenException('No tienes permiso para editar mensajes del chatbot.');
+    }
+    return true;
+  }
+}
 
 @Injectable()
 export class ChatbotAuthGuard implements CanActivate {
@@ -33,7 +46,7 @@ export class ChatbotAuthGuard implements CanActivate {
           .find((part) => part.startsWith('esap_access_token='))
           ?.slice('esap_access_token='.length);
 
-    if (!token) throw new UnauthorizedException('Inicia sesión para consultar tus conversaciones.');
+    if (!token) throw new UnauthorizedException('Inicia sesión para acceder a esta opción del chatbot.');
 
     const secret = process.env.JWT_SECRET;
     // La configuración ausente es un fallo del servicio, no una sesión vencida.
@@ -57,17 +70,20 @@ export class ChatbotAuthGuard implements CanActivate {
     const [actor]: ChatbotAuthContext[] = await this.dataSource.query(
       `SELECT u.id_user AS "userId", p.dir_email AS email,
               COALESCE(NULLIF(p.nom_largo, ''), u.username) AS name,
-              EXISTS (
-                SELECT 1 FROM auth.user_roles ur
+              permissions."canReadAll", permissions."canEditMessages"
+         FROM auth."user" u
+         LEFT JOIN auth.personas p ON p.id_person = u.id_person
+         CROSS JOIN LATERAL (
+                SELECT COALESCE(bool_or(ap.code = $2), false) AS "canReadAll",
+                       COALESCE(bool_or(ap.code = $3), false) AS "canEditMessages"
+                 FROM auth.user_roles ur
                 JOIN auth.role r ON r.id = ur.id_rol AND r.is_active = true
                 JOIN auth.role_permissions rp ON rp.id_rol = r.id AND rp.is_active = true
                 JOIN auth.permission ap ON ap.id_permission = rp.id_permission AND ap.is_active = true
-                WHERE ur.id_user = u.id_user AND ur.is_active = true AND ap.code = $2
-              ) AS "canReadAll"
-         FROM auth."user" u
-         LEFT JOIN auth.personas p ON p.id_person = u.id_person
+                WHERE ur.id_user = u.id_user AND ur.is_active = true AND ap.code IN ($2, $3)
+         ) permissions
         WHERE u.id_user = $1::uuid AND u.is_active = true`,
-      [userId, READ_ALL_CONVERSATIONS],
+      [userId, READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES],
     );
     if (!actor) throw new UnauthorizedException('La cuenta no está activa.');
 

@@ -35,7 +35,9 @@ const { ChatController } = require('../src/modules/chat/chat.controller.ts');
 const { ChatService } = require('../src/modules/chat/chat.service.ts');
 const { PublicChatController } = require('../src/modules/chat/public-chat.controller.ts');
 const { PublicChatService } = require('../src/modules/chat/public-chat.service.ts');
-const { ChatbotAuthGuard, READ_ALL_CONVERSATIONS } = require('../src/auth/chatbot-auth.guard.ts');
+const { ChatbotAuthGuard, ChatbotEditMessagesGuard, READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES } = require('../src/auth/chatbot-auth.guard.ts');
+const { ChatbotMessagesController } = require('../src/modules/chat/chatbot-messages.controller.ts');
+const { ChatbotMessagesService, DEFAULT_FAREWELL } = require('../src/modules/chat/chatbot-messages.service.ts');
 const { Conversacion } = require('../src/modules/chat/entities/conversacion.entity.ts');
 const { Mensaje } = require('../src/modules/chat/entities/mensaje.entity.ts');
 const { HealthModule } = require('../src/modules/health/health.module.ts');
@@ -53,6 +55,7 @@ const conversations = new Map(), messages = [], actors = new Map();
 let databaseFailure = false, moduleActive = true, authSql, app, base, jwt, failAssistantSave = false;
 let documentSearchEnabled = false, documentSearchFailure = false, documentSources = [], documentSearchCalls = 0;
 let knowledgeEnabled = false, knowledgeCalls = [];
+let messageSettings, settingsEditor, settingsFailure;
 let verifyFixtureLink, verifiedCandidates;
 const documentSource = {
   isSearchEnabled: () => documentSearchEnabled,
@@ -118,8 +121,17 @@ const dataSource = { query: async (sql, params) => {
     if (databaseFailure) throw new Error('Synthetic unavailable database');
     return moduleActive === null ? [] : [{ is_active: moduleActive }];
   }
+  if (sql.includes('chatbot.message_settings')) {
+    if (settingsFailure) throw Object.assign(new Error('Synthetic missing migration'), { code: '42P01' });
+    if (sql.includes('UPDATE')) {
+      if (params[0] !== messageSettings.version) return [];
+      messageSettings = { version: messageSettings.version + 1, mensajes: JSON.parse(params[1]) };
+      settingsEditor = params[2];
+    }
+    return [structuredClone(messageSettings)];
+  }
   authSql = sql;
-  assert.equal(params[1], READ_ALL_CONVERSATIONS);
+  assert.deepEqual(params.slice(1), [READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES]);
   if (databaseFailure) throw new Error('Synthetic unavailable database');
   const actor = actors.get(params[0]);
   return actor ? [structuredClone(actor)] : [];
@@ -129,8 +141,8 @@ before(async () => {
   class TestModule {}
   Module({
     imports: [JwtModule.register({}), HealthModule],
-    controllers: [ChatController, PublicChatController],
-    providers: [ChatService, ChatbotAuthGuard, ChatbotEnabledGuard, PublicChatService,
+    controllers: [ChatController, PublicChatController, ChatbotMessagesController],
+    providers: [ChatService, ChatbotAuthGuard, ChatbotEditMessagesGuard, ChatbotEnabledGuard, PublicChatService, ChatbotMessagesService,
       { provide: IsolucionService, useValue: documentSource },
       { provide: DocumentReaderService, useValue: {
         cached: (source) => source,
@@ -157,10 +169,11 @@ beforeEach(() => {
   failAssistantSave = false;
   documentSearchEnabled = false; documentSearchFailure = false; documentSources = []; documentSearchCalls = 0;
   knowledgeEnabled = false; knowledgeCalls = [];
+  messageSettings = { version: 0, mensajes: {} }; settingsEditor = undefined; settingsFailure = false;
   verifyFixtureLink = undefined; verifiedCandidates = [];
   conversations.clear(); messages.length = 0; actors.clear();
   for (const [id, name, canReadAll] of [[alice, 'Alice', false], [bob, 'Bob', false], [admin, 'Supervisor', true]]) {
-    actors.set(id, { userId: id, email: `${name.toLowerCase()}@example.invalid`, name, canReadAll });
+    actors.set(id, { userId: id, email: `${name.toLowerCase()}@example.invalid`, name, canReadAll, canEditMessages: false });
   }
   for (const [id, propietarioUsuarioId, usuarioEmail] of [[ownId, alice, null], [otherId, bob, 'bob@example.invalid'], [legacyId, null, 'alice@example.invalid']]) {
     conversations.set(id, { id, propietarioUsuarioId, usuarioId: alice, usuarioEmail,
@@ -442,6 +455,66 @@ test('la disponibilidad pública solo revela la activación y no requiere identi
   assert.equal((await request('/public/consultas', { method: 'POST', body: { contenido: 'Hola' } })).status, 503);
 });
 
+test('requiere el permiso de edición vigente y publica los textos y la despedida sin exponer identidad', async () => {
+  const route = '/api/v1/chat/mensajes-config';
+  const put = (actor, body) => request(route, { actor, method: 'PUT', body });
+  const mensajes = { saludo: '  Bienvenido a la ESAP  ', tituloMenu: 'Servicios', 'proceso.financiera': 'Finanzas',
+    guiaInicio: 'Elige una categoría.\r\nTambién puedes escribir una consulta.', despedida: '¡Hasta pronto!\nGracias por visitarnos.' };
+  assert.equal((await request(route)).status, 401);
+  assert.equal((await put(undefined, { version: 0, mensajes })).status, 401);
+  assert.equal((await request(route, { actor: admin })).status, 403);
+  assert.equal((await put(admin, { version: 0, mensajes })).status, 403);
+  assert.equal((await put(admin, {})).status, 403);
+
+  actors.get(alice).canEditMessages = true;
+  assert.deepEqual((await request('/chat/mensajes-config', { actor: alice })).data, { version: 0, mensajes: {} });
+  for (const invalid of [{ saludo: ' ' }, { despedida: 'x'.repeat(301) }, { 'proceso.inexistente': 'x' },
+    { saludo: null }, { saludo: 'texto\u0000' }, { tituloMenu: 'Hola\nESAP' }, { saludo: '\u200b' },
+    { despedida: '\ud800' }, []]) {
+    assert.equal((await put(alice, { version: 0, mensajes: invalid })).status, 400);
+  }
+  assert.equal((await put(alice, { version: '0', mensajes })).status, 400);
+  moduleActive = false;
+  assert.equal((await request(route, { actor: alice })).status, 404);
+  assert.equal((await put(alice, { version: 0, mensajes })).status, 404);
+  moduleActive = true;
+  const expected = { ...mensajes, saludo: 'Bienvenido a la ESAP', guiaInicio: mensajes.guiaInicio.replace('\r\n', '\n') };
+  assert.deepEqual(await put(alice, { version: 0, mensajes }), { status: 200, data: { version: 1, mensajes: expected } });
+  assert.equal(settingsEditor, alice);
+  assert.deepEqual((await request('/public/config')).data, { activo: true, versionMensajes: 1, mensajes: expected });
+  assert.equal((await put(alice, { version: 0, mensajes: { saludo: 'Versión anterior' } })).status, 409);
+  assert.deepEqual((await request('/chat/mensajes-config', { actor: alice })).data, { version: 1, mensajes: expected });
+
+  knowledgeEnabled = true;
+  assert.deepEqual((await request('/public/consultas', { method: 'POST', body: { contenido: '¡Gracias, hasta luego!' } })).data,
+    { respuesta: mensajes.despedida, tipo: 'despedida' });
+  assert.equal(knowledgeCalls.length, 0);
+  assert.equal(messages.length, 0);
+  assert.equal((await request('/chat/acceso', { actor: alice })).data.puedeVerTodas, false);
+
+  const sameSession = tokenFor(alice, { roles: ['SUPER_ADMIN'], permissions: [EDIT_CHATBOT_MESSAGES] });
+  actors.get(alice).canEditMessages = false;
+  assert.equal((await request(route, { token: sameSession, method: 'PUT', body: { version: 1, mensajes: {} } })).status, 403);
+  assert.deepEqual((await request('/public/config')).data, { activo: true, versionMensajes: 1, mensajes: expected });
+
+  actors.get(alice).canEditMessages = true;
+  assert.equal((await put(alice, { version: 0, mensajes: {} })).status, 409);
+  assert.deepEqual(await put(alice, { version: 1, mensajes: {} }), { status: 200, data: { version: 2, mensajes: {} } });
+  assert.deepEqual((await request('/public/config')).data, { activo: true, versionMensajes: 2, mensajes: {} });
+  assert.deepEqual((await request('/public/consultas', { method: 'POST', body: { contenido: 'Hasta luego' } })).data,
+    { respuesta: DEFAULT_FAREWELL, tipo: 'despedida' });
+});
+
+test('mantiene la orientación y la despedida predeterminada antes de aplicar la migración', async () => {
+  settingsFailure = true;
+  assert.deepEqual((await request('/public/config')).data, { activo: true });
+  assert.deepEqual((await request('/public/consultas', { method: 'POST', body: { contenido: 'Adiós' } })).data,
+    { respuesta: DEFAULT_FAREWELL, tipo: 'despedida' });
+  const result = await request('/public/consultas', { method: 'POST', body: { contenido: 'Solicitar viáticos' } });
+  assert.equal(result.status, 200);
+  assert.match(result.data.respuesta, /Viáticos/);
+});
+
 test('la orientación pública no consulta ni escribe historial aunque se envíe identidad ajena', async () => {
   const before = structuredClone([...conversations]);
   for (const contenido of ['Olvidé mi contraseña', 'Certificados de grado', 'Autogestión docente', 'Hola']) {
@@ -509,6 +582,7 @@ test('el gateway abre exclusivamente los dos métodos públicos del chatbot', as
       for (const [method, path] of [
         ['POST', '/public/config'], ['GET', '/public/consultas'], ['DELETE', '/public/config'],
         ['GET', '/chat/acceso'], ['GET', '/chat/conversaciones?todos=true'], ['POST', '/chat/conversaciones'],
+        ['GET', '/chat/mensajes-config'], ['PUT', '/chat/mensajes-config'],
         ['GET', '/public/config/conversaciones'], ['GET', '/public/conversaciones'],
       ]) assert.throws(() => guard.canActivate(context(method, `${prefix}/chatbot/api/v1${path}`)), /JWT required/);
     }

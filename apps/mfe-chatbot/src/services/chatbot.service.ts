@@ -43,6 +43,8 @@ export class ChatbotServiceError extends Error {
 export const CHATBOT_REQUEST_TIMEOUT_MS = 20_000;
 export const CHATBOT_ANSWER_TIMEOUT_MS = 4_000;
 export interface ChatTurn { pregunta: string; respuesta: string }
+export interface ChatbotMessageSettings { version: number; mensajes: Record<string, string> }
+type PublicAnswer = { respuesta: string; tipo?: 'despedida' };
 
 const sessionRefreshes = new Map<string, Promise<void>>();
 
@@ -110,6 +112,9 @@ export function resolveChatbotGatewayBaseUrl(apiBaseUrl?: string): string {
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+const isSettings = (value: unknown): value is ChatbotMessageSettings => isRecord(value)
+  && Number.isInteger(value.version) && isRecord(value.mensajes) && !Array.isArray(value.mensajes)
+  && Object.values(value.mensajes).every(text => typeof text === 'string');
 const isMensaje = (value: unknown): value is MensajeChat => isRecord(value)
   && typeof value.id === 'string' && value.id.length > 0
   && typeof value.conversacionId === 'string'
@@ -169,10 +174,19 @@ export const createChatbotService = (apiBaseUrl?: string) => ({
     return request(apiBaseUrl, '/public/config', (value): value is { activo: boolean } => isRecord(value) && typeof value.activo === 'boolean');
   },
 
-  consultarPublico(contenido: string, historial: ChatTurn[] = []): Promise<{ respuesta: string }> {
-    return request(apiBaseUrl, '/public/consultas', (value): value is { respuesta: string } => isRecord(value)
-      && typeof value.respuesta === 'string' && value.respuesta.trim().length > 0,
+  consultarPublico(contenido: string, historial: ChatTurn[] = []): Promise<PublicAnswer> {
+    return request(apiBaseUrl, '/public/consultas', (value): value is PublicAnswer => isRecord(value)
+      && typeof value.respuesta === 'string' && value.respuesta.trim().length > 0
+      && (value.tipo === undefined || value.tipo === 'despedida'),
     { method: 'POST', body: JSON.stringify({ contenido, ...(historial.length ? { historial: historial.slice(-2).map((turn) => ({ pregunta: turn.pregunta.slice(0, 500), respuesta: turn.respuesta.slice(0, 1500) })) } : {}) }) });
+  },
+
+  obtenerMensajes(): Promise<ChatbotMessageSettings> {
+    return request(apiBaseUrl, '/chat/mensajes-config', isSettings);
+  },
+
+  guardarMensajes(settings: ChatbotMessageSettings): Promise<ChatbotMessageSettings> {
+    return request(apiBaseUrl, '/chat/mensajes-config', isSettings, { method: 'PUT', body: JSON.stringify(settings) });
   },
 
   obtenerAcceso(): Promise<{ puedeVerTodas: boolean }> {

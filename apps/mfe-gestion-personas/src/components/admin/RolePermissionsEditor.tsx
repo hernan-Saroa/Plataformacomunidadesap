@@ -636,11 +636,6 @@ const getActiveAcademicProfile = (
   ) || null;
 };
 
-const isSuperAdminRole = (role: SystemRole) =>
-  role.code === 'SUPER_ADMIN' ||
-  role.name.toLowerCase().includes('super admin') ||
-  role.name.toLowerCase().includes('super administrador');
-
 const selectAllPermissions = (
   modules: PermissionModuleWithCodes[],
 ): { permissions: Set<string>; academicProfile: AcademicProfileId } => {
@@ -682,7 +677,6 @@ export function RolePermissionsEditor({
   const activeAcademicProfile = activeAcademicProfileId
     ? ACADEMIC_PROFILES.find((profile) => profile.id === activeAcademicProfileId) || null
     : null;
-  const isSuperAdmin = isSuperAdminRole(role);
 
   const iconMap: Record<string, any> = {
     Shield,
@@ -769,32 +763,19 @@ export function RolePermissionsEditor({
         setInitialRundProfiles(new Set(rolePermissions.filter(isRundProfilePermission).map(permission => permission.id)));
         setPermissionsReady(true);
 
-        if (isSuperAdmin) {
-          // Super Admin: marcar todos los permisos con perfil Jefe para Verificación de títulos
-          const { permissions: allIds, academicProfile } = selectAllPermissions(mappedModules);
-          setPermissionModules(mappedModules);
-          setSelectedPermissions(allIds);
-          setActiveAcademicProfileId(academicProfile);
-          setHasChanges(true);
-        } else {
-          const editablePermissionIds = new Set(
-            mappedModules.flatMap((module) =>
-              module.permissions
-                .filter((permission) => !isReadOnlyPermission(permission))
-                .map((permission) => permission.id),
-            ),
-          );
-          const loadedPermissions = new Set(
-            rolePermissions
-              .map((permission) => permission.id)
-              .filter((permissionId) => editablePermissionIds.has(permissionId)),
-          );
-          const loadedAcademicProfile = getActiveAcademicProfile(loadedPermissions, mappedModules);
-          setPermissionModules(mappedModules);
-          setSelectedPermissions(loadedPermissions);
-          setActiveAcademicProfileId(loadedAcademicProfile?.id || null);
-          setHasChanges(false);
-        }
+        const editablePermissionIds = new Set(
+          mappedModules.flatMap((module) => module.permissions
+            .filter((permission) => !isReadOnlyPermission(permission))
+            .map((permission) => permission.id)),
+        );
+        const loadedPermissions = new Set(rolePermissions
+          .map((permission) => permission.id)
+          .filter((permissionId) => editablePermissionIds.has(permissionId)));
+        const loadedAcademicProfile = getActiveAcademicProfile(loadedPermissions, mappedModules);
+        setPermissionModules(mappedModules);
+        setSelectedPermissions(loadedPermissions);
+        setActiveAcademicProfileId(loadedAcademicProfile?.id || null);
+        setHasChanges(false);
       } catch (error) {
         console.error('Error loading permissions:', error);
         toast.error('Error al cargar permisos', {
@@ -1037,12 +1018,6 @@ export function RolePermissionsEditor({
     const profileIds = new Set(permissionModules.flatMap(module => module.permissions.filter(isRundProfilePermission).map(permission => permission.id)));
     const permissionsToSave = retainLegacyRundPermissions(editableSelected, initialRundProfiles, profileIds, legacyRundIds);
 
-    if (permissionsToSave.length === 0) {
-      toast.warning('Sin permisos asignados', {
-        description: 'Debes asignar al menos un permiso al rol antes de guardar.',
-      });
-      return;
-    }
     try {
       setIsSaving(true);
       await rolesService.updateRolePermissions(role.id, permissionsToSave);
@@ -1345,6 +1320,7 @@ export function RolePermissionsEditor({
                                 <button
                                   key={permission.id}
                                   type="button"
+                                  aria-pressed={isEnabled}
                                   disabled={isReadOnly || isBlockedByProfile}
                                   title={
                                     isReadOnly
@@ -1426,6 +1402,7 @@ export function RolePermissionsEditor({
                         <button
                           key={permission.id}
                           type="button"
+                          aria-pressed={isEnabled}
                           disabled={isReadOnly || isBlockedByProfile}
                           title={
                             isReadOnly

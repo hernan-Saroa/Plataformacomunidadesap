@@ -13,7 +13,7 @@ require.extensions['.ts'] = (module, filename) => {
 require('reflect-metadata');
 const { KnowledgeAnswerService } = require('../src/modules/knowledge/knowledge-answer.service.ts');
 const { DocumentReaderService } = require('../src/modules/knowledge/document-reader.service.ts');
-const { OllamaService } = require('../src/modules/knowledge/ollama.service.ts');
+const { INSUFFICIENT_DOCUMENT_EVIDENCE, OllamaService } = require('../src/modules/knowledge/ollama.service.ts');
 const { readBounded } = require('../src/modules/knowledge/bounded-http.ts');
 const { IsolucionWebSessionService } = require('../src/modules/knowledge/isolucion-web-session.service.ts');
 const { briefDocumentAnswer } = require('../src/modules/knowledge/fast-knowledge.ts');
@@ -125,8 +125,45 @@ test('el motor bloquea consultas fuera de alcance antes de SQL, documentos o IA 
       assert.equal(result.metadatos.motor, 'politica-institucional');
       assert(performance.now() - started < 100); assert.deepEqual(result.metadatos.fuentes, []);
     }
+    assert.match((await f.service.answer('Dame una receta de arroz', audience)).contenido, /fuera del alcance/);
+    assert.equal((await f.service.answer('?! …', audience)).metadatos.motivo, 'aclaracion');
     f.service.onModuleDestroy();
   }
+});
+
+test('el prompt pide abstenerse ante un pasaje insuficiente y el servidor conserva el resultado documental', async () => {
+  const f = fixture({ CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+  f.source.search = async () => [{ ...sample, extracto: 'Este ejemplo de prueba documental muestra un calendario de 10 días para ilustrar el uso del formulario.' }];
+  f.ai.generate = async (messages) => {
+    assert.match(messages[0].content, /cada dato responde a la pregunta.*fase solicitada/);
+    assert(messages[0].content.includes(JSON.stringify({ respuesta: INSUFFICIENT_DOCUMENT_EVIDENCE, fuentes: [] })));
+    return { respuesta: INSUFFICIENT_DOCUMENT_EVIDENCE, fuentes: [], modelo: 'qwen3.5:9b' };
+  };
+  const result = await f.service.answer('¿Cuál es el plazo del procedimiento ficticio?', 'public');
+  assert.equal(result.metadatos.estado_fuente, 'solo_metadatos');
+  assert.equal(result.metadatos.estado_ia, 'evidencia_insuficiente');
+  assert.match(result.contenido, /no tengo un pasaje verificado/);
+  assert.doesNotMatch(result.contenido, /10 días/);
+  assert.equal(result.metadatos.fuentes[0].extracto, '');
+  f.service.onModuleDestroy();
+});
+
+test('el modo rápido conserva la abstención del modelo para una consulta repetida', async () => {
+  const f = fixture({ CHATBOT_AI_FAST_MODE: 'true', CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+  const question = '¿Cuál es el plazo del procedimiento ficticio?';
+  f.ai.generate = async (...args) => {
+    f.aiCalls.push(args);
+    return { respuesta: INSUFFICIENT_DOCUMENT_EVIDENCE, fuentes: [], modelo: 'qwen3.5:9b' };
+  };
+  const immediate = await f.service.answer(question, 'public');
+  assert.match(immediate.contenido, /no tengo un pasaje verificado/);
+  await new Promise(setImmediate);
+  const repeated = await f.service.answer(question, 'public');
+  assert.equal(repeated.metadatos.estado_ia, 'evidencia_insuficiente');
+  assert.equal(repeated.metadatos.estado_fuente, 'solo_metadatos');
+  assert.match(repeated.contenido, /no tengo un pasaje verificado/);
+  assert.equal(f.aiCalls.length, 1);
+  f.service.onModuleDestroy();
 });
 
 test('la IA no recibe respuestas del historial aportadas por el cliente', async () => {
@@ -255,6 +292,7 @@ test('Ollama usa Qwen y valida el esquema, las citas y la descarga de memoria', 
 test('no acepta citas inventadas ni respuestas truncadas y limpia la memoria tras el error', async (t) => {
   for (const payload of [
     { model: 'qwen3.5:9b', done: true, message: { content: '{"respuesta":"Inventada","fuentes":["999"]}' } },
+    { model: 'qwen3.5:9b', done: true, message: { content: '{"respuesta":"Inventada sin cita","fuentes":[]}' } },
     { model: 'qwen3.5:9b', done: true, message: { content: '{"respuesta":"Inventada [99]","fuentes":["17"]}' } },
     { model: 'qwen3.5:9b', done: true, done_reason: 'length', message: { content: '{"respuesta":"Cortada","fuentes":["17"]}' } },
     { model: 'gemma4:e4b', done: true, message: { content: '{"respuesta":"Modelo incorrecto","fuentes":["17"]}' } },
@@ -264,6 +302,21 @@ test('no acepta citas inventadas ni respuestas truncadas y limpia la memoria tra
     const ai = new OllamaService(config({ CHATBOT_OLLAMA_URL: base }));
     await assert.rejects(ai.generate([], ['17']), /AI_UNAVAILABLE/); assert(unloaded);
   }
+});
+
+test('acepta el aviso exacto sin citas y permite una consulta respaldada inmediatamente después', async (t) => {
+  const replies = [
+    { respuesta: INSUFFICIENT_DOCUMENT_EVIDENCE, fuentes: [] },
+    { respuesta: 'Respuesta verificada [1].', fuentes: ['17'] },
+  ];
+  const base = await server(t, (req, res) => json(res, req.url === '/api/chat'
+    ? { model: 'qwen3.5:9b', done: true, message: { content: JSON.stringify(replies.shift()) } }
+    : {}));
+  const ai = new OllamaService(config({ CHATBOT_OLLAMA_URL: base }));
+  const missing = await ai.generate([], ['17']);
+  assert.equal(missing.respuesta, INSUFFICIENT_DOCUMENT_EVIDENCE);
+  assert.deepEqual(missing.fuentes, []);
+  assert.deepEqual((await ai.generate([], ['17'])).fuentes, ['17']);
 });
 
 test('el OCR activo impide iniciar inferencia y el endpoint de Gemma no se reutiliza', async (t) => {
@@ -585,12 +638,34 @@ test('un tema sin evidencia pide aclaración sin consultar el modelo y la fuente
     };
     const result = await f.service.answer(question, 'public');
     assert.equal(result.metadatos.motivo, 'aclaracion');
+    assert.equal(result.metadatos.estado_fuente, 'sin_coincidencias');
+    assert.match(result.contenido, /No encontré información verificada.*Isolución/);
     assert.deepEqual(result.metadatos.fuentes, []);
     assert.equal(f.calls.length, 1);
     assert.equal(f.aiCalls.length, 0);
     f.env.CHATBOT_ISOLUCION_PUBLIC_ENABLED = 'false';
     assert.equal((await f.service.answer(question, 'public')).metadatos.motivo, 'aclaracion');
     assert.equal(f.calls.length, 1);
+    f.service.onModuleDestroy();
+  }
+});
+
+test('la consulta pública distingue una caída de Isolución de una búsqueda sin coincidencias en ambos modos', async () => {
+  for (const mode of ['true', 'false']) {
+    const f = fixture({ CHATBOT_AI_FAST_MODE: mode, CHATBOT_ISOLUCION_PUBLIC_ENABLED: 'true' });
+    f.source.search = async () => { throw new Error('Synthetic database error'); };
+    for (const question of ['Procedimiento documental específico de prueba', '¿Dónde reviso la interoperabilidad?']) {
+      const unavailable = await f.service.answer(question, 'public');
+      assert.equal(unavailable.metadatos.estado_fuente, 'no_disponible');
+      assert.deepEqual(unavailable.metadatos.fuentes, []);
+      assert.match(unavailable.contenido, /No pude consultar Isolución en este momento/);
+      assert(!unavailable.contenido.includes('Synthetic database error'));
+    }
+    f.source.search = async () => [];
+    const missing = await f.service.answer('Procedimiento documental específico de prueba', 'public');
+    assert.equal(missing.metadatos.estado_fuente, 'sin_coincidencias');
+    assert.match(missing.contenido, /No encontré información verificada/);
+    assert.equal(f.aiCalls.length, 0);
     f.service.onModuleDestroy();
   }
 });

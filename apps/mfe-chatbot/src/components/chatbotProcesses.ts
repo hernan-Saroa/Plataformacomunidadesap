@@ -141,4 +141,20 @@ export const chatbotProcesses = [
   },
 ] as const;
 
-export type ChatbotProcessId = (typeof chatbotProcesses)[number]['id'];
+export type ChatbotProcess = (typeof chatbotProcesses)[number];
+export type ChatbotProcessId = ChatbotProcess['id'];
+
+function normalizeTitle(title: string): string {
+  return title.normalize('NFD').toLowerCase().replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+const officialProcessesByTitle = new Map(chatbotProcesses.map(process => [normalizeTitle(process.name), process.id]));
+const unrelatedTitles = new Set(['recetas de cocina', 'receta de cocina', 'receta de arroz', 'horoscopo', 'horoscopo de hoy', 'marcador del partido']);
+const fillerTitle = /^(?:(?:asdf|qwerty|zxcv)(?: (?:asdf|qwerty|zxcv|xyz))*$|lorem ipsum\b)/;
+
+export function isProcessTitleClearlyUnrelated(process: ChatbotProcess, title: string): boolean {
+  const normalized = normalizeTitle(title);
+  const officialProcessId = officialProcessesByTitle.get(normalized);
+  if (officialProcessId !== undefined) return officialProcessId !== process.id;
+  return !normalized || unrelatedTitles.has(normalized) || fillerTitle.test(normalized);
+}

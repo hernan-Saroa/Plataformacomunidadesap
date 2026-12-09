@@ -2,6 +2,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatbotModule } from './ChatbotModule';
+import { defaultMessages, messageGroups } from './chatbotMessages';
 import { chatbotProcesses } from './chatbotProcesses';
 import { getTransientChat } from '../state/transientChat';
 
@@ -101,6 +102,230 @@ it('las sugerencias llenan el campo y no envían consultas automáticamente', ()
   fireEvent.click(screen.getByRole('button',{name:/legalizo viáticos/}));
   expect(input().value).toContain('legalizo viáticos');expect(document.activeElement).toBe(input());
   expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('muestra el saludo, los menús y las guías publicados y conserva las preguntas de cada proceso', async () => {
+  render(component({ isWidget: true, canEditMessages: true, messages: {
+    saludo: 'Bienvenido a la ESAP', tituloMenu: 'Servicios ESAP', guiaInicio: 'Elige un servicio.',
+    'proceso.financiera': 'Finanzas', guiaPreguntas: 'Selecciona una pregunta.', placeholderConsulta: 'Cuéntanos tu duda',
+  } }));
+  expect(screen.queryByRole('button', { name: 'Editar mensajes' })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Bienvenido a la ESAP' })).toBeTruthy();
+  expect(screen.getByRole('navigation', { name: 'Servicios ESAP' })).toBeTruthy();
+  expect(screen.getByText('Elige un servicio.')).toBeTruthy();
+  const guide = screen.getByText('Cuéntanos tu duda');
+  expect(input().getAttribute('aria-describedby')).toBe(guide.id);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'finanzas' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Finanzas' }));
+  expect(screen.getByRole('heading', { name: 'Finanzas' })).toBeTruthy();
+  expect(screen.getByText('Selecciona una pregunta.')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /legalizo viáticos/ }));
+  expect(input().value).toContain('legalizo viáticos');
+
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ respuesta: 'Hasta pronto https://example.invalid', tipo: 'despedida' }) });
+  send('Hasta luego');
+  expect(await screen.findByText(/Hasta pronto https:/)).toBeTruthy();
+  expect(screen.queryByRole('link')).toBeNull();
+});
+
+it.each(['Recetas de cocina', 'asdf xyz', 'Gestión del Talento Humano', '…?!'])('avisa al elegir el rótulo %s sin mostrar preguntas de otro tema', label => {
+  const view = render(component({ isWidget: true, messages: { 'proceso.financiera': label } }));
+  fireEvent.change(input(), { target: { value: 'Consulta pendiente' } });
+  const option = { name: label, description: 'Gestión Financiera' };
+  const button = screen.getByRole('button', option);
+  const officialName = within(button).getByText('Gestión Financiera');
+  expect(button.getAttribute('aria-describedby')).toBe(officialName.id);
+  fireEvent.click(button);
+  const heading = screen.getByRole('heading', { name: label });
+  const warning = screen.getByText(/No hay información asociada a esta opción/);
+  expect(heading.getAttribute('aria-describedby')).toBe(warning.id);
+  expect(document.activeElement).toBe(heading);
+  expect(screen.queryByRole('list', { name: 'Preguntas frecuentes' })).toBeNull();
+  expect(input().value).toBe('Consulta pendiente');
+  fireEvent.click(screen.getByRole('button', { name: 'Volver al menú' }));
+  const reopenedButton = screen.getByRole('button', option);
+  expect(document.activeElement).toBe(reopenedButton);
+  fireEvent.click(reopenedButton);
+  view.rerender(component({ isWidget: true, messages: { 'proceso.financiera': 'Seguimiento a la ejecución del gasto' } }));
+  expect(screen.getByRole('heading', { name: 'Seguimiento a la ejecución del gasto' })).toBeTruthy();
+  expect(screen.queryByText(/No hay información asociada a esta opción/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /legalizo viáticos/ }));
+  expect(input().value).toContain('legalizo viáticos');
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['PAC', 'financiera'],
+  ['Consulta de pagos y obligaciones', 'financiera'],
+  ['Gestión financiera / 2027', 'financiera'],
+  ['Recetas de cocina para un taller de formación', 'formacion'],
+])('permite personalizar el nombre con %s', (label, processId) => {
+  render(component({ messages: { [`proceso.${processId}`]: label } }));
+  fireEvent.click(screen.getByRole('button', { name: label }));
+  expect(screen.getByRole('heading', { name: label })).toBeTruthy();
+  expect(screen.getByRole('list', { name: 'Preguntas frecuentes' })).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('refleja al actualizar los textos de longitud máxima, conserva el borrador y muestra completa la despedida', async () => {
+  const published = Object.fromEntries(messageGroups.flatMap(group => group.fields).map(({ key, max }, index) => [
+    key, `${index}`.padEnd(max - 1, 'W') + 'Z',
+  ]));
+  published.guiaInicio = 'I'.repeat(149) + '\n' + 'J'.repeat(150);
+  published.despedida = 'D'.repeat(149) + '\n' + 'E'.repeat(150);
+  const view = render(component({ isWidget: true }));
+  const composer = input();
+  fireEvent.change(composer, { target: { value: 'Consulta pendiente' } });
+  view.rerender(component({ isWidget: true, messages: published }));
+  expect(screen.getByRole('heading', { name: published.saludo })).toBeTruthy();
+  expect(view.container.querySelector('.esap-chatbot-guide__description')?.textContent).toBe(published.guiaInicio);
+  const menu = within(screen.getByRole('navigation', { name: published.tituloMenu }));
+  for (const { id } of chatbotProcesses) expect(menu.getByRole('button', { name: published[`proceso.${id}`] })).toBeTruthy();
+  const guide = screen.getByText(published.placeholderConsulta);
+  expect(input().getAttribute('aria-describedby')).toBe(guide.id);
+  expect(input()).toBe(composer);
+  expect(composer.value).toBe('Consulta pendiente');
+
+  fireEvent.click(menu.getByRole('button', { name: published['proceso.financiera'] }));
+  expect(screen.getByRole('heading', { name: published['proceso.financiera'] })).toBeTruthy();
+  expect(screen.getByText(published.guiaPreguntas)).toBeTruthy();
+  view.rerender(component({ isWidget: true, messages: { ...published, placeholderConsulta: defaultMessages.placeholderConsulta } }));
+  expect(screen.queryByText(published.placeholderConsulta)).toBeNull();
+  expect(input().value).toBe('Consulta pendiente');
+
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ respuesta: published.despedida, tipo: 'despedida' }) });
+  send('Hasta luego');
+  await waitFor(() => expect(screen.getByRole('log').textContent).toContain(published.despedida));
+});
+
+it('carga y publica los cambios desde el editor autorizado, conserva el borrador del chat y avisa de conflictos', async () => {
+  const published = vi.fn();
+  window.addEventListener('esap:chatbot-config-changed', published);
+  const showModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  try {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ version: 0, mensajes: {} }) });
+    render(component({ canEditMessages: true }));
+    fireEvent.change(input(), { target: { value: 'Consulta pendiente' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Editar mensajes' }));
+    const editor = within(screen.getByRole('dialog', { name: 'Mensajes del chatbot' }));
+    const greeting = await editor.findByRole('textbox', { name: /^Saludo/ }) as HTMLInputElement;
+    const farewell = editor.getByRole('textbox', { name: 'Despedida' }) as HTMLTextAreaElement;
+    expect(farewell.tagName).toBe('TEXTAREA');
+    const save = editor.getByRole('button', { name: 'Guardar y publicar' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(greeting, { target: { value: ' ' } });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(greeting, { target: { value: 'Bienvenido a la ESAP' } });
+    fireEvent.change(farewell, { target: { value: 'Gracias por tu consulta.\n¡Hasta pronto!' } });
+    const section = editor.getByRole('button', { name: 'Saludo y despedida' });
+    fireEvent.click(section);
+    expect(section.getAttribute('aria-expanded')).toBe('false');
+    expect(editor.queryByRole('textbox', { name: 'Saludo' })).toBeNull();
+    fireEvent.click(section);
+    expect(section.getAttribute('aria-expanded')).toBe('true');
+    expect(greeting.value).toBe('Bienvenido a la ESAP');
+    const mensajes = { saludo: greeting.value, despedida: farewell.value };
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ version: 1, mensajes }) });
+    fireEvent.click(save);
+    expect(await editor.findByText('Cambios publicados en el chatbot.')).toBeTruthy();
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'PUT', credentials: 'include',
+      body: JSON.stringify({ version: 0, mensajes }) });
+    expect(published).toHaveBeenCalledTimes(1);
+    expect(input().value).toBe('Consulta pendiente');
+
+    fireEvent.change(greeting, { target: { value: 'Cambio concurrente' } });
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 409 });
+    fireEvent.click(save);
+    expect((await editor.findByRole('alert')).textContent).toContain('Otra persona publicó cambios');
+    expect(greeting.value).toBe('Cambio concurrente');
+    expect(published).toHaveBeenCalledTimes(1);
+    expect(editor.queryByRole('button', { name: 'Guardar y publicar' })).toBeNull();
+
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ version: 2, mensajes: { saludo: 'Saludo publicado por otra persona' } }) });
+    fireEvent.click(editor.getByRole('button', { name: 'Descartar borrador y recargar' }));
+    expect((await editor.findByRole('textbox', { name: 'Saludo' }) as HTMLInputElement).value).toBe('Saludo publicado por otra persona');
+    expect(input().value).toBe('Consulta pendiente');
+  } finally {
+    HTMLDialogElement.prototype.showModal = showModal;
+    window.removeEventListener('esap:chatbot-config-changed', published);
+  }
+});
+
+it('el editor anticipa el aviso y lo retira al corregir el nombre del proceso', async () => {
+  const showModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  try {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ version: 0, mensajes: {} }) });
+    render(component({ canEditMessages: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Editar mensajes' }));
+    const editor = within(screen.getByRole('dialog', { name: 'Mensajes del chatbot' }));
+    fireEvent.click(await editor.findByRole('button', { name: 'Nombres de los procesos' }));
+    const field = editor.getByRole('textbox', { name: 'Gestión Financiera' });
+    fireEvent.change(field, { target: { value: 'Recetas de cocina' } });
+    const warning = editor.getByText(/Con este nombre el chatbot mostrará un aviso/).parentElement;
+    expect(field.getAttribute('aria-describedby')?.split(' ')).toContain(warning?.id);
+    fireEvent.change(field, { target: { value: 'PAC' } });
+    expect(editor.queryByText(/Con este nombre el chatbot mostrará un aviso/)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  } finally {
+    HTMLDialogElement.prototype.showModal = showModal;
+  }
+});
+
+it.each(['Saludo personalizado', defaultMessages.saludo])('restaura solamente el texto seleccionado al publicar (%s)', async saludo => {
+  const showModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  const onPublished = vi.fn();
+  window.addEventListener('esap:chatbot-config-changed', onPublished);
+  try {
+    const preserved = { despedida: 'Despedida personalizada', 'proceso.financiera': 'Finanzas', tituloMenu: defaultMessages.tituloMenu };
+    const mensajes = { saludo, ...preserved };
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ version: 8, mensajes }) });
+    render(component({ canEditMessages: true, messages: mensajes }));
+    fireEvent.change(input(), { target: { value: 'Consulta pendiente' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Editar mensajes' }));
+    const editor = within(screen.getByRole('dialog', { name: 'Mensajes del chatbot' }));
+    const greeting = await editor.findByRole('textbox', { name: 'Saludo' }) as HTMLTextAreaElement;
+    const farewell = editor.getByRole('textbox', { name: 'Despedida' }) as HTMLTextAreaElement;
+    const restore = editor.getByRole('button', { name: 'Restaurar texto original de Saludo' });
+    const restoreFarewell = editor.getByRole('button', { name: 'Restaurar texto original de Despedida' });
+    expect(greeting.value).toBe(mensajes.saludo);
+    fireEvent.click(restore);
+    expect(greeting.value).toBe(defaultMessages.saludo);
+    expect(farewell.value).toBe(preserved.despedida);
+    expect(restore.getAttribute('aria-disabled')).toBe('true');
+    expect(restoreFarewell.getAttribute('aria-disabled')).toBe('false');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(onPublished).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ version: 9, mensajes: preserved }) });
+    fireEvent.click(editor.getByRole('button', { name: 'Guardar y publicar' }));
+    expect(await editor.findByText('Cambios publicados en el chatbot.')).toBeTruthy();
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: 'PUT', body: JSON.stringify({ version: 8, mensajes: preserved }) });
+    expect(onPublished.mock.calls[0][0].detail).toMatchObject({ version: 9, mensajes: preserved });
+    expect(input().value).toBe('Consulta pendiente');
+  } finally {
+    HTMLDialogElement.prototype.showModal = showModal;
+    window.removeEventListener('esap:chatbot-config-changed', onPublished);
+  }
+});
+
+it('identifica una sesión rechazada incluso después de intentar renovarla', async () => {
+  const showModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  try {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 401 })
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false, status: 401 });
+    render(component({ canEditMessages: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Editar mensajes' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Vuelve a iniciar sesión');
+    expect(screen.queryByRole('button', { name: 'Guardar y publicar' })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  } finally {
+    HTMLDialogElement.prototype.showModal = showModal;
+  }
 });
 
 it('saluda y permite consultar las preguntas frecuentes de los 17 procesos sin llamadas al servidor', () => {

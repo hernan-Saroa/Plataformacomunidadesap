@@ -3,11 +3,15 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { institutionalGuidance } from './institutional-guidance';
 import { ChatTurn, KnowledgeAnswerService } from '../knowledge/knowledge-answer.service';
-import { contentPolicy, isScopeClarification } from './content-policy';
+import { contentPolicy, isScopeClarification, normalizePolicyText } from './content-policy';
+import { ChatbotMessagesService, DEFAULT_FAREWELL } from './chatbot-messages.service';
+
+const farewell = /^(?:(?:muchas )?gracias[,!. ]+)?(?:adios|hasta luego|hasta pronto|hasta la proxima)$/;
 
 @Injectable()
 export class PublicChatService {
   constructor(@InjectDataSource() private readonly dataSource: DataSource,
+    private readonly messages: ChatbotMessagesService,
     @Optional() private readonly knowledge?: KnowledgeAnswerService) {}
 
   async configuracion(): Promise<{ activo: boolean }> {
@@ -20,10 +24,14 @@ export class PublicChatService {
   }
 
   // Orientación sin identidad, historial ni escritura en la base de datos.
-  async consultar(contenido: string, historial: ChatTurn[] = []): Promise<{ respuesta: string }> {
+  async consultar(contenido: string, historial: ChatTurn[] = []): Promise<{ respuesta: string; tipo?: 'despedida' }> {
     if (!(await this.configuracion()).activo) throw new NotFoundException('El asistente no está habilitado.');
     const policy = contentPolicy(contenido, historial);
     if (policy && !isScopeClarification(policy)) return { respuesta: policy.contenido };
+    if (farewell.test(normalizePolicyText(contenido).replace(/^[¡¿ ]+|[!.?, ]+$/g, ''))) {
+      const published = await this.messages.obtenerPublicos();
+      return { respuesta: published?.mensajes.despedida ?? DEFAULT_FAREWELL, tipo: 'despedida' };
+    }
     if (this.knowledge?.isEnabled()) {
       const result = await this.knowledge.answer(contenido, 'public', historial);
       return { respuesta: result.contenido };

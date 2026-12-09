@@ -13,9 +13,12 @@ export interface ChatbotModuleProps {
   initialConversationId?: string;
   onClose?: () => void;
   isWidget?: boolean;
+  messages?: Record<string, string>;
+  canEditMessages?: boolean;
 }
 
-export const ChatbotModule: React.FC<ChatbotModuleProps> = ({ apiBaseUrl, isWidget }) =>
-  <PublicChatbotModule apiBaseUrl={apiBaseUrl} isWidget={isWidget} />;
+export const ChatbotModule: React.FC<ChatbotModuleProps> = ({ apiBaseUrl, isWidget, messages, canEditMessages, userId, userEmail }) =>
+  <PublicChatbotModule apiBaseUrl={apiBaseUrl} isWidget={isWidget} texts={messages}
+    messageSettingsKey={canEditMessages && !isWidget ? `${apiBaseUrl ?? ''}:${userId || userEmail || ''}` : undefined} />;
 
 export default ChatbotModule;
