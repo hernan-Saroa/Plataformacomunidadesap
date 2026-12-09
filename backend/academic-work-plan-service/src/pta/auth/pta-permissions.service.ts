@@ -18,6 +18,7 @@ import {
   TERRITORIAL_NIVEL_APPROVE_PERMISSION,
   TERRITORIAL_NIVEL_REVIEW_PERMISSION,
 } from './pta-permissions.constants';
+import type { RolConPermisos } from './rol-autorizado';
 
 const NIVELES_DOCENCIA: PTANivelDocencia[] = ['pregrado', 'posgrado'];
 
@@ -81,10 +82,10 @@ export class PtaPermissionsService {
   constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
   /** Permisos vigentes de la cuenta: una sesión abierta puede contener roles antiguos. */
-  async resolveForUser(userId: string): Promise<PtaAuthContext & { roles: string[] }> {
+  async resolveForUser(userId: string): Promise<PtaAuthContext & { roles: string[]; rolesDetalle: RolConPermisos[] }> {
     try {
-      const rows: Array<{ role_code: string; permission_code: string | null }> = await this.dataSource.query(
-        `SELECT DISTINCT r.code AS role_code, p.code AS permission_code
+      const rows: Array<{ role_code: string; role_name: string | null; permission_code: string | null }> = await this.dataSource.query(
+        `SELECT DISTINCT r.code AS role_code, r.name AS role_name, p.code AS permission_code
            FROM auth."user" u
            JOIN auth.user_roles ur ON ur.id_user = u.id_user AND COALESCE(ur.is_active, true) = true
            JOIN auth.role r ON r.id = ur.id_rol AND COALESCE(r.is_active, true) = true
@@ -96,7 +97,19 @@ export class PtaPermissionsService {
       );
       const roles = [...new Set(rows.map(row => row.role_code).filter(Boolean))];
       const permissions = new Set(rows.map(row => row.permission_code).filter((code): code is string => Boolean(code)));
-      return { ...this.buildContext(roles.some(code => SUPER_ADMIN_ROLE_CODES.includes(code)), permissions), roles };
+      // EFDS-2485: qué permisos aporta cada rol, para registrar el rol que autorizó cada decisión.
+      const detalle = new Map<string, RolConPermisos>();
+      for (const row of rows) {
+        if (!row.role_code) continue;
+        const rol = detalle.get(row.role_code) ?? { codigo: row.role_code, nombre: row.role_name ?? null, permisos: [] };
+        if (row.permission_code && !rol.permisos.includes(row.permission_code)) rol.permisos.push(row.permission_code);
+        detalle.set(row.role_code, rol);
+      }
+      return {
+        ...this.buildContext(roles.some(code => SUPER_ADMIN_ROLE_CODES.includes(code)), permissions),
+        roles,
+        rolesDetalle: [...detalle.values()],
+      };
     } catch (error: any) {
       this.logger.error(`No se pudieron verificar los permisos vigentes del usuario: ${error?.message}`);
       throw new ForbiddenException('No fue posible verificar sus permisos. Intente nuevamente.');

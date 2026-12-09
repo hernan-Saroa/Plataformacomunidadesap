@@ -12,6 +12,28 @@ import { citedSource, sourceCitation, sourceTitle } from './source-citation';
 
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 type SearchResult = { sources: DocumentSource[]; status: 'consultada' | 'no_disponible' | 'ocupada' | 'tiempo_agotado' };
+export const DOCUMENT_SOURCE_UNAVAILABLE = 'No pude consultar Isolución en este momento. Intenta nuevamente en unos minutos.';
+
+export function noDocumentMatches(clarification?: PolicyAnswer, motor = 'isolucion-catalogo'): KnowledgeAnswer {
+  return {
+    contenido: 'No encontré información verificada en los documentos disponibles de Isolución para esa consulta. Indica el módulo, el trámite o el código del documento que buscas.',
+    metadatos: { ...(clarification?.metadatos ?? { motor, fuentes: [] }), estado_fuente: 'sin_coincidencias' },
+  };
+}
+
+export function unavailableDocumentSource(status: Exclude<SearchResult['status'], 'consultada'>, clarification?: PolicyAnswer): KnowledgeAnswer {
+  return {
+    contenido: DOCUMENT_SOURCE_UNAVAILABLE,
+    metadatos: { ...(clarification?.metadatos ?? { motor: 'isolucion-documentos', fuentes: [] }), estado_fuente: status },
+  };
+}
+
+export function documentMetadataAnswer(source: DocumentSource): KnowledgeAnswer {
+  return {
+    contenido: `Encontré esta ficha, pero no tengo un pasaje verificado que responda esa pregunta.\n\n${sourceCitation(source, 1)}`,
+    metadatos: { motor: 'isolucion-catalogo', fuentes: [citedSource({ ...source, extracto: '' })], estado_fuente: 'solo_metadatos' },
+  };
+}
 
 export function substantiveText(value: string): string {
   return value.split(/\n/).map((line) => line.replace(/\s+/g, ' ').trim())
@@ -62,10 +84,7 @@ export function briefDocumentAnswer(query: string, sources: DocumentSource[], qu
       metadatos: { motor: 'isolucion-lectura-rapida', fuentes: [citedSource(best.source)], estado_fuente: 'consultada' } };
   }
   const source = sources[0];
-  return { contenido: source
-    ? `Encontré esta ficha, pero no tengo un pasaje verificado que responda esa pregunta.\n\n${sourceCitation(source, 1)}`
-    : 'No encontré información verificada para esa consulta. ¿Sobre qué módulo o trámite de ESAP necesitas ayuda?',
-    metadatos: { motor: 'isolucion-catalogo', fuentes: source ? [citedSource(source)] : [], estado_fuente: source ? 'solo_metadatos' : 'sin_coincidencias' } };
+  return source ? documentMetadataAnswer(source) : noDocumentMatches();
 }
 
 // El camino HTTP tiene un presupuesto total de 1,6 s. La descarga y Qwen se
@@ -106,12 +125,9 @@ export class FastKnowledge {
     if (cached && cached.expires > Date.now()) return cached.value;
     const query = contextQuestion(question, history);
     const search = await this.until<SearchResult>(this.search(query, audience), 650, { sources: [], status: 'tiempo_agotado' });
-    if (search.status !== 'consultada') return clarification ?? {
-      contenido: 'No pude verificar la información de Isolución en este momento. Intenta nuevamente o indica el módulo para ayudarte a ubicar su servicio. No puedo confirmar pasos o requisitos sin consultar la fuente.',
-      metadatos: { motor: 'isolucion-documentos', fuentes: [], estado_fuente: search.status },
-    };
+    if (search.status !== 'consultada') return unavailableDocumentSource(search.status, clarification);
     const sources = relevantSources(query, search.sources, Boolean(clarification));
-    if (!sources.length && clarification) return clarification;
+    if (!sources.length) return noDocumentMatches(clarification);
     const checked = sources.map((source) => this.reader.cached(source));
     const ready = relevantSources(query, checked, Boolean(clarification)).filter((source) => source.contenidoDisponible);
     let result = checked;
@@ -139,7 +155,7 @@ export class FastKnowledge {
     this.generating = true;
     try {
       const answer = await this.prepare(question, audience, history);
-      if (answer.metadatos.motor === 'ollama-isolucion') {
+      if (answer.metadatos.motor === 'ollama-isolucion' || answer.metadatos.estado_ia === 'evidencia_insuficiente') {
         if (this.answers.size >= 64) this.answers.delete(this.answers.keys().next().value);
         this.answers.set(key, { value: answer, expires: Date.now() + 30000 });
       }

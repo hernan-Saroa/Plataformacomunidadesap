@@ -281,6 +281,7 @@ export function SidebarPremium({ isOpen, currentModule, currentSidebarModule, on
     'gestion-infraestructura',
     'contratacion',
     'viaticos',
+    'chatbot',
   ];
   const hasGestionAcademica = gestionAcademicaModules.some(canShowModule);
 

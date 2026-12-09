@@ -1,7 +1,14 @@
 import { ChatbotHttpError, ChatbotServiceError, createChatbotService, resolveChatbotGatewayBaseUrl } from '../services/chatbot.service';
 import type { ChatbotProcessId } from '../components/chatbotProcesses';
 
-type Exchange = { question: string; answer: string; detailsUnavailable?: boolean };
+type Exchange = {
+  question: string;
+  answer: string;
+  detailsUnavailable?: boolean;
+  plainText?: boolean;
+  ratingToken?: string;
+  rating?: 'saving' | 'saved' | 'error';
+};
 export type ChatView = 'menu' | 'conversation' | ChatbotProcessId;
 type Snapshot = {
   messages: Exchange[];
@@ -55,6 +62,23 @@ class TransientChat {
     return messages.slice(-2);
   }
 
+  rate = async (token: string, correct: boolean) => {
+    const exchange = this.state.messages.find(message => message.ratingToken === token);
+    if (!exchange || exchange.rating === 'saving' || exchange.rating === 'saved') return;
+    const revision = this.revision;
+    const setRating = (rating: Exchange['rating']) => {
+      if (revision !== this.revision) return;
+      this.update({ messages: this.state.messages.map(message => message.ratingToken === token ? { ...message, rating } : message) });
+    };
+    setRating('saving');
+    try {
+      await this.api.valorarRespuesta(token, correct);
+      setRating('saved');
+    } catch {
+      setRating('error');
+    }
+  };
+
   send = async () => {
     const question = this.state.draft.trim();
     if (!question || this.state.busy) return;
@@ -69,7 +93,11 @@ class TransientChat {
       const detailsUnavailable = isGuidedFollowup(question) && history.length > 0
         && (answer.trim() === clarificationAnswer
           || messages.slice(messages.lastIndexOf(history[0])).some(message => message.answer.trim() === answer.trim()));
-      this.update({ messages: [...messages, { question, answer, detailsUnavailable }], draft: '', view: 'conversation' });
+      this.update({
+        messages: [...messages, { question, answer, detailsUnavailable, plainText: result.tipo === 'despedida',
+          ratingToken: detailsUnavailable ? undefined : result.tokenValoracion }],
+        draft: '', view: 'conversation',
+      });
     } catch (failure) {
       if (revision !== this.revision) return;
       this.update({ error: failure instanceof ChatbotHttpError && failure.status === 404

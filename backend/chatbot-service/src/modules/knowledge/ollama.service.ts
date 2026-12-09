@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { readBounded } from './bounded-http';
 
+export const INSUFFICIENT_DOCUMENT_EVIDENCE = 'No tengo un pasaje verificado que responda esa pregunta.';
+
 @Injectable()
 export class OllamaService {
   private busy = false;
@@ -89,12 +91,14 @@ export class OllamaService {
       });
       if (result.model !== settings.model || result.done !== true || result.done_reason === 'length') throw new Error('AI_INVALID_RESPONSE');
       const parsed = JSON.parse(result.message?.content || '');
-      if (typeof parsed.respuesta !== 'string' || !parsed.respuesta.trim() || parsed.respuesta.length > 5000
+      const response = typeof parsed.respuesta === 'string' ? parsed.respuesta.trim() : '';
+      if (!response || parsed.respuesta.length > 5000
         || !Array.isArray(parsed.fuentes) || parsed.fuentes.length > ids.length
-        || parsed.fuentes.some((id) => !ids.includes(id)) || (ids.length && !parsed.fuentes.length)) throw new Error('AI_INVALID_RESPONSE');
+        || parsed.fuentes.some((id) => !ids.includes(id))
+        || (ids.length && !parsed.fuentes.length && response !== INSUFFICIENT_DOCUMENT_EVIDENCE)) throw new Error('AI_INVALID_RESPONSE');
       const references = [...parsed.respuesta.matchAll(/\[(\d+)\]/g)].map((match) => Number(match[1]));
       if (references.some((index) => index < 1 || index > ids.length || !parsed.fuentes.includes(ids[index - 1]))) throw new Error('AI_INVALID_RESPONSE');
-      return { respuesta: parsed.respuesta.trim(), fuentes: [...new Set<string>(parsed.fuentes)], modelo: settings.model };
+      return { respuesta: response, fuentes: [...new Set<string>(parsed.fuentes)], modelo: settings.model };
     } catch (error) {
       const ocrBusy = (error as Error).message === 'OCR_BUSY' || ocrBecameBusy;
       if (!ocrBusy) this.retryAfter = Date.now() + 10000;

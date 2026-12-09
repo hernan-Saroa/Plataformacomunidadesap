@@ -91,7 +91,7 @@ export function contentPolicy(question: string, history: PolicyTurn[] = []): Pol
     || /\b(?:cuentame|cuenta|dame|escribe|genera)\b.{0,25}\bchistes?\b/.test(text)
     || /\b(?:escribe|genera|programa|write)\b.{0,35}\b(?:codigo python|codigo javascript|videojuego|poema de amor|cancion romantica)\b/.test(text)
     || /^(?:cuanto es|calcula|resuelve)\s+\d+\s*(?:[+*/=-]|mas|menos|por|entre)/.test(text)) {
-    return decision('fuera_alcance', 'Puedo ayudarte con servicios, trámites y documentos de ESAP. Indícame el módulo o trámite que necesitas consultar.');
+    return decision('fuera_alcance', 'Esa consulta está fuera del alcance del asistente. Puedo orientarte sobre trámites, servicios y documentos de la ESAP.');
   }
   const phaseNeedsTopic = phaseFollowup.test(interpretQuery(question).replace(/^[¿¡]+\s*/, '')) && contextQuestion(question, history) === question;
   if (!phaseNeedsTopic && (social.test(text) || hasPlatformTopic(text) || hasPlatformTopic(interpretQuery(question)))) return undefined;
