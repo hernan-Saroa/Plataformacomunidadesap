@@ -867,8 +867,17 @@ class ControlInternoService {
     return client.get<any>(`/auditorias/${auditoriaId}/comunicacion/estado`);
   }
 
-  async generarInformeFinal(auditoriaId: string) {
-    return client.post<any>(`/auditorias/${auditoriaId}/informe-final/generar`, {});
+  /**
+   * Recibe el informe final que terminó el auditor (Word o PDF, formato EM-FO-003): se guarda
+   * en los documentos y va adjunto al aviso del área auditada para formular el plan de mejoramiento.
+   */
+  async generarInformeFinal(
+    auditoriaId: string,
+    informe: File,
+  ): Promise<{ generado: boolean; informeAdjunto?: boolean; areaNotificada?: boolean; mensaje: string }> {
+    const formData = new FormData();
+    formData.append('informe', informe);
+    return client.upload<any>(`/auditorias/${auditoriaId}/informe-final/generar`, formData);
   }
 
   async generarInformeEjecutivo(auditoriaId: string) {

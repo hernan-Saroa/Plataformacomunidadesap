@@ -1,5 +1,5 @@
 /**
- * Vista del informe preliminar en Word y confirmación antes de notificar (EFDS-2455).
+ * Vista del informe (preliminar o final) en Word y confirmación antes de notificar (EFDS-2455).
  */
 import React, { useEffect, useState } from 'react';
 import { Download, Eye, Send, AlertTriangle, FileText } from 'lucide-react';
@@ -24,7 +24,8 @@ export const ModalVistaInformeWord: React.FC<{
   nombreArchivo: string;
   onDescargar: () => void;
   onClose: () => void;
-}> = ({ blob, nombreArchivo, onDescargar, onClose }) => {
+  tipo?: 'preliminar' | 'final';
+}> = ({ blob, nombreArchivo, onDescargar, onClose, tipo = 'preliminar' }) => {
   // Ref con estado: el contenido del diálogo se monta después del primer efecto
   const [contenedor, setContenedor] = useState<HTMLDivElement | null>(null);
   const [estado, setEstado] = useState<'cargando' | 'listo' | 'error'>('cargando');
@@ -46,13 +47,13 @@ export const ModalVistaInformeWord: React.FC<{
       )
       .then(() => !cancelado && setEstado('listo'))
       .catch((e) => {
-        console.error('[Informe preliminar] No se pudo mostrar el Word:', e);
+        console.error(`[Informe ${tipo}] No se pudo mostrar el Word:`, e);
         if (!cancelado) setEstado('error');
       });
     return () => {
       cancelado = true;
     };
-  }, [blob, contenedor]);
+  }, [blob, contenedor, tipo]);
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -61,7 +62,7 @@ export const ModalVistaInformeWord: React.FC<{
           <DialogHeader className="p-0 border-0">
             <DialogTitle className="text-xl font-bold flex items-center gap-2 text-gray-900 m-0">
               <Eye className="w-6 h-6 text-blue-700" />
-              Vista previa — Informe preliminar (EM-FO-003)
+              Vista previa — Informe {tipo} (EM-FO-003)
             </DialogTitle>
             <p className="text-sm text-gray-600 m-0">
               Borrador para completar en Word. Lo resaltado en amarillo lo diligencia el auditor. Aún no se ha notificado al área auditada.
@@ -84,27 +85,31 @@ export const ModalVistaInformeWord: React.FC<{
               <p className="font-medium text-sm">No se pudo mostrar la vista previa. Descargue el Word para revisarlo.</p>
             </div>
           )}
-          <div ref={setContenedor} className="docx-preview-content w-full" data-testid="vista-informe-preliminar-word" />
+          <div ref={setContenedor} className="docx-preview-content w-full" data-testid={`vista-informe-${tipo}-word`} />
         </div>
       </DialogContent>
     </Dialog>
   );
 };
 
-/** Confirma que subir el informe notifica al área auditada e inicia el plazo de controversias. */
+/**
+ * Confirma que subir el informe notifica al área auditada: el preliminar inicia el plazo de
+ * controversias y el final, el de formular el plan de mejoramiento.
+ */
 export const ModalConfirmarNotificacionInforme: React.FC<{
   archivo: File;
   responsable?: string;
   enviando: boolean;
   onConfirmar: () => void;
   onClose: () => void;
-}> = ({ archivo, responsable, enviando, onConfirmar, onClose }) => (
+  tipo?: 'preliminar' | 'final';
+}> = ({ archivo, responsable, enviando, onConfirmar, onClose, tipo = 'preliminar' }) => (
   <Dialog open onOpenChange={(open) => !open && !enviando && onClose()}>
     <DialogContent size="md">
       <DialogHeader>
         <DialogTitle className="text-lg font-bold flex items-center gap-2 text-gray-900">
           <Send className="w-5 h-5 text-green-600" />
-          Notificar el informe preliminar
+          Notificar el informe {tipo}
         </DialogTitle>
       </DialogHeader>
       <div className="space-y-3 text-sm text-gray-700">
@@ -117,8 +122,17 @@ export const ModalConfirmarNotificacionInforme: React.FC<{
           <li>
             Se notifica al área auditada{responsable ? ` (${responsable})` : ''} por el portal y por correo, con este archivo adjunto.
           </li>
-          <li>Los hallazgos pasan a «Notificado».</li>
-          <li>Empiezan a correr los 5 días hábiles para que el área acepte o controvierta cada hallazgo.</li>
+          {tipo === 'final' ? (
+            <>
+              <li>El informe queda guardado en los documentos de la auditoría.</li>
+              <li>Empiezan a correr los 30 días hábiles para que el área formule el plan de mejoramiento.</li>
+            </>
+          ) : (
+            <>
+              <li>Los hallazgos pasan a «Notificado».</li>
+              <li>Empiezan a correr los 5 días hábiles para que el área acepte o controvierta cada hallazgo.</li>
+            </>
+          )}
         </ul>
         <p className="font-medium text-gray-900">Esta acción no se puede deshacer.</p>
       </div>

@@ -19,7 +19,7 @@ import { AuditoriaEspecialInfo } from './entities/auditoria-especial-info.entity
 import { CriterioAuditoria } from './entities/criterio-auditoria.entity';
 import { Documento } from '../documentos/entities/documento.entity';
 import { AuditoriaKanbanDto, PersonaDto, ObjetivoDto } from './dto/auditoria-kanban.dto';
-import { NotificacionesService } from '../notificaciones/notificaciones.service';
+import { NotificacionesService, AdjuntoCorreo } from '../notificaciones/notificaciones.service';
 import { TipoNotificacion, PrioridadNotificacion, CanalNotificacion } from '../notificaciones/entities/notificacion.entity';
 import { ConfiguracionesProfesionalesOCIGService } from '../configuraciones/configuraciones-profesionales-ocig.service';
 import { ROL_OCIG_JEFE, variantesRolOcigOperativo } from '../configuraciones/roles-ocig-operativos.constants';
@@ -4662,18 +4662,19 @@ export class AuditoriasService {
    * Los duplicados se eliminan automáticamente usando Set.
    */
   /**
-   * Notifica al auditado que puede formular el plan de mejoramiento (30 días hábiles).
+   * Notifica al auditado que puede formular el plan de mejoramiento (30 días hábiles), con el
+   * informe final que subió el auditor adjunto al correo. Devuelve si se pudo notificar.
    */
-  async notificarInformeFinalGenerado(auditoriaId: string): Promise<void> {
+  async notificarInformeFinalGenerado(auditoriaId: string, adjuntos?: AdjuntoCorreo[]): Promise<boolean> {
     const auditoria = await this.auditoriaRepository.findOne({ where: { id: auditoriaId } });
     if (!auditoria?.responsableAreaEmail) {
       console.warn(
         `[AuditoriasService] Informe final: sin responsable del área en auditoría ${auditoriaId}`,
       );
-      return;
+      return false;
     }
     try {
-      await this.notificacionesService.notificarAuditadoPortal({
+      return await this.notificacionesService.notificarAuditadoPortal({
         responsableAreaEmail: auditoria.responsableAreaEmail,
         responsableAreaNombre: auditoria.responsableAreaNombre,
         auditoriaId: auditoria.id,
@@ -4685,10 +4686,16 @@ export class AuditoriasService {
           `La OCI cerró la etapa de comunicación de la auditoría "${auditoria.nombre}" (${auditoria.codigo}). ` +
           `Tiene 30 días hábiles para formular y enviar el plan de mejoramiento en el portal transaccional.`,
         prioridad: PrioridadNotificacion.CRITICA,
-        metadata: { plazoDiasHabiles: 30, informeFinal: true },
+        metadata: {
+          plazoDiasHabiles: 30,
+          informeFinal: adjuntos?.length ? adjuntos.map((a) => a.filename) : true,
+        },
+        // El informe final que subió el auditor va adjunto al correo, como el preliminar
+        adjuntos,
       });
     } catch (err) {
       console.error('[AuditoriasService] Error notificando informe final al auditado:', err.message);
+      return false;
     }
   }
 

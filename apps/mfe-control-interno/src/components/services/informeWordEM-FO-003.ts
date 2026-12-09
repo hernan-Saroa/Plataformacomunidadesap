@@ -1,10 +1,14 @@
 /**
- * Informe preliminar en el formato oficial EM-FO-003 v03 (Word), EFDS-2455.
+ * Informes preliminar y final en el formato oficial EM-FO-003 v03 (Word), EFDS-2455.
  *
  * El auditor genera el borrador con los datos registrados en la auditoría, lo
  * termina en Word fuera del sistema y luego sube el definitivo, que es el que se
  * notifica al área auditada. Lo que el sistema no tiene queda marcado para que el
  * auditor lo diligencie.
+ *
+ * El final usa la misma plantilla y los mismos datos que el preliminar, y agrega lo que
+ * pasó en la etapa de controversia: en cada hallazgo la respuesta del área auditada y la
+ * decisión del auditor, y en el resumen si el hallazgo se ratifica o se levanta.
  */
 import plantillaEmFo003 from '@/assets/plantillas/EM-FO-003-v03-informe-auditoria.docx?url';
 import controlInternoService from '../../../../services/api/controlInternoService';
@@ -12,6 +16,9 @@ import { MARCA_AUDITOR, rellenarPlantillaWord, resaltado, type DatosPlantilla } 
 import { agruparNormasPorTipo, type NormaAplicable } from './normatividad';
 import { esAuditoriaTerritorial, nombreDireccionTerritorial } from './unidadAuditada';
 import { tituloConUnidades, unidadesParaExportar } from '../utils/unidadesAuditables';
+import { nombreSoporteLegible } from '../utils/nombreSoporte';
+
+export type TipoInformeWord = 'preliminar' | 'final';
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
@@ -37,6 +44,55 @@ function rangoLargo(inicio: Fecha | null, fin: Fecha | null, separador: string):
 }
 
 const fechaCorta = (f: Fecha) => `${dosDigitos(f.dia)}-${dosDigitos(f.mes)}-${f.anio}`;
+
+/** Fecha de un momento guardado con hora (p. ej. la decisión del auditor), en hora local. */
+function fechaDeMomento(valor: unknown): Fecha | null {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(valor ?? ''))) return leerFecha(valor);
+  const d = new Date(String(valor ?? ''));
+  if (!valor || Number.isNaN(d.getTime())) return null;
+  return { dia: d.getDate(), mes: d.getMonth() + 1, anio: d.getFullYear() };
+}
+
+/** Decisión del auditor sobre la controversia, como queda en el informe final. */
+const DECISIONES: Record<string, string> = {
+  ratificado: 'Se ratifica el hallazgo',
+  modificado: 'Se ratifica el hallazgo con modificaciones',
+  retirado: 'Se levanta el hallazgo',
+};
+
+/**
+ * Lo que agrega el informe final a cada hallazgo (EFDS-1637): la respuesta del área
+ * auditada, la decisión del auditor y la observación del resumen (Ratifica / Levanta).
+ */
+export function controversiaDelHallazgo(h: any): { respuestaAuditado: string; decisionAuditor: string; observacion: string } {
+  const estado = normalizar(h?.estado);
+  const respuesta = textoLimpio(h?.observacionesControversia) || textoLimpio(h?.argumentosControversia);
+  const soporte = nombreSoporteLegible(textoLimpio(h?.documentoControversiaNombre) || undefined);
+
+  let respuestaAuditado: string;
+  if (respuesta) {
+    respuestaAuditado = estado === 'aceptado' ? `${respuesta}\nFinalmente, el área auditada aceptó el hallazgo.` : respuesta;
+  } else if (estado === 'aceptado') {
+    respuestaAuditado = 'El área auditada aceptó el hallazgo sin presentar controversia.';
+  } else {
+    respuestaAuditado = 'El área auditada no registró respuesta frente al hallazgo.';
+  }
+  if (soporte) respuestaAuditado += `\nSoporte adjunto: ${soporte}`;
+
+  const decision = normalizar(h?.decisionAuditor) || estado;
+  let decisionAuditor: string;
+  if (DECISIONES[decision]) {
+    const fecha = fechaDeMomento(h?.fechaDecision);
+    const fundamentacion = textoLimpio(h?.fundamentacionTecnica);
+    decisionAuditor = `${DECISIONES[decision]}${fecha ? ` (${fechaLarga(fecha)})` : ''}.${fundamentacion ? `\n${fundamentacion}` : ''}`;
+  } else if (estado === 'aceptado') {
+    decisionAuditor = 'El hallazgo queda en firme por aceptación del área auditada.';
+  } else {
+    decisionAuditor = 'El hallazgo queda en firme al no presentarse controversia.';
+  }
+
+  return { respuestaAuditado, decisionAuditor, observacion: decision === 'retirado' ? 'Levanta' : 'Ratifica' };
+}
 
 const normalizar = (s: unknown) =>
   String(s ?? '')
@@ -75,10 +131,13 @@ export interface FuentesInformePreliminar {
   /** Lo que resuelve el backend: jefe de la OCI y nivel del proceso auditado */
   datosOficina?: { jefeOci?: string | null; nivelProceso?: string | null } | null;
   hoy?: Date;
+  /** Preliminar (por omisión) o final */
+  tipo?: TipoInformeWord;
 }
 
 /** Arma los datos del formato a partir de lo registrado en la auditoría. */
 export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlantilla {
+  const esFinal = f.tipo === 'final';
   const a = f.auditoria || {};
   const territorial = esAuditoriaTerritorial(a.territorial);
   const nombreTerritorial = territorial ? nombreDireccionTerritorial(a.territorial) : '';
@@ -135,9 +194,10 @@ export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlanti
     return fecha ? fechaCorta(fecha) : resaltado('DD-MM-AAAA');
   };
 
-  // Hallazgos del preliminar: todos menos los retirados, en el orden en que se registraron
+  // Hallazgos en el orden en que se registraron. El preliminar deja por fuera los retirados;
+  // el final los muestra con la decisión del auditor y "Levanta" en el resumen.
   const hallazgos = (f.hallazgos || [])
-    .filter((h) => normalizar(h?.estado) !== 'retirado')
+    .filter((h) => esFinal || normalizar(h?.estado) !== 'retirado')
     .sort((x, y) => String(x.createdAt ?? '').localeCompare(String(y.createdAt ?? '')))
     .map((h, i) => {
       const descripcion = textoLimpio(h.descripcion);
@@ -150,6 +210,7 @@ export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlanti
       const recomendaciones = Array.isArray(h.recomendaciones) ? h.recomendaciones : h.recomendaciones ? [h.recomendaciones] : [];
       // El campo "Condición" del formulario se guarda en recomendaciones[0]
       const condicion = textoLimpio(recomendaciones[0]) || descripcion;
+      const controversia = esFinal ? controversiaDelHallazgo(h) : null;
       return {
         n: String(i + 1),
         titulo: titulo || MARCA_AUDITOR,
@@ -157,6 +218,11 @@ export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlanti
         criterios: textoLimpio(h.criterioIncumplido) || MARCA_AUDITOR,
         causa: textoLimpio(h.causa) || MARCA_AUDITOR,
         efecto: textoLimpio(h.efecto) || MARCA_AUDITOR,
+        // Solo el final llena el bloque de controversia y la observación del resumen
+        controversia: controversia
+          ? [{ respuestaAuditado: controversia.respuestaAuditado, decisionAuditor: controversia.decisionAuditor }]
+          : [],
+        observacion: controversia?.observacion ?? '',
       };
     });
 
@@ -166,7 +232,9 @@ export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlanti
   const lista = (v: unknown) => (Array.isArray(v) ? v.map(textoLimpio).filter(Boolean) : []);
 
   return {
-    tipoInforme: 'Informe preliminar de auditoría de evaluación y seguimiento.',
+    tipoInforme: esFinal
+      ? 'Informe final de auditoría de evaluación y seguimiento.'
+      : 'Informe preliminar de auditoría de evaluación y seguimiento.',
     tituloAuditoria: tituloAuditoria || MARCA_AUDITOR,
     responsables,
     lugarFecha,
@@ -202,8 +270,8 @@ export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlanti
     hallazgos,
     sinHallazgos: hallazgos.length ? [] : [{}],
     resumen: hallazgos.length
-      ? hallazgos.map((h) => ({ n: h.n, titulo: h.titulo }))
-      : [{ n: '—', titulo: 'No se identificaron hallazgos.' }],
+      ? hallazgos.map((h) => ({ n: h.n, titulo: h.titulo, observacion: h.observacion }))
+      : [{ n: '—', titulo: 'No se identificaron hallazgos.', observacion: '' }],
     evaluacionControlInterno: resaltado('(se indica si es adecuado, en proceso de mejora, inadecuado)'),
     conclusiones:
       conclusiones ||
@@ -219,7 +287,16 @@ export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlanti
 }
 
 /** Consulta lo registrado en la auditoría y devuelve el informe preliminar en Word. */
-export async function generarInformePreliminarWord(auditoriaId: string): Promise<{ blob: Blob; nombreArchivo: string }> {
+export function generarInformePreliminarWord(auditoriaId: string): Promise<{ blob: Blob; nombreArchivo: string }> {
+  return generarInformeWord(auditoriaId, 'preliminar');
+}
+
+/** El informe final en Word: el mismo formato, con el resultado de la controversia. */
+export function generarInformeFinalWord(auditoriaId: string): Promise<{ blob: Blob; nombreArchivo: string }> {
+  return generarInformeWord(auditoriaId, 'final');
+}
+
+async function generarInformeWord(auditoriaId: string, tipo: TipoInformeWord): Promise<{ blob: Blob; nombreArchivo: string }> {
   const [auditoria, hallazgos, reunionApertura, reunionCierre, datosOficina, plantilla] = await Promise.all([
     controlInternoService.getAuditoriaById(auditoriaId),
     controlInternoService.getHallazgosByAuditoria(auditoriaId),
@@ -238,8 +315,9 @@ export async function generarInformePreliminarWord(auditoriaId: string): Promise
     reunionApertura,
     reunionCierre,
     datosOficina,
+    tipo,
   });
   const blob = await rellenarPlantillaWord(plantilla, datos);
   const codigo = textoLimpio(auditoria?.codigo) || auditoriaId;
-  return { blob, nombreArchivo: `Informe_Preliminar_${codigo}.docx` };
+  return { blob, nombreArchivo: `Informe_${tipo === 'final' ? 'Final' : 'Preliminar'}_${codigo}.docx` };
 }
