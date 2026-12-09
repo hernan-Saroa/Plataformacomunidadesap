@@ -15,6 +15,8 @@ import { relevantSources } from '../knowledge/evidence-policy';
 import { platformGuidance } from './platform-guidance';
 import { evidenceTerms } from '../isolucion/document-query';
 import { DocumentReaderService } from '../knowledge/document-reader.service';
+import { ChatbotTraceService } from './chatbot-trace.service';
+import { TRACE_CONSENT_VERSION } from './trace-evidence';
 
 export type ConversacionVisible = Omit<Conversacion, 'propietarioUsuarioId'> & { puedeEscribir: boolean };
 
@@ -28,6 +30,7 @@ export class ChatService {
     private readonly isolucion: IsolucionService,
     @Optional() private readonly knowledge?: KnowledgeAnswerService,
     @Optional() private readonly reader?: DocumentReaderService,
+    @Optional() private readonly trace?: ChatbotTraceService,
   ) {}
 
   async crearConversacion(dto: CreateConversacionDto, actor: ChatbotAuthContext): Promise<ConversacionVisible> {
@@ -107,9 +110,10 @@ export class ChatService {
     conversacionId: string,
     dto: CreateMensajeDto,
     actor: ChatbotAuthContext,
-  ): Promise<{ userMessage: Mensaje; botMessage: Mensaje }> {
+  ): Promise<{ userMessage: Mensaje; botMessage: Mensaje; referenciaTrazabilidad?: string }> {
     // El permiso de lectura institucional nunca concede escritura sobre consultas ajenas.
     const conversacion = await this.buscarConversacion(conversacionId, actor, true, false);
+    await this.trace?.ensureReady();
     // La consulta externa no mantiene una transacción ni un bloqueo de PostgreSQL.
     const response = await this.generarRespuesta(dto.contenido, conversacion.contexto);
     return this.conversacionRepo.manager.transaction(async (manager) => {
@@ -139,7 +143,9 @@ export class ChatService {
         ...(['Nueva conversación', 'Nueva consulta'].includes(vigente.titulo)
           ? { titulo: dto.contenido.slice(0, 50) + (dto.contenido.length > 50 ? '...' : '') } : {}),
       });
-      return { userMessage, botMessage };
+      const reference = await this.trace?.record(dto.contenido, response, 'autenticado',
+        dto.consentimientoAuditoria === TRACE_CONSENT_VERSION, actor.userId, manager);
+      return reference ? { userMessage, botMessage, referenciaTrazabilidad: reference } : { userMessage, botMessage };
     });
   }
 

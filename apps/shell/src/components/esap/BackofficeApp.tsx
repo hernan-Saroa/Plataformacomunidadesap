@@ -913,6 +913,7 @@ export function BackofficeApp({ onLogout, onBackToSystemSelector, onSystemChange
                 messages={messages}
                 canEditMessages={userPermissionsList.includes('chatbot.mensajes.edit')}
                 canViewMetrics={userPermissionsList.includes('chatbot.metricas.read')}
+                canAuditTrace={userPermissionsList.includes('chatbot.trazabilidad.audit')}
               />
             </Suspense>}
           </ChatbotFullPageScope>

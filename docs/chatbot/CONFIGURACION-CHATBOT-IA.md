@@ -315,6 +315,39 @@ es exclusión mutua: el OCR puede empezar entre dos comprobaciones. Para garanti
 ausencia de contención se necesitan recursos físicos separados o un coordinador
 compartido en ambos servicios. Se preservó el código de RUND para esta entrega.
 
+## Trazabilidad de consultas (RF005)
+
+Aplica `backend/chatbot-service/db/migrations/007_chatbot_consultation_trace.sql`
+antes de actualizar el backend del chatbot. En los ambientes con los scripts de
+despliegue, ejecuta `./deploy.pre.sh db-migrate chatbot-service` o su equivalente
+`./deploy.prod.sh db-migrate chatbot-service`. Si el registro no está disponible,
+las consultas devuelven un error temporal antes de entregar una respuesta sin traza.
+
+El permiso `chatbot.trazabilidad.audit` habilita la pestaña **Trazabilidad**, la
+comparación de citas, el dictamen de Calidad y la bitácora de accesos.
+Super Admin recibe la asignación inicial y puede administrarla por rol.
+
+Cada respuesta entregada registra fecha, canal, resultado y referencias
+documentales. El texto y los pasajes se conservan en copia filtrada con la
+autorización explícita de la consulta. En el canal autenticado, esa autorización
+permite asociar el UUID de la cuenta, también al usar el asistente temporal del
+backoffice. El registro público carece de identificador
+de cuenta. El texto de la conversación temporal sigue en memoria del navegador.
+
+`CHATBOT_TRACE_RETENTION_DAYS` admite entre 1 y 30 días y su valor predeterminado
+es 30. Los registros vencidos dejan de estar disponibles y se depuran
+periódicamente. La bitácora de accesos se conserva durante 90 días. La referencia
+del registro puede usarse al solicitar el ejercicio de derechos por los canales
+de la [política de protección de datos de la ESAP](https://www.esap.edu.co/ley-de-transparencia-y-acceso-a-la-informacion/politica-proteccion-datos-personales/).
+El área responsable debe revisar los plazos, el aviso y la atención de derechos
+de acuerdo con la [Ley 1581 de 2012](https://www.funcionpublica.gov.co/eva/gestornormativo/norma.php?i=49981).
+
+Las alertas automáticas contrastan citas, cifras y coincidencias con los pasajes usados al
+responder. El dictamen humano distingue respaldo, inconsistencia y falta de
+evidencia suficiente. Para registrar «Respaldada» o «Inconsistente» se requiere una
+respuesta conservada y al menos un pasaje documental guardado en la misma consulta.
+Un registro con solo metadatos o referencias sin pasaje puede marcarse como «No verificable».
+
 ## Verificación reproducible
 
 Resultado final: 60 pruebas del backend y 107 del frontend aprobadas; compilaciones

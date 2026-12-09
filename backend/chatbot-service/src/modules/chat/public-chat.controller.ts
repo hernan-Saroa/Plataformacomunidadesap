@@ -1,10 +1,11 @@
 import { Body, Controller, Get, Header, HttpCode, Optional, Post, ServiceUnavailableException, UseGuards } from '@nestjs/common';
-import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, Matches, MaxLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, Matches, MaxLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PublicChatService } from './public-chat.service';
 import { ChatbotMessagesService } from './chatbot-messages.service';
 import { ChatbotMetricsService } from './chatbot-metrics.service';
 import { ChatbotEnabledGuard } from '../../auth/chatbot-enabled.guard';
+import { TRACE_CONSENT_VERSION } from './trace-evidence';
 
 export class ChatTurnDto {
   @IsString()
@@ -28,6 +29,10 @@ export class ConsultaPublicaDto {
   @ValidateNested({ each: true })
   @Type(() => ChatTurnDto)
   historial?: ChatTurnDto[];
+
+  @IsOptional()
+  @IsIn([TRACE_CONSENT_VERSION])
+  consentimientoAuditoria?: string;
 }
 
 class ValoracionDto {
@@ -60,7 +65,7 @@ export class PublicChatController {
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
   consultar(@Body() dto: ConsultaPublicaDto) {
-    return this.service.consultar(dto.contenido, dto.historial);
+    return this.service.consultar(dto.contenido, dto.historial, dto.consentimientoAuditoria);
   }
 
   @Post('valoraciones')

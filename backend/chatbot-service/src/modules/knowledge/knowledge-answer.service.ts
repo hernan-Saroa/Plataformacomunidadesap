@@ -11,9 +11,10 @@ import { relevantSources, safeGeneratedAnswer } from './evidence-policy';
 import { interpretQuery, searchTermVariants } from '../chat/query-language';
 import { evidenceTerms, namedPhase, textMatchesTerm } from '../isolucion/document-query';
 import { citedSource, sourceCitation } from './source-citation';
+import type { ResponseEvidence } from '../chat/trace-evidence';
 
 export interface ChatTurn { pregunta: string; respuesta: string }
-export interface KnowledgeAnswer { contenido: string; metadatos: Record<string, unknown> }
+export interface KnowledgeAnswer { contenido: string; metadatos: Record<string, unknown>; evidencia?: ResponseEvidence }
 
 const DOCUMENT_PROMPT = [
   'Eres el asistente institucional de la ESAP. Responde brevemente en español sobre los servicios, trámites y documentos institucionales de esta consulta.',
@@ -133,12 +134,16 @@ export class KnowledgeAnswerService implements OnModuleInit, OnModuleDestroy {
         // El modelo no controla destinos de enlaces ni el inventario de fuentes.
         const answer = result.respuesta.replace(/https?:\/\/[^\s)\]]+/gi, '').trim();
         return { contenido: `${answer}\n\nFuentes de Isolución:\n${sourceList(usable, result.fuentes)}`,
-          metadatos: { motor: 'ollama-isolucion', modelo: result.modelo, fuentes: cited, estado_fuente: 'consultada' } };
+          metadatos: { motor: 'ollama-isolucion', modelo: result.modelo, fuentes: cited, estado_fuente: 'consultada' },
+          evidencia: { texto: answer, pasajes: usable.flatMap((documento, index) => result.fuentes.includes(documento.id)
+            ? [{ numero: index + 1, documento, extracto: context[index].texto }] : []) } };
       } catch (error) {
-        const busy = ['OCR_BUSY', 'AI_BUSY'].includes((error as Error).message);
+        const cause = (error as Error).message;
+        const busy = ['OCR_BUSY', 'AI_BUSY'].includes(cause);
         const concise = briefDocumentAnswer(query, usable, question);
-        return { contenido: concise.contenido,
-          metadatos: { ...concise.metadatos, estado_ia: busy ? 'ocupada' : 'no_disponible' } };
+        return { ...concise,
+          metadatos: { ...concise.metadatos, estado_ia: busy ? 'ocupada' : 'no_disponible',
+            ...(['AI_UNSAFE_RESPONSE', 'AI_INVALID_RESPONSE'].includes(cause) ? { salida_descartada: true } : {}) } };
       }
     } finally { this.busy = false; }
   }

@@ -22,6 +22,11 @@ const authQuery = guardSource.match(/dataSource\.query\(\s*`([\s\S]*?)`/)[1].rep
 const permission = 'chatbot.conversaciones.read_all';
 const editPermission = 'chatbot.mensajes.edit';
 const metricsPermission = 'chatbot.metricas.read';
+const tracePermission = 'chatbot.trazabilidad.audit';
+const traceMigration = fs.readFileSync(path.join(root, 'backend/chatbot-service/db/migrations/007_chatbot_consultation_trace.sql'), 'utf8')
+  .replace(/^BEGIN;\s*$|^COMMIT;\s*$/gm, '').replaceAll('CREATE TABLE IF NOT EXISTS', 'CREATE TEMP TABLE IF NOT EXISTS')
+  .replaceAll('auth.', 'pg_temp.').replaceAll('chatbot.consultation_trace', 'pg_temp.consultation_trace')
+  .replaceAll('chatbot.trace_access', 'pg_temp.trace_access');
 const metricsMigration = fs.readFileSync(path.join(root, 'backend/chatbot-service/db/migrations/006_chatbot_usage_reports.sql'), 'utf8')
   .replace(/^BEGIN;\s*$|^COMMIT;\s*$/gm, '').replaceAll('CREATE TABLE IF NOT EXISTS', 'CREATE TEMP TABLE IF NOT EXISTS')
   .replaceAll('auth.', 'pg_temp.').replaceAll('chatbot.usage_', 'pg_temp.usage_');
@@ -30,6 +35,70 @@ const historyQuery = metricsSource.match(/const historySql = String\.raw\x60([\s
 const tallyQuery = metricsSource.match(/\x60(INSERT INTO chatbot\.usage_daily[\s\S]+?)\x60/)[1].replaceAll('chatbot.', 'pg_temp.');
 const publicSource = fs.readFileSync(path.join(root, 'backend/chatbot-service/src/modules/chat/public-chat.service.ts'), 'utf8');
 const availabilityQuery = publicSource.match(/dataSource\.query\('([^']+)'/)[1].replaceAll('auth.', 'pg_temp.');
+
+function loadTraceService() {
+  const ts = require('typescript');
+  const previous = require.extensions['.ts'];
+  require.extensions['.ts'] = (module, filename) => {
+    const { outputText } = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+      fileName: filename,
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, experimentalDecorators: true },
+    });
+    module._compile(outputText, filename);
+  };
+  try {
+    return require('../backend/chatbot-service/src/modules/chat/chatbot-trace.service.ts').ChatbotTraceService;
+  } finally {
+    if (previous) require.extensions['.ts'] = previous;
+    else delete require.extensions['.ts'];
+  }
+}
+
+async function verifyTraceOperations(client, user) {
+  const query = async (sql, params) => (await client.query(sql.replaceAll('chatbot.', 'pg_temp.'), params)).rows;
+  const transaction = async operation => {
+    await client.query('SAVEPOINT trace_operation');
+    try {
+      const result = await operation({ query });
+      await client.query('RELEASE SAVEPOINT trace_operation');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK TO SAVEPOINT trace_operation');
+      await client.query('RELEASE SAVEPOINT trace_operation');
+      throw error;
+    }
+  };
+  const TraceService = loadTraceService();
+  const trace = new TraceService({ query, transaction }, { get: () => undefined });
+  const documento = { id: 'prueba', titulo: 'Guía de contratación', codigo: 'BS-FO-046' };
+  const original = { contenido: 'El plazo es de 10 días [1].', metadatos: { motor: 'ollama-isolucion', estado_fuente: 'consultada' } };
+  const withEvidence = { ...original, evidencia: { texto: original.contenido, pasajes: [{ numero: 1, documento, extracto: 'El plazo es de 10 días.' }] } };
+  const supportedId = await trace.record('¿Cuál es el plazo?', withEvidence, 'autenticado', true, user);
+  const noPassageId = await trace.record('¿Cuál es el plazo?', { ...original, metadatos: { ...original.metadatos, fuentes: [documento] } }, 'publico', true);
+  assert.equal(await trace.record('¿Cuál es el plazo?', withEvidence, 'publico', false), undefined);
+  const byDocument = await trace.list(user, { pagina: 1, documento: 'guia de contratacion' });
+  assert.equal(byDocument.registros.length, 3);
+  assert.equal(byDocument.registros.filter(row => !row.conTexto && row.cantidadPasajes === 0).length, 1);
+  assert.equal(byDocument.registros.find(row => row.id === supportedId)?.cantidadPasajes, 1);
+  assert.equal(byDocument.registros.find(row => row.id === noPassageId)?.documentoPrincipal, documento.titulo);
+  assert.equal((await trace.list(user, { pagina: 1, alerta: true, documento: documento.codigo })).registros[0]?.id, noPassageId);
+  assert.equal((await trace.get(user, supportedId)).fuentes[0].extracto, 'El plazo es de 10 días.');
+  assert.equal((await trace.get(user, supportedId)).usuarioId, user);
+  await assert.rejects(trace.review(user, noPassageId, 0, 'respaldada'), { status: 422 });
+  assert.equal((await trace.review(user, noPassageId, 0, 'no_verificable')).revision, 'no_verificable');
+  assert.equal((await trace.review(user, supportedId, 0, 'respaldada')).version, 1);
+  await assert.rejects(trace.review(user, supportedId, 0, 'inconsistente'), { status: 409 });
+  assert.deepEqual((await trace.list(user, { pagina: 1, revision: 'respaldada' })).registros.map(row => row.id), [supportedId]);
+  await query('UPDATE chatbot.consultation_trace SET expires_at = CURRENT_TIMESTAMP WHERE id = $1', [supportedId]);
+  await assert.rejects(trace.get(user, supportedId), { status: 404 });
+  await query("INSERT INTO chatbot.trace_access (actor_id, action) SELECT $1, 'listar' FROM generate_series(1, 22)", [user]);
+  const first = await trace.access(user, 1);
+  const second = await trace.access(user, 2, first.corte);
+  const firstAgain = await trace.access(user, 1, first.corte);
+  assert.equal(first.hayMas, true);
+  assert.deepEqual(firstAgain.registros, first.registros);
+  assert(second.registros.length > 0 && second.registros.every(row => first.registros.every(item => item.id !== row.id)));
+}
 
 (async () => {
   const client = clientForLocal();
@@ -70,8 +139,9 @@ const availabilityQuery = publicSource.match(/dataSource\.query\('([^']+)'/)[1].
     assert.equal(grants.length, 1); assert.equal(grants[0].id_rol, superRole);
     assert.equal((await client.query('SELECT propietario_usuario_id FROM pg_temp.conversacion WHERE id=$1', [legacy])).rows[0].propietario_usuario_id, null);
 
-    const resolveActor = async () => (await client.query(authQuery, [user, permission, editPermission, metricsPermission])).rows[0];
-    assert.deepEqual(await resolveActor(), { userId: user, email: 'synthetic@example.invalid', name: 'Persona ficticia', canReadAll: true, canEditMessages: false, canViewMetrics: false });
+    const resolveActor = async () => (await client.query(authQuery, [user, permission, editPermission, metricsPermission, tracePermission])).rows[0];
+    assert.deepEqual(await resolveActor(), { userId: user, email: 'synthetic@example.invalid', name: 'Persona ficticia',
+      canReadAll: true, canEditMessages: false, canViewMetrics: false, canAuditTrace: false });
     for (const table of ['role_permissions', 'permission', 'role', 'user_roles']) {
       await client.query(`UPDATE pg_temp.${table} SET is_active=false`);
       assert.equal((await resolveActor()).canReadAll, false, `${table} inactivo debe retirar lectura global`);
@@ -149,7 +219,30 @@ const availabilityQuery = publicSource.match(/dataSource\.query\('([^']+)'/)[1].
     await client.query('INSERT INTO pg_temp.usage_vote VALUES ($1, $2, true)', [vote, '2026-06-10']);
     await client.query('INSERT INTO pg_temp.usage_vote VALUES ($1, $2, false) ON CONFLICT (response_id) DO NOTHING', [vote, '2026-06-10']);
     assert.deepEqual((await client.query('SELECT correct FROM pg_temp.usage_vote')).rows, [{ correct: true }]);
-    console.log('PASS: migraciones idempotentes, permisos revocables, historial agregado, conteos y valoraciones comprobados en PostgreSQL.');
+    await client.query(traceMigration);
+    assert.equal((await resolveActor()).canAuditTrace, true);
+    assert.equal((await resolveActor()).canViewMetrics, false);
+    await client.query('DELETE FROM pg_temp.role_permissions WHERE id_permission = (SELECT id_permission FROM pg_temp.permission WHERE code = $1)', [tracePermission]);
+    await client.query(traceMigration);
+    assert.equal((await resolveActor()).canAuditTrace, false);
+    const traceId = randomUUID();
+    await client.query(
+      "INSERT INTO pg_temp.consultation_trace (id, expires_at, channel, engine, outcome, checks) VALUES ($1, now() + interval '30 days', 'publico', 'orientacion', 'orientacion', $2)",
+      [traceId, { estado: 'orientacion', alertas: [] }],
+    );
+    const trace = (await client.query('SELECT created_at, question, answer, user_id, review, revision FROM pg_temp.consultation_trace WHERE id = $1', [traceId])).rows[0];
+    assert(trace.created_at instanceof Date);
+    assert.deepEqual(trace, { ...trace, question: null, answer: null, user_id: null, review: 'pendiente', revision: 0 });
+    await client.query('SAVEPOINT invalid_trace');
+    await assert.rejects(client.query(
+      "INSERT INTO pg_temp.consultation_trace (expires_at, channel, question, engine, outcome, checks) VALUES (now(), 'publico', 'sin autorización', 'orientacion', 'orientacion', '{}')",
+    ), { code: '23514' });
+    await client.query('ROLLBACK TO invalid_trace');
+    await client.query("INSERT INTO pg_temp.trace_access (actor_id, trace_id, action, result) VALUES ($1, $2, 'revisar', 'no_verificable')", [user, traceId]);
+    await client.query('DELETE FROM pg_temp.consultation_trace WHERE id = $1', [traceId]);
+    assert.deepEqual((await client.query('SELECT trace_id, result FROM pg_temp.trace_access')).rows, [{ trace_id: traceId, result: 'no_verificable' }]);
+    await verifyTraceOperations(client, user);
+    console.log('PASS: PostgreSQL verificó migraciones, permisos, métricas, consentimiento, filtros, dictámenes y paginación de accesos.');
   } finally {
     await client.query('ROLLBACK');
     await client.end();

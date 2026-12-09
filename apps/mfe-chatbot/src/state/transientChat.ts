@@ -7,6 +7,8 @@ type Exchange = {
   detailsUnavailable?: boolean;
   plainText?: boolean;
   ratingToken?: string;
+  traceReference?: string;
+  traceTextUnavailable?: boolean;
   rating?: 'saving' | 'saved' | 'error';
 };
 export type ChatView = 'menu' | 'conversation' | ChatbotProcessId;
@@ -17,6 +19,7 @@ type Snapshot = {
   error: string;
   view: ChatView;
   processFilter: string;
+  traceConsent?: boolean;
 };
 const initialState: Snapshot = { messages: [], draft: '', busy: false, error: '', view: 'menu', processFilter: '' };
 const followupAspects = ['Requisitos', 'Soportes', 'Plazos'];
@@ -41,6 +44,7 @@ class TransientChat {
   }
   setDraft = (draft: string) => { if (!this.state.busy) this.update({ draft: draft.slice(0, 2000) }); };
   setProcessFilter = (processFilter: string) => this.update({ processFilter });
+  setTraceConsent = (traceConsent: boolean) => { if (!this.state.busy) this.update({ traceConsent }); };
   prepareFollowup = () => {
     const last = this.state.messages.at(-1);
     if (!last || this.state.draft.trim()) return;
@@ -79,14 +83,16 @@ class TransientChat {
     }
   };
 
-  send = async () => {
+  send = async (authenticatedConsent = false) => {
     const question = this.state.draft.trim();
     if (!question || this.state.busy) return;
     const revision = this.revision;
     const history = this.historyFor(question);
+    const consent = this.state.traceConsent === true;
     this.update({ busy: true, error: '' });
     try {
-      const result = await this.api.consultarPublico(question, history.map((message) => ({ pregunta: message.question, respuesta: message.answer })));
+      const result = await this.api.consultarPublico(question,
+        history.map((message) => ({ pregunta: message.question, respuesta: message.answer })), consent, authenticatedConsent);
       if (revision !== this.revision) return;
       const answer = result.respuesta;
       const messages = this.state.messages;
@@ -95,8 +101,9 @@ class TransientChat {
           || messages.slice(messages.lastIndexOf(history[0])).some(message => message.answer.trim() === answer.trim()));
       this.update({
         messages: [...messages, { question, answer, detailsUnavailable, plainText: result.tipo === 'despedida',
-          ratingToken: detailsUnavailable ? undefined : result.tokenValoracion }],
-        draft: '', view: 'conversation',
+          ratingToken: detailsUnavailable ? undefined : result.tokenValoracion,
+          traceReference: result.referenciaTrazabilidad, traceTextUnavailable: consent && !result.referenciaTrazabilidad }],
+        draft: '', view: 'conversation', traceConsent: false,
       });
     } catch (failure) {
       if (revision !== this.revision) return;

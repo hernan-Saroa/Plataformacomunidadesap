@@ -15,11 +15,12 @@ const processSearch = chatbotProcesses.map((process) => ({
   text: normalizeSearch([process.name, ...process.questions].join(' ')),
 }));
 
-export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messageSettingsKey }: {
+export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messageSettingsKey, authenticatedConsent = false }: {
   apiBaseUrl?: string;
   isWidget?: boolean;
   texts?: Record<string, string>;
   messageSettingsKey?: string;
+  authenticatedConsent?: boolean;
 }) {
   const copy = { ...defaultMessages, ...texts };
   const questionGuide = copy.placeholderConsulta !== defaultMessages.placeholderConsulta ? copy.placeholderConsulta : undefined;
@@ -27,7 +28,7 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
   const unavailableId = `${questionGuideId}-process-unavailable`;
   const processLabel = (process: ChatbotProcess) => texts?.[`proceso.${process.id}`] ?? process.name;
   const session = getTransientChat(apiBaseUrl);
-  const { messages, draft, busy, error, view, processFilter } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const { messages, draft, busy, error, view, processFilter, traceConsent } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const messagesRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
@@ -97,7 +98,7 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
     event.preventDefault();
     if (busy || !draft.trim()) return;
     if (event.currentTarget.contains(document.activeElement)) focusAfterSubmit.current = session;
-    void session.send();
+    void session.send(authenticatedConsent);
   }
 
   return <section className={`esap-chatbot-module esap-chatbot-temporary ${isWidget ? 'esap-chatbot-module--widget' : 'esap-chatbot-temporary--page'}`} aria-label="Asistente ESAP">
@@ -125,6 +126,8 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
               {message.detailsUnavailable
                 ? 'No tengo detalles adicionales para esta consulta. Puedes preguntar por otro aspecto del trámite.'
                 : message.plainText ? message.answer : <ChatMessageText text={message.answer} />}
+              {message.traceReference && <p className="esap-chatbot-audit-reference">Referencia de auditoría <code>{message.traceReference}</code></p>}
+              {message.traceTextUnavailable && <p className="esap-chatbot-audit-reference">El texto de esta consulta no quedó disponible para auditoría.</p>}
               {message.ratingToken && <div className="esap-chatbot-rating" role="group" aria-label="Valorar respuesta">
                 {message.rating === 'saved' ? <span role="status">Gracias por valorar la respuesta.</span> : <>
                   <span>¿La respuesta fue correcta?</span>
@@ -231,6 +234,15 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
         <button type="submit" disabled={busy || !draft.trim()}><Send size={16} aria-hidden="true" />Enviar</button>
       </form>
       <p className="esap-chatbot-temporary__hint">Conversación temporal · Se borra al recargar</p>
+      <details className="esap-chatbot-audit-notice">
+        <summary>Auditoría y privacidad{traceConsent && ' · Autorización activa'}</summary>
+        <p>Se registra la fecha, el resultado y las fuentes. Puedes autorizar que Calidad revise también el texto de tu próxima consulta y su respuesta durante un máximo de 30 días.
+          {authenticatedConsent && ' Si autorizas, el registro incluirá el identificador de tu cuenta.'}</p>
+        <label><input type="checkbox" checked={traceConsent === true} disabled={busy}
+          onChange={event => session.setTraceConsent(event.target.checked)} />Autorizo guardar el texto de mi próxima consulta y su respuesta para auditoría.</label>
+        <p>Evita incluir datos personales o sensibles. Usa la referencia de auditoría si necesitas ejercer tus derechos según la{' '}
+          <a href="https://www.esap.edu.co/ley-de-transparencia-y-acceso-a-la-informacion/politica-proteccion-datos-personales/" target="_blank" rel="noopener noreferrer">política de protección de datos de la ESAP</a>.</p>
+      </details>
     </div>
   </section>;
 }
