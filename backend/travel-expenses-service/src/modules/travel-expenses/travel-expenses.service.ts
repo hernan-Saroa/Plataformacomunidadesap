@@ -25,7 +25,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PendientesService } from '../legalizacion/pendientes.service';
 
-export const DIAS_HABILES_MINIMOS_AVANCE_DEFAULT = 5;
+export const DIAS_HABILES_MINIMOS_AVANCE_DEFAULT = 2;
 import { CreateSolicitudDto } from '../../dto/create-solicitud.dto';
 import { UpdateSolicitudDto } from '../../dto/update-solicitud.dto';
 import { UploadDocumentoDto } from '../../dto/upload-documento.dto';
@@ -14223,8 +14223,8 @@ if (itinerarioGeneral) {
 
   /**
    * RF-PRE-003: Determinar modalidad de pago según los días hábiles previos disponibles.
-   * Regla de negocio institucional ESAP:
-   *   - Si diasHabiles >= umbral (por defecto 5 días hábiles): AVANCE (pago anticipado).
+   * Regla de negocio institucional ESAP (EFDS-1304):
+   *   - Si diasHabiles >= umbral (por defecto 2 días hábiles): AVANCE (pago anticipado).
    *   - Si diasHabiles < umbral: RECONOCIMIENTO_POSTERIOR (reembolso posterior a la comisión).
    */
   determinarModalidadPago(
