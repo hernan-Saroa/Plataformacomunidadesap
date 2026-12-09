@@ -56,3 +56,35 @@ describe('plazo pactado del contrato', () => {
     expect(plazoEnPalabras({ unidad: null, cantidad: null, fechaFin: '2026-12-31' })).toBe('hasta el 2026-12-31');
   });
 });
+
+describe('fecha de finalización de la ejecución (170, MEJ-016)', () => {
+  const { finPropuesto, diasDeEjecucion } = require('./plazo-pactado');
+  const contrato = (c: Record<string, unknown>) => ({
+    plazoDias: null,
+    plazoUnidad: null,
+    plazoCantidad: null,
+    plazoFechaFin: null,
+    ...c,
+  });
+
+  it('propone el último día del plazo pactado en meses', () => {
+    expect(finPropuesto('2026-03-15', contrato({ plazoUnidad: 'MESES', plazoCantidad: 6 }))).toBe('2026-09-14');
+  });
+
+  it('con fecha cierta pactada, esa es la propuesta', () => {
+    expect(finPropuesto('2026-03-15', contrato({ plazoFechaFin: '2026-12-31' }))).toBe('2026-12-31');
+  });
+
+  it('con solo los días, cuenta el de inicio', () => {
+    expect(finPropuesto('2026-03-01', contrato({ plazoDias: 30 }))).toBe('2026-03-30');
+  });
+
+  it('sin plazo no propone nada', () => {
+    expect(finPropuesto('2026-03-01', contrato({}))).toBeNull();
+  });
+
+  it('los días de ejecución incluyen el primero y el último', () => {
+    expect(diasDeEjecucion('2026-03-01', '2026-03-30')).toBe(30);
+    expect(finPropuesto('2026-03-01', contrato({ plazoDias: diasDeEjecucion('2026-03-01', '2026-03-30') }))).toBe('2026-03-30');
+  });
+});

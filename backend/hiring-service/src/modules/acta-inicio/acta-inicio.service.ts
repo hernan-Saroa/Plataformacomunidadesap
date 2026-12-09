@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { fijarPlazoEnDias } from '../contratos/plazo-pactado';
+import { diasDeEjecucion, fijarPlazoEnDias, finPropuesto } from '../contratos/plazo-pactado';
 import { DataSource, EntityManager, IsNull } from 'typeorm';
 
 import {
@@ -166,6 +166,18 @@ export class ActaInicioService {
         objeto: contrato.objeto,
         enEjecucion: enEjecucion(contrato.estado),
         ejecucionDesde: contrato.ejecucionDesde,
+        /** El plazo pactado en la 8.1, para proponer el último día (170). */
+        plazo: {
+          dias: contrato.plazoDias,
+          unidad: contrato.plazoUnidad,
+          cantidad: contrato.plazoCantidad,
+          fechaFin: contrato.plazoFechaFin,
+        },
+        /** El último día de ejecución hoy, con las prórrogas que haya (170). */
+        terminaEl:
+          contrato.ejecucionDesde && contrato.plazoDias
+            ? finPropuesto(contrato.ejecucionDesde, { ...contrato, plazoUnidad: null, plazoCantidad: null, plazoFechaFin: null })
+            : null,
       },
       supervisor: supervisor
         ? { nombre: supervisor.nombre, cargo: supervisor.cargo }
@@ -174,6 +186,7 @@ export class ActaInicioService {
         ? {
             id: acta.id,
             fechaInicio: acta.fechaInicio,
+            fechaFinEjecucion: acta.fechaFinEjecucion ?? null,
             temasTratados: acta.temasTratados,
             asistentes: acta.asistentes,
             actaPactada: acta.actaPactada,
@@ -263,10 +276,31 @@ export class ActaInicioService {
         );
       }
 
+      /*
+       * El último día de ejecución (170, MEJ-016): el que se escribió o, si
+       * no, el del plazo pactado. Se cuenta desde el día en que el contrato
+       * entró en ejecución: el de la reunión, o el del acta de la 8.7 si ya
+       * lo había puesto a correr.
+       */
+      const inicioReal =
+        contrato.estado === 'EJECUCION' && contrato.ejecucionDesde ? contrato.ejecucionDesde : dto.fechaInicio;
+      const fechaFin = dto.fechaFinEjecucion ?? finPropuesto(inicioReal, contrato);
+      if (!fechaFin) {
+        throw new BadRequestException(
+          'Indica la fecha de finalización de la ejecución: el contrato no trae un plazo con el que calcularla',
+        );
+      }
+      if (fechaFin <= inicioReal) {
+        throw new BadRequestException(
+          `La fecha de finalización debe ser posterior al inicio de la ejecución (${inicioReal})`,
+        );
+      }
+
       const acta = await em.save(
         em.create(ActaInicio, {
           contratoId: contrato.id,
           fechaInicio: dto.fechaInicio,
+          fechaFinEjecucion: fechaFin,
           temasTratados: dto.temasTratados.trim(),
           asistentes: dto.asistentes?.trim() || null,
           actaDocumentoId: null,
@@ -282,8 +316,11 @@ export class ActaInicioService {
         contrato.estado = 'EJECUCION';
         contrato.ejecucionDesde = dto.fechaInicio;
         fijarPlazoEnDias(contrato, dto.fechaInicio);
-        await em.save(contrato);
       }
+      // Desde el último día registrado salen las alertas, la liquidación y las
+      // estadísticas: todas cuentan en plazo_dias (170).
+      contrato.plazoDias = diasDeEjecucion(inicioReal, fechaFin);
+      await em.save(contrato);
 
       // Con el acta suscrita en la 8.7, esa casilla ya se cerró allá: la
       // reunión solo cierra la suya. Por el camino de antes cierra las dos.
@@ -296,6 +333,7 @@ export class ActaInicioService {
         actividad: NUMERAL_ACTA_INICIO,
         contrato: contrato.numero,
         fechaInicio: dto.fechaInicio,
+        fechaFinEjecucion: fechaFin,
         actaPactada: pactada,
         supervisor: supervisor.nombre,
       });

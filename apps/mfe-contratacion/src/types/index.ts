@@ -2720,9 +2720,19 @@ export interface DatosPublicacionContrato {
 // ---------------------- etapa 9 · reunión y acta de inicio (9.1) ----------
 
 /** La reunión que da comienzo formal a la ejecución (EFDS-1167). */
+/** El plazo pactado del contrato (8.1), como lo manda el servidor (170). */
+export interface PlazoDelContrato {
+  dias: number | null;
+  unidad: 'DIAS' | 'MESES' | 'ANIOS' | null;
+  cantidad: number | null;
+  fechaFin: string | null;
+}
+
 export interface ReunionDeInicio {
   id: string;
   fechaInicio: string;
+  /** El último día de ejecución registrado con la reunión (170, MEJ-016). */
+  fechaFinEjecucion?: string | null;
   temasTratados: string;
   asistentes: string | null;
   /** Si el contrato la pactó; de eso dependía que el acta fuera exigible. */
@@ -2747,6 +2757,10 @@ export interface EstadoActaInicio {
     objeto: string;
     enEjecucion: boolean;
     ejecucionDesde: string | null;
+    /** El plazo pactado en la 8.1, para proponer el último día (170). */
+    plazo?: PlazoDelContrato;
+    /** El último día de ejecución hoy, con las prórrogas que haya (170). */
+    terminaEl?: string | null;
   };
   supervisor: { nombre: string; cargo: string | null } | null;
   acta: ReunionDeInicio | null;
@@ -2778,6 +2792,8 @@ export interface EstadoSuscripcionActa {
 /** Lo que la pantalla envia al registrar la reunion. */
 export interface DatosActaInicio {
   fechaInicio: string;
+  /** Fecha de finalización de ejecución del contrato (170, MEJ-016). */
+  fechaFinEjecucion?: string;
   temasTratados: string;
   asistentes?: string;
   actaPactada?: boolean;
@@ -2812,6 +2828,8 @@ export interface EstadoSeguimiento {
     estado: string;
     valor: number | null;
     ejecucionDesde: string | null;
+    /** El último día de ejecución, con las prórrogas (170, MEJ-016). */
+    terminaEl?: string | null;
     perfeccionadoAt: string | null;
     legalizadoAt: string | null;
   } | null;
