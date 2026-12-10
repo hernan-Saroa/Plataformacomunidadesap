@@ -106,7 +106,7 @@ export class GraduationCertificate {
 
   // Fechas
   @Column({ name: 'issue_date', type: 'date', default: () => 'CURRENT_DATE' })
-  issueDate: Date;
+  issueDate: Date | string;
 
   @Column({ name: 'expiry_date', type: 'date', nullable: true })
   expiryDate: Date;

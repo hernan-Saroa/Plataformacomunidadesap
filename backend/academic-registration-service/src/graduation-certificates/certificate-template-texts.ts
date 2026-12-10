@@ -9,6 +9,7 @@ export interface GraduationCertificateTemplateTexts {
   documentLabel: string;
   issuePlaceDateLabel: string;
   registryLabel: string;
+  authenticityClause: string;
   closingText: string;
   signerTitle: string;
   validationMessage: string;
@@ -58,6 +59,11 @@ type GraduationCertificateTemplateSnapshotSource = {
 
 export const GRADUATION_CERTIFICATE_TEMPLATE_SCHEMA_VERSION = 2;
 
+export const GRADUATION_CERTIFICATE_CLAUSE_TOKENS = {
+  issueDate: '{FECHA_EXPEDICION}',
+  verificationLink: '{LINK_VERIFICACION}',
+} as const;
+
 export const DEFAULT_GRADUATION_CERTIFICATE_TEMPLATE_TEXTS: GraduationCertificateTemplateTexts =
   {
     cityDatePrefix: 'Bogotá, D. C.,',
@@ -72,6 +78,12 @@ export const DEFAULT_GRADUATION_CERTIFICATE_TEMPLATE_TEXTS: GraduationCertificat
     documentLabel: 'Número de documento de identificación:',
     issuePlaceDateLabel: 'Lugar y fecha de expedición del título:',
     registryLabel: 'Registro - Folio - Libro:',
+    authenticityClause: [
+      '**CLÁUSULA DE AUTENTICIDAD Y VALIDACIÓN:**',
+      'El presente documento se expide a solicitud del(la) interesado(a) en Bogotá, D.C., a los {FECHA_EXPEDICION}, para los fines legales, laborales o académicos que estime pertinentes.',
+      'La integridad y autenticidad de esta certificación electrónica puede ser verificada en tiempo real a través del portal institucional {LINK_VERIFICACION} o escaneando el código QR adjunto, de conformidad con lo establecido en la Ley 527 de 1999 sobre mensajes de datos y firmas digitales.',
+      'Cualquier enmendadura, tachadura o alteración invalida este documento.',
+    ].join('\n\n'),
     closingText: 'Cordialmente,',
     signerTitle: 'Dirección Técnica de Registro y Control',
     validationMessage:
@@ -178,6 +190,11 @@ export function normalizeGraduationCertificateTemplateTexts(
       'registryLabel',
       value?.registryLabel,
       defaults.registryLabel,
+    ),
+    authenticityClause: normalizeRequiredTemplateText(
+      'authenticityClause',
+      value?.authenticityClause,
+      defaults.authenticityClause,
     ),
     closingText: normalizeRequiredTemplateText(
       'closingText',
