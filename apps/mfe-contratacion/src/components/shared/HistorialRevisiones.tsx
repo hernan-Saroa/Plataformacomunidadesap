@@ -4,6 +4,7 @@ import { Ban, Check, ChevronDown, Undo2 } from 'lucide-react';
 import { RevisionDeActividad } from './usarAprobacion';
 import { VerSoportes } from './VerSoporte';
 import { momento } from './fechas';
+import { useOrdenDelHistorial } from './OrdenDelHistorial';
 
 /**
  * El recorrido de la aprobación: cada vuelta que ha dado la actividad.
@@ -26,6 +27,8 @@ export function HistorialRevisiones({
   abiertoPorDefecto?: boolean;
 }) {
   const [abierto, setAbierto] = useState(abiertoPorDefecto);
+  // Lo más reciente primero, con botón para invertirlo (MEJ-009).
+  const { lista, boton } = useOrdenDelHistorial(revisiones);
 
   // Sin vueltas no hay recorrido que contar.
   if (!revisiones.length) return null;
@@ -55,9 +58,10 @@ export function HistorialRevisiones({
             }`}
       </button>
 
+      {abierto && revisiones.length > 1 ? <div className="mt-2">{boton}</div> : null}
       {abierto ? (
         <ol className="m-0 mt-2.5 p-0 list-none space-y-2">
-          {revisiones.map((r, i) => (
+          {lista.map((r, i) => (
             <li key={i} className="flex items-start gap-2">
               <span
                 className={`w-4 h-4 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 ${
