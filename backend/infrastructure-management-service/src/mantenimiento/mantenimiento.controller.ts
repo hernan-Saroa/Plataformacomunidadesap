@@ -409,6 +409,54 @@ export class MantenimientoController {
   }
 
   // ---------------------------------------------------------------------------
+  // Planes de Mantenimiento Preventivo Recurrente (Hoja 8 Plantilla UMI v1)
+  // ---------------------------------------------------------------------------
+  @Get('planes-preventivos')
+  @Public()
+  @ApiOperation({
+    summary: 'Listar rutinas del Plan de Mantenimiento Preventivo UMI.',
+  })
+  listarPlanesPreventivos(@Query('incluirInactivos') incluirInactivos?: string) {
+    const incluir =
+      incluirInactivos === undefined
+        ? true
+        : String(incluirInactivos).toLowerCase() !== 'false';
+    return this.mantenimientoService.listarPlanesPreventivos(incluir);
+  }
+
+  @Post('planes-preventivos')
+  @ApiOperation({
+    summary: 'Crear una nueva rutina en el Plan de Mantenimiento Preventivo UMI.',
+  })
+  crearPlanPreventivo(@Body() body: any, @Req() req: any) {
+    return this.mantenimientoService.crearPlanPreventivo(body, req?.user);
+  }
+
+  @Patch('planes-preventivos/:idPlan')
+  @ApiOperation({
+    summary: 'Actualizar sede, categoría, periodicidad, responsable o fecha de inicio de una rutina preventiva.',
+  })
+  actualizarPlanPreventivo(
+    @Param('idPlan') idPlan: string,
+    @Body() body: any,
+    @Req() req: any,
+  ) {
+    return this.mantenimientoService.actualizarPlanPreventivo(idPlan, body, req?.user);
+  }
+
+  @Post('planes-preventivos/:idPlan/generar-solicitud')
+  @ApiOperation({
+    summary: 'Generar una orden/solicitud real de mantenimiento PREVENTIVO a partir de una rutina programada.',
+  })
+  generarSolicitudDesdePlanPreventivo(
+    @Param('idPlan') idPlan: string,
+    @Body() body: any,
+    @Req() req: any,
+  ) {
+    return this.mantenimientoService.generarSolicitudDesdePlanPreventivo(idPlan, body || {}, req?.user);
+  }
+
+  // ---------------------------------------------------------------------------
   // EFDS-1733 / EFDS-174X: Técnicos mantenimiento
   // OPCIÓN A (DECISIÓN FINAL): Source of Truth = auth-service roles P3/P4.
   // Modo híbrido backward-compat: GET /tecnicos sirve shape CatalogoItem igual.
