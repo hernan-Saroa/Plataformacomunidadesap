@@ -54,8 +54,10 @@ export async function leerContenidoZip(datos: Blob | ArrayBuffer | Uint8Array): 
   }
 
   const archivos: ArchivoDelZip[] = [];
-  zip.forEach((ruta, entrada) => {
-    if (entrada.dir) return;
+  zip.forEach((rutaGuardada, entrada) => {
+    // Compress-Archive de Windows PowerShell guarda las carpetas con "\" en vez de "/"
+    const ruta = rutaGuardada.replace(/\\/g, '/');
+    if (entrada.dir || ruta.endsWith('/')) return;
     const partes = ruta.split('/');
     const nombre = partes.pop() || ruta;
     // JSZip no publica el tamaño sin comprimir; lo trae en los datos internos de la entrada

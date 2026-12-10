@@ -61,7 +61,9 @@ type FaseAuditoria =
   | 'HALLAZGOS'
   | 'COMUNICACION_RESULTADOS'
   | 'SEGUIMIENTO'
-  | 'CIERRE';
+  | 'CIERRE'
+  // Soportes de la auditoría entregados en .zip (EFDS-2508)
+  | 'DOCUMENTOS_TRABAJO';
 
 interface Documento {
   id: string;
@@ -178,6 +180,13 @@ const FASES_AUDITORIA = [
     descripcion: 'Acta de cierre definitivo, certificaciones',
     color: 'gray',
     icon: Archive
+  },
+  {
+    id: 'DOCUMENTOS_TRABAJO' as FaseAuditoria,
+    nombre: 'Documentos de trabajo',
+    descripcion: 'Soportes de la auditoría en .zip para Gestión Documental',
+    color: 'gray',
+    icon: Folder
   }
 ];
 
@@ -216,7 +225,9 @@ function mapEtapaToFase(etapa: string): FaseAuditoria {
     'Seguimiento': 'SEGUIMIENTO',
     'cierre': 'CIERRE',
     'CIERRE': 'CIERRE',
-    'Finalizada': 'CIERRE'
+    'Finalizada': 'CIERRE',
+    'documentos_trabajo': 'DOCUMENTOS_TRABAJO',
+    'DOCUMENTOS_TRABAJO': 'DOCUMENTOS_TRABAJO'
   };
   return mapa[etapa] || 'PLANIFICACION';
 }
@@ -661,7 +672,8 @@ function CardExpediente({ expediente, expandido, onToggleExpand, onRefresh }: Ca
       HALLAZGOS: [],
       COMUNICACION_RESULTADOS: [],
       SEGUIMIENTO: [],
-      CIERRE: []
+      CIERRE: [],
+      DOCUMENTOS_TRABAJO: []
     };
 
     expediente.documentos.forEach(doc => {

@@ -27,6 +27,17 @@ describe('leerContenidoZip', () => {
     expect(c.totalBytes).toBe(15);
   });
 
+  it('las carpetas guardadas con "\\" (Compress-Archive de Windows) se separan igual que con "/"', async () => {
+    const zip = new JSZip();
+    zip.file('Actas\\Acta de apertura.pdf', 'abc');
+    zip.file('Evidencias\\Área financiera\\conciliación.csv', 'x');
+    const c = await leerContenidoZip(await zip.generateAsync({ type: 'uint8array' }));
+    expect(c.archivos.map((a) => [a.carpeta, a.nombre])).toEqual([
+      ['Actas', 'Acta de apertura.pdf'],
+      ['Evidencias/Área financiera', 'conciliación.csv'],
+    ]);
+  });
+
   it('un archivo que no es .zip da un mensaje claro', async () => {
     await expect(leerContenidoZip(new TextEncoder().encode('no soy un zip'))).rejects.toThrow('No se pudo leer el contenido del .zip');
   });
