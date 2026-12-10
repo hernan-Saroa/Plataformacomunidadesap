@@ -9,7 +9,7 @@
  *    de zona horaria entre servidor y cliente.
  * 4. Plazos y tiempo límite:
  *    - Anticipación de radicación: configurable (por defecto 14 días hábiles previos RF-EXT-001).
- *    - Modalidad de pago RP: configurable (por defecto >= 5 días hábiles previos = AVANCE; < 5 = RECONOCIMIENTO_POSTERIOR RF-PRE-003).
+ *    - Modalidad de pago RP: configurable (por defecto >= 2 días hábiles previos = AVANCE; < 2 = RECONOCIMIENTO_POSTERIOR RF-PRE-003).
  *    - Horario de corte para radicación institucional: configurable (por defecto 16:30 h).
  */
 
@@ -25,8 +25,8 @@ export const DIAS_AVISO_POR_VENCER_DEFAULT = 2;
 /** Umbral institucional de anticipación para comisiones ordinarias vs extemporáneas */
 export const DIAS_HABILES_ANTICIPACION_MINIMA = 14;
 
-/** Umbral institucional para pago como anticipo (AVANCE) en expedición de RP */
-export const DIAS_HABILES_UMBRAL_AVANCE_RP = 5;
+/** Umbral institucional para pago como anticipo (AVANCE) en expedición de RP (EFDS-1304) */
+export const DIAS_HABILES_UMBRAL_AVANCE_RP = 2;
 
 /** Jornada laboral estándar por defecto */
 export const JORNADA_LABORAL_DEFAULT: ConfigJornadaLaboral = {
@@ -37,7 +37,7 @@ export const JORNADA_LABORAL_DEFAULT: ConfigJornadaLaboral = {
   horaFin: '16:30',
   diasLaborales: [1, 2, 3, 4, 5],
   diasAnticipacionMinima: 14,
-  diasUmbralAvance: 5,
+  diasUmbralAvance: 2,
   activo: true,
 };
 
