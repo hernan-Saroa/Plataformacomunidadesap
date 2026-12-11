@@ -89,7 +89,7 @@ function HorasPorDefinir({ calendario: c }: { calendario: CalendarioDocente }) {
   if (!grupos.length && !(Number(c.horas.porDefinir) > 0)) return null;
   return <div role="note" aria-label="Docencia sin horario definido" className="rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900 space-y-1">
     <p><strong>{horasTexto(c.horas.programadas)}</strong> programadas en el calendario · <strong>{horasTexto(c.horas.porDefinir)}</strong> asignadas sin horario. Las dos consumen el tope.</p>
-    {!!grupos.length && <ul className="list-disc pl-5 text-xs">{grupos.map(g => <li key={g.idGrupo}>{g.asignatura} · Grupo {g.numeroGrupo ?? '—'} · {g.modalidad === 'distancia' ? 'A distancia' : 'Virtual'} · {horasTexto(g.horas)} · horario por definir</li>)}</ul>}
+    {!!grupos.length && <ul className="text-xs">{grupos.map(g => <li key={g.idGrupo}>{g.asignatura} · Grupo {g.numeroGrupo ?? '—'} · {g.modalidad === 'distancia' ? 'A distancia' : 'Virtual'} · {horasTexto(g.horas)} · horario por definir</li>)}</ul>}
   </div>;
 }
 
