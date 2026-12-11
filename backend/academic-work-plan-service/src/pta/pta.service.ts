@@ -13,6 +13,7 @@ import { TerritorialEntity } from './entities/territorial.entity';
 import { SedeEntity } from './entities/sede.entity';
 import { DocenteEntity } from './entities/docente.entity';
 import { resolveDedicacionDisplay } from './banco-docentes/rund-dedicacion';
+import { recordRundAccess, type RundAccessActor } from './banco-docentes/rund-access-audit';
 import { claseDesdeDedicacionYHoras, HORAS_PTA_PLANTA } from './banco-docentes/rund-clase-docente';
 import { PersonaEntity } from './entities/persona.entity';
 import { UsuarioEntity } from './entities/usuario.entity';
@@ -1164,7 +1165,7 @@ export class PtaService {
     return exists;
   }
 
-  private async fetchAuthDocenteInfo(docenteKey: string, options?: { adminEdit?: boolean }): Promise<{ personId: string, email: string | null, fullName: string }> {
+  private async fetchAuthDocenteInfo(docenteKey: string, options?: { adminEdit?: boolean; ownUser?: boolean }): Promise<{ personId: string, email: string | null, fullName: string }> {
     const key = coalesceString(docenteKey);
     if (!key) throw new BadRequestException('docente_id es requerido');
 
@@ -1211,7 +1212,7 @@ export class PtaService {
       FROM auth.personas p
       JOIN auth."user" u ON ${joinUserPersonas}
       ${roleFilter}
-      WHERE (${keyPredicates.join(' OR ')})
+      WHERE ${options?.ownUser ? 'u.id_user::text = $1 AND COALESCE(u.is_active, true)' : `(${keyPredicates.join(' OR ')})`}
       LIMIT 1
     `;
 
@@ -11657,7 +11658,17 @@ export class PtaService {
     return { resumen, resultados, ptasActualizados };
   }
 
-  async getRUNDDocente(docenteId: string) {
+  async getRUNDDocente(docenteId: string, ownUserId?: string) {
+    let ownPersonId: string | undefined;
+    if (ownUserId) {
+      try {
+        const ownProfile = await this.fetchAuthDocenteInfo(ownUserId, { ownUser: true });
+        ownPersonId = ownProfile.personId;
+      } catch (error) {
+        if (!(error instanceof BadRequestException)) throw error;
+        throw new ForbiddenException('El docente solo puede consultar su propio perfil RUND.');
+      }
+    }
     let docente = await this.docenteRepo.findOne({
       where: [{ id: docenteId }, { personaId: docenteId }]
     });
@@ -11677,6 +11688,10 @@ export class PtaService {
 
     if (!docente) {
       throw new NotFoundException(`Docente ${docenteId} no encontrado`);
+    }
+
+    if (ownPersonId && docente.personaId !== ownPersonId) {
+      throw new ForbiddenException('El docente solo puede consultar su propio perfil RUND.');
     }
 
     const valRows = await this.ptaRepo.manager.query(
@@ -11747,6 +11762,10 @@ export class PtaService {
         observacion: r.observacion
       }))
     };
+  }
+
+  async auditRundValidation(actor: RundAccessActor, endpoint: string, docenteId: string, fields: readonly string[]) {
+    await recordRundAccess(this.ptaRepo, { ...actor, endpoint, docenteIds: [docenteId], fields });
   }
 
   async syncRUNDDocuments(docenteId: string, documentos: any[]) {

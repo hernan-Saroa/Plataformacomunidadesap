@@ -1030,10 +1030,10 @@ export function CarpetaDigitalSharedView({
         const bloquesRes = await apiClient.get<any>(`/pta/api/v1/pta/banco-docentes/${data.docenteId}/bloques?_t=${Date.now()}`);
         const bloquesData = bloquesRes?.data || bloquesRes;
         const bloquesArr = Array.isArray(bloquesData) ? bloquesData : [];
-        console.log('📂 CarpetaDigital fetchRundData - docenteId:', data.docenteId, 'bloques:', bloquesArr.length, 'estructura:', bloquesArr.map((b: any) => ({ bloque: b.bloque, estado: b.estado, soportesCount: b.soportes?.length ?? 'NO_SOPORTES', soportes: b.soportes?.slice(0, 2) })));
         setRundBloques(bloquesArr);
 
-        const auditRes = await apiClient.get<any>(`/pta/api/v1/pta/banco-docentes/${data.docenteId}/auditoria`);
+        const auditRes = await apiClient.get<any>(`/pta/api/v1/pta/banco-docentes/${data.docenteId}/auditoria`, undefined,
+          { skipErrorToast: true, retries: 0 }).catch(() => null);
         const auditData = Array.isArray(auditRes?.data) ? auditRes.data : Array.isArray(auditRes) ? auditRes : [];
         setRundAuditLog(auditData);
       } else {

@@ -10,7 +10,7 @@ import { apiClient } from '../../../../shell/src/services/api';
 import { PTA_MANAGE_DOCUMENT_TRACKING_PERMISSION, PTA_BULK_APPROVAL_GROUPS, PTA_COMPONENT_KEYS,
   REVIEW_SUBSECCIONES_BY_COMPONENT } from './shared/ptaComponentPermissions';
 
-const sync = vi.hoisted(() => ({ options: null as any, lastSyncTime: 'sync', updatedPta: null as any, isSuperUser: false, rol: 'jefatura', allowedPermissions: null as Set<string> | null, visibleViews: null as Set<string> | null, permissions: {
+const sync = vi.hoisted(() => ({ options: null as any, lastSyncTime: 'sync', updatedPta: null as any, isSuperUser: false, rol: 'jefatura', allowedPermissions: null as Set<string> | null, visibleViews: null as Set<string> | null, rundSession: undefined as { permisos: string[] } | undefined, permissions: {
   nivelAprobacion: 1, puedeAprobar: true, puedeRevisar: false, componentesAprobables: [] as string[], componentesRevisables: [] as string[], filtroTerritorial: undefined as string[] | undefined,
 } }));
 vi.mock('../../hooks/usePTARealtimeSync', () => ({
@@ -25,7 +25,7 @@ vi.mock('./PermisosPTAContext', () => ({
     puede: (permission: string) => sync.allowedPermissions?.has(permission) ?? true,
   }),
 }));
-vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ isSuperUser: sync.isSuperUser }) }));
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ isSuperUser: sync.isSuperUser, session: sync.rundSession }) }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock('../esap/NotificationsContext', () => ({ useNotifications: () => ({ addNotification: vi.fn() }) }));
 vi.mock('../../../../shell/src/services/api', () => ({
@@ -76,6 +76,7 @@ beforeEach(() => {
   sync.rol = 'jefatura';
   sync.allowedPermissions = null;
   sync.visibleViews = null;
+  sync.rundSession = undefined;
   sync.permissions.filtroTerritorial = undefined;
   sync.permissions.puedeAprobar = true;
   sync.permissions.puedeRevisar = false;
@@ -89,13 +90,17 @@ beforeEach(() => {
 });
 
 describe('acceso exclusivo a Configuración desde el módulo', () => {
-  it('abre Banco de Docentes con su acceso independiente, sin habilitar Gestión o Seguimiento', async () => {
-    sync.visibleViews = new Set(['banco_docentes']);
-    sync.permissions.puedeAprobar = false;
-    render(<PtaBackofficeModule initialView="banco_docentes" />);
+  it('abre Banco de Docentes con permiso RUND y lo cierra al quedar solo permisos generales PTA', async () => {
+    sync.rundSession = { permisos: ['banco-docentes.rund.view'] };
+    const mounted = render(<PtaBackofficeModule initialView="banco_docentes" />);
     expect(await screen.findByText('Banco de Docentes independiente')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Gestión' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Seguimiento' })).toBeNull();
+    sync.rundSession = { permisos: ['pta.backoffice.banco_docentes'] };
+    mounted.rerender(<PtaBackofficeModule initialView="banco_docentes" />);
+    expect(screen.getByRole('alert').textContent).toMatch(/permiso.*RUND/);
+    expect(screen.queryByText('Banco de Docentes independiente')).toBeNull();
+    expect(getAllPTAs).not.toHaveBeenCalled();
   });
   it('oculta el contenido anterior al retirar todas las vistas autorizadas', async () => {
     const mounted = render(<PtaBackofficeModule />);

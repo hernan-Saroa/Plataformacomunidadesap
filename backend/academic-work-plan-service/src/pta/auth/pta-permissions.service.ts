@@ -91,7 +91,8 @@ export class PtaPermissionsService {
            JOIN auth.role r ON r.id = ur.id_rol AND COALESCE(r.is_active, true) = true
            LEFT JOIN auth.role_permissions rp ON rp.id_rol = r.id AND COALESCE(rp.is_active, true) = true
            LEFT JOIN auth.permission p ON p.id_permission = rp.id_permission
-             AND COALESCE(p.is_active, true) = true AND p.code LIKE 'pta.%'
+             AND COALESCE(p.is_active, true) = true
+             AND (p.code LIKE 'pta.%' OR p.code LIKE 'banco-docentes.rund.%')
           WHERE u.id_user::text = $1 AND COALESCE(u.is_active, true) = true`,
         [userId],
       );

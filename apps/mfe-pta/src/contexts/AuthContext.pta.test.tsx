@@ -47,30 +47,39 @@ describe('roles vigentes de PTA en la interfaz', () => {
     expect((await screen.findByRole('textbox', { name: 'Observaciones sin guardar' }) as HTMLInputElement).value)
       .toBe('Observación pendiente');
   });
-  it('sustituye permisos antiguos por los roles vigentes y conserva permisos ajenos a PTA', async () => {
+  it('sustituye permisos antiguos de PTA y RUND por los permisos vigentes', async () => {
     vi.mocked(getPTACurrentRoleAccess).mockResolvedValue(response([tracking, review]));
     render(view());
     expect(screen.queryByText('Seguimiento habilitado')).toBeNull();
     expect(await screen.findByText('Seguimiento habilitado')).toBeTruthy();
     expect(screen.getByText('Revisión habilitada')).toBeTruthy();
     expect(screen.queryByText('Aprobación habilitada')).toBeNull();
-    expect(screen.getByText('RUND conservado')).toBeTruthy();
+    expect(screen.queryByText('RUND conservado')).toBeNull();
+    expect(screen.queryByText('Banco habilitado')).toBeNull();
   });
 
   it('aplica la suma de roles y retira sus permisos al regresar a la aplicación', async () => {
-    vi.mocked(getPTACurrentRoleAccess).mockResolvedValueOnce(response([tracking, review, 'pta.approve.investigacion']))
+    vi.mocked(getPTACurrentRoleAccess).mockResolvedValueOnce(response([tracking, review, 'pta.approve.investigacion', 'banco-docentes.rund.revision']))
       .mockResolvedValueOnce(response([]));
     render(view());
     await screen.findByText('Seguimiento habilitado');
     expect(screen.getByText('Revisión habilitada')).toBeTruthy();
     expect(screen.getByText('Aprobación habilitada')).toBeTruthy();
+    expect(screen.getByText('Banco habilitado')).toBeTruthy();
     act(() => window.dispatchEvent(new Event('focus')));
     await waitFor(() => expect(screen.queryByText('Seguimiento habilitado')).toBeNull());
     expect(screen.queryByText('Revisión habilitada')).toBeNull();
     expect(screen.queryByText('Aprobación habilitada')).toBeNull();
     expect(screen.queryByText('Gestión habilitada')).toBeNull();
     expect(screen.queryByText('Tablero habilitado')).toBeNull();
-    expect(screen.getByText('Banco habilitado')).toBeTruthy();
+    expect(screen.queryByText('Banco habilitado')).toBeNull();
+  });
+
+  it.each(['*', 'pta.backoffice.banco_docentes'])('el permiso general %s no abre RUND', async code => {
+    vi.mocked(getPTACurrentRoleAccess).mockResolvedValue(response([code]));
+    render(view());
+    await screen.findByRole('button', { name: 'Consultar acceso' });
+    expect(screen.queryByText('Banco habilitado')).toBeNull();
   });
 
   it('retirar el último rol no recupera pantallas por un nombre antiguo de administrador', async () => {
