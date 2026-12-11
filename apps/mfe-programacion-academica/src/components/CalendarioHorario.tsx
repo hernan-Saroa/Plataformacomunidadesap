@@ -77,6 +77,22 @@ export function CalendarioHorario(props: Props | { soloLectura: true; calendario
     : <CalendarioGrupoEditable {...props} />;
 }
 
+const horasTexto = (h: number | null | undefined) => (h == null ? 'no disponibles' : `${h} h`);
+
+/**
+ * EFDS-2517 — Docencia asignada sin horario: consume el tope, pero no se dibuja en la rejilla
+ * porque todavía no tiene sesiones. Sin esto las horas del calendario no cuadraban con el tope.
+ */
+function HorasPorDefinir({ calendario: c }: { calendario: CalendarioDocente }) {
+  const grupos = c.gruposPorDefinir ?? [];
+  // `porDefinir` puede venir de un nivel que no se ve: se muestran las horas, sin el grupo.
+  if (!grupos.length && !(Number(c.horas.porDefinir) > 0)) return null;
+  return <div role="note" aria-label="Docencia sin horario definido" className="rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-900 space-y-1">
+    <p><strong>{horasTexto(c.horas.programadas)}</strong> programadas en el calendario · <strong>{horasTexto(c.horas.porDefinir)}</strong> asignadas sin horario. Las dos consumen el tope.</p>
+    {!!grupos.length && <ul className="list-disc pl-5 text-xs">{grupos.map(g => <li key={g.idGrupo}>{g.asignatura} · Grupo {g.numeroGrupo ?? '—'} · {g.modalidad === 'distancia' ? 'A distancia' : 'Virtual'} · {horasTexto(g.horas)} · horario por definir</li>)}</ul>}
+  </div>;
+}
+
 function CalendarioConsulta({ calendario: c }: { calendario: CalendarioDocente }) {
   const [expandido, setExpandido] = useState(true);
   const contenidoId = useId();
@@ -89,6 +105,7 @@ function CalendarioConsulta({ calendario: c }: { calendario: CalendarioDocente }
     <p>{c.docente.vinculacion?.texto ?? 'Vinculación no disponible'} · Horas: {c.horas.total === null ? 'No disponibles' : c.horas.total} · Tope: {c.horas.tope ?? 'No aplica'}</p>
     <div id={contenidoId} hidden={!expandido}>
     {c.horas.total !== null && c.horas.tope !== null && c.horas.total > c.horas.tope && <p className="text-red-700">Las horas superan el tope del docente.</p>}
+    <HorasPorDefinir calendario={c} />
     {!c.franjas.length && <p>No hay franjas en este periodo.</p>}
     <div className="overflow-x-auto"><div style={{ display: 'grid', gridTemplateColumns: '56px repeat(7, minmax(130px, 1fr))', minWidth: 966 }}>
       <div />{DIAS.map(d => <h4 key={d.valor} className="text-center font-semibold p-2">{d.corto}</h4>)}

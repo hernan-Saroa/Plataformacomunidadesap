@@ -56,6 +56,16 @@ export interface HorasEnGrupo {
   avisos: string[];
 }
 
+/** Grupo `g` virtual o a distancia que todavía no tiene horario: el docente lo define (063). */
+export const SQL_GRUPO_SIN_HORARIO =
+  `g.modalidad IN (${SQL_MODALIDADES_SIN_AULA})
+          AND NOT EXISTS (SELECT 1 FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo)`;
+
+/** Horas que un grupo sin horario le reserva al docente: las del plan. La MISMA regla del tope y de las vistas (EFDS-2517). */
+export function horasPorDefinir(calculo: CalculoHoras): number {
+  return redondear(Number(calculo.horasImpacto ?? 0));
+}
+
 /**
  * Docencia del profesor — EFDS-2306, con las sesiones reales de EFDS-2347.
  *
@@ -154,8 +164,7 @@ export class DocenciaService {
          JOIN academic_work_plan.asignatura a      ON a.id = g.id_asignatura
          LEFT JOIN academic_work_plan.periodo_academico pa ON pa.id = g.id_periodo_academico
          LEFT JOIN "academic-schedule".periodo_programacion pp ON pp.id_periodo = g.id_periodo
-        WHERE ad.id_docente = $1 AND g.modalidad IN (${SQL_MODALIDADES_SIN_AULA})
-          AND NOT EXISTS (SELECT 1 FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo)
+        WHERE ad.id_docente = $1 AND ${SQL_GRUPO_SIN_HORARIO}
           AND ($2::uuid IS NULL OR g.id_grupo <> $2::uuid)
           AND ${sqlPeriodoNoCerrado()}
           ${periodo ? `AND ${condicionPeriodoGrupo('g', periodo, 3)}` : ''}`,
@@ -180,7 +189,7 @@ export class DocenciaService {
       if (!calculos.has(g.codigoAsignatura)) {
         calculos.set(g.codigoAsignatura, await this.contrato.calcularImpacto(g.codigoAsignatura, vinculacion, token));
       }
-      const horasPlan = redondear(Number(calculos.get(g.codigoAsignatura)!.horasImpacto ?? 0));
+      const horasPlan = horasPorDefinir(calculos.get(g.codigoAsignatura)!);
       resultado.push({
         ...g, horas: horasPlan, horasGrupo: horasPlan, fraccion: 1, horasPlan, base: 'plan',
         descontadas: { festivos: 0, recesos: 0 },
