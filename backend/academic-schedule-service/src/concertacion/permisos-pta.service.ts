@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import type { EjecutorSql } from '../horarios/choque.js';
 
 /**
  * Permisos y alcance territorial de quien decide la concertación — EFDS-2315.
@@ -67,8 +68,8 @@ export class PermisosPtaService {
   }
 
   /** Seccionales de la persona de la cuenta y de su sede (`resolvePersonalScopeForUser`). */
-  async seccionalesDeUsuario(idUser: string): Promise<string[]> {
-    const filas: Array<{ id: string | null }> = await this.dataSource.query(
+  async seccionalesDeUsuario(idUser: string, q: EjecutorSql = this.dataSource): Promise<string[]> {
+    const filas: Array<{ id: string | null }> = await q.query(
       `SELECT COALESCE(p.id_seccional, s.id_seccional)::text AS id
          FROM auth."user" u
          JOIN auth.personas p ON p.id_person = u.id_person
@@ -79,10 +80,10 @@ export class PermisosPtaService {
   }
 
   /** Nombres de seccionales por id (`resolveNombrePorSeccionalId`). */
-  async nombresDeSeccionales(ids: readonly string[]): Promise<Map<string, string>> {
+  async nombresDeSeccionales(ids: readonly string[], q: EjecutorSql = this.dataSource): Promise<Map<string, string>> {
     const unicos = [...new Set(ids.filter(Boolean))];
     if (!unicos.length) return new Map();
-    const filas: Array<{ id: string; nombre: string | null }> = await this.dataSource.query(
+    const filas: Array<{ id: string; nombre: string | null }> = await q.query(
       `SELECT id_seccional::text AS id, nom_seccional AS nombre FROM auth.seccionales WHERE id_seccional::text = ANY($1::text[])`,
       [unicos]);
     return new Map(filas.map((f) => [f.id, String(f.nombre ?? f.id)]));

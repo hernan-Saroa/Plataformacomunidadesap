@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import type { EjecutorSql } from '../horarios/choque.js';
 
 import { ofertasCetapPorId } from '../grupos/oferta-cetap.js';
 
@@ -17,14 +18,14 @@ export class TerritorialService {
   constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
 
   /** Territorial (auth.seccionales.id_seccional) de cada grupo; null = sin oferta o sin cruce. */
-  async territorialesDeGrupos(idsGrupo: readonly string[]): Promise<Map<string, string | null>> {
+  async territorialesDeGrupos(idsGrupo: readonly string[], q: EjecutorSql = this.dataSource): Promise<Map<string, string | null>> {
     const resultado = new Map<string, string | null>(idsGrupo.map((id) => [id, null]));
     if (!idsGrupo.length) return resultado;
-    const grupos: Array<{ id: string; oferta: string | null }> = await this.dataSource.query(
+    const grupos: Array<{ id: string; oferta: string | null }> = await q.query(
       `SELECT id_grupo::text AS id, id_oferta_cetap::text AS oferta
          FROM "academic-schedule".grupo WHERE id_grupo = ANY($1::uuid[])`,
       [idsGrupo]);
-    const ofertas = await ofertasCetapPorId(this.dataSource, grupos.map((g) => g.oferta).filter((x): x is string => !!x));
+    const ofertas = await ofertasCetapPorId(q, grupos.map((g) => g.oferta).filter((x): x is string => !!x));
     for (const g of grupos) resultado.set(g.id, (g.oferta && ofertas.get(g.oferta)?.territorial.idSeccional) || null);
     return resultado;
   }

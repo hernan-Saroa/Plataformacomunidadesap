@@ -436,10 +436,12 @@ export class HorariosService {
       throw new ConflictException({ statusCode: 409, code: 'LOTE_CON_CONFLICTOS', message: 'Algún día tiene conflicto: no se creó ninguna sesión.', ...previa });
     }
     const dias = this.diasDelLote(dto);
+    // Se valida ANTES de abrir la transacción: la validación usa su propia conexión (EFDS-2515).
+    const validadas: CrearSesionDto[] = [];
+    for (const dia of dias) validadas.push(await this.validarSesion({ ...dto, diaSemana: dia }));
     const creadas = await this.franjaRepo.manager.transaction(async (m) => {
       const filas: FranjaHorariaEntity[] = [];
-      for (const dia of dias) {
-        const v = await this.validarSesion({ ...dto, diaSemana: dia });
+      for (const v of validadas) {
         filas.push((await m.query(
           `INSERT INTO "academic-schedule".franja_horaria (id_grupo, dia_semana, hora_inicio, hora_fin, tipo_sesion, jornada, sede_codigo, aula_codigo, estado)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PROGRAMADO') RETURNING *`,

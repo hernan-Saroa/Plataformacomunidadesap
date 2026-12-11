@@ -83,6 +83,9 @@ export function GruposAsignados({ idPeriodo, codigoPeriodo, concertacionHabilita
     return [...porId.values()].sort((a, b) => a.asignatura.localeCompare(b.asignatura, 'es'));
   }, [cal]);
 
+  // EFDS-2517: asignados sin horario; desaparecen de aquí en cuanto tienen una franja.
+  const porDefinir = cal?.gruposPorDefinir ?? [];
+
   if (error) return <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-xs text-red-700">{error}</div>;
   if (!cal) {
     return <div className="flex items-center gap-2 text-xs text-slate-500 p-3"><Loader2 className="w-4 h-4 animate-spin" /> Cargando tus grupos…</div>;
@@ -93,13 +96,34 @@ export function GruposAsignados({ idPeriodo, codigoPeriodo, concertacionHabilita
       <CalendarioHorario soloLectura calendario={cal} />
       <div className="flex items-center justify-between">
         <h4 className="font-bold text-slate-800 text-sm">
-          Mis grupos asignados · {codigoPeriodo ?? cal.periodo.codigo} ({grupos.length})
+          Mis grupos asignados · {codigoPeriodo ?? cal.periodo.codigo} ({grupos.length + porDefinir.length})
         </h4>
         {cal.horas.total != null && (
           <span className="text-xs text-slate-600"><strong className="text-slate-800">{cal.horas.total} h</strong> en el periodo</span>
         )}
       </div>
-      {grupos.length === 0 ? (
+      {porDefinir.map((g) => (
+        <article key={g.idGrupo} className="p-3 rounded-xl border border-violet-200 bg-white flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-slate-800 flex items-center gap-1.5">
+              <BookOpen className="w-4 h-4 text-violet-700 shrink-0" />
+              <span className="truncate">{g.asignatura}</span>
+              <span className="text-[10px] font-mono text-slate-400">{g.codigoAsignatura}</span>
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {g.programa || 'Programa'}{g.numeroGrupo != null ? ` · Grupo ${g.numeroGrupo}` : ''}
+              {' · '}Clases del {fecha(g.cicloInicio)} al {fecha(g.cicloFin)}
+            </p>
+          </div>
+          <div className="shrink-0 text-right space-y-1">
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold bg-violet-50 text-violet-700 border-violet-200">
+              <Clock className="w-3 h-3" />{g.modalidad === 'distancia' ? 'A distancia' : 'Virtual'} · horario por definir
+            </span>
+            <p className="text-xs text-slate-700">{g.horas != null ? <><strong>{g.horas} h</strong> asignadas</> : 'Horas por calcular'}</p>
+          </div>
+        </article>
+      ))}
+      {grupos.length === 0 ? (porDefinir.length > 0 ? null :
         <p className="text-xs text-slate-400 p-3">Aún no tienes grupos asignados en este periodo.</p>
       ) : grupos.map((g) => {
         const estado = g.estados.has('DEVUELTA') ? 'DEVUELTA' : g.estados.has('TOMADA') ? 'TOMADA' : g.estados.has('APROBADA') ? 'APROBADA' : '';
