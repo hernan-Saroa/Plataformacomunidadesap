@@ -19,6 +19,7 @@ import {
   EstadoDocumentos,
   EstadoDocumentosActividad,
   DocumentoRequeridoConfig,
+  CategoriaDocumento,
   DatosDocumentoRequerido,
   EstadoMipyme,
   EstadoComite,
@@ -2009,10 +2010,13 @@ export const contratacionService = {
     numeral: string,
     archivo: File,
     codigo?: string,
+    /** `YYYY-MM-DD`; la pide el servidor si el documento controla vigencia (169). */
+    fechaExpedicion?: string,
   ) => {
     const cuerpo = new FormData();
     cuerpo.append('file', archivo);
     if (codigo) cuerpo.append('codigo', codigo);
+    if (fechaExpedicion) cuerpo.append('fechaExpedicion', fechaExpedicion);
 
     return pedir<{ id: string; nombre: string }>(
       `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/documentos`,
@@ -2028,6 +2032,20 @@ export const contratacionService = {
     pedir<{ anulado: boolean }>(
       `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/documentos/${entregaId}/anular`,
       { method: 'POST', body: '{}' },
+    ),
+
+  /** Marca un documento opcional «No aplica», con su justificación (169). */
+  marcarNoAplica: (procesoId: string, numeral: string, codigo: string, justificacion: string) =>
+    pedir<{ id: string }>(
+      `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/documentos/no-aplica/${encodeURIComponent(codigo)}`,
+      { method: 'POST', body: JSON.stringify({ justificacion }) },
+    ),
+
+  /** Quita el «No aplica»: la marca se anula y queda la traza (169). */
+  quitarNoAplica: (procesoId: string, numeral: string, codigo: string) =>
+    pedir<{ quitado: boolean }>(
+      `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/documentos/no-aplica/${encodeURIComponent(codigo)}`,
+      { method: 'DELETE' },
     ),
 
   /** Retira un anexo adicional de la actividad; la traza queda. */
@@ -3038,6 +3056,44 @@ export const contratacionService = {
       method: 'PUT',
       body: JSON.stringify(datos),
     }),
+
+  /** Las categorías de documentos (168), activas y retiradas: las carpetas del .ZIP. */
+  categoriasDocumento: () => pedir<CategoriaDocumento[]>('/configuracion/categorias-documento'),
+
+  crearCategoriaDocumento: (datos: { nombre: string; orden?: number }) =>
+    pedir<CategoriaDocumento>('/configuracion/categorias-documento', {
+      method: 'POST',
+      body: JSON.stringify(datos),
+    }),
+
+  /** Renombra, reordena o retira una categoría. */
+  actualizarCategoriaDocumento: (id: string, datos: { nombre?: string; orden?: number; activa?: boolean }) =>
+    pedir<CategoriaDocumento>(`/configuracion/categorias-documento/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(datos),
+    }),
+
+  /**
+   * Todos los documentos vigentes del expediente en un .ZIP, por categoría
+   * (168). Con `numeral`, solo los de esa actividad. Por `fetch` con la cookie,
+   * como el resto de descargas, y se entrega con el nombre que manda el servidor.
+   */
+  descargarExpedienteZip: async (procesoId: string, numeral?: string): Promise<{ blob: Blob; nombre: string }> => {
+    const consulta = numeral ? `?numeral=${encodeURIComponent(numeral)}` : '';
+    const res = await fetch(`${getApiGatewayBaseUrl()}${SERVICE_PREFIX}/procesos/${procesoId}/expediente/zip${consulta}`, {
+      credentials: 'include',
+    });
+    if (res.status === 401) throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
+    if (!res.ok) {
+      const cuerpo = await res.json().catch(() => ({}));
+      throw new Error(cuerpo?.message ?? `No se pudo armar el .ZIP (error ${res.status})`);
+    }
+    const disposicion = res.headers.get('Content-Disposition') ?? '';
+    const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(disposicion)?.[1];
+    const plano = /filename="([^"]+)"/i.exec(disposicion)?.[1];
+    const nombre = utf8 ? decodeURIComponent(utf8) : (plano ?? 'expediente.zip');
+    return { blob: await res.blob(), nombre };
+  },
 
   /** Pide el mismo documento, con su plantilla y su alcance, en otra actividad. */
   copiarDocumentoRequerido: (id: string, numeral: string) =>

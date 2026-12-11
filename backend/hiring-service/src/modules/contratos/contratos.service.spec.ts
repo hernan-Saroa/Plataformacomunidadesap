@@ -56,6 +56,15 @@ describe('contradiceElActo', () => {
     ).toMatch(/supera el adjudicado/);
   });
 
+  it('sin acto ni valor que lo fije (Persona Natural sin valor estimado) no pone tope ni contratista', () => {
+    const estudio: AdjudicacionVigente = {
+      fuente: 'el estudio previo',
+      valor: null,
+      contratista: { nombre: '', documento: null, tipo: null },
+    };
+    expect(contradiceElActo({ valor: 50_000_000, contratistaDocumento: '1020304050' }, estudio)).toBeNull();
+  });
+
   it('rechaza el contrato con otro contratista', () => {
     expect(contradiceElActo({ valor: 37_248_000, contratistaDocumento: '3213' }, ACTO)).toMatch(
       /no es a quien se adjudicó/,

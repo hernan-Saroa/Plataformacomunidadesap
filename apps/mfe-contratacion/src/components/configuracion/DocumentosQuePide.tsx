@@ -15,8 +15,10 @@ import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
 import { SelectorMultiple } from './SelectorMultiple';
+import { CategoriasDeDocumentos, carpetaDe } from './CategoriasDeDocumentos';
 import {
   ActividadCatalogo,
+  CategoriaDocumento,
   DatosDocumentoRequerido,
   DocumentoRequeridoConfig,
   Modalidad,
@@ -47,6 +49,12 @@ interface Borrador {
   informativo: boolean;
   modalidades: string[];
   tipologias: string[];
+  /** Carpeta del .ZIP (168); vacío, sin categoría. */
+  categoriaId: string;
+  /** Vigencia (169): días desde la expedición y cómo se cuentan. */
+  controlaVigencia: boolean;
+  vigenciaDias: string;
+  vigenciaTipoDias: 'HABILES' | 'CALENDARIO';
 }
 
 const VACIO: Borrador = {
@@ -57,6 +65,10 @@ const VACIO: Borrador = {
   informativo: false,
   modalidades: [],
   tipologias: [],
+  categoriaId: '',
+  controlaVigencia: false,
+  vigenciaDias: '',
+  vigenciaTipoDias: 'CALENDARIO',
 };
 
 /**
@@ -118,6 +130,7 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
   const [plantillas, setPlantillas] = useState<PlantillaFormato[]>([]);
   const [actividades, setActividades] = useState<ActividadCatalogo[]>([]);
   const [tipologias, setTipologias] = useState<string[]>([]);
+  const [categorias, setCategorias] = useState<CategoriaDocumento[]>([]);
   const [cargando, setCargando] = useState(true);
   /** La fila que se edita, 'nueva' para el alta, o null si no hay formulario. */
   const [editando, setEditando] = useState<string | 'nueva' | null>(null);
@@ -129,6 +142,12 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
       .documentosRequeridos(numeral)
       .then(setFilas)
       .catch(() => setFilas([]));
+
+  const leerCategorias = () =>
+    contratacionService
+      .categoriasDocumento()
+      .then(setCategorias)
+      .catch(() => setCategorias([]));
 
   const leerPlantillas = () =>
     contratacionService
@@ -142,6 +161,7 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
     Promise.all([
       leer(),
       leerPlantillas(),
+      leerCategorias(),
       contratacionService
         .catalogoActividades()
         .then((etapas) => setActividades(etapas.flatMap((e) => e.actividades)))
@@ -218,6 +238,10 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
       informativo: b.informativo,
       modalidades: b.modalidades,
       tipologias: b.tipologias,
+      categoriaId: b.categoriaId || null,
+      controlaVigencia: !b.informativo && b.controlaVigencia,
+      vigenciaDias: !b.informativo && b.controlaVigencia ? Number(b.vigenciaDias) : null,
+      vigenciaTipoDias: !b.informativo && b.controlaVigencia ? b.vigenciaTipoDias : null,
     };
     setOcupado(id);
     try {
@@ -323,6 +347,8 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
         )}
       </div>
 
+      <CategoriasDeDocumentos categorias={categorias} onCambio={leerCategorias} />
+
       {sinObligatorios.length > 0 && (
         <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5">
           <p className="text-[12.5px] font-bold text-amber-800 m-0">
@@ -346,6 +372,7 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
           formatos={formatos}
           modalidades={modalidades}
           tipologias={tipologias}
+          categorias={categorias}
           ocupado={ocupado === 'nueva'}
           onCancelar={() => setEditando(null)}
           onGuardar={(b) => guardar('nueva', b)}
@@ -448,10 +475,15 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
                     informativo: fila.informativo,
                     modalidades: fila.modalidades,
                     tipologias: fila.tipologias,
+                    categoriaId: fila.categoriaId ?? '',
+                    controlaVigencia: !!fila.controlaVigencia,
+                    vigenciaDias: fila.vigenciaDias ? String(fila.vigenciaDias) : '',
+                    vigenciaTipoDias: fila.vigenciaTipoDias ?? 'CALENDARIO',
                   }}
                   formatos={formatos}
                   modalidades={modalidades}
                   tipologias={tipologias}
+                  categorias={categorias}
                   ocupado={ocupado === fila.id}
                   onCancelar={() => setEditando(null)}
                   onGuardar={(b) => guardar(fila.id, b)}
@@ -463,6 +495,7 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
                 key={fila.id}
                 fila={fila}
                 modalidades={modalidades}
+                categorias={categorias}
                 actividades={actividades}
                 numeral={numeral}
                 ocupada={ocupado === fila.id}
@@ -565,6 +598,7 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
 function Fila({
   fila,
   modalidades,
+  categorias,
   actividades,
   numeral,
   ocupada,
@@ -578,6 +612,7 @@ function Fila({
 }: {
   fila: DocumentoRequeridoConfig;
   modalidades: Modalidad[];
+  categorias: CategoriaDocumento[];
   actividades: ActividadCatalogo[];
   numeral: string;
   ocupada: boolean;
@@ -636,6 +671,13 @@ function Fila({
             {' · '}
             {alcance}
             {fila.tipologias.length > 0 && ` · Solo para ${fila.tipologias.join(' · ')}`}
+            {(() => {
+              const categoria = categorias.find((c) => c.id === fila.categoriaId);
+              return categoria ? ` · Carpeta ${carpetaDe(categoria)}` : ' · Sin categoría';
+            })()}
+            {fila.controlaVigencia &&
+              fila.vigenciaDias &&
+              ` · Vigencia ${fila.vigenciaDias} días ${fila.vigenciaTipoDias === 'HABILES' ? 'hábiles' : 'calendario'}`}
           </p>
         </div>
 
@@ -744,6 +786,7 @@ function Formulario({
   formatos,
   modalidades,
   tipologias,
+  categorias,
   ocupado,
   onCancelar,
   onGuardar,
@@ -753,6 +796,7 @@ function Formulario({
   formatos: PlantillaFormato[];
   modalidades: Modalidad[];
   tipologias: string[];
+  categorias: CategoriaDocumento[];
   ocupado: boolean;
   onCancelar: () => void;
   onGuardar: (b: Borrador) => void;
@@ -795,6 +839,8 @@ function Formulario({
       setSubiendo(false);
     }
   };
+
+  const vigenciaIncompleta = !b.informativo && b.controlaVigencia && !(Number(b.vigenciaDias) >= 1);
 
   return (
     <div className="rounded-lg border border-[#003DA5] bg-white px-3.5 py-3 space-y-3">
@@ -903,6 +949,68 @@ function Formulario({
         </div>
       </fieldset>
 
+      {!b.informativo && (
+        <label className="block">
+          <span className="text-[11px] font-semibold text-gray-600">Categoría (carpeta en la que va al descargar todo en .ZIP)</span>
+          <select
+            aria-label="Categoría"
+            className={CLASE_ENTRADA}
+            value={b.categoriaId}
+            onChange={(e) => setB({ ...b, categoriaId: e.target.value })}
+          >
+            <option value="">Sin categoría</option>
+            {categorias
+              .filter((c) => c.activa || c.id === b.categoriaId)
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {carpetaDe(c)}
+                  {c.activa ? '' : ' (retirada)'}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
+
+      {/* Vigencia (169): al cargarlo se pide la fecha de expedición y no se acepta vencido. */}
+      {!b.informativo && (
+        <div className="rounded-lg border border-gray-200 bg-white px-3 py-2 space-y-2">
+          <label className="flex items-center gap-2 text-xs font-semibold text-gray-700">
+            <input
+              type="checkbox"
+              checked={b.controlaVigencia}
+              onChange={(e) => setB({ ...b, controlaVigencia: e.target.checked })}
+            />
+            Controla vigencia
+            <span className="font-normal text-gray-500">
+              (al cargarlo se pide la fecha de expedición y no se acepta vencido)
+            </span>
+          </label>
+          {b.controlaVigencia && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-700">
+              <span>Vale</span>
+              <input
+                type="number"
+                min={1}
+                aria-label="Días de vigencia"
+                value={b.vigenciaDias}
+                onChange={(e) => setB({ ...b, vigenciaDias: e.target.value })}
+                className="w-20 rounded-md border border-gray-300 px-2 py-1 text-xs"
+              />
+              <select
+                aria-label="Tipo de días"
+                value={b.vigenciaTipoDias}
+                onChange={(e) => setB({ ...b, vigenciaTipoDias: e.target.value as 'HABILES' | 'CALENDARIO' })}
+                className="rounded-md border border-gray-300 px-2 py-1 text-xs"
+              >
+                <option value="CALENDARIO">días calendario</option>
+                <option value="HABILES">días hábiles</option>
+              </select>
+              <span>desde su expedición.</span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Selectores con buscador en vez de dos muros de casillas en fila
           (MEJ-002 de QA, 03/12). Sin ninguna elegida, aplica a todas. */}
       <SelectorMultiple
@@ -931,10 +1039,10 @@ function Formulario({
         >
           Cancelar
         </button>
-        <ConFaltantes falta={faltantes([!!b.nombre.trim(), 'Escribir el nombre del documento'], [!(b.informativo && !b.plantillaCodigo), 'Un documento de consulta necesita el archivo que se va a ofrecer'])}>
+        <ConFaltantes falta={faltantes([!!b.nombre.trim(), 'Escribir el nombre del documento'], [!(b.informativo && !b.plantillaCodigo), 'Un documento de consulta necesita el archivo que se va a ofrecer'], [!vigenciaIncompleta, 'Indicar cuántos días vale el documento'])}>
           <button
             type="button"
-            disabled={ocupado || !b.nombre.trim() || (b.informativo && !b.plantillaCodigo)}
+            disabled={ocupado || !b.nombre.trim() || (b.informativo && !b.plantillaCodigo) || vigenciaIncompleta}
             onClick={() => onGuardar(b)}
             className="rounded-lg bg-[#003DA5] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           >

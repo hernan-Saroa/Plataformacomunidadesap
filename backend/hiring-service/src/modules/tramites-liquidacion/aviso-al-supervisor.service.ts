@@ -14,6 +14,7 @@ export interface ContratoPorLiquidar {
   numero: string;
   radicado: string;
   causal: string | null;
+  modalidad: string | null;
   contratistaTipo: string | null;
   contratistaNombre: string | null;
   fechaInicio: string | null;
@@ -73,7 +74,7 @@ export class AvisoAlSupervisorService {
     const detalle: { contrato: string; numero: number }[] = [];
     for (const c of contratos) {
       // Los PSPAG se cierran, no se liquidan (151).
-      if (claseDelContrato(c.causal, c.contratistaTipo) !== 'LIQUIDACION') continue;
+      if (claseDelContrato(c.causal, c.contratistaTipo, c.modalidad) !== 'LIQUIDACION') continue;
       const termino = c.terminacionAnticipada ?? finDelPlazo(c.fechaInicio, c.plazoDias, c.plazoFechaFin);
       if (!termino) continue;
       const aviso = avisoQueToca(termino, hoy, cada, hasta);
@@ -107,7 +108,7 @@ export class AvisoAlSupervisorService {
    */
   private porLiquidar(): Promise<ContratoPorLiquidar[]> {
     return this.dataSource.query(
-      `SELECT c.id::text AS "contratoId", c.numero, p.radicado, p.causal,
+      `SELECT c.id::text AS "contratoId", c.numero, p.radicado, p.causal, p.modalidad,
               c.contratista_tipo AS "contratistaTipo", c.contratista_nombre AS "contratistaNombre",
               to_char(ai.fecha_inicio, 'YYYY-MM-DD') AS "fechaInicio", c.plazo_dias AS "plazoDias",
               to_char(c.plazo_fecha_fin, 'YYYY-MM-DD') AS "plazoFechaFin",

@@ -26,6 +26,8 @@ import { CampoFormulario, TipoCampo } from '../../entities/campo-formulario.enti
 import { Documento } from '../../entities/documento.entity';
 import { DocumentoProceso } from '../../entities/documento-proceso.entity';
 import { DocumentoRequerido } from '../../entities/documento-requerido.entity';
+import { CategoriaDocumento } from '../../entities/categoria-documento.entity';
+import { CargaDelDocumento, entradasDelPaquete, nombreSeguro } from './paquete-expediente';
 import { Trazabilidad, AccionTraza } from '../../entities/trazabilidad.entity';
 import { DecisionRevision, Revision } from '../../entities/revision.entity';
 import { Modalidad } from '../../entities/modalidad.entity';
@@ -1615,6 +1617,56 @@ export class EstudioPrevioService implements OnModuleInit {
         };
       }),
     };
+  }
+
+  /**
+   * Lo que va en el .ZIP del expediente (168, MEJ-014): cada archivo vigente,
+   * en la carpeta de la categoría de su requisito. Con `numeral`, solo los de
+   * esa actividad —la descarga desde la revisión—.
+   */
+  async paqueteDelExpediente(procesoId: string, numeral?: string | null) {
+    const proceso = await this.obtenerProceso(procesoId);
+    const expediente = proceso.expediente;
+    if (!expediente) throw new NotFoundException('El proceso no tiene expediente, y debería tenerlo desde que se creó: avisa a quien administra la plataforma');
+
+    const [documentos, cargas, actividades] = await Promise.all([
+      this.dataSource.getRepository(Documento).find({ where: { expedienteId: expediente.id }, order: { createdAt: 'ASC' } }),
+      this.dataSource.getRepository(DocumentoProceso).find({ where: { procesoId } }),
+      this.dataSource.getRepository(Actividad).find(),
+    ]);
+
+    const porDocumento = new Map<string, CargaDelDocumento>(
+      cargas.map((c) => [c.documentoId, { numeral: c.numeral, codigo: c.codigo, sustituido: !!c.anuladoAt }]),
+    );
+    const requisitos = cargas.length
+      ? await this.dataSource.getRepository(DocumentoRequerido).find({
+          where: { codigo: In([...new Set(cargas.map((c) => c.codigo))]) },
+        })
+      : [];
+    const categorias = new Map(
+      (await this.dataSource.getRepository(CategoriaDocumento).find()).map((c) => [c.id, c]),
+    );
+    const categoriaDeRequisito = new Map(
+      requisitos.map((r) => [`${r.numeral}|${r.codigo}`, r.categoriaId ? (categorias.get(r.categoriaId) ?? null) : null]),
+    );
+
+    const entradas = entradasDelPaquete(
+      documentos,
+      porDocumento,
+      categoriaDeRequisito,
+      new Map(actividades.map((a) => [a.numeral, a.nombre])),
+      numeral,
+    );
+    if (!entradas.length) {
+      throw new NotFoundException(
+        numeral ? `La actividad ${numeral} no tiene documentos para descargar` : 'El expediente no tiene documentos para descargar',
+      );
+    }
+
+    const nombre = nombreSeguro(
+      `Expediente ${expediente.numeroExpediente ?? proceso.radicado ?? procesoId}${numeral ? ` - ${numeral}` : ''}.zip`,
+    );
+    return { nombre, entradas };
   }
 
   async registrarAdjunto(
