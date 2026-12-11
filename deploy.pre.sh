@@ -52,7 +52,7 @@ ENV_NETWORK_KEY="superapp-net-pre"
 ENV_CONTAINER_SUFFIX="-pre"
 export DOCKER_BUILDKIT="${DOCKER_BUILDKIT:-1}"
 export COMPOSE_DOCKER_CLI_BUILD="${COMPOSE_DOCKER_CLI_BUILD:-1}"
-FRONTEND_NGINX_CONTAINERS="${FRONTEND_NGINX_CONTAINERS:-superapp-frontend-pre}"
+SSL_PROXY_CONTAINER="${SSL_PROXY_CONTAINER:-nginx-ss-proxy}"
 FRONTEND_MFE_SERVICES=(
     frontend
     frontend-shell
@@ -159,6 +159,8 @@ compose_env_mfe() {
     FRONTEND_APP_DOCKERFILE="${FRONTEND_APP_DOCKERFILE:-Dockerfile.frontend.app}" \
     FRONTEND_NETWORK_KEY="$ENV_NETWORK_KEY" \
     FRONTEND_CONTAINER_SUFFIX="$ENV_CONTAINER_SUFFIX" \
+    FRONTEND_GATEWAY_BIND="${FRONTEND_GATEWAY_BIND:-127.0.0.1}" \
+    FRONTEND_GATEWAY_PORT="${FRONTEND_GATEWAY_PORT:-8080}" \
     FRONTEND_VITE_API_URL="${FRONTEND_VITE_API_URL:-$SERVER_URL_ENV/services}" \
     FRONTEND_VITE_ONLYOFFICE_URL="${FRONTEND_VITE_ONLYOFFICE_URL:-/onlyoffice}" \
     ESAP_BUILD_DATE="${ESAP_BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" \
@@ -173,32 +175,23 @@ compose_env_mfe_gateway_prebuilt() {
     FRONTEND_GATEWAY_DOCKERFILE="Dockerfile.frontend.gateway.prebuilt" compose_env_mfe "$@"
 }
 
-restart_frontend_nginx() {
-    local container
-    local restarted=0
-
-    for container in $FRONTEND_NGINX_CONTAINERS; do
-        if ! docker inspect "$container" >/dev/null 2>&1; then
-            continue
-        fi
-
-        if [ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" != "true" ]; then
-            echo -e "${YELLOW}Nginx frontend ${container} no está en ejecución. Omitiendo reinicio.${NC}"
-            continue
-        fi
-
-        echo -e "${YELLOW}Validando configuración Nginx frontend en ${container}...${NC}"
-        docker exec "$container" nginx -t
-
-        echo -e "${YELLOW}Reiniciando Nginx frontend ${container} para tomar cambios...${NC}"
-        docker restart "$container" >/dev/null
-        echo -e "${GREEN}Nginx frontend ${container} reiniciado${NC}"
-        restarted=1
-    done
-
-    if [ "$restarted" -eq 0 ]; then
-        echo -e "${YELLOW}No se encontró un Nginx frontend activo (${FRONTEND_NGINX_CONTAINERS}). Omitiendo reinicio.${NC}"
+restart_ssl_proxy() {
+    if ! docker inspect "$SSL_PROXY_CONTAINER" >/dev/null 2>&1; then
+        echo -e "${YELLOW}Proxy SSL ${SSL_PROXY_CONTAINER} no encontrado. Omitiendo reinicio.${NC}"
+        return 0
     fi
+
+    if [ "$(docker inspect -f '{{.State.Running}}' "$SSL_PROXY_CONTAINER" 2>/dev/null)" != "true" ]; then
+        echo -e "${YELLOW}Proxy SSL ${SSL_PROXY_CONTAINER} no está en ejecución. Omitiendo reinicio.${NC}"
+        return 0
+    fi
+
+    echo -e "${YELLOW}Validando configuración Nginx SSL en ${SSL_PROXY_CONTAINER}...${NC}"
+    docker exec "$SSL_PROXY_CONTAINER" nginx -t
+
+    echo -e "${YELLOW}Reiniciando proxy SSL ${SSL_PROXY_CONTAINER} para tomar cambios...${NC}"
+    docker restart "$SSL_PROXY_CONTAINER" >/dev/null
+    echo -e "${GREEN}Proxy SSL ${SSL_PROXY_CONTAINER} reiniciado${NC}"
 }
 
 cleanup_build_artifacts() {
@@ -518,7 +511,7 @@ cmd_rebuild_changed() {
         else
             compose_env_mfe up -d --no-deps "${frontend_services[@]}"
         fi
-        restart_frontend_nginx
+        restart_ssl_proxy
     fi
 
     if [ $run_migrations -eq 1 ]; then
@@ -591,7 +584,7 @@ usage() {
 cmd_up() {
     echo -e "${GREEN}Iniciando servicios PRE...${NC}"
     compose_env up -d
-    restart_frontend_nginx
+    restart_ssl_proxy
     echo -e "${GREEN}Servicios PRE iniciados exitosamente${NC}"
 
     # Esperar a que la base de datos esté lista
@@ -620,7 +613,7 @@ cmd_down() {
 cmd_restart() {
     echo -e "${YELLOW}Reiniciando servicios PRE...${NC}"
     compose_env restart
-    restart_frontend_nginx
+    restart_ssl_proxy
     echo -e "${GREEN}Servicios PRE reiniciados${NC}"
 }
 
@@ -637,7 +630,7 @@ cmd_rebuild() {
 
     # Publicar nueva versión una vez terminado el build.
     compose_env up -d
-    restart_frontend_nginx
+    restart_ssl_proxy
     # Ejecutar migraciones por microservicio y globales
     echo -e "${YELLOW}Ejecutando migraciones de base de datos por microservicio...${NC}"
     for svc in "${BACKEND_ENV_SERVICES[@]}"; do
@@ -693,7 +686,7 @@ cmd_rebuild_fresh() {
     echo -e "${YELLOW}Ejecutando migraciones globales...${NC}"
     cmd_db_migrate "global" || true
 
-    restart_frontend_nginx
+    restart_ssl_proxy
     echo -e "${GREEN}Reconstrucción fresca PRE completada sin borrar la DB.${NC}"
 }
 
@@ -737,7 +730,7 @@ cmd_rebuild_all_mfe() {
     done
     echo -e "${YELLOW}Ejecutando migraciones globales...${NC}"
     cmd_db_migrate "global" || true
-    restart_frontend_nginx
+    restart_ssl_proxy
     echo -e "${GREEN}App completa PRE publicada: microservicios + microfrontends.${NC}"
 }
 
@@ -747,7 +740,7 @@ cmd_rebuild_frontend() {
     ensure_docker_disk_space
     compose_env build frontend
     compose_env up -d --no-deps frontend
-    restart_frontend_nginx
+    restart_ssl_proxy
     echo -e "${GREEN}Frontend PRE reconstruido y reiniciado${NC}"
 }
 
@@ -800,7 +793,7 @@ cmd_up_mfe() {
     fi
     echo -e "${GREEN}Iniciando frontend desacoplado PRE...${NC}"
     compose_env_mfe up -d frontend frontend-shell frontend-mfe-estructura-org frontend-mfe-gestion-profesoral frontend-mfe-programas-academicos frontend-mfe-gestion-personas frontend-mfe-auditoria frontend-mfe-reportes frontend-mfe-registro-academico frontend-mfe-certificados-laborales frontend-mfe-firma-electronica frontend-mfe-control-interno frontend-mfe-control-disciplinario frontend-mfe-gestion-legal frontend-mfe-pta frontend-mfe-contratacion frontend-mfe-viaticos frontend-mfe-programacion-academica frontend-mfe-gestion-infraestructura frontend-mfe-chatbot
-    restart_frontend_nginx
+    restart_ssl_proxy
     echo -e "${GREEN}Frontend MFE PRE iniciado exitosamente${NC}"
 }
 
@@ -813,7 +806,7 @@ cmd_down_mfe() {
 cmd_restart_mfe() {
     echo -e "${YELLOW}Reiniciando frontend desacoplado PRE...${NC}"
     compose_env_mfe restart frontend frontend-shell frontend-mfe-estructura-org frontend-mfe-gestion-profesoral frontend-mfe-programas-academicos frontend-mfe-gestion-personas frontend-mfe-auditoria frontend-mfe-reportes frontend-mfe-registro-academico frontend-mfe-certificados-laborales frontend-mfe-firma-electronica frontend-mfe-control-interno frontend-mfe-control-disciplinario frontend-mfe-gestion-legal frontend-mfe-pta frontend-mfe-contratacion frontend-mfe-viaticos frontend-mfe-programacion-academica frontend-mfe-gestion-infraestructura frontend-mfe-chatbot
-    restart_frontend_nginx
+    restart_ssl_proxy
     echo -e "${GREEN}Frontend MFE PRE reiniciado${NC}"
 }
 
@@ -855,7 +848,7 @@ cmd_rebuild_mfe() {
     else
         compose_env_mfe up -d --no-deps "$resolved_service"
     fi
-    restart_frontend_nginx
+    restart_ssl_proxy
     echo -e "${GREEN}Servicio ${resolved_service} reconstruido y reiniciado${NC}"
 }
 
