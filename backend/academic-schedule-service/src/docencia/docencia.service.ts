@@ -6,6 +6,8 @@ import { ContratoClient, type CalculoHoras } from '../asignaciones/contrato-clie
 import { repartoPorDias, type FranjaReparto, type ReglaReparto } from './reparto.js';
 import { condicionPeriodoGrupo, parsearPeriodo, sqlPeriodoNoCerrado } from '../periodos/periodo-ref.js';
 import { SQL_MODALIDADES_SIN_AULA } from '../grupos/grupo.entity.js';
+import { dataSourceDe } from '../comun/en-transaccion.js';
+import type { EjecutorSql } from '../horarios/choque.js';
 
 /** Docencia de un docente en un grupo, derivada de las franjas. */
 export interface DocenciaGrupo {
@@ -77,6 +79,32 @@ export class DocenciaService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly contrato: ContratoClient,
   ) {}
+
+  /** El mismo servicio, por la conexión de una transacción abierta (EFDS-2515). */
+  en(q: EjecutorSql): DocenciaService {
+    return new DocenciaService(dataSourceDe(q), this.contrato);
+  }
+
+  /**
+   * Pide al contrato, ANTES de reservar una conexión, las horas que hará falta calcular para asignar
+   * el grupo: las de su asignatura y las de lo que el docente ya dicta en ese periodo. Quedan en la
+   * caché del contrato, así que la transacción no espera al PTA con la conexión tomada; si el PTA no
+   * responde, se falla aquí (503), sin bloquear a nadie.
+   */
+  async precalentar(idDocente: string, vinculacion: string | null, token: string | null, idGrupo: string): Promise<void> {
+    const filas: Array<{ codigo: string }> = await this.dataSource.query(
+      `SELECT DISTINCT a.codigo
+         FROM "academic-schedule".grupo objetivo
+         JOIN "academic-schedule".grupo g
+           ON COALESCE(g.id_periodo_academico::text, g.id_periodo::text) = COALESCE(objetivo.id_periodo_academico::text, objetivo.id_periodo::text)
+         JOIN academic_work_plan.asignatura a ON a.id = g.id_asignatura
+        WHERE objetivo.id_grupo = $1::uuid
+          AND (g.id_grupo = objetivo.id_grupo
+            OR EXISTS (SELECT 1 FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo AND f.id_docente = $2::uuid)
+            OR EXISTS (SELECT 1 FROM "academic-schedule".asignacion_docente ad WHERE ad.id_grupo = g.id_grupo AND ad.id_docente = $2::uuid))`,
+      [idGrupo, idDocente]);
+    for (const { codigo } of filas) await this.contrato.calcularImpacto(codigo, vinculacion, token);
+  }
 
   /**
    * Docencia del docente por grupo. `excluirGrupo` deja fuera un grupo (para

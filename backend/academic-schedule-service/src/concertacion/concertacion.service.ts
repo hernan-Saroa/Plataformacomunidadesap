@@ -382,11 +382,12 @@ export class ConcertacionService implements OnModuleInit {
   }
 
   /** Territorial de cada asignatura (grupo) concertada y la del usuario, como en el PTA. */
-  private async contexto(franjas: FilaConcertacion['franjas'], seccionalesUsuario: readonly string[]): Promise<ContextoTerritorial> {
-    const porGrupo = await this.territorial.territorialesDeGrupos([...new Set(franjas.map((f) => f.idGrupo))]);
+  /** `q`: la conexión de la transacción abierta, si la hay (EFDS-2515). */
+  private async contexto(franjas: FilaConcertacion['franjas'], seccionalesUsuario: readonly string[], q?: EntityManager): Promise<ContextoTerritorial> {
+    const porGrupo = await this.territorial.territorialesDeGrupos([...new Set(franjas.map((f) => f.idGrupo))], q);
     const territorialesAsignaturas = [...porGrupo.values()];
     const nombres = await this.permisosPta.nombresDeSeccionales(
-      [...seccionalesUsuario, ...territorialesAsignaturas.filter((t): t is string => !!t)]);
+      [...seccionalesUsuario, ...territorialesAsignaturas.filter((t): t is string => !!t)], q);
     return { seccionalesUsuario, territorialesAsignaturas, nombres };
   }
 
@@ -433,7 +434,7 @@ export class ConcertacionService implements OnModuleInit {
     await this.dataSource.transaction(async (m) => {
       const c = await this.cargar(m, id);
       if (c.estado !== 'ENVIADA') throw new ConflictException(`No se puede revisar: la concertación está ${c.estado}.`);
-      const ctx = await this.contexto(c.franjas, await this.permisosPta.seccionalesDeUsuario(idUser));
+      const ctx = await this.contexto(c.franjas, await this.permisosPta.seccionalesDeUsuario(idUser, m), m);
       if (!this.puede(permisos, c.nivel, ctx).revisar.includes(tipo as any)) {
         throw new ForbiddenException(`No tiene permiso para la revisión ${tipo} de ${c.nivel}.`);
       }
@@ -460,7 +461,7 @@ export class ConcertacionService implements OnModuleInit {
     await this.dataSource.transaction(async (m) => {
       const c = await this.cargar(m, id);
       if (!['ENVIADA', 'REVISADA'].includes(c.estado)) throw new ConflictException(`No se puede devolver: la concertación está ${c.estado}.`);
-      const ctx = await this.contexto(c.franjas, await this.permisosPta.seccionalesDeUsuario(idUser));
+      const ctx = await this.contexto(c.franjas, await this.permisosPta.seccionalesDeUsuario(idUser, m), m);
       if (!this.puede(permisos, c.nivel, ctx).devolver) throw new ForbiddenException(`No tiene permiso para decidir la docencia de ${c.nivel}.`);
       // Vuelve al PROGRAMADOR (EFDS-2374), no al docente: las franjas siguen TOMADA con
       // su docente y el programador decide qué cambia antes de reenviar.
@@ -477,7 +478,7 @@ export class ConcertacionService implements OnModuleInit {
     await this.dataSource.transaction(async (m) => {
       const c = await this.cargar(m, id);
       if (c.estado !== 'REVISADA') throw new ConflictException(`No se puede aprobar: la concertación está ${c.estado} (requiere las revisiones).`);
-      const ctx = await this.contexto(c.franjas, await this.permisosPta.seccionalesDeUsuario(idUser));
+      const ctx = await this.contexto(c.franjas, await this.permisosPta.seccionalesDeUsuario(idUser, m), m);
       if (!this.puede(permisos, c.nivel, ctx).aprobar) throw new ForbiddenException(`No tiene permiso para aprobar la docencia de ${c.nivel}.`);
 
       // Lo que se aprueba es lo que envió el programador: si las franjas cambiaron, no.
