@@ -69,9 +69,9 @@ export class AsignacionesController {
 
   /** GET /asignaciones/acumulado/:documento — consumo transversal por oferta y tope (RN-04/05/06). */
   @Get('acumulado/:documento')
-  async acumuladoDocente(@Req() req: Request, @Param('documento') documento: string) {
+  async acumuladoDocente(@Req() req: Request, @Param('documento') documento: string, @Query('grupo') idGrupo?: string) {
     await this.exigirConsulta(req);
-    return { success: true, data: await this.acumulado.consumo(documento, tokenDe(req)) };
+    return { success: true, data: await this.acumulado.consumo(documento, tokenDe(req), idGrupo) };
   }
 
   /**

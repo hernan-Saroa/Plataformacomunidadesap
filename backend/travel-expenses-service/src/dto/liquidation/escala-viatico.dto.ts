@@ -2,11 +2,19 @@ import {
   IsString,
   IsNumber,
   IsOptional,
-  IsBoolean,
+  IsDateString,
+  ValidateIf,
   Min,
   Max,
   Length,
 } from 'class-validator';
+import { Transform } from 'class-transformer';
+
+const normalizeOptionalDate = ({ value }: { value: any }) => {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  return String(value).trim().slice(0, 10);
+};
 
 export class CreateEscalaViaticoDto {
   @IsString()
@@ -17,6 +25,18 @@ export class CreateEscalaViaticoDto {
   @Min(2000)
   @Max(2100)
   anoVigencia: number;
+
+  @IsOptional()
+  @Transform(normalizeOptionalDate)
+  @ValidateIf((o) => o.vigenciaDesde !== null && o.vigenciaDesde !== undefined)
+  @IsDateString()
+  vigenciaDesde?: string | null;
+
+  @IsOptional()
+  @Transform(normalizeOptionalDate)
+  @ValidateIf((o) => o.vigenciaHasta !== null && o.vigenciaHasta !== undefined)
+  @IsDateString()
+  vigenciaHasta?: string | null;
 
   @IsNumber()
   @Min(0)
@@ -42,6 +62,18 @@ export class UpdateEscalaViaticoDto {
   @Min(2000)
   @Max(2100)
   anoVigencia?: number;
+
+  @IsOptional()
+  @Transform(normalizeOptionalDate)
+  @ValidateIf((o) => o.vigenciaDesde !== null && o.vigenciaDesde !== undefined)
+  @IsDateString()
+  vigenciaDesde?: string | null;
+
+  @IsOptional()
+  @Transform(normalizeOptionalDate)
+  @ValidateIf((o) => o.vigenciaHasta !== null && o.vigenciaHasta !== undefined)
+  @IsDateString()
+  vigenciaHasta?: string | null;
 
   @IsOptional()
   @IsNumber()

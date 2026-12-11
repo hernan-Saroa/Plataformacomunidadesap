@@ -187,6 +187,48 @@ describe('TravelExpensesService — Inmutabilidad del expediente consolidado', (
     expect(documentoRepo.save).toHaveBeenCalled();
   });
 
+  it('debe eliminar el CHECK heredado en documentos_soporte.tipo_documento y reintentar al subir FACTURA si Postgres retorna error 23514', async () => {
+    const solicitudRepo = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 'sol-001',
+        consecutivoUnico: 'COM-2026-0008',
+        estadoSolicitud: 'PENDIENTE',
+      }),
+    };
+    const checkError: any = new Error(
+      'new row for relation "documentos_soporte" violates check constraint "documentos_soporte_tipo_documento_check"',
+    );
+    checkError.code = '23514';
+
+    const documentoRepo = {
+      create: jest.fn().mockImplementation((ent) => ent),
+      save: jest
+        .fn()
+        .mockRejectedValueOnce(checkError)
+        .mockImplementationOnce(async (ent) => ({ id: 'doc-fac-2', ...ent })),
+    };
+    const dataSource = {
+      query: jest.fn().mockResolvedValue([]),
+    };
+    const module = await createModule({ solicitudRepo, documentoRepo, dataSource });
+    const svc = module.get<TravelExpensesService>(TravelExpensesService);
+
+    const result = await svc.subirDocumento('sol-001', {
+      tipoDocumento: 'FACTURA',
+      file: {
+        originalname: 'factura_electronica_contratista.pdf',
+        mimetype: 'application/pdf',
+        filename: 'factura-456.pdf',
+      } as any,
+    });
+
+    expect(dataSource.query).toHaveBeenCalledWith(
+      expect.stringContaining('DROP CONSTRAINT IF EXISTS'),
+    );
+    expect(documentoRepo.save).toHaveBeenCalledTimes(2);
+    expect(result.tipoDocumento).toBe('FACTURA');
+  });
+
   it('debe atribuir tipo y responsable a Subdirección de Gestión Corporativa en obtenerSolicitudesAsignadasAnalista cuando la devolución proviene de Subdirección (EFDS-1298)', async () => {
     const solicitudRepo = {
       find: jest.fn().mockResolvedValue([

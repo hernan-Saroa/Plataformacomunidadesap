@@ -1,9 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { expandRundPermissions, isRundReadOnly, RUND_PROFILE_CAPABILITIES, RUND_PROFILE_PERMISSIONS } from '../../../shared/rund-permissions';
+import { canOpenRund, canReadRund, expandRundPermissions, isRundReadOnly, RUND_PROFILE_CAPABILITIES, RUND_PROFILE_PERMISSIONS } from '../../../shared/rund-permissions';
 import { RUND_PROFILE_CAPABILITIES as backendCapabilities, isRundReadOnly as backendIsReadOnly } from '../../../../backend/academic-work-plan-service/src/pta/banco-docentes/rund-permission-policy';
 import { retainLegacyRundPermissions, simplifyRundPermissionModules } from '../../../shared/rund-permission-catalog';
 
 describe('Perfiles operativos y de consulta RUND', () => {
+  it('el menú y la consulta usan permisos explícitos de RUND', () => {
+    for (const permission of ['*', 'gestion-profesoral', 'pta.backoffice.banco_docentes', 'banco-docentes.rund.sensitive.view']) {
+      expect(canOpenRund([permission])).toBe(false);
+    }
+    for (const permission of [...Object.values(RUND_PROFILE_PERMISSIONS), 'banco-docentes.rund.view', 'banco-docentes.rund.manage']) {
+      expect(canOpenRund([permission])).toBe(true);
+      expect(canReadRund([permission])).toBe(true);
+    }
+    expect(canOpenRund(['banco-docentes.rund.configure'])).toBe(true);
+    expect(canReadRund(['banco-docentes.rund.configure'])).toBe(false);
+    expect(canOpenRund([], true)).toBe(true);
+  });
   it('conserva visibles y asignables los permisos específicos de fotos sin inferirlos del perfil', () => {
     const photos = ['banco-docentes.rund.photos.manage', 'banco-docentes.rund.photos.validate'];
     const permissions = [...Object.values(RUND_PROFILE_PERMISSIONS), ...photos].map(code => ({ id: code, code }));

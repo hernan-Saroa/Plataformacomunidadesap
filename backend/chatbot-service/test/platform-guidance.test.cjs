@@ -53,6 +53,22 @@ test('las instrucciones de navegación no sustituyen contenido documental ni con
   }
 });
 
+test('ubica el Manual de Contratación en la publicación oficial sin atribuir requisitos sin evidencia', () => {
+  const official = /https:\/\/www\.esap\.edu\.co\/esap\/organigrama\/direccion-nacional\/oficina-de-planeacion\/manual-de-contratacion-juridica\//;
+  for (const question of ['¿Dónde consulto el Manual de Contratación de la ESAP?', 'Manual de Contratación Jurídica', 'Enlace del Manual de Contratación']) {
+    const response = platformGuidance(question);
+    assert.match(response, official, question);
+    assert.equal(institutionalGuidance(question, 'general'), response);
+  }
+  for (const question of ['¿Cuáles son los requisitos del Manual de Contratación?', '¿Dónde consulto el Manual de Contratación en Isolución?']) {
+    assert.equal(platformGuidance(question), undefined);
+    const response = institutionalGuidance(question, 'general');
+    assert.match(response, /No tengo un pasaje verificado/);
+    assert.match(response, official);
+  }
+  assert.doesNotMatch(institutionalGuidance('¿Dónde consulto el Manual de Contratación de otra alcaldía?', 'general'), official);
+});
+
 test('la alternativa sin IA aclara certificados ambiguos sin enviarlos al formulario laboral', () => {
   for (const question of ['Certificado', 'Necesito un certificado de estudios', 'Constancia', 'Información sobre contratos laborales']) {
     const answer = institutionalGuidance(question, 'general');

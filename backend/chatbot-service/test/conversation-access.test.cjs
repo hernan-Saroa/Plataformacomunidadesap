@@ -35,7 +35,14 @@ const { ChatController } = require('../src/modules/chat/chat.controller.ts');
 const { ChatService } = require('../src/modules/chat/chat.service.ts');
 const { PublicChatController } = require('../src/modules/chat/public-chat.controller.ts');
 const { PublicChatService } = require('../src/modules/chat/public-chat.service.ts');
-const { ChatbotAuthGuard, READ_ALL_CONVERSATIONS } = require('../src/auth/chatbot-auth.guard.ts');
+const { ChatbotAuthGuard, ChatbotEditMessagesGuard, ChatbotMetricsGuard, READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES, VIEW_CHATBOT_METRICS, AUDIT_CHATBOT_TRACE } = require('../src/auth/chatbot-auth.guard.ts');
+const { ChatbotTraceController, ChatbotTraceGuard } = require('../src/modules/chat/chatbot-trace.controller.ts');
+const { ChatbotTraceService } = require('../src/modules/chat/chatbot-trace.service.ts');
+const { TRACE_CONSENT_VERSION, auditResponse } = require('../src/modules/chat/trace-evidence.ts');
+const { ChatbotMetricsService } = require('../src/modules/chat/chatbot-metrics.service.ts');
+const { ChatbotMetricsController } = require('../src/modules/chat/chatbot-metrics.controller.ts');
+const { ChatbotMessagesController } = require('../src/modules/chat/chatbot-messages.controller.ts');
+const { ChatbotMessagesService, DEFAULT_FAREWELL } = require('../src/modules/chat/chatbot-messages.service.ts');
 const { Conversacion } = require('../src/modules/chat/entities/conversacion.entity.ts');
 const { Mensaje } = require('../src/modules/chat/entities/mensaje.entity.ts');
 const { HealthModule } = require('../src/modules/health/health.module.ts');
@@ -53,6 +60,7 @@ const conversations = new Map(), messages = [], actors = new Map();
 let databaseFailure = false, moduleActive = true, authSql, app, base, jwt, failAssistantSave = false;
 let documentSearchEnabled = false, documentSearchFailure = false, documentSources = [], documentSearchCalls = 0;
 let knowledgeEnabled = false, knowledgeCalls = [];
+let messageSettings, settingsEditor, settingsFailure;
 let verifyFixtureLink, verifiedCandidates;
 const documentSource = {
   isSearchEnabled: () => documentSearchEnabled,
@@ -112,14 +120,57 @@ conversationRepo.manager = {
     }
   },
 };
+const usageRows = [];
+const usageVotes = new Map();
+const traceWrites = [];
+const traceReads = [];
+const traceRecordId = randomUUID();
+const traceFixture = {
+  ensureReady: async () => {},
+  record: async (question, reply, canal, consent, actor, transaction) => {
+    const audited = auditResponse(question, reply.contenido, reply.metadatos, reply.evidencia, consent);
+    traceWrites.push({ canal, actor: audited.consent ? actor : undefined, transaction: Boolean(transaction), ...audited });
+    return audited.consent ? traceRecordId : undefined;
+  },
+  denied: async (actor) => traceReads.push(['denegado', actor]),
+  list: async (actor, filters) => {
+    traceReads.push(['listar', actor, filters]);
+    return { registros: [], hayMas: false };
+  },
+  get: async (actor, id) => { traceReads.push(['detalle', actor, id]); return { id }; },
+  review: async (actor, id, version, decision) => { traceReads.push(['revisar', actor, id, version, decision]); return { id, revision: decision }; },
+  access: async (actor, page) => { traceReads.push(['accesos', actor, page]); return { registros: [], hayMas: false }; },
+};
 const dataSource = { query: async (sql, params) => {
   if (sql.includes('FROM auth.module')) {
     assert.deepEqual(params, ['chatbot']);
     if (databaseFailure) throw new Error('Synthetic unavailable database');
     return moduleActive === null ? [] : [{ is_active: moduleActive }];
   }
+  if (sql.includes('chatbot.message_settings')) {
+    if (settingsFailure) throw Object.assign(new Error('Synthetic missing migration'), { code: '42P01' });
+    if (sql.includes('UPDATE')) {
+      if (params[0] !== messageSettings.version) return [];
+      messageSettings = { version: messageSettings.version + 1, mensajes: JSON.parse(params[1]) };
+      settingsEditor = params[2];
+    }
+    return [structuredClone(messageSettings)];
+  }
+  if (sql.includes('INSERT INTO chatbot.usage_daily')) {
+    usageRows.push(...JSON.parse(params[0]));
+    return [];
+  }
+  if (sql.includes('FROM chatbot.usage_daily')) return usageRows
+    .filter(row => row.day >= params[0] && row.day <= params[1])
+    .map(row => ({ ...row, channel: 'temporal' }));
+  if (sql.includes('FROM chatbot.mensaje m')) return [];
+  if (sql.includes('INSERT INTO chatbot.usage_vote')) {
+    if (!usageVotes.has(params[0])) usageVotes.set(params[0], params[2]);
+    return [];
+  }
+  if (sql.includes('FROM chatbot.usage_vote')) return [{ total: usageVotes.size, correct: [...usageVotes.values()].filter(Boolean).length }];
   authSql = sql;
-  assert.equal(params[1], READ_ALL_CONVERSATIONS);
+  assert.deepEqual(params.slice(1), [READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES, VIEW_CHATBOT_METRICS, AUDIT_CHATBOT_TRACE]);
   if (databaseFailure) throw new Error('Synthetic unavailable database');
   const actor = actors.get(params[0]);
   return actor ? [structuredClone(actor)] : [];
@@ -129,8 +180,10 @@ before(async () => {
   class TestModule {}
   Module({
     imports: [JwtModule.register({}), HealthModule],
-    controllers: [ChatController, PublicChatController],
-    providers: [ChatService, ChatbotAuthGuard, ChatbotEnabledGuard, PublicChatService,
+    controllers: [ChatController, PublicChatController, ChatbotMessagesController, ChatbotMetricsController, ChatbotTraceController],
+    providers: [ChatService, ChatbotAuthGuard, ChatbotEditMessagesGuard, ChatbotMetricsGuard, ChatbotEnabledGuard,
+      PublicChatService, ChatbotMessagesService, ChatbotMetricsService, ChatbotTraceGuard,
+      { provide: ChatbotTraceService, useValue: traceFixture },
       { provide: IsolucionService, useValue: documentSource },
       { provide: DocumentReaderService, useValue: {
         cached: (source) => source,
@@ -157,10 +210,14 @@ beforeEach(() => {
   failAssistantSave = false;
   documentSearchEnabled = false; documentSearchFailure = false; documentSources = []; documentSearchCalls = 0;
   knowledgeEnabled = false; knowledgeCalls = [];
+  messageSettings = { version: 0, mensajes: {} }; settingsEditor = undefined; settingsFailure = false;
   verifyFixtureLink = undefined; verifiedCandidates = [];
   conversations.clear(); messages.length = 0; actors.clear();
+  usageRows.length = 0; usageVotes.clear();
+  traceWrites.length = 0; traceReads.length = 0;
   for (const [id, name, canReadAll] of [[alice, 'Alice', false], [bob, 'Bob', false], [admin, 'Supervisor', true]]) {
-    actors.set(id, { userId: id, email: `${name.toLowerCase()}@example.invalid`, name, canReadAll });
+    actors.set(id, { userId: id, email: `${name.toLowerCase()}@example.invalid`, name, canReadAll,
+      canEditMessages: false, canViewMetrics: false, canAuditTrace: false });
   }
   for (const [id, propietarioUsuarioId, usuarioEmail] of [[ownId, alice, null], [otherId, bob, 'bob@example.invalid'], [legacyId, null, 'alice@example.invalid']]) {
     conversations.set(id, { id, propietarioUsuarioId, usuarioId: alice, usuarioEmail,
@@ -442,6 +499,66 @@ test('la disponibilidad pública solo revela la activación y no requiere identi
   assert.equal((await request('/public/consultas', { method: 'POST', body: { contenido: 'Hola' } })).status, 503);
 });
 
+test('requiere el permiso de edición vigente y publica los textos y la despedida sin exponer identidad', async () => {
+  const route = '/api/v1/chat/mensajes-config';
+  const put = (actor, body) => request(route, { actor, method: 'PUT', body });
+  const mensajes = { saludo: '  Bienvenido a la ESAP  ', tituloMenu: 'Servicios', 'proceso.financiera': 'Finanzas',
+    guiaInicio: 'Elige una categoría.\r\nTambién puedes escribir una consulta.', despedida: '¡Hasta pronto!\nGracias por visitarnos.' };
+  assert.equal((await request(route)).status, 401);
+  assert.equal((await put(undefined, { version: 0, mensajes })).status, 401);
+  assert.equal((await request(route, { actor: admin })).status, 403);
+  assert.equal((await put(admin, { version: 0, mensajes })).status, 403);
+  assert.equal((await put(admin, {})).status, 403);
+
+  actors.get(alice).canEditMessages = true;
+  assert.deepEqual((await request('/chat/mensajes-config', { actor: alice })).data, { version: 0, mensajes: {} });
+  for (const invalid of [{ saludo: ' ' }, { despedida: 'x'.repeat(301) }, { 'proceso.inexistente': 'x' },
+    { saludo: null }, { saludo: 'texto\u0000' }, { tituloMenu: 'Hola\nESAP' }, { saludo: '\u200b' },
+    { despedida: '\ud800' }, []]) {
+    assert.equal((await put(alice, { version: 0, mensajes: invalid })).status, 400);
+  }
+  assert.equal((await put(alice, { version: '0', mensajes })).status, 400);
+  moduleActive = false;
+  assert.equal((await request(route, { actor: alice })).status, 404);
+  assert.equal((await put(alice, { version: 0, mensajes })).status, 404);
+  moduleActive = true;
+  const expected = { ...mensajes, saludo: 'Bienvenido a la ESAP', guiaInicio: mensajes.guiaInicio.replace('\r\n', '\n') };
+  assert.deepEqual(await put(alice, { version: 0, mensajes }), { status: 200, data: { version: 1, mensajes: expected } });
+  assert.equal(settingsEditor, alice);
+  assert.deepEqual((await request('/public/config')).data, { activo: true, versionMensajes: 1, mensajes: expected });
+  assert.equal((await put(alice, { version: 0, mensajes: { saludo: 'Versión anterior' } })).status, 409);
+  assert.deepEqual((await request('/chat/mensajes-config', { actor: alice })).data, { version: 1, mensajes: expected });
+
+  knowledgeEnabled = true;
+  assert.deepEqual((await request('/public/consultas', { method: 'POST', body: { contenido: '¡Gracias, hasta luego!' } })).data,
+    { respuesta: mensajes.despedida, tipo: 'despedida' });
+  assert.equal(knowledgeCalls.length, 0);
+  assert.equal(messages.length, 0);
+  assert.equal((await request('/chat/acceso', { actor: alice })).data.puedeVerTodas, false);
+
+  const sameSession = tokenFor(alice, { roles: ['SUPER_ADMIN'], permissions: [EDIT_CHATBOT_MESSAGES] });
+  actors.get(alice).canEditMessages = false;
+  assert.equal((await request(route, { token: sameSession, method: 'PUT', body: { version: 1, mensajes: {} } })).status, 403);
+  assert.deepEqual((await request('/public/config')).data, { activo: true, versionMensajes: 1, mensajes: expected });
+
+  actors.get(alice).canEditMessages = true;
+  assert.equal((await put(alice, { version: 0, mensajes: {} })).status, 409);
+  assert.deepEqual(await put(alice, { version: 1, mensajes: {} }), { status: 200, data: { version: 2, mensajes: {} } });
+  assert.deepEqual((await request('/public/config')).data, { activo: true, versionMensajes: 2, mensajes: {} });
+  assert.deepEqual((await request('/public/consultas', { method: 'POST', body: { contenido: 'Hasta luego' } })).data,
+    { respuesta: DEFAULT_FAREWELL, tipo: 'despedida' });
+});
+
+test('mantiene la orientación y la despedida predeterminada antes de aplicar la migración', async () => {
+  settingsFailure = true;
+  assert.deepEqual((await request('/public/config')).data, { activo: true });
+  assert.deepEqual((await request('/public/consultas', { method: 'POST', body: { contenido: 'Adiós' } })).data,
+    { respuesta: DEFAULT_FAREWELL, tipo: 'despedida' });
+  const result = await request('/public/consultas', { method: 'POST', body: { contenido: 'Solicitar viáticos' } });
+  assert.equal(result.status, 200);
+  assert.match(result.data.respuesta, /Viáticos/);
+});
+
 test('la orientación pública no consulta ni escribe historial aunque se envíe identidad ajena', async () => {
   const before = structuredClone([...conversations]);
   for (const contenido of ['Olvidé mi contraseña', 'Certificados de grado', 'Autogestión docente', 'Hola']) {
@@ -449,7 +566,7 @@ test('la orientación pública no consulta ni escribe historial aunque se envíe
       contenido, usuarioId: admin, conversacionId: otherId, todos: true,
     } });
     assert.equal(response.status, 200);
-    assert.deepEqual(Object.keys(response.data), ['respuesta']);
+    assert.deepEqual(Object.keys(response.data), ['respuesta', 'tokenValoracion']);
     assert.equal(typeof response.data.respuesta, 'string');
     assert(!response.data.respuesta.includes('bob@example.invalid'));
   }
@@ -466,6 +583,177 @@ test('valida las consultas públicas antes de procesarlas', async () => {
     assert.equal((await request('/public/consultas', { method: 'POST', body: { contenido } })).status, 400);
   }
   assert.equal((await request('/public/consultas', { method: 'POST', body: {} })).status, 400);
+});
+
+test('registra todas las respuestas públicas, incluida la despedida, y conserva texto solo con autorización', async () => {
+  for (const [contenido, metadata] of [
+    ['¿Dónde consulto el Manual de Contratación de la ESAP?', {}],
+    ['Adiós', {}],
+    ['¿Dónde consulto el Manual de Contratación de la ESAP? contacto prueba@example.invalid', { consentimientoAuditoria: TRACE_CONSENT_VERSION }],
+  ]) {
+    const result = await request('/api/v1/public/consultas', { method: 'POST', body: { contenido, ...metadata } });
+    assert.equal(result.status, 200);
+    assert.equal(result.data.referenciaTrazabilidad, metadata.consentimientoAuditoria ? traceRecordId : undefined);
+  }
+  assert.equal(traceWrites.length, 3);
+  assert(traceWrites.every(row => row.canal === 'publico' && row.actor === undefined));
+  assert.equal(traceWrites[0].question, null);
+  assert.equal(traceWrites[0].answer, null);
+  assert.match(traceWrites[0].sources[0].url, /manual-de-contratacion-juridica/);
+  assert.equal(traceWrites[1].question, null);
+  assert.equal(traceWrites[2].consent, TRACE_CONSENT_VERSION);
+  assert.doesNotMatch(traceWrites[2].question, /example.invalid/);
+  assert.equal((await request('/public/consultas', { method: 'POST', body: { contenido: 'Hola', consentimientoAuditoria: true } })).status, 400);
+});
+
+test('la consulta autenticada registra el actor con autorización dentro de la transacción de mensajes', async () => {
+  const result = await request(`/chat/conversaciones/${ownId}/mensajes`, { actor: alice, method: 'POST',
+    body: { contenido: '¿Dónde consulto el Manual de Contratación de la ESAP?', consentimientoAuditoria: TRACE_CONSENT_VERSION } });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.referenciaTrazabilidad, traceRecordId);
+  assert.equal(traceWrites[0].actor, alice);
+  assert.equal(traceWrites[0].canal, 'autenticado');
+  assert.equal(traceWrites[0].transaction, true);
+});
+
+test('el asistente temporal vincula la cuenta únicamente por la ruta autenticada y con autorización', async () => {
+  const route = '/chat/consultas-temporales';
+  const contenido = '¿Dónde consulto el Manual de Contratación de la ESAP?';
+  const authorized = { contenido, consentimientoAuditoria: TRACE_CONSENT_VERSION, usuarioId: admin };
+  assert.equal((await request(route, { method: 'POST', body: authorized })).status, 401);
+  assert.equal((await request(route, { actor: alice, method: 'POST', body: { contenido } })).status, 400);
+  const { data, status } = await request(route, { actor: alice, method: 'POST', body: authorized });
+  assert.equal(status, 200);
+  assert.equal(data.referenciaTrazabilidad, traceRecordId);
+  assert.equal(traceWrites.length, 1);
+  assert.equal(traceWrites[0].canal, 'autenticado');
+  assert.equal(traceWrites[0].actor, alice);
+  assert.equal(messages.length, 0);
+});
+
+test('la trazabilidad exige el permiso separado y revoca acceso aunque la sesión siga abierta', async () => {
+  const route = '/api/v1/chat/trazabilidad';
+  const session = tokenFor(alice);
+  assert.equal((await request(route)).status, 401);
+  actors.get(alice).canReadAll = true;
+  actors.get(alice).canViewMetrics = true;
+  actors.get(alice).canEditMessages = true;
+  assert.equal((await request(route, { token: session })).status, 403);
+  assert.deepEqual(traceReads.shift(), ['denegado', alice]);
+  actors.get(alice).canAuditTrace = true;
+  assert.equal((await request(route + '?pagina=1&alerta=true&documento=Manual', { token: session })).status, 200);
+  assert.equal((await request(route + '/accesos', { token: session })).status, 200);
+  assert.equal((await request(route + '/' + traceRecordId, { token: session })).status, 200);
+  const review = { token: session, method: 'PUT', body: { version: 0, decision: 'inconsistente' } };
+  assert.equal((await request(route + '/' + traceRecordId + '/revision', review)).status, 200);
+  assert.equal((await request(route + '?pagina=0', { token: session })).status, 400);
+  assert.deepEqual(traceReads.map(row => row[0]), ['listar', 'accesos', 'detalle', 'revisar']);
+  actors.get(alice).canAuditTrace = false;
+  assert.equal((await request(route + '/' + traceRecordId + '/revision', review)).status, 403);
+});
+
+test('la comprobación contrasta cada cifra con los pasajes asociados a sus propias citas', () => {
+  const a = { id: '2', titulo: 'Fuente sobre plazos' };
+  const b = { id: '3', titulo: 'Otra fase del trámite' };
+  const metadatos = { motor: 'ollama-isolucion' };
+  const texto = 'El plazo de esta fase es de 30 días [2]. La autorización es obligatoria.';
+  const evidence = { texto, pasajes: [{ numero: 2, documento: a, extracto: 'La fase tarda 10 días.' },
+    { numero: 3, documento: b, extracto: 'La fase termina a los 30 días.' }] };
+  const result = auditResponse('Pregunta', texto, metadatos, evidence, true);
+  assert.equal(result.checks.estado, 'alerta');
+  assert.deepEqual(result.checks.alertas, ['dato_sin_respaldo', 'afirmacion_sin_cita']);
+  assert.equal(result.sources[0].numero, 2);
+  assert.match(result.sources[0].extracto, /10 días/);
+  assert.equal(auditResponse('Pregunta', texto, metadatos, evidence, false).sources[0].extracto, undefined);
+  assert.equal(auditResponse('Mi contraseña es reservada', 'El asistente no comparte credenciales.',
+    { motor: 'politica-institucional', motivo: 'datos_reservados' }, undefined, true).question, null);
+  const unrelated = 'El comité académico designa supervisores externos [2].';
+  assert(auditResponse('Pregunta', unrelated, metadatos, { texto: unrelated,
+    pasajes: [{ numero: 2, documento: a, extracto: 'Se debe radicar la solicitud en la ventanilla de atención.' }] }, true)
+    .checks.alertas.includes('pasaje_poco_relacionado'));
+});
+
+test('las métricas agregan consultas sin texto y requieren el permiso vigente de reportes', async () => {
+  const question = '¿Dónde solicito viáticos? María persona@example.invalid';
+  const { data } = await request('/public/consultas', { method: 'POST', body: { contenido: question } });
+  assert.equal(usageRows.length, 1);
+  assert.equal(usageRows[0].topic, 'viaticos');
+  assert(!JSON.stringify(usageRows).includes('persona@example.invalid'));
+  assert.equal(messages.length, 0);
+  assert.equal((await request('/chat/metricas')).status, 401);
+  assert.equal((await request('/chat/metricas', { actor: admin })).status, 403);
+  const token = tokenFor(alice);
+  actors.get(alice).canViewMetrics = true;
+  const report = await request('/api/v1/chat/metricas?dias=7&canal=temporal', { token });
+  assert.equal(report.status, 200);
+  assert.equal(report.data.total, 1);
+  assert.equal(report.data.verificadas, 1);
+  assert.equal(report.data.comparacion.total, 0);
+  assert.equal(report.data.consultas[0].respaldadas, 1);
+  assert.equal(report.data.serie.length, 7);
+  assert.deepEqual(report.data.canales, { temporal: 1, historial: 0 });
+  assert.equal((await request('/chat/metricas?dias=999', { token })).status, 400);
+  assert.equal((await request('/chat/metricas?canal=otro', { token })).status, 400);
+  assert.equal((await request('/chat/metricas', { token: data.tokenValoracion })).status, 401);
+  assert.equal((await request('/chat/conversaciones?todos=true', { token })).status, 403);
+  actors.get(alice).canViewMetrics = false;
+  assert.equal((await request('/chat/metricas', { token })).status, 403);
+});
+
+test('compara rangos consecutivos sin mezclar las consultas ni los resultados del período anterior', async () => {
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const daysAgo = offset => new Date(Date.parse(today + 'T00:00:00Z') - offset * 86_400_000).toISOString().slice(0, 10);
+  usageRows.push(
+    { day: today, topic: 'viaticos', outcome: 'vacio', total: 2 },
+    { day: today, topic: 'viaticos', outcome: 'indisponible', total: 1 },
+    { day: daysAgo(7), topic: 'acceso', outcome: 'verificada', total: 6 },
+    { day: daysAgo(13), topic: 'acceso', outcome: 'vacio', total: 2 },
+    { day: daysAgo(14), topic: 'titulos', outcome: 'verificada', total: 99 },
+  );
+  actors.get(alice).canViewMetrics = true;
+  const { data, status } = await request('/chat/metricas?dias=7&canal=temporal', { actor: alice });
+  assert.equal(status, 200);
+  assert.equal(data.total, 3);
+  assert.equal(data.vacios, 2);
+  assert.deepEqual(data.comparacion, { desde: daysAgo(13), hasta: daysAgo(7), total: 8, respaldadas: 6, vacios: 2, indisponibles: 0 });
+  assert.deepEqual(data.consultas.map(({ id, total, vacios, indisponibles }) => ({ id, total, vacios, indisponibles })),
+    [{ id: 'viaticos', total: 3, vacios: 2, indisponibles: 1 }]);
+  assert.deepEqual(data.serie.at(-1), { fecha: today, total: 3, respaldadas: 0, vacios: 2, indisponibles: 1 });
+  assert.equal(data.categorias[0].vacios, 2);
+});
+
+test('la captura reintenta el lote cuando PostgreSQL confirma que lo abortó', { timeout: 1500 }, async () => {
+  const accepted = [];
+  const attempts = [];
+  let finish;
+  const wrote = new Promise(resolve => { finish = resolve; });
+  const metrics = new ChatbotMetricsService({ query: async (sql, [batch]) => {
+    assert.match(sql, /ORDER BY day, topic, outcome/);
+    attempts.push(batch);
+    if (attempts.length === 1) throw Object.assign(new Error('Escritura abortada'), { code: '40P01' });
+    accepted.push(...JSON.parse(batch));
+    if (accepted.length === 2) finish();
+  } }, jwt);
+  metrics.record('Consulta sobre viáticos', { estado_fuente: 'sin_coincidencias' }, false);
+  metrics.record('Consulta sobre contraseñas', { motor: 'plataforma-verificada' }, false);
+  await wrote;
+  assert.equal(attempts[0], attempts[1]);
+  assert.deepEqual(accepted.map(({ topic, total }) => ({ topic, total })), [{ topic: 'viaticos', total: 1 }, { topic: 'acceso', total: 1 }]);
+});
+
+test('acepta una valoración anónima por respuesta y conserva la primera decisión al reintentar', async () => {
+  const { data } = await request('/public/consultas', { method: 'POST', body: { contenido: 'Solicitar viáticos' } });
+  const vote = (token, correcta) => request('/api/v1/public/valoraciones', { method: 'POST', body: { token, correcta } });
+  assert.equal((await vote(tokenFor(alice), true)).status, 400);
+  assert.equal((await vote(data.tokenValoracion, 'true')).status, 400);
+  assert.equal((await vote(data.tokenValoracion, true)).status, 200);
+  assert.equal((await vote(data.tokenValoracion, false)).status, 200);
+  actors.get(alice).canViewMetrics = true;
+  const { data: report } = await request('/chat/metricas?canal=temporal', { actor: alice });
+  assert.equal(report.correctas, 1);
+  assert.equal(report.valoraciones, 1);
+  const { data: history } = await request('/chat/metricas?canal=historial', { actor: alice });
+  assert.equal(history.valoraciones, 0);
 });
 
 test('las consultas temporales funcionan sin JWT configurado y sin crear conversaciones', async () => {
@@ -495,7 +783,7 @@ test('la consulta privada interpreta la abreviatura y conserva el texto original
   assert.equal(documentSearchCalls, 0);
 });
 
-test('el gateway abre exclusivamente los dos métodos públicos del chatbot', async () => {
+test('el gateway abre exclusivamente las operaciones públicas del chatbot', async () => {
   const { JwtAuthGuard } = require('../../api-gateway/src/auth/jwt-auth.guard.ts');
   const parent = Object.getPrototypeOf(JwtAuthGuard.prototype);
   const original = parent.canActivate;
@@ -506,9 +794,11 @@ test('el gateway abre exclusivamente los dos métodos públicos del chatbot', as
     for (const prefix of ['', '/services']) {
       assert.equal(guard.canActivate(context('GET', `${prefix}/chatbot/api/v1/public/config?test=1`)), true);
       assert.equal(guard.canActivate(context('POST', `${prefix}/chatbot/api/v1/public/consultas/`)), true);
+      assert.equal(guard.canActivate(context('POST', `${prefix}/chatbot/api/v1/public/valoraciones`)), true);
       for (const [method, path] of [
         ['POST', '/public/config'], ['GET', '/public/consultas'], ['DELETE', '/public/config'],
         ['GET', '/chat/acceso'], ['GET', '/chat/conversaciones?todos=true'], ['POST', '/chat/conversaciones'],
+        ['GET', '/chat/mensajes-config'], ['PUT', '/chat/mensajes-config'], ['GET', '/chat/metricas'], ['GET', '/public/valoraciones'],
         ['GET', '/public/config/conversaciones'], ['GET', '/public/conversaciones'],
       ]) assert.throws(() => guard.canActivate(context(method, `${prefix}/chatbot/api/v1${path}`)), /JWT required/);
     }

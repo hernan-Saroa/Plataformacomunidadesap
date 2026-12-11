@@ -30,6 +30,12 @@ import { PtaService } from './pta.service';
 import { PtaAuthGuard, PtaRoleAccessGuard } from './auth/pta-auth.guard';
 import { PtaConfigurationGuard } from './auth/pta-configuration.guard';
 import { PtaRundSensitiveInterceptor } from './banco-docentes/pta-rund-sensitive.interceptor';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { BancoDocentesRolesGuard } from './banco-docentes/banco-docentes-roles.guard';
+import { RundPtaJwtGuard } from './banco-docentes/rund-pta-consulta.controller';
+import { RequireRundPermissions, RundReadOnlyAccess, RUND_PERMISSIONS } from './banco-docentes/rund-permissions';
+import { getRequestRoleCodes, RUND_SENSITIVE_FIELDS } from './banco-docentes/banco-docentes-sensitive-data';
+import { rundRequestActor } from './banco-docentes/rund-access-audit';
 
 const ensureDir = (dir: string) => {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -808,20 +814,43 @@ export class PtaController {
   // Integraciones externas (stubs)
   // ─────────────────────────────
   @Get('rund/docente/:docenteId')
-  async getRUNDDocente(@Param('docenteId') docenteId: string) {
-    const data = await this.ptaService.getRUNDDocente(docenteId);
-    return { success: true, data };
+  @UseGuards(RundPtaJwtGuard, BancoDocentesRolesGuard)
+  @Roles('DOCENTE')
+  @RequireRundPermissions(RUND_PERMISSIONS.VIEW, RUND_PERMISSIONS.MANAGE)
+  @RundReadOnlyAccess()
+  @Header('Cache-Control', 'private, no-store')
+  async getRUNDDocente(@Param('docenteId') docenteId: string, @Req() req: any) {
+    const canReadOtherProfiles = getRequestRoleCodes(req.user).includes('SUPER_ADMIN')
+      || req.rundPermissions.has(RUND_PERMISSIONS.VIEW) || req.rundPermissions.has(RUND_PERMISSIONS.MANAGE);
+    const ownUserId = canReadOtherProfiles ? undefined : req.user.userId;
+    const data = await this.ptaService.getRUNDDocente(docenteId, ownUserId);
+    return { success: true, data: await this.protectRundValidation(data, req, 'RUND_VALIDACION_PTA') };
   }
 
   @Post('rund/docente/:docenteId/sync-documents')
-  async syncRUNDDocuments(@Param('docenteId') docenteId: string, @Body() body: any) {
+  @UseGuards(RundPtaJwtGuard, BancoDocentesRolesGuard)
+  @RequireRundPermissions(RUND_PERMISSIONS.VALIDATE, RUND_PERMISSIONS.MANAGE)
+  @Header('Cache-Control', 'private, no-store')
+  async syncRUNDDocuments(@Param('docenteId') docenteId: string, @Body() body: any, @Req() req: any) {
     const data = await this.ptaService.syncRUNDDocuments(docenteId, body?.documentos || []);
-    return { success: true, data };
+    return { success: true, data: await this.protectRundValidation(data, req, 'RUND_SINCRONIZACION_DOCUMENTAL_PTA') };
   }
 
   @Get('rund/resumen')
+  @UseGuards(RundPtaJwtGuard, BancoDocentesRolesGuard)
+  @RequireRundPermissions(RUND_PERMISSIONS.VIEW, RUND_PERMISSIONS.MANAGE)
+  @RundReadOnlyAccess()
+  @Header('Cache-Control', 'private, no-store')
   getRUNDResumen(@Query() _query: any) {
     return { success: true, data: null };
+  }
+
+  private async protectRundValidation(data: Awaited<ReturnType<PtaService['getRUNDDocente']>>, req: any, endpoint: string) {
+    if (!data.validaciones.some(({ observacion }) => observacion)) return data;
+    const actor = rundRequestActor(req);
+    await this.ptaService.auditRundValidation(actor, endpoint, data.docenteId, RUND_SENSITIVE_FIELDS);
+    if (actor.fullAccess) return data;
+    return { ...data, validaciones: data.validaciones.map(row => ({ ...row, observacion: null })) };
   }
 
   // ─────────────────────────────

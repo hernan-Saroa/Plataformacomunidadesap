@@ -1378,6 +1378,18 @@ export class ViaticosService {
     }
   }
 
+  async obtenerAuditoriaEscalas(escalaId?: number): Promise<any[]> {
+    try {
+      const endpoint = escalaId
+        ? `/viaticos/api/v1/liquidation/config/escalas/${escalaId}/auditoria`
+        : '/viaticos/api/v1/liquidation/config/escalas/auditoria';
+      return await apiClient.get<any[]>(endpoint);
+    } catch (error) {
+      console.error('Error obteniendo auditoría de escalas:', error);
+      return [];
+    }
+  }
+
   // ==================== TARIFAS INVESTIGADOR ====================
 
   async obtenerTarifasInvestigadores(): Promise<TarifaInvestigador[]> {

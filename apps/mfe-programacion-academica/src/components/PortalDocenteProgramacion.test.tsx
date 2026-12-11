@@ -133,3 +133,63 @@ describe('portal del docente: flujo nuevo, la programación llega asignada (EFDS
     expect(getMiCalendario).toHaveBeenCalledWith(undefined);
   });
 });
+
+/** EFDS-1375 — la barra compara el consumo de UN periodo con su tope, como el servidor. */
+describe('portal: carga frente al tope por periodo', () => {
+  const acumulado = (porPeriodo: any[], totalAsignado: number) => ({
+    documento: '1', nombre: 'Docente', categoriaVinculacion: 'CATEDRA', tope: 304, horasInvestigacion: 0,
+    totalAsignado, disponible: 304 - totalAsignado, porOferta: porPeriodo.flatMap((p) => p.ofertas), porPeriodo,
+  });
+  const periodo = (idPeriodo: string, codigo: string, ofertas: Array<[string, number]>) => {
+    const horas = ofertas.reduce((t, [, h]) => t + h, 0);
+    return { idPeriodo, periodo: codigo, horas, tope: 304, disponible: 304 - horas, excedido: horas > 304,
+      ofertas: ofertas.map(([tipoOferta, h]) => ({ idPeriodo, periodo: codigo, tipoOferta, horas: h })) };
+  };
+  const barra = () => screen.getByText(/Tu carga frente al tope/).closest('div.bg-white') as HTMLElement;
+
+  it('dos semestres de 200 h: no está excedido (antes mostraba 400 de 304)', async () => {
+    vi.mocked(getMisFranjasPortal).mockResolvedValue([]);
+    vi.mocked(getAcumuladoPortal).mockResolvedValue(acumulado([
+      periodo('11', '2050-1', [['periodo_regular', 200]]), periodo('220', '2050-2', [['periodo_regular', 200]]),
+    ], 400) as any);
+    render(<PortalDocenteProgramacion />);
+    await screen.findByText(/Tu carga frente al tope/);
+    expect(barra().textContent).toContain('200 h de 304 h');
+    expect(barra().textContent).not.toContain('400');
+    expect(screen.queryByText(/por encima del tope/)).toBeNull();
+    // Por defecto, el periodo más reciente; se puede cambiar.
+    const selector = screen.getByRole('combobox', { name: 'Periodo del tope' }) as HTMLSelectElement;
+    expect(selector.value).toBe('220');
+    fireEvent.change(selector, { target: { value: '11' } });
+    expect(barra().textContent).toContain('200 h de 304 h');
+  });
+
+  it('regular + virtual del mismo periodo comparten tope; el interperiodo va aparte', async () => {
+    vi.mocked(getMisFranjasPortal).mockResolvedValue([]);
+    vi.mocked(getAcumuladoPortal).mockResolvedValue(acumulado([
+      periodo('11', '2050-1', [['periodo_regular', 200], ['creditos_virtual', 150]]),
+      periodo('12', '2050-I', [['interperiodo', 30]]),
+    ], 380) as any);
+    render(<PortalDocenteProgramacion />);
+    const selector = await screen.findByRole('combobox', { name: 'Periodo del tope' });
+    expect(barra().textContent).toContain('30 h de 304 h');
+    fireEvent.change(selector, { target: { value: '11' } });
+    expect(barra().textContent).toContain('350 h de 304 h');
+    expect(screen.getByText(/Regular 200 h · Créditos virtuales 150 h/)).toBeTruthy();
+    expect(screen.getByText(/por encima del tope en 2050-1/)).toBeTruthy();
+  });
+
+  it('tras soltar (o una reasignación) se recarga y conserva el periodo elegido', async () => {
+    vi.mocked(getConfiguracionConcertacion).mockResolvedValue(config(false, null));
+    vi.mocked(getMisFranjasPortal).mockResolvedValue([franja('f1', P2050_1)] as any);
+    vi.mocked(getAcumuladoPortal)
+      .mockResolvedValueOnce(acumulado([periodo('11', '2050-1', [['periodo_regular', 120]]), periodo('220', '2050-2', [['periodo_regular', 60]])], 180) as any)
+      .mockResolvedValue(acumulado([periodo('11', '2050-1', [['periodo_regular', 100]]), periodo('220', '2050-2', [['periodo_regular', 60]])], 160) as any);
+    render(<PortalDocenteProgramacion />);
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Periodo del tope' }), { target: { value: '11' } });
+    expect(barra().textContent).toContain('120 h de 304 h');
+    fireEvent.click(screen.getByRole('button', { name: /Soltar/ }));
+    await waitFor(() => expect(barra().textContent).toContain('100 h de 304 h'));
+    expect((screen.getByRole('combobox', { name: 'Periodo del tope' }) as HTMLSelectElement).value).toBe('11');
+  });
+});
