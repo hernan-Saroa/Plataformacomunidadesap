@@ -1,4 +1,21 @@
 import { Equivalencia, interpretarNucleo, normalizarNucleo } from './rund-nucleos';
+import { RundNucleosService } from './rund-nucleos.service';
+
+describe('Protección de identidades en el puente de núcleos', () => {
+  const csv = Buffer.from('documento;area_formacion;asignatura\n1020304050;Área de prueba;Asignatura de prueba\n');
+  const actor = { actorId: 'operador', roles: ['IMPORTADOR'], fullAccess: false };
+
+  it.each([false, true])('audita y aplica el permiso sensible a los rechazos (acceso completo: %s)', async fullAccess => {
+    const query = jest.fn(async (sql: string) => sql.includes('FROM auth.personas')
+      ? [{ id_person: 'persona-1', num: '1020304050' }] : []);
+    const service = new RundNucleosService({ transaction: (work: any) => work({ query }) } as any);
+    const result = await service.cargarPuente(csv, { dryRun: true, actor: { ...actor, fullAccess } });
+    expect(result.rechazadas[0]).toMatchObject({ fila: 2, documento: fullAccess ? '1020304050' : '******4050' });
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('RundAccesoDatosLog'), expect.arrayContaining([
+      actor.actorId, 'RUND_PREVISUALIZAR_PUENTE_NUCLEOS', ['DOCUMENTO_IDENTIDAD'], fullAccess ? 'COMPLETO' : 'ENMASCARADO',
+    ]));
+  });
+});
 
 // Subconjunto de la tabla de la migración 669 (mismos tipos y coincidencias).
 const eq = (variante: string, idArea: number | null, coincidencia: 'exacta' | 'prefijo' = 'exacta',

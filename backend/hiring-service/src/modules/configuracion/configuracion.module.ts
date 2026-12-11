@@ -3,7 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { ConfiguracionController } from './configuracion.controller';
 import { ConfiguracionService } from './configuracion.service';
-import { DocumentosRequeridosController } from './documentos-requeridos.controller';
+import { CategoriasDocumentoController, DocumentosRequeridosController } from './documentos-requeridos.controller';
 import { DocumentosRequeridosService } from './documentos-requeridos.service';
 import { PolizasYAmparosController } from './polizas-y-amparos.controller';
 import { PolizasYAmparosService } from './polizas-y-amparos.service';
@@ -43,7 +43,7 @@ import { FlujoModule } from '../flujo/flujo.module';
       TipoAmparo,
     ]),
   ],
-  controllers: [ConfiguracionController, DocumentosRequeridosController, PolizasYAmparosController],
+  controllers: [ConfiguracionController, DocumentosRequeridosController, CategoriasDocumentoController, PolizasYAmparosController],
   providers: [ConfiguracionService, DocumentosRequeridosService, PolizasYAmparosService],
   // El estudio previo lo usa para evaluar sus reglas al enviar.
   exports: [ConfiguracionService],

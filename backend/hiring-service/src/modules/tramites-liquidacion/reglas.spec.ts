@@ -25,6 +25,11 @@ describe('claseDelContrato', () => {
     expect(claseDelContrato('DIRECTA_INTERADMINISTRATIVO', 'NATURAL')).toBe('LIQUIDACION');
     expect(claseDelContrato(null, 'NATURAL')).toBe('LIQUIDACION');
   });
+
+  it('Contratación Directa – Persona Natural va por el cierre aunque no tenga causal (165)', () => {
+    expect(claseDelContrato(null, null, 'CONTRATACION_DIRECTA_PN')).toBe('CIERRE');
+    expect(claseDelContrato(null, 'NATURAL', 'CONTRATACION_DIRECTA')).toBe('LIQUIDACION');
+  });
 });
 
 describe('faltanDeLaEtapa9', () => {

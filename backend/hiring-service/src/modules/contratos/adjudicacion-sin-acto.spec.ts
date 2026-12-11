@@ -16,7 +16,15 @@ import { ContratosService } from './contratos.service';
 function emCon(datos: Map<unknown, unknown>) {
   return {
     getRepository: (entidad: unknown) => ({
-      findOne: async () => datos.get(entidad) ?? null,
+      findOne: async (opciones?: { where?: { numeral?: string } }) => {
+        const valor = datos.get(entidad) ?? null;
+        // Las exclusiones van en lista: responde la del numeral que se pregunta.
+        if (entidad === ActividadExcluida) {
+          const lista = (Array.isArray(valor) ? valor : valor ? [valor] : []) as { numeral: string }[];
+          return lista.find((e) => e.numeral === opciones?.where?.numeral) ?? null;
+        }
+        return valor;
+      },
     }),
   } as any;
 }
@@ -27,6 +35,30 @@ const servicio = () =>
   };
 
 describe('adjudicacionVigente sin acto de adjudicación', () => {
+  it('en Persona Natural, sin 7.2 ni 7.3, parte del estudio previo: tope el valor del proceso y contratista por escribir (165)', async () => {
+    const em = emCon(
+      new Map<unknown, unknown>([
+        [ActoAdjudicacion, null],
+        [Proceso, { id: 'p-1', modalidad: 'CONTRATACION_DIRECTA_PN', valorEstimado: '37248000' }],
+        [
+          ActividadExcluida,
+          [
+            { numeral: '7.2', modalidad: 'CONTRATACION_DIRECTA_PN' },
+            { numeral: '7.3', modalidad: 'CONTRATACION_DIRECTA_PN' },
+          ],
+        ],
+      ]),
+    );
+
+    const vigente = await servicio().adjudicacionVigente(em, 'p-1');
+
+    expect(vigente).toEqual({
+      fuente: 'el estudio previo',
+      valor: 37_248_000,
+      contratista: { nombre: '', documento: null, tipo: null },
+    });
+  });
+
   it('en la TVEC toma la ganadora y el valor del informe definitivo', async () => {
     const em = emCon(
       new Map<unknown, unknown>([

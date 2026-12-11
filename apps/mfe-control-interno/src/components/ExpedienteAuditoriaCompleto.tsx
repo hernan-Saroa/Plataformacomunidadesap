@@ -91,6 +91,8 @@ import { SeccionHallazgosExpediente } from './SeccionHallazgosExpediente';
 import { SeccionListasChequeoExpediente } from './SeccionListasChequeoExpediente';
 import { SeccionResultadosAuditoria } from './SeccionResultadosAuditoria';
 import { SeccionTareasExpediente } from './SeccionTareasExpediente';
+import { VistaContenidoZip } from './VistaContenidoZip';
+import { esArchivoZip, leerContenidoZip, type ContenidoZip } from './utils/contenidoZip';
 
 // Servicio API
 import { API_MODE, getDefaultHeaders, getServiceUrl } from '../../../config/environment';
@@ -3679,6 +3681,7 @@ function ModalVistaPreviaExpediente({ documento, onClose }: ModalVistaPreviaExpe
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [documentBlob, setDocumentBlob] = useState<Blob | null>(null);
   const [excelHtml, setExcelHtml] = useState<string | null>(null);
+  const [contenidoZip, setContenidoZip] = useState<ContenidoZip | null>(null);
   const [docxReady, setDocxReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -3691,6 +3694,8 @@ function ModalVistaPreviaExpediente({ documento, onClose }: ModalVistaPreviaExpe
   const esDocx = isDocExpedienteDocx(documento);
   const esExcel = isDocExpedienteExcel(documento);
   const esPowerPoint = isDocExpedientePowerPoint(documento);
+  // Un .zip no se previsualiza: se lista lo que trae (EFDS-2508)
+  const esZip = !esWord && !esExcel && !esPowerPoint && esArchivoZip(documento);
 
   const handleDescargar = useCallback(async () => {
     const rawUrl = documento.urlDownload || documento.urlPreview;
@@ -3715,7 +3720,7 @@ function ModalVistaPreviaExpediente({ documento, onClose }: ModalVistaPreviaExpe
   }, [documento.urlDownload, documento.urlPreview, documento.nombre]);
 
   useEffect(() => {
-    const sourceUrl = (esWord || esExcel)
+    const sourceUrl = (esWord || esExcel || esZip)
       ? documento.urlDownload || documento.urlPreview
       : documento.urlPreview || documento.urlDownload;
 
@@ -3732,6 +3737,7 @@ function ModalVistaPreviaExpediente({ documento, onClose }: ModalVistaPreviaExpe
     setBlobUrl(null);
     setDocumentBlob(null);
     setExcelHtml(null);
+    setContenidoZip(null);
     setDocxReady(false);
 
     fetch(url, { headers: getDefaultHeaders() })
@@ -3741,6 +3747,12 @@ function ModalVistaPreviaExpediente({ documento, onClose }: ModalVistaPreviaExpe
       })
       .then(async (blob) => {
         if (revoked) return;
+
+        if (esZip) {
+          const contenido = await leerContenidoZip(blob);
+          if (!revoked) setContenidoZip(contenido);
+          return;
+        }
 
         if (esExcel) {
           try {
@@ -3780,7 +3792,7 @@ function ModalVistaPreviaExpediente({ documento, onClose }: ModalVistaPreviaExpe
         return null;
       });
     };
-  }, [documento.urlPreview, documento.urlDownload, esWord, esExcel, esDocx]);
+  }, [documento.urlPreview, documento.urlDownload, esWord, esExcel, esDocx, esZip]);
 
   useEffect(() => {
     if (!documentBlob || !esDocx || !docxContainerRef.current) return;
@@ -3905,6 +3917,8 @@ function ModalVistaPreviaExpediente({ documento, onClose }: ModalVistaPreviaExpe
                   Descargar archivo
                 </button>
               </div>
+            ) : esZip && contenidoZip ? (
+              <VistaContenidoZip contenido={contenidoZip} onDescargar={handleDescargar} />
             ) : esImagen && srcParaPreview ? (
               <div className="w-full h-full flex-1 flex items-center justify-center overflow-auto p-2">
                 <img

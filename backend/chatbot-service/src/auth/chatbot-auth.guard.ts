@@ -7,6 +7,7 @@ import { DataSource } from 'typeorm';
 export const READ_ALL_CONVERSATIONS = 'chatbot.conversaciones.read_all';
 export const EDIT_CHATBOT_MESSAGES = 'chatbot.mensajes.edit';
 export const VIEW_CHATBOT_METRICS = 'chatbot.metricas.read';
+export const AUDIT_CHATBOT_TRACE = 'chatbot.trazabilidad.audit';
 
 export interface ChatbotAuthContext {
   userId: string;
@@ -15,6 +16,7 @@ export interface ChatbotAuthContext {
   canReadAll: boolean;
   canEditMessages: boolean;
   canViewMetrics: boolean;
+  canAuditTrace: boolean;
 }
 
 export type ChatbotRequest = Request & { chatbotAuth: ChatbotAuthContext };
@@ -82,21 +84,22 @@ export class ChatbotAuthGuard implements CanActivate {
     const [actor]: ChatbotAuthContext[] = await this.dataSource.query(
       `SELECT u.id_user AS "userId", p.dir_email AS email,
               COALESCE(NULLIF(p.nom_largo, ''), u.username) AS name,
-              permissions."canReadAll", permissions."canEditMessages", permissions."canViewMetrics"
+              permissions."canReadAll", permissions."canEditMessages", permissions."canViewMetrics", permissions."canAuditTrace"
          FROM auth."user" u
          LEFT JOIN auth.personas p ON p.id_person = u.id_person
          CROSS JOIN LATERAL (
                 SELECT COALESCE(bool_or(ap.code = $2), false) AS "canReadAll",
                        COALESCE(bool_or(ap.code = $3), false) AS "canEditMessages",
-                       COALESCE(bool_or(ap.code = $4), false) AS "canViewMetrics"
+                       COALESCE(bool_or(ap.code = $4), false) AS "canViewMetrics",
+                       COALESCE(bool_or(ap.code = $5), false) AS "canAuditTrace"
                  FROM auth.user_roles ur
                 JOIN auth.role r ON r.id = ur.id_rol AND r.is_active = true
                 JOIN auth.role_permissions rp ON rp.id_rol = r.id AND rp.is_active = true
                 JOIN auth.permission ap ON ap.id_permission = rp.id_permission AND ap.is_active = true
-                WHERE ur.id_user = u.id_user AND ur.is_active = true AND ap.code IN ($2, $3, $4)
+                WHERE ur.id_user = u.id_user AND ur.is_active = true AND ap.code IN ($2, $3, $4, $5)
          ) permissions
         WHERE u.id_user = $1::uuid AND u.is_active = true`,
-      [userId, READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES, VIEW_CHATBOT_METRICS],
+      [userId, READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES, VIEW_CHATBOT_METRICS, AUDIT_CHATBOT_TRACE],
     );
     if (!actor) throw new UnauthorizedException('La cuenta no está activa.');
 

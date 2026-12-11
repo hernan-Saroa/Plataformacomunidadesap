@@ -183,6 +183,113 @@ it('envía una valoración desde el chat temporal sin reutilizar la pregunta ni 
   });
 });
 
+it('permite autorizar el texto de una sola consulta y muestra su referencia', async () => {
+  const referenciaTrazabilidad = '43214567-9876-4567-8123-987654321012';
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ respuesta: 'Respuesta autorizada', referenciaTrazabilidad }) });
+  render(component({ isWidget: true }));
+  const notice = screen.getByText('Auditoría y privacidad', { selector: 'summary' });
+  fireEvent.click(notice);
+  const consent = screen.getByLabelText<HTMLButtonElement>(/Autorizo guardar el texto/);
+  fireEvent.click(consent);
+  send('Consulta de prueba');
+  expect(await screen.findByText(referenciaTrazabilidad)).toBeTruthy();
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ contenido: 'Consulta de prueba', consentimientoAuditoria: 'rf005-auditoria-1' });
+  send('Otra consulta');
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).not.toHaveProperty('consentimientoAuditoria');
+  await screen.findByText(/Respuesta del servicio/);
+});
+
+it('abre la trazabilidad con su permiso propio y separa la alerta automática del dictamen', async () => {
+  const id = '43214567-9876-4567-8123-987654321012';
+  const summary = {
+    id, fecha: '2026-06-10T12:00:00Z', canal: 'publico', motor: 'ollama-isolucion', resultado: 'consultada',
+    cantidadFuentes: 1, conTexto: true, verificacion: 'alerta', revision: 'pendiente', version: 0,
+  };
+  const detail = { ...summary, venceEn: '2026-07-10T12:00:00Z', usuarioId: null, pregunta: 'Consulta de ejemplo',
+    respuesta: '30 días [2].', fuentes: [{ numero: 2, titulo: 'Manual de prueba', extracto: 'El plazo es de 10 días.' }],
+    alertas: ['dato_sin_respaldo'], revisadoEn: null, revisadoPor: null };
+  const respond = (value: unknown) => ({ ok: true, json: async () => value });
+  fetchMock.mockImplementation(async (url, init) => {
+    if (init?.method === 'PUT') return respond({ ...detail, version: 1, revision: 'inconsistente' });
+    if (url.includes('/accesos?')) return respond({ registros: [], hayMas: false });
+    if (url.endsWith(id)) return respond(detail);
+    return respond({ registros: [summary], hayMas: false });
+  });
+  const view = render(component({ canViewMetrics: true }));
+  expect(screen.queryByRole('tab', { name: 'Trazabilidad' })).toBeNull();
+  view.rerender(component({ canAuditTrace: true }));
+  expect(screen.queryByRole('tab', { name: 'Métricas y reportes' })).toBeNull();
+  fireEvent.click(screen.getByRole('tab', { name: 'Trazabilidad' }));
+  const row = await screen.findByRole('button', { name: /Ver consulta del/ });
+  fireEvent.click(row);
+  expect(await screen.findByText('El plazo es de 10 días.')).toBeTruthy();
+  expect(screen.getByText(/dato numérico no coincide/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Resultado de la revisión'), { target: { value: 'inconsistente' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar revisión' }));
+  expect(await screen.findByText('Revisión guardada.')).toBeTruthy();
+  expect(fetchMock.mock.calls.find(([, init]) => init.method === 'PUT')?.[1]).toMatchObject({
+    credentials: 'include', body: JSON.stringify({ version: 0, decision: 'inconsistente' }),
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Volver a las consultas' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Ver accesos' }));
+  expect(await screen.findByRole('heading', { name: 'Sin accesos en esta página' })).toBeTruthy();
+});
+
+it('muestra una referencia sin pasaje y permite guardar un dictamen no verificable', async () => {
+  const id = '43214567-9876-4567-8123-987654321012';
+  const summary = { id, fecha: '2026-06-10T12:00:00Z', canal: 'publico', motor: 'plataforma-verificada', resultado: 'orientacion',
+    cantidadFuentes: 1, cantidadPasajes: 0, documentoPrincipal: 'Manual de prueba', conTexto: true,
+    verificacion: 'orientacion', revision: 'pendiente', version: 0 };
+  const detail = { ...summary, venceEn: '2026-07-10T12:00:00Z', usuarioId: null, pregunta: 'Consulta de ejemplo',
+    respuesta: 'Consulta el **manual** en [la página oficial]([enlace omitido]).',
+    fuentes: [{ numero: 1, titulo: 'Manual de prueba', url: 'https://www.esap.edu.co/manual' }],
+    alertas: [], revisadoEn: null, revisadoPor: null };
+  const respond = (value: unknown) => ({ ok: true, json: async () => value });
+  fetchMock.mockImplementation(async (url, init) => {
+    if (init?.method === 'PUT') return respond({ ...detail, version: 1, revision: 'no_verificable' });
+    if (url.endsWith(id)) return respond(detail);
+    return respond({ registros: [summary], hayMas: false });
+  });
+
+  render(component({ canAuditTrace: true }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Trazabilidad' }));
+  expect(await screen.findByText('Texto sin pasajes')).toBeTruthy();
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Documento' }), { target: { value: '  Manual de prueba  ' } });
+  fireEvent.click(screen.getByLabelText('Solo alertas'));
+  fireEvent.click(screen.getByRole('button', { name: 'Filtrar' }));
+  await waitFor(() => expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('alerta=true&documento=Manual+de+prueba'));
+  fireEvent.click(await screen.findByRole('button', { name: /Ver consulta del/ }));
+  expect(await screen.findByText('Referencia documental sin pasaje guardado.')).toBeTruthy();
+  expect(screen.getByText('manual', { selector: 'strong' })).toBeTruthy();
+  expect(screen.queryByText(/enlace omitido/)).toBeNull();
+  expect(screen.getByRole<HTMLAnchorElement>('link', { name: 'Abrir fuente' }).href).toBe('https://www.esap.edu.co/manual');
+  expect(screen.getByRole<HTMLOptionElement>('option', { name: 'Respaldada' }).disabled).toBe(true);
+  expect(screen.getByRole<HTMLOptionElement>('option', { name: 'Inconsistente' }).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Resultado de la revisión'), { target: { value: 'no_verificable' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar revisión' }));
+  expect(await screen.findByText('Revisión guardada.')).toBeTruthy();
+});
+
+it('mantiene el corte de la bitácora al avanzar y retroceder de página', async () => {
+  const cutoff = '9007199254740993';
+  fetchMock.mockImplementation(async url => ({
+    ok: true,
+    json: async () => url.includes('/accesos?') ? {
+      registros: [{ id: '3', fecha: '2026-06-10T12:00:00Z', actorId: null, registroId: null, accion: 'listar', resultado: null }],
+      hayMas: url.includes('pagina=1'), corte: cutoff,
+    } : { registros: [], hayMas: false },
+  }));
+  render(component({ canAuditTrace: true }));
+  fireEvent.click(screen.getByRole('tab', { name: 'Trazabilidad' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Ver accesos' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Siguiente' }));
+  expect(await screen.findByText('Sin consulta asociada')).toBeTruthy();
+  expect(fetchMock.mock.calls.at(-1)?.[0]).toContain(`pagina=2&corte=${cutoff}`);
+  fireEvent.click(screen.getByRole('button', { name: 'Anterior' }));
+  expect(await screen.findByText('Página 1')).toBeTruthy();
+  expect(fetchMock.mock.calls.at(-1)?.[0]).toContain(`pagina=1&corte=${cutoff}`);
+});
+
 it('las sugerencias llenan el campo y no envían consultas automáticamente', () => {
   render(component({isWidget:true}));
   fireEvent.click(screen.getByRole('button',{name:'Gestión Financiera'}));
@@ -212,7 +319,7 @@ it('muestra el saludo, los menús y las guías publicados y conserva las pregunt
   fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ respuesta: 'Hasta pronto https://example.invalid', tipo: 'despedida' }) });
   send('Hasta luego');
   expect(await screen.findByText(/Hasta pronto https:/)).toBeTruthy();
-  expect(screen.queryByRole('link')).toBeNull();
+  expect(within(screen.getByRole('log')).queryByRole('link')).toBeNull();
 });
 
 it.each(['Recetas de cocina', 'asdf xyz', 'Gestión del Talento Humano', '…?!'])('avisa al elegir el rótulo %s sin mostrar preguntas de otro tema', label => {

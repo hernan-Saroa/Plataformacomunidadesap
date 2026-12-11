@@ -61,7 +61,7 @@ export function AuthProvider({
   const value = useMemo<AuthContextValue>(() => {
     const supplied = Array.isArray(permisos) ? permisos : [];
     const effectivePermissions = syncPtaRoles
-      ? [...supplied.filter(permission => !permission.startsWith('pta.') && permission !== '*'), ...(access?.permissions || [])]
+      ? [...supplied.filter(permission => !permission.startsWith('pta.') && !permission.startsWith('banco-docentes.rund.') && permission !== '*'), ...(access?.permissions || [])]
       : supplied;
     const effectiveSuperUser = syncPtaRoles ? Boolean(access?.isSuperUser) : isSuperUser;
     const normalizedPermisos = [...expandRundPermissions(effectivePermissions)];

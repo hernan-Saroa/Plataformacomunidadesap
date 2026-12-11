@@ -14,6 +14,7 @@ import { SolicitudValoracion } from './solicitud-valoracion.entity.js';
 import { SolicitudValoracionInsumo } from './solicitud-valoracion-insumo.entity.js';
 import { SolicitudEjecucionTerritorial } from './solicitud-ejecucion-territorial.entity.js';
 import { MantenimientoHistorico } from './mantenimiento-historico.entity.js';
+import { PlanMantenimientoPreventivo, PeriodicidadPreventivo } from './plan-preventivo.entity.js';
 import { StorageService } from './storage.service.js';
 import { NotificationClientService, SendNotificationDto } from '../common/notification-client.service.js';
 import { AuthUser } from '../auth/types.js';
@@ -41,7 +42,7 @@ export interface ConformidadConfigData {
 export const DEFAULT_CONFORMIDAD_CONFIG: ConformidadConfigData = {
   plazoValor: 5,
   plazoUnidad: 'DIAS_HABILES',
-  cierreAutomaticoActivo: true,
+  cierreAutomaticoActivo: false,
   estadoDestino: 'CERRADA_SIN_RESPUESTA',
   intervaloVerificacionSegundos: 60,
 };
@@ -333,9 +334,9 @@ export interface VoBoConfigData {
 
 const DEFAULT_VOBO_CONFIG: VoBoConfigData = {
   requiereVoBoGlobal: false,
-  requiereVoBoMantenimientoMayor: true,
+  requiereVoBoMantenimientoMayor: false,
   requiereVoBoInsumos: true,
-  montoMinimoInsumosVoBoCop: 500000,
+  montoMinimoInsumosVoBoCop: 0,
   categoriasVoBoObligatorio: [25, 31, 48, 54],
   categoriasCodigosVoBoObligatorio: ['CS_002', 'CS_008'],
   requiereVoBoContratacion: true,
@@ -386,6 +387,8 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
     private readonly historicoRepo?: Repository<MantenimientoHistorico>,
     @Optional() @InjectRepository(SolicitudEjecucionTerritorial)
     private readonly ejecucionTerritorialRepo?: Repository<SolicitudEjecucionTerritorial>,
+    @Optional() @InjectRepository(PlanMantenimientoPreventivo)
+    private readonly planPreventivoRepo?: Repository<PlanMantenimientoPreventivo>,
   ) {}
 
   private getHistoricoRepo(): Repository<MantenimientoHistorico> {
@@ -394,6 +397,10 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
 
   private getEjecucionTerritorialRepo(): Repository<SolicitudEjecucionTerritorial> {
     return this.ejecucionTerritorialRepo || this.dataSource.getRepository(SolicitudEjecucionTerritorial);
+  }
+
+  private getPlanPreventivoRepo(): Repository<PlanMantenimientoPreventivo> {
+    return this.planPreventivoRepo || this.dataSource.getRepository(PlanMantenimientoPreventivo);
   }
 
   async onModuleInit(): Promise<void> {
@@ -683,8 +690,8 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
                 nombreCategoriaCS: c.nombre,
                 min: 1,
                 max: 3,
-                default: 2,
-                actual: 2,
+                default: 3,
+                actual: 3,
                 unidad: 'DIAS_NATURALES',
                 modificadoPor: 'DYNAMIC_SEED_EFDS_1733',
                 fechaModificacion: new Date().toISOString(),
@@ -2111,7 +2118,7 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
   // Antes: 1 global único. Ahora: 8 filas TIEMPO_RESP_DIAS_CAT_47..CAT_54.
   // ---------------------------------------------------------------------------
   private clampDias(d: number): number {
-    if (!Number.isFinite(d)) return 2;
+    if (!Number.isFinite(d)) return 3;
     return Math.max(1, Math.min(3, Math.trunc(d)));
   }
 
@@ -2138,8 +2145,8 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       nombreCategoriaCS: info.nombre,
       min: 1,
       max: 3,
-      default: 2,
-      actual: 2,
+      default: 3,
+      actual: 3,
       unidad: 'DIAS_NATURALES',
       modificadoPor: 'FALLBACK_SERVICE_EFDS_1733_BIS',
       fechaModificacion: new Date().toISOString(),
@@ -2147,14 +2154,14 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
   }
 
   private paramCacheTiempoPorCategoria = new Map<number, number>();
-  private paramCacheGlobalFallback: number = 2;
+  private paramCacheGlobalFallback: number = 3;
 
   private aplicarCacheConDefaults(row: CatalogoItem | undefined | null, idCategoria: number): number {
-    let actual = 2;
+    let actual = 3;
     let codCS: string | undefined;
     if (row && row.metadata && typeof row.metadata === 'object') {
       const metaActual = Number((row.metadata as any).actual);
-      actual = this.clampDias(isFinite(metaActual) ? metaActual : 2);
+      actual = this.clampDias(isFinite(metaActual) ? metaActual : 3);
       codCS = (row.metadata as any).codCategoriaCS;
     }
     this.paramCacheTiempoPorCategoria.set(Math.trunc(Number(idCategoria)), actual);
@@ -2274,8 +2281,8 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
             nombreCategoriaCS: nomCS,
             min: 1,
             max: 3,
-            default: 2,
-            actual: 2,
+            default: 3,
+            actual: 3,
             unidad: 'DIAS_NATURALES',
             modificadoPor: 'DYNAMIC_SYNC_EFDS_1733',
             fechaModificacion: new Date().toISOString(),
@@ -2377,7 +2384,7 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       metadata: {
         tipo: 'FALLBACK_LEGACY',
         nota: 'Use listarParametrosTiempoPorCategoria para consultar los parámetros por categoría.',
-        min: 1, max: 3, default: 2, actual: this.paramCacheGlobalFallback, unidad: 'DIAS_NATURALES',
+        min: 1, max: 3, default: 3, actual: this.paramCacheGlobalFallback, unidad: 'DIAS_NATURALES',
       },
     });
     return temp;
@@ -2492,7 +2499,7 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       }
     } catch {
       this.paramCacheTiempoPorCategoria.clear();
-      this.paramCacheGlobalFallback = 2;
+      this.paramCacheGlobalFallback = 3;
     }
   }
 
@@ -2877,9 +2884,13 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       // Insumos
       const totalInsumos = contexto?.totalEstimadoInsumos ?? Number(solicitud.totalEstimadoInsumosCop || 0);
       const hayNoDisponibles = contexto?.hayInsumosNoDisponibles ?? Boolean(solicitud.esperaInsumosFlag);
+      const montoMinimoRaw = Number(voboConfig.montoMinimoInsumosVoBoCop ?? 0);
+      const montoMinimo = Number.isFinite(montoMinimoRaw) ? Math.max(0, montoMinimoRaw) : 0;
+      const superaMontoInsumos =
+        montoMinimo === 0 ? totalInsumos > 0 : totalInsumos >= montoMinimo;
       if (
         voboConfig.requiereVoBoInsumos &&
-        (hayNoDisponibles || totalInsumos >= (voboConfig.montoMinimoInsumosVoBoCop || 500000))
+        (hayNoDisponibles || superaMontoInsumos)
       ) {
         return true;
       }
@@ -2952,7 +2963,7 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       categoriasVoBoObligatorio: Array.isArray(data.categoriasVoBoObligatorio)
         ? data.categoriasVoBoObligatorio.map(Number).filter(Number.isInteger)
         : (current.categoriasVoBoObligatorio || [48, 54]),
-      montoMinimoInsumosVoBoCop: Number(data.montoMinimoInsumosVoBoCop ?? current.montoMinimoInsumosVoBoCop ?? 500000),
+      montoMinimoInsumosVoBoCop: Math.max(0, Number(data.montoMinimoInsumosVoBoCop ?? current.montoMinimoInsumosVoBoCop ?? 0)),
     };
 
     if (!row) {
@@ -8170,5 +8181,327 @@ ${dto.notas ? `<p><strong>Instrucciones / Observaciones:</strong> ${dto.notas}</
       .getMany();
 
     return this.enriquecerSolicitudesConTerritoriales(solicitudes);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Planes de Mantenimiento Preventivo Recurrente (Hoja 8 Plantilla UMI v1)
+  // ---------------------------------------------------------------------------
+  private static readonly PERIODICIDADES_PREVENTIVO: readonly PeriodicidadPreventivo[] = [
+    'SEMANAL',
+    'QUINCENAL',
+    'MENSUAL',
+    'TRIMESTRAL',
+    'SEMESTRAL',
+    'ANUAL',
+  ];
+
+  private normalizarPeriodicidad(valor?: string | null): PeriodicidadPreventivo {
+    const raw = String(valor || 'SEMANAL').trim().toUpperCase();
+    if ((MantenimientoService.PERIODICIDADES_PREVENTIVO as readonly string[]).includes(raw)) {
+      return raw as PeriodicidadPreventivo;
+    }
+    throw new BadRequestException(
+      `Periodicidad inválida "${valor}". Valores permitidos: ${MantenimientoService.PERIODICIDADES_PREVENTIVO.join(', ')}.`,
+    );
+  }
+
+  calcularSiguienteFechaPreventivo(fechaBaseIso: string, periodicidad: PeriodicidadPreventivo): string {
+    const parts = String(fechaBaseIso || '').slice(0, 10).split('-').map(Number);
+    const base =
+      parts.length === 3 && parts.every((n) => Number.isFinite(n))
+        ? new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]))
+        : new Date();
+    switch (periodicidad) {
+      case 'SEMANAL':
+        base.setUTCDate(base.getUTCDate() + 7);
+        break;
+      case 'QUINCENAL':
+        base.setUTCDate(base.getUTCDate() + 15);
+        break;
+      case 'MENSUAL':
+        base.setUTCMonth(base.getUTCMonth() + 1);
+        break;
+      case 'TRIMESTRAL':
+        base.setUTCMonth(base.getUTCMonth() + 3);
+        break;
+      case 'SEMESTRAL':
+        base.setUTCMonth(base.getUTCMonth() + 6);
+        break;
+      case 'ANUAL':
+        base.setUTCFullYear(base.getUTCFullYear() + 1);
+        break;
+    }
+    return base.toISOString().slice(0, 10);
+  }
+
+  async listarPlanesPreventivos(incluirInactivos = true): Promise<PlanMantenimientoPreventivo[]> {
+    try {
+      const repo = this.getPlanPreventivoRepo();
+      const where = incluirInactivos ? {} : { isActivo: true };
+      return await repo.find({
+        where,
+        relations: ['sede'],
+        order: { codigo: 'ASC' },
+      });
+    } catch (err: any) {
+      this.notifLogger.warn(`[planes-preventivos] Error listando planes (¿migración 043 pendiente?): ${err?.message || err}`);
+      return [];
+    }
+  }
+
+  async crearPlanPreventivo(
+    body: {
+      codigo?: string;
+      nombre: string;
+      idSede?: string | null;
+      ubicacionEquipo: string;
+      codigoCategoria?: string;
+      actividad: string;
+      periodicidad?: string;
+      responsablePerfil?: string | null;
+      responsableNombre?: string | null;
+      fechaInicio?: string | null;
+      proximaEjecucion?: string | null;
+      observaciones?: string | null;
+      requiereConfirmacionUmi?: boolean;
+      isActivo?: boolean;
+    },
+    user?: AuthUser | null,
+  ): Promise<PlanMantenimientoPreventivo> {
+    if (user) {
+      const vr = await this.validarRolesAsignador(user);
+      if (!vr.permitido) throw new ForbiddenException(vr.errorMsg);
+    }
+
+    const nombre = String(body.nombre || '').trim();
+    const ubicacionEquipo = String(body.ubicacionEquipo || '').trim();
+    const actividad = String(body.actividad || '').trim();
+    if (nombre.length < 3) throw new BadRequestException('El nombre de la rutina preventiva debe tener al menos 3 caracteres.');
+    if (ubicacionEquipo.length < 3) throw new BadRequestException('Debe indicar el espacio o equipo objeto del mantenimiento.');
+    if (actividad.length < 5) throw new BadRequestException('Debe describir la actividad preventiva (mínimo 5 caracteres).');
+
+    const periodicidad = this.normalizarPeriodicidad(body.periodicidad || 'SEMANAL');
+    const repo = this.getPlanPreventivoRepo();
+
+    let codigo = String(body.codigo || '').trim().toUpperCase();
+    if (!codigo) {
+      const existentes = await repo.find({ select: ['codigo'] });
+      let maxNum = 0;
+      for (const e of existentes) {
+        const m = /^PRV-UMI-(\d+)$/i.exec(String(e.codigo || ''));
+        if (m) maxNum = Math.max(maxNum, Number(m[1]));
+      }
+      codigo = `PRV-UMI-${String(maxNum + 1).padStart(3, '0')}`;
+    }
+
+    let sedeRef: Sede | null = null;
+    if (body.idSede && isUuid(body.idSede)) {
+      sedeRef = await this.sedeRepo.findOne({ where: { idSede: body.idSede } });
+    } else {
+      sedeRef = await this.sedeRepo.findOne({ where: { codigo: 'SEDE-CENTRAL' } });
+    }
+
+    const fechaInicio = body.fechaInicio ? String(body.fechaInicio).slice(0, 10) : null;
+    const proximaEjecucion = body.proximaEjecucion
+      ? String(body.proximaEjecucion).slice(0, 10)
+      : fechaInicio;
+
+    const nuevo = repo.create({
+      codigo,
+      nombre,
+      idSede: sedeRef?.idSede ?? null,
+      sedeNombreReferencia: sedeRef?.nombre ?? 'Sede Central - Bogotá D.C.',
+      ubicacionEquipo,
+      codigoCategoria: String(body.codigoCategoria || 'CS_008').trim().toUpperCase(),
+      actividad,
+      periodicidad,
+      responsablePerfil: body.responsablePerfil ? String(body.responsablePerfil).trim().toUpperCase() : 'TECNICO_UMI_MULTIPROPOSITO',
+      responsableNombre: body.responsableNombre ? String(body.responsableNombre).trim() : null,
+      fechaInicio,
+      proximaEjecucion,
+      observaciones: body.observaciones ? String(body.observaciones).trim() : null,
+      requiereConfirmacionUmi:
+        body.requiereConfirmacionUmi !== undefined
+          ? Boolean(body.requiereConfirmacionUmi)
+          : !fechaInicio,
+      isActivo: body.isActivo !== undefined ? Boolean(body.isActivo) : true,
+    });
+
+    const saved = await repo.save(nuevo);
+    return (await repo.findOne({ where: { idPlan: saved.idPlan }, relations: ['sede'] })) || saved;
+  }
+
+  async actualizarPlanPreventivo(
+    idPlan: string,
+    body: Partial<{
+      nombre: string;
+      idSede: string | null;
+      ubicacionEquipo: string;
+      codigoCategoria: string;
+      actividad: string;
+      periodicidad: string;
+      responsablePerfil: string | null;
+      responsableNombre: string | null;
+      fechaInicio: string | null;
+      proximaEjecucion: string | null;
+      observaciones: string | null;
+      requiereConfirmacionUmi: boolean;
+      isActivo: boolean;
+    }>,
+    user?: AuthUser | null,
+  ): Promise<PlanMantenimientoPreventivo> {
+    if (user) {
+      const vr = await this.validarRolesAsignador(user);
+      if (!vr.permitido) throw new ForbiddenException(vr.errorMsg);
+    }
+
+    const repo = this.getPlanPreventivoRepo();
+    const plan = await repo.findOne({ where: { idPlan }, relations: ['sede'] });
+    if (!plan) throw new NotFoundException('Plan de mantenimiento preventivo no encontrado.');
+
+    if (body.nombre !== undefined) {
+      const nom = String(body.nombre || '').trim();
+      if (nom.length < 3) throw new BadRequestException('El nombre debe tener al menos 3 caracteres.');
+      plan.nombre = nom;
+    }
+    if (body.ubicacionEquipo !== undefined) {
+      const ub = String(body.ubicacionEquipo || '').trim();
+      if (ub.length < 3) throw new BadRequestException('La ubicación o equipo debe tener al menos 3 caracteres.');
+      plan.ubicacionEquipo = ub;
+    }
+    if (body.actividad !== undefined) {
+      const act = String(body.actividad || '').trim();
+      if (act.length < 5) throw new BadRequestException('La actividad debe tener al menos 5 caracteres.');
+      plan.actividad = act;
+    }
+    if (body.codigoCategoria !== undefined) {
+      plan.codigoCategoria = String(body.codigoCategoria || 'CS_008').trim().toUpperCase();
+    }
+    if (body.periodicidad !== undefined) {
+      plan.periodicidad = this.normalizarPeriodicidad(body.periodicidad);
+    }
+    if (body.idSede !== undefined) {
+      if (body.idSede && isUuid(body.idSede)) {
+        const sede = await this.sedeRepo.findOne({ where: { idSede: body.idSede } });
+        if (!sede) throw new BadRequestException('La sede indicada no existe.');
+        plan.idSede = sede.idSede;
+        plan.sede = sede;
+        plan.sedeNombreReferencia = sede.nombre;
+      } else {
+        plan.idSede = null;
+        plan.sede = null;
+      }
+    }
+    if (body.responsablePerfil !== undefined) {
+      plan.responsablePerfil = body.responsablePerfil ? String(body.responsablePerfil).trim().toUpperCase() : null;
+    }
+    if (body.responsableNombre !== undefined) {
+      plan.responsableNombre = body.responsableNombre ? String(body.responsableNombre).trim() : null;
+    }
+    if (body.fechaInicio !== undefined) {
+      plan.fechaInicio = body.fechaInicio ? String(body.fechaInicio).slice(0, 10) : null;
+      if (plan.fechaInicio && !plan.proximaEjecucion && body.proximaEjecucion === undefined) {
+        plan.proximaEjecucion = plan.fechaInicio;
+      }
+    }
+    if (body.proximaEjecucion !== undefined) {
+      plan.proximaEjecucion = body.proximaEjecucion ? String(body.proximaEjecucion).slice(0, 10) : null;
+    }
+    if (body.observaciones !== undefined) {
+      plan.observaciones = body.observaciones ? String(body.observaciones).trim() : null;
+    }
+    if (body.isActivo !== undefined) {
+      plan.isActivo = Boolean(body.isActivo);
+    }
+    if (body.requiereConfirmacionUmi !== undefined) {
+      plan.requiereConfirmacionUmi = Boolean(body.requiereConfirmacionUmi);
+    } else if (
+      plan.fechaInicio &&
+      plan.responsableNombre &&
+      !plan.responsableNombre.toLowerCase().includes('por confirmar')
+    ) {
+      plan.requiereConfirmacionUmi = false;
+    }
+
+    const saved = await repo.save(plan);
+    return (await repo.findOne({ where: { idPlan: saved.idPlan }, relations: ['sede'] })) || saved;
+  }
+
+  async generarSolicitudDesdePlanPreventivo(
+    idPlan: string,
+    body: { fechaProgramada?: string; observaciones?: string } = {},
+    user?: AuthUser | null,
+  ): Promise<{ plan: PlanMantenimientoPreventivo; solicitud: SolicitudMantenimiento }> {
+    if (!user) {
+      throw new ForbiddenException('Debe iniciar sesión con permisos de gestión UMI para programar órdenes preventivas.');
+    }
+    const vr = await this.validarRolesAsignador(user);
+    if (!vr.permitido) throw new ForbiddenException(vr.errorMsg);
+
+    const repo = this.getPlanPreventivoRepo();
+    const plan = await repo.findOne({ where: { idPlan }, relations: ['sede'] });
+    if (!plan) throw new NotFoundException('Plan de mantenimiento preventivo no encontrado.');
+    if (!plan.isActivo) throw new ConflictException('El plan preventivo está inactivo; actívelo antes de generar una orden.');
+
+    let idSede = plan.idSede;
+    if (!idSede) {
+      const central = await this.sedeRepo.findOne({ where: { codigo: 'SEDE-CENTRAL' } });
+      if (!central) throw new BadRequestException('El plan no tiene una sede asignada y no se encontró SEDE-CENTRAL.');
+      idSede = central.idSede;
+    }
+
+    const catRow = await this.catalogoRepo.findOne({
+      where: { catalogo: 'CATEGORIA_SERVICIO', codigo: plan.codigoCategoria },
+    });
+
+    const hoy = new Date();
+    const hoyIso = hoy.toISOString().slice(0, 10);
+    const manana = new Date(hoy.getTime() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+    let fechaProgramada = body.fechaProgramada ? String(body.fechaProgramada).slice(0, 10) : '';
+    if (!fechaProgramada) {
+      if (plan.proximaEjecucion && plan.proximaEjecucion >= hoyIso) {
+        const diffDias = Math.floor(
+          (new Date(`${plan.proximaEjecucion}T00:00:00Z`).getTime() - new Date(`${hoyIso}T00:00:00Z`).getTime()) /
+            (24 * 60 * 60 * 1000),
+        );
+        fechaProgramada = diffDias <= 15 ? plan.proximaEjecucion : manana;
+      } else {
+        fechaProgramada = manana;
+      }
+    }
+
+    const obsExtra = body.observaciones ? ` Observaciones programación: ${String(body.observaciones).trim()}` : '';
+    const descripcion = `[Plan Preventivo ${plan.codigo} · ${plan.periodicidad}] ${plan.nombre}. Actividad: ${plan.actividad}${
+      plan.responsableNombre ? ` Responsable sugerido: ${plan.responsableNombre}.` : ''
+    }${obsExtra}`;
+
+    const solicitud = await this.create(
+      {
+        idSede,
+        tipoMantenimiento: 'PREVENTIVO',
+        tipoAtencion: 'FISICA',
+        prioridad: plan.codigoCategoria === 'CS_008' ? 'ALTA' : 'MEDIA',
+        idCategoria: catRow?.idCatalogo,
+        nombreAreaSolicitante: 'Grupo de Infraestructura y Mantenimiento',
+        piso: 'General',
+        salon: plan.ubicacionEquipo.slice(0, 100),
+        descripcion,
+        fechaProgramada,
+      } as CreateMantenimientoDto,
+      user,
+    );
+
+    plan.ultimaEjecucion = new Date();
+    plan.ultimaSolicitudId = solicitud.idSolicitud;
+    if (!plan.fechaInicio) plan.fechaInicio = fechaProgramada;
+    plan.proximaEjecucion = this.calcularSiguienteFechaPreventivo(fechaProgramada, plan.periodicidad);
+    plan.requiereConfirmacionUmi = false;
+    const planGuardado = await repo.save(plan);
+
+    const planFinal =
+      (await repo.findOne({ where: { idPlan: planGuardado.idPlan }, relations: ['sede'] })) || planGuardado;
+
+    return { plan: planFinal, solicitud };
   }
 }

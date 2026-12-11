@@ -8,7 +8,11 @@ describe('Caché de respuestas RUND', () => {
       expect(excludesRundCache(url)).toBe(true);
     }
   });
-  it.each(['/pta/api/v1/banco-docentes?page=1', '/pta/api/v1/pta/banco-docentes/drafts/token', '/pta/api/v1/macro-docente', '/pta/api/v1/pta/docentes-disponibles'])('requiere servidor para %s', (url) => {
+  it.each([
+    '/pta/api/v1/banco-docentes?page=1', '/pta/api/v1/pta/banco-docentes/drafts/token',
+    '/pta/api/v1/macro-docente', '/pta/api/v1/pta/docentes-disponibles', '/pta/api/v1/rund/docente/id',
+    '/pta/api/v1/rund/resumen', '/pta/api/v1/rund/interoperabilidad/perfiles/id',
+  ])('requiere servidor para %s', (url) => {
     expect(isRundRequest(url)).toBe(true);
     expect(excludesRundCache(url)).toBe(true);
   });

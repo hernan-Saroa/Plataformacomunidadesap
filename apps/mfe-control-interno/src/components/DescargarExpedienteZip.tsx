@@ -43,7 +43,9 @@ type FaseAuditoria =
   | 'HALLAZGOS'
   | 'COMUNICACION_RESULTADOS'
   | 'SEGUIMIENTO'
-  | 'CIERRE';
+  | 'CIERRE'
+  // Soportes de la auditoría entregados en .zip (EFDS-2508)
+  | 'DOCUMENTOS_TRABAJO';
 
 interface Documento {
   id: string;
@@ -78,7 +80,8 @@ const FASES_CONFIG: Record<FaseAuditoria, { orden: number; carpeta: string; nomb
   HALLAZGOS: { orden: 3, carpeta: '03_HALLAZGOS', nombre: 'Hallazgos' },
   COMUNICACION_RESULTADOS: { orden: 4, carpeta: '04_COMUNICACION_RESULTADOS', nombre: 'Comunicación de Resultados' },
   SEGUIMIENTO: { orden: 5, carpeta: '05_SEGUIMIENTO', nombre: 'Seguimiento' },
-  CIERRE: { orden: 6, carpeta: '06_CIERRE', nombre: 'Cierre' }
+  CIERRE: { orden: 6, carpeta: '06_CIERRE', nombre: 'Cierre' },
+  DOCUMENTOS_TRABAJO: { orden: 7, carpeta: '07_DOCUMENTOS_TRABAJO', nombre: 'Documentos de trabajo' }
 };
 
 // ════════════════════════════════════════════════════════════════════════════

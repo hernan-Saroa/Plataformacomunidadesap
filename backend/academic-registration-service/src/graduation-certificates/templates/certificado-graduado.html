@@ -39,7 +39,7 @@
             display: flex;
             align-items: flex-start;
             justify-content: space-between;
-            margin-bottom: 0.4cm;
+            margin-bottom: 0.32cm;
         }
 
         .header-logo-box {
@@ -67,6 +67,7 @@
 
         .qr-code {
             display: flex;
+            flex-shrink: 0;
             flex-direction: column;
             align-items: center;
             text-align: center;
@@ -74,21 +75,21 @@
         }
 
         .qr-code img {
-            width: 1.58cm;
-            height: 1.58cm;
+            width: 2.35cm;
+            height: 2.35cm;
             object-fit: contain;
         }
 
         .qr-caption {
             margin-top: 0.08cm;
-            max-width: 2.8cm;
             font-size: 7.5pt;
             line-height: 1.2;
+            white-space: nowrap;
         }
 
         .fecha-ciudad {
             text-align: left;
-            margin-bottom: 0.7cm;
+            margin-bottom: 0.5cm;
             font-size: 10.5pt;
         }
 
@@ -96,7 +97,7 @@
             text-align: center;
             font-size: 14pt;
             font-weight: bold;
-            margin: 0.7cm 0 0.4cm 0;
+            margin: 0.5cm 0 0.32cm;
             text-transform: uppercase;
         }
 
@@ -104,23 +105,23 @@
             text-align: center;
             font-size: 12.5pt;
             font-weight: bold;
-            margin-bottom: 0.6cm;
+            margin-bottom: 0.45cm;
         }
 
         .contenido {
             text-align: justify;
-            margin-bottom: 0.6cm;
+            margin-bottom: 0.2cm;
             padding: 0 0.4cm;
         }
 
         .contenido p {
-            margin-bottom: 0.8em;
+            margin-bottom: 0.45em;
         }
 
         .datos-tabla {
             width: 100%;
             border-collapse: collapse;
-            margin: 0.6cm 0;
+            margin: 0.1cm 0 0.42cm;
             page-break-inside: avoid;
         }
 
@@ -152,13 +153,17 @@
             font-size: 10.5pt;
         }
 
-        .firma-img {
+        .firma-img,
+        .firma-espacio {
             display: block;
             width: 4.4cm;
             height: 1.15cm;
+            margin-bottom: 0.08cm;
+        }
+
+        .firma-img {
             object-fit: contain;
             object-position: left center;
-            margin-bottom: 0.08cm;
         }
 
         .firma-cargo {
@@ -167,11 +172,35 @@
             line-height: 1.25;
         }
 
-        .validacion-url {
-            margin-top: 0.6cm;
-            text-align: center;
-            font-size: 9pt;
-            font-weight: bold;
+        .clausula-autenticidad {
+            margin: 0.1cm 0.4cm 0;
+            font-size: 10.5pt;
+            line-height: 1.3;
+            text-align: justify;
+            overflow-wrap: anywhere;
+        }
+
+        .clausula-autenticidad p {
+            margin-bottom: 0.45em;
+            orphans: 2;
+            widows: 2;
+        }
+
+        .clausula-autenticidad p:first-child {
+            break-after: avoid;
+        }
+
+        .clausula-autenticidad a {
+            color: #1446a0;
+            text-decoration: underline;
+        }
+
+        .firma-y-qr {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-top: 0.3cm;
+            break-inside: avoid;
         }
 
         .pie-pagina {
@@ -247,7 +276,7 @@
             {{CERTIFICATE_TITLE}}
         </div>
 
-        <div style="text-align: center; font-weight: bold; margin-bottom: 0.6cm;">
+        <div style="text-align: center; font-weight: bold; margin-bottom: 0.45cm;">
             {{ADDRESSEE}}
         </div>
 
@@ -282,8 +311,10 @@
             </tr>
         </table>
 
+        <div class="clausula-autenticidad">{{AUTHENTICITY_CLAUSE}}</div>
+
         <!-- Sección de firma y QR -->
-        <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-top: 0.6cm;">
+        <div class="firma-y-qr">
             <div style="flex: 1;">
                 <!-- Cordialmente -->
                 <div class="contenido" style="margin-bottom: 0.2cm;">
@@ -298,12 +329,6 @@
                 <img src="{{QR_CODE_URL}}" alt="C&oacute;digo QR de validaci&oacute;n" />
                 <div class="qr-caption">Escanee y verifique el certificado</div>
             </div>
-        </div>
-
-        <!-- URL de Validaci&oacute;n -->
-        <div class="validacion-url">
-            {{VALIDATION_MESSAGE}}<br/>
-            <a href="{{URL_VALIDACION}}">{{URL_VALIDACION}}</a>
         </div>
 
         <!-- Pie de P&aacute;gina -->

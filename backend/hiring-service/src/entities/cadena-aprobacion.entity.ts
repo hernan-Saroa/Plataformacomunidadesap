@@ -213,7 +213,7 @@ export class EscalonRonda {
 
 /** Lo que cambió en una corrección hecha en la revisión (149). */
 export interface CambioDeCorreccion {
-  accion: 'CARGAR' | 'ANULAR' | 'RETIRAR' | 'REEMPLAZAR' | 'DATOS';
+  accion: 'CARGAR' | 'ANULAR' | 'RETIRAR' | 'REEMPLAZAR' | 'DATOS' | 'NO_APLICA' | 'QUITAR_NO_APLICA';
   documento?: string | null;
   archivo?: string | null;
   at: string;

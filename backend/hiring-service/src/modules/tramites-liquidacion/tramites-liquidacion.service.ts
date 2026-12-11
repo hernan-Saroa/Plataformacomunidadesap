@@ -140,7 +140,7 @@ export class TramitesLiquidacionService {
       };
     }
 
-    const clase = claseDelContrato(proceso.causal, contrato.contratistaTipo);
+    const clase = claseDelContrato(proceso.causal, contrato.contratistaTipo, proceso.modalidad);
     const faltan = vivo ? [] : await this.faltanParaRadicar(em, proceso, contrato);
     const puedeRadicarPorRol = await this.puedeRadicar(acceso, clase, proceso);
     const anteriores = await em.getRepository(TramiteLiquidacion).find({
@@ -206,7 +206,7 @@ export class TramitesLiquidacionService {
       const proceso = await em.getRepository(Proceso).findOne({ where: { id: proceso_id } });
       const contrato = await this.contratoDelProceso(em, proceso_id);
       if (!proceso || !contrato) continue;
-      const clase = claseDelContrato(proceso.causal, contrato.contratistaTipo);
+      const clase = claseDelContrato(proceso.causal, contrato.contratistaTipo, proceso.modalidad);
       const faltan = await this.faltanParaRadicar(em, proceso, contrato);
       lista.push({
         procesoId: proceso.id,
@@ -415,7 +415,7 @@ export class TramitesLiquidacionService {
       const contrato = await this.contratoDelProceso(em, procesoId, true);
       if (!contrato) throw new NotFoundException('El proceso todavía no tiene contrato: se genera en la 8.1');
 
-      const clase = claseDelContrato(proceso.causal, contrato.contratistaTipo);
+      const clase = claseDelContrato(proceso.causal, contrato.contratistaTipo, proceso.modalidad);
       if (!(await this.puedeRadicar(acceso, clase, proceso))) {
         throw new ForbiddenException(`Radica la ${NOMBRE_CLASE[clase].toLowerCase()} el área radicadora o quien creó el proceso`);
       }

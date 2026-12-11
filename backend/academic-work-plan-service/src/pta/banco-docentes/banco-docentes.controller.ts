@@ -159,7 +159,7 @@ export class BancoDocentesController {
       ? req.rundPermissions
       : new Set<string>();
     const isDocente = roles.includes('DOCENTE');
-    const canReadOtherProfiles = roles.some((role) => ['GESTION_PROFESORAL', 'SUPER_ADMIN', 'ADMIN'].includes(role))
+    const canReadOtherProfiles = req?.rundAuthorizedByPermission === true || roles.includes('SUPER_ADMIN')
       || permissions.has(RUND_PERMISSIONS.VIEW)
       || permissions.has(RUND_PERMISSIONS.MANAGE);
     if (!isDocente || canReadOtherProfiles) return;
@@ -180,7 +180,7 @@ export class BancoDocentesController {
     const permissions: Set<string> = req?.rundPermissions instanceof Set
       ? req.rundPermissions
       : new Set<string>();
-    const canReadOtherProfiles = roles.some((role) => ['GESTION_PROFESORAL', 'SUPER_ADMIN', 'ADMIN'].includes(role))
+    const canReadOtherProfiles = req?.rundAuthorizedByPermission === true || roles.includes('SUPER_ADMIN')
       || permissions.has(RUND_PERMISSIONS.VIEW)
       || permissions.has(RUND_PERMISSIONS.MANAGE);
     if (canReadOtherProfiles || !roles.includes('DOCENTE')) return;
@@ -933,20 +933,7 @@ export class BancoDocentesController {
     @Req() req: any,
   ) {
     const data = await this.service.getById(id, periodoCarga);
-    const roleCodes = getRequestRoleCodes(req?.user);
-    const managementRoles = new Set(['GESTION_PROFESORAL', 'SUPER_ADMIN', 'ADMIN']);
-    const permissions: Set<string> = req?.rundPermissions instanceof Set
-      ? req.rundPermissions
-      : new Set<string>();
-    const isManager = roleCodes.some((role: string) => managementRoles.has(role))
-      || permissions.has(RUND_PERMISSIONS.VIEW)
-      || permissions.has(RUND_PERMISSIONS.MANAGE);
-    if (!isManager && roleCodes.includes('DOCENTE')) {
-      const authenticatedProfile = await this.service.getById(String(req?.user?.userId || ''), periodoCarga);
-      if (!data?.persona_id || data.persona_id !== authenticatedProfile?.persona_id) {
-        throw new ForbiddenException('El docente solo puede consultar su propio perfil RUND.');
-      }
-    }
+    await this.assertOwnProfileByPersona(data?.persona_id, periodoCarga, req);
     return { success: true, data: await this.protectSensitiveResponse(data, req, 'PERFIL_RUND_POR_ID') };
   }
 
@@ -1312,7 +1299,8 @@ export class BancoDocentesController {
     if (this.isReadOnlyRequest(req)) {
       // RN-06: usuario, fecha/hora (createdAt) y docente consultado. No se calla el fallo: sin registro no hay consulta.
       await this.service.logSensitiveResourceAccess({ ...this.requestActor(req), endpoint: 'CONSULTA_FICHA_RUND_SOLO_LECTURA',
-        resourceId: id, docenteIds: [String(cabezote.docente_id || id)], fields: ['FICHA_DOCENTE'], result: 'COMPLETO' });
+        resourceId: cabezote.docente_id || cabezote.persona_id || undefined,
+        docenteIds: cabezote.docente_id ? [String(cabezote.docente_id)] : [], fields: ['FICHA_DOCENTE'], result: 'COMPLETO' });
     }
     return { success: true, data: await this.protectSensitiveResponse(cabezote, req, 'CABEZOTE_PERFIL_RUND') };
   }

@@ -25,7 +25,8 @@ describe('Fotos RUND: permisos HTTP y propiedad', () => {
     const module = await Test.createTestingModule({ controllers: [RundPhotosController],providers: [
       { provide: RundPhotosService,useValue: service },
       { provide: BancoDocentesService,useValue: { getById: jest.fn().mockResolvedValue({ persona_id: person }) } },
-      { provide: DataSource,useValue: { query: jest.fn(async (_sql: string,[roles]: string[][]) => roles.flatMap(role => permissions[role] || []).map(code => ({ code }))) } },
+      { provide: DataSource, useValue: { query: jest.fn(async () => (permissions[role] || [null])
+        .map(permission => ({ role_code: role, permission_code: permission }))) } },
     ] }).compile();
     app=module.createNestApplication();
     app.use((req: any,_res: any,next: any)=>{ req.user={ userId: 'AUTHENTICATED',roles: [role] }; next(); });

@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowUpDown, Ban, Check, ClipboardCheck, Inbox, Paperclip, PencilLine, RotateCcw, Undo2, Upload, UserCheck } from 'lucide-react';
+import { Ban, Check, ClipboardCheck, Inbox, Paperclip, PencilLine, RotateCcw, Undo2, Upload, UserCheck } from 'lucide-react';
 
 import { AccionModificacion, ParaAsignarTramite, PuestoOcupado, RondaDeTramite } from '../../types';
 import { Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { momento } from '../shared/fechas';
+import { useOrdenDelHistorial } from '../shared/OrdenDelHistorial';
 import { ElegirDestino } from '../shared/DestinoDeDevolucion';
 import { ElegirSoportes } from '../shared/ElegirSoportes';
 import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
@@ -507,18 +508,10 @@ export function HistorialDelTramite({
   documentos: DocumentoDeTramite[];
   onVer: (d: DocumentoVisible) => void;
 }) {
-  const [recientesPrimero, setRecientesPrimero] = useState(true);
-  const lista = recientesPrimero ? [...eventos].reverse() : eventos;
+  const { lista, boton } = useOrdenDelHistorial(eventos);
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setRecientesPrimero((r) => !r)}
-        className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-[#003DA5]"
-      >
-        <ArrowUpDown className="w-3.5 h-3.5" aria-hidden="true" />
-        {recientesPrimero ? 'Más recientes primero' : 'Más antiguos primero'}
-      </button>
+      {boton}
       {lista.map((e) => (
         <div key={e.id} className="space-y-1">
           <p className="text-[11.5px] text-slate-700 m-0">

@@ -38,6 +38,20 @@ describe('reportes de uso del chatbot', () => {
   });
 });
 
+it('envía credenciales del asistente solo al autorizar la asociación de una consulta autenticada', async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ respuesta: 'Respuesta' }) });
+  vi.stubGlobal('fetch', fetchMock);
+  await ChatbotService.consultarPublico('Consulta temporal', [], false, true);
+  await ChatbotService.consultarPublico('Consulta autorizada', [], true, true);
+  expect(fetchMock.mock.calls[0][0]).toMatch(/\/public\/consultas$/);
+  expect(fetchMock.mock.calls[0][1].credentials).toBe('omit');
+  expect(fetchMock.mock.calls[1][0]).toMatch(/\/chat\/consultas-temporales$/);
+  expect(fetchMock.mock.calls[1][1].credentials).toBe('include');
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+    contenido: 'Consulta autorizada', consentimientoAuditoria: 'rf005-auditoria-1',
+  });
+});
+
 describe('cliente autenticado del chatbot', () => {
   it('renueva la cookie ante un 401 inicial y recupera la consulta sin mostrar una sesión vencida', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce({ ok: false, status: 401 })
