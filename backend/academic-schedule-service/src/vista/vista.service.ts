@@ -3,7 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 import { condicionNivelSql, nivelDeProgramaTipo, type NivelAcademico } from '../catalogo/nivel-academico.js';
-import { DocenciaService, type FranjaConSesiones } from '../docencia/docencia.service.js';
+import { DocenciaService, horasPorDefinir, SQL_GRUPO_SIN_HORARIO, type FranjaConSesiones } from '../docencia/docencia.service.js';
 import type { CalculoHoras } from '../asignaciones/contrato-client.js';
 import { ofertasCetapPorId } from '../grupos/oferta-cetap.js';
 import { horasDelGrupo } from '../horarios/horas-grupo.js';
@@ -45,6 +45,26 @@ export interface DocenteVista {
 const DIAS = ['LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO', 'DOMINGO'];
 const ordenDia = (d: string) => { const i = DIAS.indexOf(d); return i < 0 ? 99 : i; };
 const redondear = (n: number) => Math.round(n * 10) / 10;
+
+/** Grupo asignado sin horario: consume el tope con las horas del plan (null si el PTA no responde). */
+interface GrupoSinHorario {
+  idDocente: string;
+  idGrupo: string;
+  numeroGrupo: number | null;
+  tipoOferta: string | null;
+  modalidad: string;
+  cicloInicio: string | null;
+  cicloFin: string | null;
+  codigoAsignatura: string;
+  asignatura: string;
+  programa: string | null;
+  tipoPrograma: string | null;
+  horas: number | null;
+}
+/** Sin contrato no hay horas: si una cifra falta, la suma también (no se suma a medias). */
+const sumar = (a: number | null, b: number | null): number | null => (a == null || b == null ? null : redondear(a + b));
+const sumarHoras = (grupos: ReadonlyArray<{ horas: number | null }>): number | null =>
+  grupos.reduce<number | null>((s, g) => sumar(s, g.horas), 0);
 
 @Injectable()
 export class VistaService {
@@ -298,7 +318,11 @@ export class VistaService {
       [docente.idDocente, ref.id]);
 
     // Horas del docente en el periodo: por grupo, contrato × reparto (todas sus franjas, de cualquier nivel).
-    const { total, porGrupo } = await this.horasPorGrupoDelDocente(docente.idDocente, docente.vinculacion?.texto ?? null, filas, token);
+    const vinculacion = docente.vinculacion?.texto ?? null;
+    const { total: programadas, porGrupo } = await this.horasPorGrupoDelDocente(docente.idDocente, vinculacion, filas, token);
+    // EFDS-2517: lo asignado que aún no tiene horario consume el tope, pero no se dibuja: no hay franja que inventar.
+    const sinHorario = await this.gruposSinHorario([docente.idDocente], ref, () => vinculacion, token);
+    const reservadas = sumarHoras(sinHorario);
     const tope = topeDeDocencia(docente.vinculacion?.texto ?? null, docente.horasAsignables);
 
     const franjas = filas
@@ -326,7 +350,17 @@ export class VistaService {
     // Desglose solo de los grupos visibles: el id de un grupo reservado no sale (RN-07).
     const horasPorGrupo = Object.fromEntries(
       [...new Set(franjas.filter((f) => !f.reservada).map((f) => f.idGrupo as string))].map((id) => [id, porGrupo[id] ?? null]));
-    return { docente: datosDocente, periodo, horas: { total, tope: tope > 0 ? tope : null }, horasPorGrupo, franjas };
+    return {
+      docente: datosDocente, periodo,
+      // total = asignadas = lo que consume el tope = programadas (en el calendario) + porDefinir (sin horario).
+      horas: { total: sumar(programadas, reservadas), programadas, porDefinir: reservadas, tope: tope > 0 ? tope : null },
+      horasPorGrupo,
+      // Solo los grupos de un nivel visible; los otros cuentan en las horas, sin detalle (RN-07).
+      gruposPorDefinir: sinHorario
+        .map(({ tipoPrograma, idDocente: _d, ...g }) => ({ ...g, nivel: nivelDeProgramaTipo(tipoPrograma) }))
+        .filter((g) => nivelesVisibles === 'todos' || nivelesVisibles.includes(g.nivel)),
+      franjas,
+    };
   }
 
   /** Buscador del filtro de disponibilidad: por cédula o nombre; sin texto, los que tienen franjas en el periodo. */
@@ -335,12 +369,15 @@ export class VistaService {
     const texto = String(q ?? '').trim();
     const sinTildes = (expr: string) => `translate(${expr}, 'ÁÉÍÓÚáéíóúÑñ', 'AEIOUaeiouNn')`;
     // Con texto: cédula que empieza así o nombre que lo contiene (sin tildes). Sin texto: quienes
-    // ya tienen franjas en el periodo.
+    // ya tienen docencia en el periodo: franjas o un grupo asignado sin horario.
     const [filtro, params]: [string, unknown[]] = texto
       ? [`(p.num_identificacion LIKE $1 OR ${sinTildes('p.nom_largo')} ILIKE ${sinTildes('$2')})`, [`${texto}%`, `%${texto}%`]]
       : [`EXISTS (SELECT 1 FROM "academic-schedule".franja_horaria f
                     JOIN "academic-schedule".grupo g ON g.id_grupo = f.id_grupo
-                   WHERE f.id_docente = p.id_person AND ${condicionPeriodoGrupo('g', ref, 1)})`, [ref.id]];
+                   WHERE f.id_docente = p.id_person AND ${condicionPeriodoGrupo('g', ref, 1)})
+          OR EXISTS (SELECT 1 FROM "academic-schedule".asignacion_docente ad
+                       JOIN "academic-schedule".grupo g ON g.id_grupo = ad.id_grupo
+                      WHERE ad.id_docente = p.id_person AND ${SQL_GRUPO_SIN_HORARIO} AND ${condicionPeriodoGrupo('g', ref, 1)})`, [ref.id]];
     const docentes: any[] = await this.dataSource.query(
       `SELECT p.id_person::text AS "idDocente", p.num_identificacion AS documento, p.nom_largo AS nombre,
               d."tipoVinculacion" AS vinculacion
@@ -363,14 +400,19 @@ export class VistaService {
         WHERE f.id_docente = ANY($2::uuid[]) AND ${condicionPeriodoGrupo('g', ref, 1)}`,
       [ref.id, docentes.map((d) => d.idDocente)]);
 
+    const porId = new Map(docentes.map((d) => [d.idDocente, d]));
+    const sinHorario = await this.gruposSinHorario(
+      docentes.map((d) => d.idDocente), ref, (id) => porId.get(id)?.vinculacion ?? null, token);
     const resultado: any[] = [];
     for (const d of docentes) {
+      const porDefinir = sinHorario.filter((g) => g.idDocente === d.idDocente);
       const suyas = franjas.filter((f) => f.idDocente === d.idDocente);
       resultado.push({
         idDocente: d.idDocente, documento: d.documento, nombre: d.nombre,
         vinculacion: normalizarVinculacion(d.vinculacion),
-        horas: await this.horasDelDocenteEnPeriodo(d.idDocente, d.vinculacion, suyas, token),
+        horas: sumar(await this.horasDelDocenteEnPeriodo(d.idDocente, d.vinculacion, suyas, token), sumarHoras(porDefinir)),
         franjas: suyas.length,
+        gruposPorDefinir: porDefinir.length,
       });
     }
     return resultado;
@@ -388,6 +430,34 @@ export class VistaService {
     suyas: ReadonlyArray<{ idGrupo: string; codigoAsignatura: string }>, token: string | null,
   ): Promise<number | null> {
     return (await this.horasPorGrupoDelDocente(idDocente, vinculacion, suyas, token)).total;
+  }
+
+  /**
+   * Grupos virtuales o a distancia asignados en el periodo que aún no tienen horario, con las horas
+   * que reservan (EFDS-2517): la misma regla con la que el servidor valida el tope. En cuanto el
+   * grupo tiene una franja deja de salir aquí, y sus horas pasan a ser las programadas: no se duplican.
+   */
+  private async gruposSinHorario(
+    idsDocente: string[], ref: RefPeriodo, vinculacionDe: (idDocente: string) => string | null, token: string | null,
+  ): Promise<GrupoSinHorario[]> {
+    const filas: any[] = await this.dataSource.query(
+      `SELECT ad.id_docente::text AS "idDocente", g.id_grupo::text AS "idGrupo", g.numero_grupo AS "numeroGrupo",
+              g.tipo_oferta AS "tipoOferta", g.modalidad, ${SQL_CICLO_EFECTIVO},
+              a.codigo AS "codigoAsignatura", a.nombre AS asignatura, pr.nombre AS programa, pr.tipo AS "tipoPrograma"
+         FROM "academic-schedule".asignacion_docente ad
+         JOIN "academic-schedule".grupo g ON g.id_grupo = ad.id_grupo
+         JOIN academic_work_plan.asignatura a ON a.id = g.id_asignatura
+         LEFT JOIN academic_work_plan.programa pr ON pr.id = a.id_programa
+         LEFT JOIN academic_work_plan.periodo_academico pa ON pa.id = g.id_periodo_academico
+         LEFT JOIN "academic-schedule".periodo_programacion pp ON pp.id_periodo = g.id_periodo
+        WHERE ad.id_docente = ANY($1::uuid[]) AND ${SQL_GRUPO_SIN_HORARIO} AND ${condicionPeriodoGrupo('g', ref, 2)}
+        ORDER BY a.nombre, g.numero_grupo`,
+      [idsDocente, ref.id]);
+    const horas = this.calculadorHoras(token);
+    return Promise.all(filas.map(async (f) => {
+      const calculo = await horas(f.codigoAsignatura, vinculacionDe(f.idDocente));
+      return { ...f, horas: calculo ? horasPorDefinir(calculo) : null };
+    }));
   }
 
   /** Igual, con el desglose por grupo (el portal muestra las horas de cada grupo asignado). */

@@ -93,6 +93,17 @@ describe('portal del docente: flujo nuevo, la programación llega asignada (EFDS
     vi.mocked(getMiCalendario).mockResolvedValue(calendario() as any);
   });
 
+  it('EFDS-2517: un periodo con solo un grupo virtual sin horario también se muestra', async () => {
+    vi.mocked(getMisFranjasPortal).mockResolvedValue([franja('f1', P2050_2)] as any);
+    vi.mocked(getAcumuladoPortal).mockResolvedValue({
+      documento: '1', nombre: 'Docente', categoriaVinculacion: 'CATEDRA', tope: 304, horasInvestigacion: 0, totalAsignado: 112, disponible: 0, porOferta: [],
+      porPeriodo: [P2050_1, P2050_2].map((p) => ({ idPeriodo: p.id, periodo: p.codigo, horas: 56, tope: 304, disponible: 248, excedido: false, ofertas: [] })),
+    } as any);
+    render(<PortalDocenteProgramacion />);
+    await screen.findByRole('region', { name: 'Grupos asignados 2050-1' });
+    expect(getMiCalendario).toHaveBeenCalledWith('11');
+    expect(getMiCalendario).toHaveBeenCalledWith('220');
+  });
   it('muestra el grupo asignado con su horario, aula, ciclo y horas, sin «Tomar» ni «Soltar»', async () => {
     render(<PortalDocenteProgramacion />);
     expect(await screen.findByText(/Mis grupos asignados · 2050-2/)).toBeTruthy();

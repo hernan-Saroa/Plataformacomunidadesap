@@ -19,6 +19,7 @@ import { areaDelGrupo, docentesDelArea, motivoDeArea, nucleosDeDocentes } from '
 import { bloqueoTotal, type BloqueoTotal } from './bloqueo-total.js';
 import { ESTADOS_EN_CURSO } from '../concertacion/concertacion.service.js';
 import { esSinAula } from '../grupos/grupo.entity.js';
+import { dataSourceDe, tomarTurnoDeDocentes } from '../comun/en-transaccion.js';
 
 export interface AsignarDocenteDto {
   idGrupo: string;
@@ -416,21 +417,29 @@ export class AsignacionesService {
     }
 
     const docente = await this.cargarDocente(dto.documento);
-    return this.conTopeDeDocentes([docente.idDocente], () => this.asignarCargado(dto, docente, token));
+    return this.conTopeDeDocentes([docente], dto.idGrupo, token, (tx) => tx.asignarCargado(dto, docente, token));
   }
 
   /**
    * Un docente a la vez, con la MISMA llave del Portal Docente (`tope-docente:<id_person>`):
    * dos asignaciones simultáneas del mismo docente —o una asignación y una toma en el portal—
    * se serializan, y la segunda calcula el acumulado con lo que la primera ya confirmó. Sin esto
-   * las dos validaban el tope a la vez y entre ambas lo pasaban. Las llaves van ordenadas para
-   * que dos operaciones con varios docentes no se bloqueen entre sí.
+   * las dos validaban el tope a la vez y entre ambas lo pasaban.
+   *
+   * EFDS-2515: el turno, la validación y la escritura van por la MISMA conexión (`tx` es este
+   * servicio ligado a la transacción). Antes la validación pedía otra conexión con esta reservada, y
+   * con tantas asignaciones simultáneas como conexiones tiene el pool ninguna avanzaba.
    */
-  private conTopeDeDocentes<T>(idsDocente: string[], operacion: () => Promise<T>): Promise<T> {
-    const llaves = [...new Set(idsDocente.map(String))].sort();
+  private async conTopeDeDocentes<T>(
+    docentes: ReadonlyArray<Pick<DocenteCargado, 'idDocente' | 'vinculacion'>>,
+    idGrupo: string,
+    token: string | null | undefined,
+    operacion: (tx: AsignacionesService) => Promise<T>,
+  ): Promise<T> {
+    for (const d of docentes) await this.docencia.precalentar(d.idDocente, d.vinculacion, token ?? null, idGrupo);
     return this.dataSource.transaction(async (m) => {
-      for (const id of llaves) await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`tope-docente:${id}`]);
-      return operacion();
+      await tomarTurnoDeDocentes(m, docentes.map((d) => d.idDocente));
+      return operacion(new AsignacionesService(dataSourceDe(m), this.contrato, this.docencia.en(m)));
     });
   }
 
@@ -523,7 +532,7 @@ export class AsignacionesService {
 
     const docentes = new Map<string, DocenteCargado>();
     for (const documento of pares.keys()) docentes.set(documento, await this.cargarDocente(documento)); // 404: nada se escribió
-    return this.conTopeDeDocentes([...docentes.values()].map((d) => d.idDocente), () => this.asignarMultipleCargado(dto, pares, docentes, token));
+    return this.conTopeDeDocentes([...docentes.values()], dto.idGrupo, token, (tx) => tx.asignarMultipleCargado(dto, pares, docentes, token));
   }
 
   private async asignarMultipleCargado(
