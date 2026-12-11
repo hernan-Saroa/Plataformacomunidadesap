@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { CalendarDays, Loader2, Gauge, Search } from 'lucide-react';
+import { CalendarDays, Loader2 } from 'lucide-react';
 import { useRevisionProgramacion, invalidarProgramacion } from '../services/actualizacionProgramacion';
 import {
   getPeriodos, crearPeriodoPlataforma, getImpactoActivacion, activarPeriodoPlataforma,
@@ -7,16 +7,16 @@ import {
   type PeriodoPlataforma, type RespuestaPeriodos,
   type ImpactoActivacion,
 } from '../services/api/periodosApi';
+import { ConsumoDocente } from './ConsumoDocente';
 import { CargaAsignaturasPeriodo } from './CargaAsignaturasPeriodo';
 import { ModalConfirmacion } from './ModalConfirmacion';
 import { OPCIONES_ALCANCE, ReutilizarPeriodo } from './ReutilizarPeriodo';
 import type { AlcanceReutilizacion } from '../services/api/cargaProgramacionApi';
 
 import {
-  getConsumoPorOferta,
   getEstadoPublicacion, publicarProgramacion, retirarProgramacion, cerrarProgramacion,
   getPendientesCierre, marcarExcepcion,
-  type AcumuladoDocente, type EstadoPublicacion, type PendienteCierre,
+  type EstadoPublicacion, type PendienteCierre,
 } from '../services/api/catalogoApi';
 
 /** Periodos compartidos de la plataforma; las ofertas pasan a ser del grupo. */
@@ -33,9 +33,6 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
   const revisionPeriodos = useRevisionProgramacion('periodos');
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
-  const [documento, setDocumento] = useState('');
-  const [consumo, setConsumo] = useState<AcumuladoDocente | null>(null);
-  const [buscando, setBuscando] = useState(false);
 
   // NUEVA-5a — Crear y activar. Requieren el permiso de administración; si
   // falta, el backend responde 403 y el mensaje se muestra tal cual, sin
@@ -257,20 +254,6 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
       .finally(() => { if (vigente) setCargando(false); });
     return () => { vigente = false; };
   }, [revisionPeriodos]);
-
-  const consultar = async () => {
-    if (!documento.trim()) return;
-    setBuscando(true);
-    try {
-      setConsumo(await getConsumoPorOferta(documento.trim()));
-    } catch {
-      setConsumo(null);
-    } finally {
-      setBuscando(false);
-    }
-  };
-
-  const pct = consumo && consumo.tope > 0 ? Math.min(100, Math.round((consumo.totalAsignado / consumo.tope) * 100)) : 0;
 
   return (
     <div className="space-y-4">
@@ -589,57 +572,8 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
         </button>
       </form>}
 
-      {/* Consumo previo del docente frente al tope, entre ofertas */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-3">
-        <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-          <Gauge className="w-4 h-4 text-[#003DA5]" /> Consumo del docente entre ofertas
-        </h4>
-        <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
-          <div className="flex-1">
-            <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Documento del docente</label>
-            <input
-              type="text"
-              value={documento}
-              onChange={(e) => setDocumento(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && consultar()}
-              placeholder="Cédula del docente"
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#003DA5]/20 focus:border-[#003DA5]"
-            />
-          </div>
-          <button
-            onClick={consultar}
-            disabled={buscando || !documento.trim()}
-            className="flex items-center justify-center gap-2 px-4 py-2 bg-[#003DA5] text-white hover:bg-blue-800 disabled:opacity-50 font-semibold text-xs rounded-xl shadow-md"
-          >
-            {buscando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-            <span>Ver consumo</span>
-          </button>
-        </div>
-
-        {consumo && (
-          <div className="space-y-2 pt-2">
-            <div className="w-full bg-slate-100 h-3 rounded-full overflow-hidden">
-              <div className={`h-full ${consumo.totalAsignado > consumo.tope ? 'bg-red-500' : 'bg-[#003DA5]'}`} style={{ width: `${pct}%` }} />
-            </div>
-            <div className="flex items-center justify-between text-xs text-slate-600">
-              <span>{consumo.nombre} · {consumo.categoriaVinculacion}</span>
-              <span><strong className="text-slate-800">{consumo.totalAsignado} h</strong> de {consumo.tope} h</span>
-            </div>
-            {consumo.porOferta.length > 0 ? (
-              <div className="pt-1 space-y-1">
-                {consumo.porOferta.map((o, i) => (
-                  <div key={i} className="flex items-center justify-between text-xs text-slate-600">
-                    <span>{o.periodo || 'Sin periodo definido'}</span>
-                    <span className="font-semibold text-slate-800">{o.horas} h</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-[11px] text-slate-400">Sin carga asignada en ninguna oferta.</p>
-            )}
-          </div>
-        )}
-      </div>
+      {/* Consumo del docente frente al tope de cada periodo (EFDS-2516) */}
+      <ConsumoDocente />
     </div>
   );
 }
