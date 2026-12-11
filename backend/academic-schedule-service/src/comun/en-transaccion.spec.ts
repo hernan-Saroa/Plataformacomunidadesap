@@ -15,7 +15,7 @@ import { tomarTurnoDeDocentes } from './en-transaccion';
  *
  * La fuente de datos es doble: por fuera de la transacción solo responde mientras no haya una
  * abierta. Si algo vuelve a consultar por fuera, la prueba falla nombrando la consulta. La carga real
- * (1 a 50 operaciones simultáneas con un pool de 10) está en `test/concurrencia-2515.prueba.ts`.
+ * (1 a 50 operaciones simultáneas con un pool de 10) está en `src/comun/concurrencia-2515.prueba.ts`.
  */
 const ID = '11111111-1111-4111-8111-111111111111';
 

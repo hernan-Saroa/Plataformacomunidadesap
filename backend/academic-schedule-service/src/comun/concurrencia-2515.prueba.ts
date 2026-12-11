@@ -12,13 +12,13 @@
 import { createServer, type Server } from 'http';
 import { DataSource } from 'typeorm';
 
-import { AsignacionesService } from '../src/asignaciones/asignaciones.service';
-import { ContratoClient } from '../src/asignaciones/contrato-client';
-import { DocenciaService } from '../src/docencia/docencia.service';
-import { HorarioDocenteService } from '../src/portal-docente/horario-docente.service';
+import { AsignacionesService } from '../asignaciones/asignaciones.service';
+import { ContratoClient } from '../asignaciones/contrato-client';
+import { DocenciaService } from '../docencia/docencia.service';
+import { HorarioDocenteService } from '../portal-docente/horario-docente.service';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { crearAsignatura, crearPeriodo, darArea, unico } = require('./catalogo-qa.cjs');
+const { crearAsignatura, crearPeriodo, darArea, unico } = require('../../test/catalogo-qa.cjs');
 
 const BASE = process.env.DB_NAME ?? '';
 if (!BASE.startsWith('pa_concurrencia_')) throw new Error('Esta prueba confirma datos: use una base pa_concurrencia_*.');
