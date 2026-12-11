@@ -135,6 +135,14 @@ export default function PortalDocenteProgramacion() {
       .sort((a, b) => String(a.codigoPeriodo ?? '').localeCompare(String(b.codigoPeriodo ?? '')));
   }, [mias, disponibles]);
 
+  // EFDS-2517: un periodo en el que solo hay grupos sin horario no tiene franjas, pero sí docencia asignada.
+  const periodosAsignados = useMemo(() => {
+    const porId = new Map(periodosConDocencia.map((p) => [p.idPeriodo, p.codigoPeriodo]));
+    for (const p of periodosDelAcumulado(acumulado)) if (p.idPeriodo && !porId.has(p.idPeriodo)) porId.set(p.idPeriodo, p.periodo);
+    return [...porId.entries()].map(([idPeriodo, codigoPeriodo]) => ({ idPeriodo, codigoPeriodo }))
+      .sort((a, b) => String(a.codigoPeriodo ?? '').localeCompare(String(b.codigoPeriodo ?? '')));
+  }, [periodosConDocencia, acumulado]);
+
   // EFDS-1375: nunca la suma de periodos contra el tope de uno. Tras una recarga (tomar,
   // soltar, reasignación) se conserva el periodo elegido si sigue teniendo docencia.
   const periodosTope = useMemo(() => periodosDelAcumulado(acumulado), [acumulado]);
@@ -211,8 +219,8 @@ export default function PortalDocenteProgramacion() {
       ))}
 
       {/* Flujo nuevo (EFDS-2348): grupos asignados, sin tomar ni soltar */}
-      {!tomaFranjas && (periodosConDocencia.length
-        ? periodosConDocencia.map((p) => <GruposAsignados key={p.idPeriodo} idPeriodo={p.idPeriodo} codigoPeriodo={p.codigoPeriodo} concertacionHabilitada={concertacionHabilitada} />)
+      {!tomaFranjas && (periodosAsignados.length
+        ? periodosAsignados.map((p) => <GruposAsignados key={p.idPeriodo} idPeriodo={p.idPeriodo} codigoPeriodo={p.codigoPeriodo} concertacionHabilitada={concertacionHabilitada} />)
         : <GruposAsignados concertacionHabilitada={concertacionHabilitada} />)}
 
       {/* Flujo anterior (EFDS-1938): mis franjas y disponibles */}

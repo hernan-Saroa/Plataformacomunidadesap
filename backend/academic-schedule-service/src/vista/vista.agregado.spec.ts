@@ -143,7 +143,8 @@ describe('EFDS-2344 / EFDS-2343 :: árbol de programación y calendario del doce
     expect(c.franjas[0]).toMatchObject({ idGrupo: ids.grupoPre, codigoAsignatura: ids.codigoPre, nivel: 'pregrado', estado: 'TOMADA' });
     expect(c.franjas[1]).toMatchObject({ idGrupo: null, asignatura: null, aulaCodigo: null, horaInicio: '08:00' });
     // 32 h (16 lunes de pregrado) + 32 h (16 martes de posgrado), con sesiones reales; el tope de cátedra es 304.
-    expect(c.horas).toEqual({ total: 64, tope: 304 });
+    expect(c.horas).toEqual({ total: 64, programadas: 64, porDefinir: 0, tope: 304 });
+    expect(c.gruposPorDefinir).toEqual([]);
     // El desglose por grupo solo trae los visibles: el grupo de posgrado no se nombra.
     expect(c.horasPorGrupo).toEqual({ [ids.grupoPre]: 32 });
   });
@@ -153,6 +154,80 @@ describe('EFDS-2344 / EFDS-2343 :: árbol de programación y calendario del doce
     const c = await v.calendario(await v.docentePor({ idDocente: ids.persona }), ids.periodo, 'todos', null);
     expect(c.franjas.every((f: any) => !f.reservada)).toBe(true);
     expect(c.franjas[1]).toMatchObject({ diaSemana: 'MARTES', nivel: 'posgrado', estado: 'APROBADA' });
+  });
+
+  /** Asigna al docente un grupo sin franjas en el periodo. */
+  const sinHorario = async (grupoBase: string, modalidad: string, numero: number): Promise<string> => {
+    const id = (await client!.query(
+      `INSERT INTO "${S}".grupo (id_asignatura, id_periodo_academico, tipo_oferta, numero_grupo, estado, fecha_inicio, fecha_fin, modalidad)
+       SELECT id_asignatura, id_periodo_academico, 'creditos_virtual', $2, 'PROGRAMADO', fecha_inicio, fecha_fin, $3
+         FROM "${S}".grupo WHERE id_grupo = $1 RETURNING id_grupo::text AS id`, [grupoBase, numero, modalidad])).rows[0].id;
+    await client!.query(`INSERT INTO "${S}".asignacion_docente (id_grupo, id_docente) VALUES ($1, $2)`, [id, ids.persona]);
+    return id;
+  };
+  const calendario = async (niveles: any = 'todos', v = vista()) =>
+    v.calendario(await v.docentePor({ idDocente: ids.persona }), ids.periodo, niveles, null);
+
+  caso('EFDS-2517: un virtual sin horario cuenta en las horas, se nombra y no inventa franjas', async () => {
+    const id = await sinHorario(ids.grupoPre, 'virtual', 8);
+    const c = await calendario();
+    expect(c.horas).toEqual({ total: 128, programadas: 64, porDefinir: 64, tope: 304 });
+    expect(c.franjas).toHaveLength(2);
+    expect(c.gruposPorDefinir).toEqual([expect.objectContaining({ idGrupo: id, modalidad: 'virtual', horas: 64, nivel: 'pregrado', numeroGrupo: 8 })]);
+    // Lo asignado es EXACTAMENTE lo que el servidor valida contra el tope en ese periodo.
+    const tope = (await new DocenciaService(dataSource, contrato).porGrupo(ids.persona, 'Cátedra', null, undefined, undefined, ids.periodo))
+      .reduce((s, g) => s + g.horas, 0);
+    expect(c.horas.total).toBe(tope);
+    const [d] = (await vista().buscarDocentes(ids.periodo, DOCUMENTO, null)).filter((x: any) => x.idDocente === ids.persona);
+    expect(d).toMatchObject({ horas: 128, franjas: 2, gruposPorDefinir: 1 });
+  });
+
+  caso('EFDS-2517: al definir el horario las horas pasan a programadas, sin duplicarse; al quitarlo vuelven', async () => {
+    const id = await sinHorario(ids.grupoPre, 'distancia', 8);
+    const franja = (await client!.query(
+      `INSERT INTO "${S}".franja_horaria (id_grupo, dia_semana, hora_inicio, hora_fin, tipo_sesion, estado, id_docente)
+       VALUES ($1, 'VIERNES', '08:00', '10:00', 'mediada_tecnologia', 'TOMADA', $2) RETURNING id_franja`, [id, ids.persona])).rows[0].id_franja;
+    const con = await calendario();
+    expect(con.horas).toEqual({ total: 96, programadas: 96, porDefinir: 0, tope: 304 }); // 64 + 16 viernes × 2 h
+    expect(con.gruposPorDefinir).toEqual([]);
+    expect(con.franjas).toHaveLength(3);
+    await client!.query(`DELETE FROM "${S}".franja_horaria WHERE id_franja = $1`, [franja]);
+    expect((await calendario()).horas).toMatchObject({ total: 128, porDefinir: 64 });
+  });
+
+  caso('EFDS-2517: un presencial sin franjas no reserva horas; retirado o reasignado, el virtual deja de contar', async () => {
+    await sinHorario(ids.grupoPre, 'presencial', 9);
+    expect((await calendario()).horas).toMatchObject({ total: 64, porDefinir: 0 });
+    const id = await sinHorario(ids.grupoPre, 'virtual', 8);
+    await client!.query(`DELETE FROM "${S}".asignacion_docente WHERE id_grupo = $1`, [id]);
+    expect((await calendario()).horas).toMatchObject({ total: 64, porDefinir: 0 });
+  });
+
+  caso('EFDS-2517: el de un nivel que no se ve cuenta en las horas pero no se nombra (RN-07); sin PTA no se inventan horas', async () => {
+    await sinHorario(ids.grupoPos, 'virtual', 8);
+    const c = await calendario(['pregrado']);
+    expect(c.horas).toMatchObject({ total: 128, porDefinir: 64 });
+    expect(c.gruposPorDefinir).toEqual([]);
+    const caido: any = { calcularImpacto: async () => { throw new Error('sin PTA'); } };
+    const sin = await calendario('todos', new VistaService(dataSource, new DocenciaService(dataSource, caido)));
+    expect(sin.horas).toMatchObject({ total: null, porDefinir: null });
+    expect(sin.gruposPorDefinir).toHaveLength(1);
+  });
+
+  caso('EFDS-2517: otro periodo no muestra el grupo sin horario de este', async () => {
+    await sinHorario(ids.grupoPre, 'virtual', 8);
+    const otro = await crearPeriodo(client!, { anio: 2096, semestre: 2, estado: 'planeacion' });
+    const v = vista();
+    const c = await v.calendario(await v.docentePor({ idDocente: ids.persona }), otro.idPeriodo, 'todos', null);
+    expect(c.horas).toMatchObject({ total: 0, porDefinir: 0 });
+    expect(c.gruposPorDefinir).toEqual([]);
+  });
+
+  caso('EFDS-2517: quien solo tiene un grupo sin horario también sale en la búsqueda sin texto', async () => {
+    await sinHorario(ids.grupoPre, 'virtual', 8);
+    await client!.query(`UPDATE "${S}".franja_horaria SET id_docente = NULL WHERE id_docente = $1`, [ids.persona]);
+    expect(await vista().buscarDocentes(ids.periodo, undefined, null)).toEqual([
+      expect.objectContaining({ idDocente: ids.persona, horas: 64, franjas: 0, gruposPorDefinir: 1 })]);
   });
 
   caso('buscador: por cédula, y sin texto los que tienen franjas en el periodo, con sus horas', async () => {

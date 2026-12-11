@@ -28,9 +28,9 @@ export function DisponibilidadDocente({ periodo, nivelesAsignables = [], concert
       <label className="block">Buscar por cédula o nombre<input className="block w-full border rounded-lg p-2 mt-1" value={busqueda} onChange={e => setBusqueda(e.target.value)} /></label>
       {cargando && <p role="status">Buscando docentes…</p>}
       {error && <p role="alert">{error}</p>}
-      {!cargando && !error && !docentes.length && <p>No hay docentes con franjas que coincidan en este periodo.</p>}
+      {!cargando && !error && !docentes.length && <p>No hay docentes con docencia que coincidan en este periodo.</p>}
       <ul className="space-y-2">{docentes.map(d => <li key={d.idDocente}><button type="button" aria-pressed={elegido === d.idDocente} className="w-full text-left border rounded-lg p-3 text-[#003DA5]" onClick={() => setElegido(d.idDocente)}>
-        <strong>{d.nombre ?? 'Sin nombre'}</strong> · {d.documento ?? 'Sin documento'} · {d.vinculacion?.texto ?? 'Vinculación no disponible'} · {d.horas === null ? 'Horas no disponibles' : `${d.horas} h`} · {d.franjas} franjas
+        <strong>{d.nombre ?? 'Sin nombre'}</strong> · {d.documento ?? 'Sin documento'} · {d.vinculacion?.texto ?? 'Vinculación no disponible'} · {d.horas === null ? 'Horas no disponibles' : `${d.horas} h`} · {d.franjas} franjas{d.gruposPorDefinir ? ` · ${d.gruposPorDefinir} sin horario` : ''}
       </button></li>)}</ul>
     </div>
     {elegido && <CalendarioDelDocente key={`${periodo}:${elegido}`} periodo={periodo} idDocente={elegido} envioRevision={concertacionHabilitada && nivelesAsignables.length ? { niveles: nivelesAsignables, programable } : undefined} />}
