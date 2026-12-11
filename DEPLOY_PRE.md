@@ -7,7 +7,7 @@ Esta guía documenta el despliegue en PRE usando [deploy.pre.sh](/Users/henrryro
 - Docker instalado
 - `docker compose` disponible
 - Archivo `.env.pre`
-- Acceso al servidor `http://172.16.202.222`
+- Acceso al servidor `https://comunidadesappreprod.esap.edu.co`
 
 ## Comandos base
 
@@ -72,8 +72,8 @@ Resumen práctico:
 
 ## URLs útiles
 
-- Frontend: `http://172.16.202.222`
-- API Gateway: `http://172.16.202.222/services`
+- Frontend: `https://comunidadesappreprod.esap.edu.co`
+- API Gateway: `https://comunidadesappreprod.esap.edu.co/services`
 
 ## Referencia adicional
 

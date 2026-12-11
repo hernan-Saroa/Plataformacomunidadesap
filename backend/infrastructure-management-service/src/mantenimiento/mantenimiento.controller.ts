@@ -409,6 +409,54 @@ export class MantenimientoController {
   }
 
   // ---------------------------------------------------------------------------
+  // Planes de Mantenimiento Preventivo Recurrente (Hoja 8 Plantilla UMI v1)
+  // ---------------------------------------------------------------------------
+  @Get('planes-preventivos')
+  @Public()
+  @ApiOperation({
+    summary: 'Listar rutinas del Plan de Mantenimiento Preventivo UMI.',
+  })
+  listarPlanesPreventivos(@Query('incluirInactivos') incluirInactivos?: string) {
+    const incluir =
+      incluirInactivos === undefined
+        ? true
+        : String(incluirInactivos).toLowerCase() !== 'false';
+    return this.mantenimientoService.listarPlanesPreventivos(incluir);
+  }
+
+  @Post('planes-preventivos')
+  @ApiOperation({
+    summary: 'Crear una nueva rutina en el Plan de Mantenimiento Preventivo UMI.',
+  })
+  crearPlanPreventivo(@Body() body: any, @Req() req: any) {
+    return this.mantenimientoService.crearPlanPreventivo(body, req?.user);
+  }
+
+  @Patch('planes-preventivos/:idPlan')
+  @ApiOperation({
+    summary: 'Actualizar sede, categoría, periodicidad, responsable o fecha de inicio de una rutina preventiva.',
+  })
+  actualizarPlanPreventivo(
+    @Param('idPlan') idPlan: string,
+    @Body() body: any,
+    @Req() req: any,
+  ) {
+    return this.mantenimientoService.actualizarPlanPreventivo(idPlan, body, req?.user);
+  }
+
+  @Post('planes-preventivos/:idPlan/generar-solicitud')
+  @ApiOperation({
+    summary: 'Generar una orden/solicitud real de mantenimiento PREVENTIVO a partir de una rutina programada.',
+  })
+  generarSolicitudDesdePlanPreventivo(
+    @Param('idPlan') idPlan: string,
+    @Body() body: any,
+    @Req() req: any,
+  ) {
+    return this.mantenimientoService.generarSolicitudDesdePlanPreventivo(idPlan, body || {}, req?.user);
+  }
+
+  // ---------------------------------------------------------------------------
   // EFDS-1733 / EFDS-174X: Técnicos mantenimiento
   // OPCIÓN A (DECISIÓN FINAL): Source of Truth = auth-service roles P3/P4.
   // Modo híbrido backward-compat: GET /tecnicos sirve shape CatalogoItem igual.
@@ -1350,8 +1398,48 @@ export class MantenimientoController {
   // ---------------------------------------------------------------------------
   // Evidencias / Upload
   // ---------------------------------------------------------------------------
-  @Post('evidencias/upload')
+  @Post('publico/evidencias/upload')
   @Public()
+  @ApiOperation({
+    summary:
+      'Subir evidencia previa a la radicación pública sin inicio de sesión (Portal Institucional ESAP). Nunca adjunta a solicitudes existentes; solo genera evidencias pendientes para POST /mantenimiento/publico.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage() }))
+  async subirEvidenciaPublica(
+    @UploadedFile(
+      new ParseFilePipe({
+        validators: [
+          new MaxFileSizeValidator({ maxSize: MAX_SIZE_20MB, message: 'Archivo excede 20MB' }),
+        ],
+      }),
+    )
+    file: any,
+    @Body() body: any,
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('Archivo no puede estar vacío');
+    }
+    const mimeType = String(file.mimetype || '');
+    const nombreOriginal = String(file.originalname || '');
+    if (!MIMES_PERMITIDOS.test(mimeType) && !EXTENSIONES_EVIDENCIA_PERMITIDAS.test(nombreOriginal)) {
+      throw new BadRequestException(
+        'Tipo de archivo no permitido. Solo imagenes, videos MP4/WEBM/MOV/AVI/MPEG o PDF, hasta 20MB.',
+      );
+    }
+    return this.mantenimientoService.subirEvidencia({
+      nombreOriginal,
+      buffer: file.buffer,
+      mimeType,
+      tamanoBytes: file.size,
+      user: undefined,
+      idSolicitud: undefined,
+      orden: body?.orden ? parseInt(body.orden, 10) : undefined,
+      notas: body?.notas || 'radicacion_publica',
+    });
+  }
+
+  @Post('evidencias/upload')
   @ApiOperation({
     summary:
       'Subir un archivo evidencia al storage local (uploads/). Se pueden subir antes de radicar y luego ligar por uploadedEvidenciaIds, o después con idSolicitud opcional.',

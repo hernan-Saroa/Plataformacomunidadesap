@@ -172,7 +172,7 @@ const HISTORICO_ACCION_STYLE: Record<string, { badge: string; dot: string; color
   ASIGNACION_MANTENIMIENTO_MAYOR_ESCALADO: { badge: 'bg-purple-100 text-purple-800 border-purple-200', dot: 'bg-purple-600', colorHex: '#7e22ce', icon: Building2 },
   ESCALAMIENTO_GRAN_ENVERGADURA_GIM: { badge: 'bg-purple-100 text-purple-900 border-purple-300', dot: 'bg-purple-700', colorHex: '#6b21a8', icon: Building2 },
   RECHAZADA: { badge: 'bg-rose-100 text-rose-800 border-rose-200', dot: 'bg-rose-600', colorHex: '#e11d48', icon: XCircle },
-  REDISTRIBUIDA: { badge: 'bg-indigo-100 text-indigo-800 border-indigo-200', dot: 'bg-indigo-600', colorHex: '#4f46e5', icon: Users },
+  REDISTRIBUIDA: { badge: 'bg-blue-100 text-blue-800 border-blue-200', dot: 'bg-blue-600', colorHex: '#2563eb', icon: Users },
   INICIO_VALORACION: { badge: 'bg-sky-100 text-sky-800 border-sky-200', dot: 'bg-blue-600', colorHex: '#2563eb', icon: ClipboardList },
   FINALIZA_VALORACION_CON_DISPONIBLES: { badge: 'bg-teal-100 text-teal-800 border-teal-200', dot: 'bg-emerald-600', colorHex: '#059669', icon: CheckCircle2 },
   FINALIZA_VALORACION_EN_ESPERA: { badge: 'bg-amber-100 text-amber-800 border-amber-200', dot: 'bg-amber-500', colorHex: '#d97706', icon: PackageX },
@@ -3561,62 +3561,7 @@ const puedeCerrarTecnicamente = Boolean(
                   </div>
                   )}
 
-                  {/* ===== VoBo de Cierre Técnico por Dirección Territorial (RF-INF-013 / RF-INF-005) ===== */}
-                  {(esSolicitudTerritorial || Boolean(detalle.ejecucionTerritorial?.voboCierreDtFecha)) && (
-                    <div
-                      className="rounded-2xl border border-amber-200 bg-gradient-to-r from-amber-50/70 via-white to-amber-50/30 p-4 space-y-3 shadow-sm mt-5"
-                      style={{ marginTop: '1.25rem' }}
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center border border-amber-200 shadow-sm shrink-0">
-                            <ShieldCheck className="w-4 h-4" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-black uppercase tracking-wider text-slate-800">
-                                VoBo de Cierre Técnico Territorial (DT)
-                              </span>
-                              {detalle.ejecucionTerritorial?.voboCierreDtAprobado !== null && detalle.ejecucionTerritorial?.voboCierreDtAprobado !== undefined ? (
-                                <span className={`px-2 py-0.5 text-[10px] font-black rounded-full border ${
-                                  detalle.ejecucionTerritorial.voboCierreDtAprobado
-                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                                    : 'bg-amber-100 text-amber-800 border-amber-300'
-                                }`}>
-                                  {detalle.ejecucionTerritorial.voboCierreDtAprobado ? 'VoBo DT Aprobado' : 'VoBo DT con Observaciones'}
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                                  Pendiente de VoBo DT
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              {detalle.ejecucionTerritorial?.voboCierreDtFecha
-                                ? `Emitido el ${formatearFecha(detalle.ejecucionTerritorial.voboCierreDtFecha)} por ${detalle.ejecucionTerritorial.voboCierreDtUsuario || 'DT'}${detalle.ejecucionTerritorial.voboCierreDtObservaciones ? `: "${detalle.ejecucionTerritorial.voboCierreDtObservaciones}"` : ''}`
-                                : 'Conformidad técnica y visto bueno final de la Dirección Territorial / CETAP sobre los trabajos ejecutados.'}
-                            </p>
-                          </div>
-                        </div>
-                        {puedeEmitirVoBoCierreDt && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setVoboCierreDtDecision(true);
-                              setVoboCierreDtObservaciones(detalle.ejecucionTerritorial?.voboCierreDtObservaciones || '');
-                              setErrorVoBoCierreDt('');
-                              setMostrarModalVoBoCierreDt(true);
-                            }}
-                            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm shadow-amber-500/20 transition-all shrink-0"
-                          >
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                            {detalle.ejecucionTerritorial?.voboCierreDtFecha ? 'Actualizar VoBo DT' : 'Emitir VoBo DT'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
+                  {/* VoBo de Cierre Técnico Territorial (DT) omitido por definición funcional vigente */}
                   
                   {/* ===== Trazabilidad y Registro de Gestión ===== */}
                   {esMantenimientoMayor && (detalle.voboAprobado === true || Boolean(ultimoTramiteContractual)) && (
@@ -4877,7 +4822,7 @@ const puedeCerrarTecnicamente = Boolean(
                     className="flex items-start justify-between gap-4 p-5 border-b border-indigo-100 bg-gradient-to-br from-indigo-50 via-white to-white rounded-t-2xl"
                   >
                     <div className="flex items-start gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center flex-shrink-0 shadow-md ring-2 ring-indigo-100">
+                      <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center flex-shrink-0 shadow-md ring-2 ring-blue-100">
                         <RedistribuirIcon className="w-5 h-5" />
                       </div>
                       <div>
@@ -4996,7 +4941,7 @@ const puedeCerrarTecnicamente = Boolean(
                         backgroundColor: (ejecutandoRedist || !redistTecnicoCodigo.trim() || cargandoTecnicos) ? '#6366f1' : '#4f46e5',
                         color: '#ffffff',
                       }}
-                      className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-sm shadow-indigo-500/20 transition-all disabled:opacity-60 disabled:cursor-not-allowed active:scale-[0.98]"
+                      className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold shadow-sm transition-all disabled:opacity-60 disabled:cursor-not-allowed active:scale-[0.98]"
                     >
                       {ejecutandoRedist ? (
                         <><Loader2 className="w-4 h-4 animate-spin" style={{ color: '#ffffff' }} /> <span style={{ color: '#ffffff' }}>Procesando…</span></>

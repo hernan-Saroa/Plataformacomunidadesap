@@ -7,6 +7,9 @@ import { HistorialRevisiones } from './HistorialRevisiones';
 import { ElegirSoportes } from './ElegirSoportes';
 import { EscalonesDeLaRonda } from './EscalonesDeLaRonda';
 import { Destino, DestinoDeDevolucion, destinoInicial } from './DestinoDeDevolucion';
+import { ConFaltantes, faltantes } from './InfoAyuda';
+import { useDialogo } from './useDialogo';
+import { SIN_CORRECCIONES, pasaConCorrecciones } from './pasoConCorrecciones';
 
 interface Props {
   procesoId: string;
@@ -145,6 +148,19 @@ export function AprobacionDeLaActividad({
   const destinos = a.ronda?.destinos ?? [];
   const soloAQuienEnvio = destinos.length <= 1 && (destinos[0]?.escalon ?? null) === null;
   const puede = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR') => a.acciones.includes(accion);
+  /*
+   * El escalón intermedio que no puede devolver entrega sus correcciones al
+   * pasar, y las carga a la vista antes de pulsar (MEJ-004 de QA, 03/12). El
+   * que puede devolver —el abogado revisor de la 5.6.1— aprueba sin adjuntar:
+   * lo que haya que corregir va con la devolución (BUG-013).
+   */
+  const conCorrecciones = pasaConCorrecciones(siguiente, a.acciones);
+  const dialogo = useDialogo();
+  /** Pasar sin adjuntos casi siempre es un olvido: se pregunta antes. */
+  const empezarAAprobar = async () => {
+    if (conCorrecciones && soportes.length === 0 && !(await dialogo.confirmar(SIN_CORRECCIONES))) return;
+    setAprobando(true);
+  };
 
   /**
    * Si hay algo que decidir aquí, hacia quien monta el bloque.
@@ -313,21 +329,20 @@ export function AprobacionDeLaActividad({
                   aria-label="Observaciones de la aprobación"
                   className={campo}
                 />
-                {/* Las correcciones solo en un escalón intermedio, que las carga
-                    y pasa al siguiente. En la aprobación definitiva no hay nada
-                    que corregir: el campo ahí confundía (AJU-006 de QA, 14/11).
-                    Corregir es devolver, y la devolución sí lleva adjuntos. */}
-                {siguiente ? (
-                  <ElegirSoportes
-                    archivos={soportes}
-                    onCambio={setSoportes}
-                    etiqueta="Correcciones o documentos de tu revisión (opcional)"
-                  />
+                {/* Las correcciones ya se cargaron a la vista, antes de pulsar
+                    (MEJ-004): aquí solo se recuerdan. En la aprobación
+                    definitiva y en el escalón que puede devolver no se adjunta
+                    nada (AJU-006 del 14/11, BUG-013 del 03/12): corregir es
+                    devolver, y la devolución sí lleva adjuntos. */}
+                {conCorrecciones ? (
+                  <p className="text-xs text-slate-600 m-0">
+                    {soportes.length
+                      ? `Correcciones que pasan: ${soportes.map((f) => f.name).join(', ')}.`
+                      : 'Pasa sin archivos de corrección.'}
+                  </p>
                 ) : null}
                 <p className="text-[11px] text-slate-500 m-0">
-                  {siguiente
-                    ? 'Lo que escribas y adjuntes queda en el historial de la revisión, con tu nombre.'
-                    : 'Lo que escribas queda en el historial de la revisión, con tu nombre.'}
+                  Lo que escribas queda en el historial de la revisión, con tu nombre.
                 </p>
                 <div className="flex flex-col gap-1.5">
                   <button
@@ -335,15 +350,16 @@ export function AprobacionDeLaActividad({
                     className={`${primario} justify-center w-full`}
                     // La firma es de la aprobación definitiva: en un escalón
                     // intermedio no se pide.
-                    onClick={() =>
-                      siguiente
-                        ? a.aprobar(undefined, comentario, soportes)
-                        : firma.conFirma((f) => a.aprobar(f, comentario, soportes))
-                    }
+                    onClick={() => {
+                      const adjuntos = conCorrecciones ? soportes : [];
+                      return siguiente
+                        ? a.aprobar(undefined, comentario, adjuntos)
+                        : firma.conFirma((f) => a.aprobar(f, comentario, adjuntos));
+                    }}
                     disabled={a.guardando}
                   >
                     <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
-                    {siguiente ? 'Pasar al siguiente escalón' : 'Confirmar la aprobación'}
+                    {siguiente ? 'Confirmar' : 'Confirmar la aprobación'}
                   </button>
                   <button
                     type="button"
@@ -374,15 +390,17 @@ export function AprobacionDeLaActividad({
                   etiqueta="Documentos que fundan la negativa (opcional)"
                 />
                 <div className="flex flex-col gap-1.5">
-                  <button
-                    type="button"
-                    className={`${secundario} justify-center w-full !border-red-300 !text-red-700 hover:!bg-red-50`}
-                    onClick={() => a.negar(motivo, soportes)}
-                    disabled={a.guardando || !motivo.trim()}
-                  >
-                    <Ban className="w-3.5 h-3.5" aria-hidden="true" />
-                    Negar la actividad
-                  </button>
+                  <ConFaltantes falta={faltantes([!!motivo.trim(), 'Escribir por qué se niega'])} ancho>
+                    <button
+                      type="button"
+                      className={`${secundario} justify-center w-full !border-red-300 !text-red-700 hover:!bg-red-50`}
+                      onClick={() => a.negar(motivo, soportes)}
+                      disabled={a.guardando || !motivo.trim()}
+                    >
+                      <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                      Negar la actividad
+                    </button>
+                  </ConFaltantes>
                   <button
                     type="button"
                     onClick={() => setNegando(false)}
@@ -405,15 +423,17 @@ export function AprobacionDeLaActividad({
                 <DestinoDeDevolucion ronda={a.ronda} valor={destino} onCambio={setDestino} />
                 <ElegirSoportes archivos={soportes} onCambio={setSoportes} />
                 <div className="flex flex-col gap-1.5">
-                  <button
-                    type="button"
-                    className={`${secundario} justify-center w-full`}
-                    onClick={() => a.devolver(motivo, soportes, destino)}
-                    disabled={a.guardando || !motivo.trim()}
-                  >
-                    <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    Devolver
-                  </button>
+                  <ConFaltantes falta={faltantes([!!motivo.trim(), 'Escribir qué debe corregirse'])} ancho>
+                    <button
+                      type="button"
+                      className={`${secundario} justify-center w-full`}
+                      onClick={() => a.devolver(motivo, soportes, destino)}
+                      disabled={a.guardando || !motivo.trim()}
+                    >
+                      <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Devolver
+                    </button>
+                  </ConFaltantes>
                   <button
                     type="button"
                     onClick={() => setDevolviendo(false)}
@@ -427,23 +447,32 @@ export function AprobacionDeLaActividad({
               /* Apilados y a todo el ancho: en una columna de 17rem, dos
                  botones en fila se parten a media palabra. */
               <div className="flex flex-col gap-1.5">
+                {puede('APROBAR') && conCorrecciones ? (
+                  <div>
+                    <ElegirSoportes
+                      archivos={soportes}
+                      onCambio={setSoportes}
+                      etiqueta="Correcciones de tu revisión"
+                    />
+                    <p className="text-xs text-slate-500 m-0 mt-1">
+                      Cárgalas antes de pasar. Si no corregiste nada, puedes pasar sin adjuntar.
+                    </p>
+                  </div>
+                ) : null}
                 {puede('APROBAR') ? (
-                  <button
-                    type="button"
-                    className={`${primario} justify-center w-full`}
-                    // La firma es de la aprobación definitiva: en un escalón
-                    // intermedio no se pide.
-                    onClick={() => setAprobando(true)}
-                    disabled={a.guardando || faltanDocumentos > 0}
-                    title={
-                      faltanDocumentos > 0
-                        ? 'No se puede aprobar mientras falten formatos por cargar'
-                        : undefined
-                    }
-                  >
-                    <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
-                    {siguiente ? 'Cargar correcciones y pasar al siguiente escalón' : 'Aprobar'}
-                  </button>
+                  <ConFaltantes falta={faltanDocumentos > 0 ? [faltanDocumentos === 1 ? 'Cargar el formato que falta' : `Cargar los ${faltanDocumentos} formatos que faltan`] : null} ancho>
+                    <button
+                      type="button"
+                      className={`${primario} justify-center w-full`}
+                      // La firma es de la aprobación definitiva: en un escalón
+                      // intermedio no se pide.
+                      onClick={empezarAAprobar}
+                      disabled={a.guardando || faltanDocumentos > 0}
+                    >
+                      <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
+                      {conCorrecciones ? 'Pasar al siguiente escalón' : 'Aprobar'}
+                    </button>
+                  </ConFaltantes>
                 ) : null}
                 {puede('DEVOLVER') ? (
                   <button
@@ -478,6 +507,7 @@ export function AprobacionDeLaActividad({
             <HistorialRevisiones revisiones={a.revisiones} />
           </div>
           {firma.modal}
+          {dialogo.elemento}
         </div>
       );
     }

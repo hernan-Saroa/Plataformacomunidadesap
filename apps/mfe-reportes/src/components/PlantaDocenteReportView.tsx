@@ -197,7 +197,7 @@ function AggregationTable({
   );
 }
 
-export function PlantaDocenteReportView({ onClose }: { onClose?: () => void }) {
+export function PlantaDocenteReportView({ onClose, canExport = true }: { onClose?: () => void; canExport?: boolean }) {
   const [filterOptions, setFilterOptions] = useState<{
     territoriales: string[];
     vinculaciones: string[];
@@ -449,7 +449,7 @@ export function PlantaDocenteReportView({ onClose }: { onClose?: () => void }) {
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
           <UnifiedStatsCards stats={summaryCards} columns={4} />
 
-          <div className="flex justify-end gap-2">
+          {canExport && <div className="flex justify-end gap-2">
             <button
               onClick={() => exportarAgregados('excel')}
               className="flex items-center gap-2 px-3 py-2 rounded-lg border-2 border-gray-200 text-sm hover:bg-gray-50"
@@ -468,7 +468,7 @@ export function PlantaDocenteReportView({ onClose }: { onClose?: () => void }) {
             >
               <FileText className="w-4 h-4 text-blue-600" /> CSV
             </button>
-          </div>
+          </div>}
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {!!stats.por_convocatoria?.length && <div>
@@ -489,7 +489,7 @@ export function PlantaDocenteReportView({ onClose }: { onClose?: () => void }) {
               <h4 className="font-semibold text-gray-900 text-sm">
                 Detalle ({detalle.total} docente{detalle.total !== 1 ? 's' : ''})
               </h4>
-              <div className="flex gap-2">
+              {canExport && <div className="flex gap-2">
                 <button
                   onClick={() => exportarDetalle('excel')}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-gray-200 text-xs hover:bg-gray-50"
@@ -502,7 +502,7 @@ export function PlantaDocenteReportView({ onClose }: { onClose?: () => void }) {
                 >
                   <Download className="w-3.5 h-3.5" /> PDF
                 </button>
-              </div>
+              </div>}
             </div>
 
             {loadingDetalle ? (

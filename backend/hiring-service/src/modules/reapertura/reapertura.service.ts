@@ -9,9 +9,13 @@ import { DataSource, EntityManager } from 'typeorm';
 import { HiringAccess } from '../../auth/hiring-access';
 import { ESTADOS_VIVOS, Proceso } from '../../entities/proceso.entity';
 import { ProcesoActividad } from '../../entities/proceso-actividad.entity';
+import { Oferente } from '../../entities/oferente.entity';
+import { RecepcionOfertas } from '../../entities/recepcion-ofertas.entity';
 import { Revision } from '../../entities/revision.entity';
 import { AccionTraza, Trazabilidad } from '../../entities/trazabilidad.entity';
 import { CadenaAprobacionService } from '../cadena-aprobacion/cadena-aprobacion.service';
+import { NUMERAL_RECEPCION } from '../adjudicacion/adjudicacion.base';
+import { DeclaratoriaDesiertaService } from '../adjudicacion/declaratoria-desierta.service';
 
 /** Lo que queda en `datos` de la actividad mientras siga reabierta. */
 export interface Reapertura {
@@ -19,6 +23,12 @@ export interface Reapertura {
   por: string;
   porId: string | null;
   at: string;
+  /**
+   * Solo en la 6.1: cómo estaba cerrada la recepción, para que deshacer la
+   * deje igual, y si la reapertura revocó una declaratoria desierta.
+   */
+  recepcion?: { cerradaAt: string | null; cerradaPor: string | null };
+  revocoDesierta?: boolean;
 }
 
 /** Una actividad del proceso, como la lista la pantalla de reabrir. */
@@ -29,6 +39,8 @@ export interface ActividadReabrible {
   /** APROBADO: se puede reabrir. DEVUELTO con `reapertura`: se puede deshacer. */
   estado: string;
   reapertura: Reapertura | null;
+  /** Lo que reabrirla arrastra además de devolverla, para decirlo antes. */
+  aviso: string | null;
 }
 
 /**
@@ -44,9 +56,15 @@ export interface ActividadReabrible {
 export function motivoParaNoReabrir(
   estadoProceso: string,
   estadoActividad: string | null,
+  numeral?: string,
 ): string | null {
-  if (!(ESTADOS_VIVOS as readonly string[]).includes(estadoProceso)) {
-    return 'El proceso ya terminó: no hay actividad que valga la pena reabrir';
+  // La excepción: un proceso desierto por no recibir ofertas revive si la
+  // recepción se cerró por error. Reabrir la 6.1 revoca la declaratoria.
+  const desiertoPorLaRecepcion = estadoProceso === 'DESIERTO' && numeral === NUMERAL_RECEPCION;
+  if (!(ESTADOS_VIVOS as readonly string[]).includes(estadoProceso) && !desiertoPorLaRecepcion) {
+    return estadoProceso === 'DESIERTO'
+      ? 'El proceso se declaró desierto: solo se puede reabrir la recepción de ofertas (6.1), que revoca la declaratoria'
+      : 'El proceso ya terminó: no hay actividad que valga la pena reabrir';
   }
   if (estadoActividad !== 'APROBADO') {
     return 'Solo se reabre una actividad ya cerrada (aprobada)';
@@ -76,12 +94,13 @@ export class ReaperturaService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly cadenas: CadenaAprobacionService,
+    private readonly desierta: DeclaratoriaDesiertaService,
   ) {}
 
   /** Las actividades del proceso que se pueden reabrir o cuya reapertura se puede deshacer. */
   async listar(procesoId: string): Promise<ActividadReabrible[]> {
     const em = this.dataSource.manager;
-    await this.exigirProceso(em, procesoId);
+    const proceso = await this.exigirProceso(em, procesoId);
 
     const filas: {
       numeral: string;
@@ -99,13 +118,18 @@ export class ReaperturaService {
       [procesoId],
     );
 
-    return filas.map((f) => ({
-      numeral: f.numeral,
-      nombre: f.nombre ?? f.numeral,
-      etapa: f.etapa ?? Number(f.numeral.split('.')[0]),
-      estado: f.estado,
-      reapertura: f.estado === 'DEVUELTO' ? (f.datos?.reapertura ?? null) : null,
-    }));
+    return filas
+      // Lo aprobado que el proceso ya no deja reabrir no se ofrece: en uno
+      // desierto, solo la 6.1.
+      .filter((f) => f.estado !== 'APROBADO' || !motivoParaNoReabrir(proceso.estado, f.estado, f.numeral))
+      .map((f) => ({
+        numeral: f.numeral,
+        nombre: f.nombre ?? f.numeral,
+        etapa: f.etapa ?? Number(f.numeral.split('.')[0]),
+        estado: f.estado,
+        reapertura: f.estado === 'DEVUELTO' ? (f.datos?.reapertura ?? null) : null,
+        aviso: f.estado === 'APROBADO' ? avisoAlReabrir(f.numeral, proceso.estado) : null,
+      }));
   }
 
   /** Reabre una o más actividades cerradas, todas o ninguna. */
@@ -130,7 +154,7 @@ export class ReaperturaService {
         if (!actividad) {
           throw new NotFoundException(`El proceso no tiene la actividad ${numeral}`);
         }
-        const motivoNo = motivoParaNoReabrir(proceso.estado, actividad.estado);
+        const motivoNo = motivoParaNoReabrir(proceso.estado, actividad.estado, numeral);
         if (motivoNo) {
           throw new ConflictException(`${numeral}: ${motivoNo}`);
         }
@@ -141,6 +165,9 @@ export class ReaperturaService {
           porId: acceso.userId ?? null,
           at: new Date().toISOString(),
         };
+        if (numeral === NUMERAL_RECEPCION) {
+          Object.assign(reapertura, await this.reabrirRecepcion(em, proceso, texto, acceso));
+        }
         actividad.estado = 'DEVUELTO';
         actividad.revisadoPor = acceso.userName;
         actividad.revisadoAt = new Date();
@@ -194,6 +221,9 @@ export class ReaperturaService {
       }
 
       const { reapertura, ...resto } = actividad.datos;
+      if (reapertura.recepcion) {
+        await this.volverACerrarRecepcion(em, procesoId, reapertura);
+      }
       actividad.estado = 'APROBADO';
       actividad.revisadoPor = acceso.userName;
       actividad.revisadoAt = new Date();
@@ -219,6 +249,80 @@ export class ReaperturaService {
 
       return { numeral, estado: actividad.estado };
     });
+  }
+
+  /**
+   * La 6.1 no tiene nada que corregir mientras la lista siga publicada: lo
+   * que se reabre de verdad es la recepción. Vuelve a ABIERTA con el mismo
+   * vencimiento —se registran ofertas radicadas dentro del plazo, o se
+   * prorroga con una adenda— y se cierra otra vez desde la 6.1.
+   *
+   * Si el proceso se había declarado desierto, la declaratoria se apoyaba en
+   * esa lista y se revoca en la misma transacción.
+   */
+  private async reabrirRecepcion(
+    em: EntityManager,
+    proceso: Proceso,
+    motivo: string,
+    acceso: HiringAccess,
+  ): Promise<Pick<Reapertura, 'recepcion' | 'revocoDesierta'>> {
+    const cambios: Pick<Reapertura, 'recepcion' | 'revocoDesierta'> = {};
+
+    const recepcion = await em
+      .getRepository(RecepcionOfertas)
+      .findOne({ where: { procesoId: proceso.id }, lock: { mode: 'pessimistic_write' } });
+    if (recepcion?.estado === 'CERRADA') {
+      cambios.recepcion = {
+        cerradaAt: recepcion.cerradaAt ? recepcion.cerradaAt.toISOString() : null,
+        cerradaPor: recepcion.cerradaPor ?? null,
+      };
+      recepcion.estado = 'ABIERTA';
+      recepcion.cerradaAt = null;
+      recepcion.cerradaPor = null;
+      await em.save(RecepcionOfertas, recepcion);
+    }
+
+    if (proceso.estado === 'DESIERTO') {
+      cambios.revocoDesierta = await this.desierta.revocarEn(
+        em,
+        proceso.id,
+        `Se reabrió la recepción de ofertas (6.1): ${motivo}`,
+        acceso,
+      );
+    }
+    return cambios;
+  }
+
+  /**
+   * Deshacer la reapertura de la 6.1 cierra la recepción como estaba.
+   *
+   * Si ya entraron ofertas no: la lista publicada no las tenía, y volver a la
+   * fecha del primer cierre las haría pasar por publicadas entonces. Lo que
+   * toca es cerrarla de nuevo desde la 6.1. La declaratoria desierta que se
+   * revocó tampoco vuelve sola: se declara otra vez si sigue sin ofertas.
+   */
+  private async volverACerrarRecepcion(em: EntityManager, procesoId: string, reapertura: Reapertura) {
+    const recepcion = await em
+      .getRepository(RecepcionOfertas)
+      .findOne({ where: { procesoId }, lock: { mode: 'pessimistic_write' } });
+    if (!recepcion || recepcion.estado === 'CERRADA') return;
+
+    const nuevas = await em
+      .getRepository(Oferente)
+      .createQueryBuilder('o')
+      .where('o.recepcionId = :id', { id: recepcion.id })
+      .andWhere('o.createdAt > :desde', { desde: reapertura.at })
+      .getCount();
+    if (nuevas > 0) {
+      throw new ConflictException(
+        `Después de reabrir la recepción se registraron ${nuevas} oferta(s): ciérrala desde la 6.1 en vez de deshacer`,
+      );
+    }
+
+    recepcion.estado = 'CERRADA';
+    recepcion.cerradaAt = reapertura.recepcion!.cerradaAt ? new Date(reapertura.recepcion!.cerradaAt) : new Date();
+    recepcion.cerradaPor = reapertura.recepcion!.cerradaPor;
+    await em.save(RecepcionOfertas, recepcion);
   }
 
   private async exigirProceso(em: EntityManager, procesoId: string, bloquear = false) {
@@ -250,4 +354,15 @@ export class ReaperturaService {
       } as Partial<Trazabilidad>),
     );
   }
+}
+
+/** Lo que la pantalla tiene que advertir antes de reabrir una actividad. */
+export function avisoAlReabrir(numeral: string, estadoProceso: string): string | null {
+  if (numeral !== NUMERAL_RECEPCION) return null;
+  const base =
+    'Reabre la recepción de ofertas: se pueden registrar ofertas radicadas antes del vencimiento, ' +
+    'mover el cierre con una adenda y volver a cerrar.';
+  return estadoProceso === 'DESIERTO'
+    ? `${base} Además revoca la declaratoria desierta y el proceso vuelve a quedar en curso.`
+    : base;
 }

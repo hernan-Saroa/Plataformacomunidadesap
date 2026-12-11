@@ -29,6 +29,10 @@ export class DocumentoProceso {
   @Column({ name: 'cargado_por', length: 200, nullable: true })
   cargadoPor: string;
 
+  /** Fecha de expedición, si el requisito controla vigencia (169). `YYYY-MM-DD`. */
+  @Column({ name: 'fecha_expedicion', type: 'date', nullable: true })
+  fechaExpedicion: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

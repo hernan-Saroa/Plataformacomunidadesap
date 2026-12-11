@@ -42,7 +42,7 @@ Cada ambiente usa su propio compose, env y script:
   - Script: `deploy.pre.sh`
   - Compose: `docker-compose.pre.yml`
   - Env: `.env.pre`
-  - URL: `http://172.16.202.222`
+  - URL: `https://comunidadesappreprod.esap.edu.co`
 
 - PROD:
   - Script: `deploy.prod.sh`

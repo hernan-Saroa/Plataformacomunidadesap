@@ -5,8 +5,9 @@ import { toast } from 'sonner';
 import { contratacionService } from '../../services/contratacionService';
 import { DatosActaInicio, EstadoActaInicio, EvidenciaFirmaOtp } from '../../types';
 import { Aviso, Ayuda, Boton, campo, Marco, Pendiente, Titulo } from '../shared/PiezasPanel';
-import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
+import { fechaLarga, hoyEnBogota, momento, ultimoDiaDeEjecucion } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -17,6 +18,8 @@ const NUMERAL = '9.1';
 
 const VACIO = {
   fechaInicio: hoyEnBogota(),
+  /** Vacía mientras no se edite: entonces vale la propuesta del plazo (170). */
+  fechaFinEjecucion: '',
   temasTratados: '',
   asistentes: '',
 };
@@ -39,6 +42,16 @@ export function PanelActaInicio({ procesoId, onCambio }: Props) {
 
   const [registrando, setRegistrando] = useState(false);
   const [datos, setDatos] = useState(VACIO);
+
+  /*
+   * El último día de ejecución (170, MEJ-016): el escrito o, si no, el del
+   * plazo pactado contado desde el inicio. Si la 8.7 ya puso el contrato en
+   * ejecución, desde ese día.
+   */
+  const inicioReal = estado?.contrato?.ejecucionDesde ?? datos.fechaInicio;
+  const finSugerido = ultimoDiaDeEjecucion(inicioReal, estado?.contrato?.plazo);
+  const fechaFin = datos.fechaFinEjecucion || finSugerido || '';
+  const finNoValido = !!fechaFin && fechaFin <= inicioReal;
 
   const leer = () =>
     contratacionService
@@ -63,6 +76,7 @@ export function PanelActaInicio({ procesoId, onCambio }: Props) {
   const suscribir = async (firmaOtp?: EvidenciaFirmaOtp) => {
     const cuerpo: DatosActaInicio = {
       fechaInicio: datos.fechaInicio,
+      ...(fechaFin ? { fechaFinEjecucion: fechaFin } : {}),
       temasTratados: datos.temasTratados.trim(),
       ...(datos.asistentes.trim() ? { asistentes: datos.asistentes.trim() } : {}),
       firma: firmaOtp,
@@ -99,7 +113,8 @@ export function PanelActaInicio({ procesoId, onCambio }: Props) {
     );
   }
 
-  const completo = datos.fechaInicio && datos.temasTratados.trim().length >= 10;
+  const completo =
+    datos.fechaInicio && !!fechaFin && !finNoValido && datos.temasTratados.trim().length >= 10;
 
   /**
    * Dónde se resuelve lo que falta. Con el contrato legalizado y con
@@ -150,7 +165,19 @@ export function PanelActaInicio({ procesoId, onCambio }: Props) {
               <div className="min-w-0 flex-1">
                 <p className="text-[12.5px] font-bold text-emerald-900 m-0">
                   En ejecución desde el {fechaLarga(estado.acta.fechaInicio)}
+                  {estado.contrato?.terminaEl
+                    ? ` hasta el ${fechaLarga(estado.contrato.terminaEl)}`
+                    : estado.acta.fechaFinEjecucion
+                      ? ` hasta el ${fechaLarga(estado.acta.fechaFinEjecucion)}`
+                      : ''}
                 </p>
+                {estado.acta.fechaFinEjecucion &&
+                estado.contrato?.terminaEl &&
+                estado.contrato.terminaEl !== estado.acta.fechaFinEjecucion ? (
+                  <p className="text-[11.5px] text-emerald-900 m-0 mt-0.5">
+                    En el acta se fijó el {fechaLarga(estado.acta.fechaFinEjecucion)}; las prórrogas lo movieron.
+                  </p>
+                ) : null}
                 <p className="text-[11.5px] text-emerald-900 m-0 mt-0.5 leading-relaxed">
                   {/* El acta es de la 8.7: aquí se dice de dónde, sin repetir el documento. */}
                   {estado.suscripcion
@@ -223,6 +250,29 @@ export function PanelActaInicio({ procesoId, onCambio }: Props) {
           </div>
 
           <div>
+            <label htmlFor="acta-fin" className="block text-xs font-bold text-gray-600 mb-1.5">
+              Fecha de finalización de ejecución del contrato <span className="text-red-600">*</span>
+            </label>
+            <input
+              id="acta-fin"
+              type="date"
+              value={fechaFin}
+              min={inicioReal}
+              onChange={(e) => setDatos((p) => ({ ...p, fechaFinEjecucion: e.target.value }))}
+              className={campo}
+            />
+            <p className={`text-[11px] m-0 mt-1 ${finNoValido ? 'text-red-600 font-bold' : 'text-slate-500'}`}>
+              {finNoValido
+                ? 'Debe ser posterior al inicio de la ejecución.'
+                : datos.fechaFinEjecucion
+                  ? 'Escrita a mano. Bórrala para volver a la que sale del plazo pactado.'
+                  : finSugerido
+                    ? 'Calculada con el plazo pactado en el contrato (8.1). Corrígela si la minuta dice otra cosa.'
+                    : 'El contrato no trae un plazo para calcularla: escríbela.'}
+            </p>
+          </div>
+
+          <div>
             <label htmlFor="acta-temas" className="block text-xs font-bold text-gray-600 mb-1.5">
               Qué se socializó <span className="text-red-600">*</span>
             </label>
@@ -257,6 +307,7 @@ export function PanelActaInicio({ procesoId, onCambio }: Props) {
             <Boton
               icono={<CalendarCheck className="w-3.5 h-3.5" />}
               disabled={!completo || guardando}
+              falta={faltantes([!!datos.fechaInicio, 'Indicar la fecha de inicio'], [!!fechaFin && !finNoValido, 'Indicar una fecha de finalización posterior al inicio'], minimoCaracteres('Escribir los temas tratados', datos.temasTratados, 10))}
               onClick={() => firma.conFirma(suscribir)}
             >
               {guardando ? 'Registrando…' : 'Registrar e iniciar ejecución'}

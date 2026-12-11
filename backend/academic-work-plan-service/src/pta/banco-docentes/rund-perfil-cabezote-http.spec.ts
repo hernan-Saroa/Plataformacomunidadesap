@@ -65,6 +65,7 @@ describe('GET /banco-docentes/:id/cabezote', () => {
 
     const response: any = await controller.getPerfilCabezote(PERFIL.docente_id, undefined, {
       user: { userId: 'autorizado-1', roles: ['DOCENTE', role] },
+      rundPermissions: new Set([RUND_PERMISSIONS.VIEW]),
     });
 
     expect(response.data.puntaje_salarial).toBe(145.5);

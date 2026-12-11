@@ -25,6 +25,11 @@ describe('claseDelContrato', () => {
     expect(claseDelContrato('DIRECTA_INTERADMINISTRATIVO', 'NATURAL')).toBe('LIQUIDACION');
     expect(claseDelContrato(null, 'NATURAL')).toBe('LIQUIDACION');
   });
+
+  it('Contratación Directa – Persona Natural va por el cierre aunque no tenga causal (165)', () => {
+    expect(claseDelContrato(null, null, 'CONTRATACION_DIRECTA_PN')).toBe('CIERRE');
+    expect(claseDelContrato(null, 'NATURAL', 'CONTRATACION_DIRECTA')).toBe('LIQUIDACION');
+  });
 });
 
 describe('faltanDeLaEtapa9', () => {
@@ -135,5 +140,10 @@ describe('la liquidación se radica cuando termina el plazo de ejecución (AJUST
     expect(porQueSigueVigente('EJECUCION', '2026-11-30', '2026-11-30')).toBeNull();
     expect(porQueSigueVigente('TERMINADO', '2026-12-31', '2026-11-30')).toBeNull();
     expect(porQueSigueVigente('EJECUCION', null, '2026-11-30')).toBeNull();
+  });
+
+  it('con la opción de desarrollo apagada se radica aunque el plazo siga corriendo (164)', () => {
+    expect(porQueSigueVigente('EJECUCION', '2026-12-31', '2026-11-30', false)).toBeNull();
+    expect(porQueSigueVigente('EJECUCION', '2026-12-31', '2026-11-30', true)).toMatch(/31\/12\/2026/);
   });
 });

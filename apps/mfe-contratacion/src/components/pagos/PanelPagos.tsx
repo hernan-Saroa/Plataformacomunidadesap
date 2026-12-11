@@ -34,6 +34,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { IrALaRevision, useLugarDeDecision } from '../shared/LugarDeDecision';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -468,6 +469,7 @@ export function PanelPagos({ procesoId, onCambio }: Props) {
             <Boton
               icono={<Receipt className="w-3.5 h-3.5" />}
               disabled={guardando || !completo}
+              falta={faltantes([Number(datos.valor) > 0, 'Escribir el valor (mayor que cero)'], [!!factura, 'Adjuntar la factura o cuenta de cobro'], [!!informe, 'Adjuntar el informe de actividades'])}
               onClick={radicar}
             >
               Radicar
@@ -720,6 +722,7 @@ function CuentaDeCobro({
               decision
               icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
               disabled={guardando || !archivoAval}
+              falta={faltantes([!!archivoAval, 'Adjuntar el aval firmado por el supervisor'])}
               onClick={onGuardarAval}
             >
               Registrar el aval
@@ -771,6 +774,7 @@ function CuentaDeCobro({
             <Boton
               icono={<FileUp className="w-3.5 h-3.5" />}
               disabled={guardando || !archivoSoporte}
+              falta={faltantes([!!archivoSoporte, 'Adjuntar el soporte'])}
               onClick={onGuardarSoporte}
             >
               Cargar

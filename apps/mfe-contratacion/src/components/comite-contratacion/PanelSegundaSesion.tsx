@@ -23,6 +23,8 @@ import { momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { DocumentoVisible, VisorDocumento, sePuedeVer } from '../shared/VisorDocumento';
 import { ActaDeLaSesion } from './ActaDeLaSesion';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
+import { DocumentosDelEstudioEnElPliego } from './DocumentosDelEstudioEnElPliego';
 
 interface Props {
   procesoId: string;
@@ -217,7 +219,7 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
 
       {/* --------------------------------------- versiones definitivas ---- */}
       <div className="space-y-1.5">
-        <p className="text-xs font-bold text-gray-600 m-0">Documentos del proceso</p>
+        <p className="text-xs font-bold text-gray-600 m-0">Documentos del proceso (5.1)</p>
         <p className="text-[11px] text-slate-500 m-0">
           {cambiados === 0
             ? 'Todos conservan la versión del proyecto de pliego.'
@@ -247,12 +249,27 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
         </ul>
       </div>
 
+      {/* ------------------------- documentos del estudio previo (AJU-007) -- */}
+      {estado.documentosEstudioPrevio && (
+        <DocumentosDelEstudioEnElPliego
+          procesoId={procesoId}
+          documentos={estado.documentosEstudioPrevio}
+          puedeAjustar={estado.puedeAjustar}
+          onEstado={(nuevo) => {
+            setEstado(nuevo);
+            onCambio?.();
+          }}
+          onVer={setViendo}
+        />
+      )}
+
       {/* --------------------------------------------- enviar a revisión -- */}
       {estado.puedeAjustar && (
         <div className="space-y-1">
           <Boton
             icono={<Send className="w-3.5 h-3.5" />}
             disabled={guardando || !estado.cdp.cumplido}
+            falta={faltantes([estado.cdp.cumplido, estado.cdp.motivo ?? 'Cargar el CDP del proceso'])}
             title={estado.cdp.cumplido ? undefined : 'Falta el CDP cargado'}
             onClick={() =>
               tramite(
@@ -426,6 +443,7 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
               <Boton
                 icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
                 disabled={!completo || guardando}
+                falta={faltantes([!!fecha, 'Indicar la fecha de la sesión'], pideTexto ? minimoCaracteres(decision === 'APROBADO_CON_CONDICIONES' ? 'Escribir qué ajustes solicitó el Comité' : decision === 'RECHAZADO' ? 'Escribir por qué no se recomienda la contratación' : 'Escribir las observaciones de fondo', texto, 10) : [true, ''])}
                 onClick={() =>
                   firma.conFirma((firmaOtp) =>
                     hacer(

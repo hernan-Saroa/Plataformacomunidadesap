@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -72,6 +73,9 @@ for (const serviceName of selectedServices) {
         serviceEnv[key] = val;
       }
     }
+    // Usar la sintaxis de .env para que todos los servicios compartan la misma clave JWT.
+    const jwtSecret = parseEnv(envContent).JWT_SECRET;
+    if (jwtSecret !== undefined) serviceEnv.JWT_SECRET = jwtSecret;
   }
 
   serviceEnv.NODE_OPTIONS = `${serviceEnv.NODE_OPTIONS || ''} --max-http-header-size=80000`.trim();

@@ -6,6 +6,7 @@ import { contratacionService } from '../../services/contratacionService';
 import { CambioDeCorreccion, RondaDeAprobacion } from '../../types';
 import { campo } from './PiezasPanel';
 import { momentoConHora } from './fechas';
+import { ConFaltantes, faltantes, minimoCaracteres } from './InfoAyuda';
 
 /** Cómo se lee un cambio anotado en la corrección. */
 export function textoDelCambio(c: CambioDeCorreccion): string {
@@ -21,6 +22,10 @@ export function textoDelCambio(c: CambioDeCorreccion): string {
       return `Reemplazó ${que}`;
     case 'DATOS':
       return `Cambió ${c.documento ?? 'los datos'}`;
+    case 'NO_APLICA':
+      return `Marcó ${que} «No aplica»`;
+    case 'QUITAR_NO_APLICA':
+      return `Quitó el «No aplica» de ${que}`;
   }
 }
 
@@ -115,7 +120,7 @@ export function CorreccionEnLaRevision({
                 </ul>
               ) : (
                 <p className="text-[11.5px] text-slate-500 m-0">
-                  Todavía no has cambiado nada. Corrige {queCorrige} en lo enviado, a la izquierda.
+                  Todavía no has cambiado nada. Corrige {queCorrige} en lo radicado, a la izquierda.
                 </p>
               )}
               <p className="text-[11px] text-slate-500 m-0">
@@ -144,14 +149,16 @@ export function CorreccionEnLaRevision({
               />
               <p className="text-[11px] text-slate-500 m-0">Le llega a quien envió la actividad.</p>
               <div className="flex flex-col gap-1.5">
-                <button
-                  type="button"
-                  onClick={abrir}
-                  disabled={guardando || nota.trim().length < 5}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12px] font-bold rounded-md bg-[#003DA5] text-white hover:bg-[#00307f] disabled:opacity-50"
-                >
-                  {guardando ? 'Guardando…' : abierta ? 'Guardar la nota' : 'Empezar a corregir'}
-                </button>
+                <ConFaltantes falta={faltantes(minimoCaracteres('Escribir qué vas a corregir', nota, 5))} ancho>
+                  <button
+                    type="button"
+                    onClick={abrir}
+                    disabled={guardando || nota.trim().length < 5}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12px] font-bold rounded-md bg-[#003DA5] text-white hover:bg-[#00307f] disabled:opacity-50"
+                  >
+                    {guardando ? 'Guardando…' : abierta ? 'Guardar la nota' : 'Empezar a corregir'}
+                  </button>
+                </ConFaltantes>
                 <button
                   type="button"
                   onClick={() => setEscribiendo(false)}
@@ -176,7 +183,7 @@ export function CorreccionEnLaRevision({
                 className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-[12px] font-bold rounded-md border border-gray-300 bg-white text-slate-700 hover:bg-slate-50"
               >
                 <PenLine className="w-3.5 h-3.5" aria-hidden="true" />
-                Corregir lo enviado
+                Corregir lo radicado
               </button>
             </>
           )}

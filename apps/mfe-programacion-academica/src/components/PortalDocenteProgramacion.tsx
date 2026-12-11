@@ -5,6 +5,7 @@ import { CalendarClock, Loader2, Gauge, Check, Hand, RotateCcw } from 'lucide-re
 import { ConcertacionDocente } from './ConcertacionDocente';
 import { GruposAsignados } from './GruposAsignados';
 import { HorarioGruposVirtuales } from './HorarioGruposVirtuales';
+import { detalleDeOfertas, elegirPeriodo, periodosDelAcumulado } from './consumoPorPeriodo';
 import { getConfiguracionPortal } from '../services/api/vistaApi';
 import { getConfiguracionConcertacion } from '../services/api/concertacionApi';
 import { useRevisionProgramacion } from '../services/actualizacionProgramacion';
@@ -72,6 +73,8 @@ export default function PortalDocenteProgramacion() {
   const [disponibles, setDisponibles] = useState<FranjaPortal[]>([]);
   const [mias, setMias] = useState<FranjaPortal[]>([]);
   const [acumulado, setAcumulado] = useState<AcumuladoDocente | null>(null);
+  // EFDS-1375: el tope es por periodo; se muestra el consumo del periodo elegido.
+  const [periodoTope, setPeriodoTope] = useState<string | null>(null);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [aviso, setAviso] = useState('');
@@ -132,9 +135,23 @@ export default function PortalDocenteProgramacion() {
       .sort((a, b) => String(a.codigoPeriodo ?? '').localeCompare(String(b.codigoPeriodo ?? '')));
   }, [mias, disponibles]);
 
-  const pct = acumulado && acumulado.tope > 0
-    ? Math.min(100, Math.round((acumulado.totalAsignado / acumulado.tope) * 100)) : 0;
-  const excedido = !!acumulado && acumulado.totalAsignado > acumulado.tope;
+  // EFDS-2517: un periodo en el que solo hay grupos sin horario no tiene franjas, pero sí docencia asignada.
+  const periodosAsignados = useMemo(() => {
+    const porId = new Map(periodosConDocencia.map((p) => [p.idPeriodo, p.codigoPeriodo]));
+    for (const p of periodosDelAcumulado(acumulado)) if (p.idPeriodo && !porId.has(p.idPeriodo)) porId.set(p.idPeriodo, p.periodo);
+    return [...porId.entries()].map(([idPeriodo, codigoPeriodo]) => ({ idPeriodo, codigoPeriodo }))
+      .sort((a, b) => String(a.codigoPeriodo ?? '').localeCompare(String(b.codigoPeriodo ?? '')));
+  }, [periodosConDocencia, acumulado]);
+
+  // EFDS-1375: nunca la suma de periodos contra el tope de uno. Tras una recarga (tomar,
+  // soltar, reasignación) se conserva el periodo elegido si sigue teniendo docencia.
+  const periodosTope = useMemo(() => periodosDelAcumulado(acumulado), [acumulado]);
+  const idPeriodoTope = elegirPeriodo(periodosTope, periodoTope);
+  const consumo = periodosTope.find((p) => (p.idPeriodo ?? '') === idPeriodoTope) ?? null;
+  const tope = consumo?.tope ?? acumulado?.tope ?? 0;
+  const horasPeriodo = consumo?.horas ?? 0;
+  const pct = tope > 0 ? Math.min(100, Math.round((horasPeriodo / tope) * 100)) : 0;
+  const excedido = !!consumo?.excedido;
 
   if (cargando) {
     return (
@@ -167,17 +184,29 @@ export default function PortalDocenteProgramacion() {
       {/* Acumulado vs tope (RN-04), en vivo */}
       {acumulado && (
         <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs space-y-2">
-          <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
-            <Gauge className="w-4 h-4 text-[#003DA5]" /> Tu carga frente al tope
-          </h4>
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="font-bold text-slate-800 text-sm flex items-center gap-2">
+              <Gauge className="w-4 h-4 text-[#003DA5]" /> Tu carga frente al tope
+              {consumo?.periodo && periodosTope.length <= 1 && <span className="font-normal text-slate-500">· {consumo.periodo}</span>}
+            </h4>
+            {periodosTope.length > 1 && (
+              <select aria-label="Periodo del tope" value={idPeriodoTope ?? ''} onChange={(e) => setPeriodoTope(e.target.value)}
+                className="text-xs border border-slate-200 rounded-lg px-2 py-1 text-slate-700">
+                {periodosTope.map((p) => <option key={p.idPeriodo ?? ''} value={p.idPeriodo ?? ''}>{p.periodo ?? 'Sin periodo'}</option>)}
+              </select>
+            )}
+          </div>
           <div className="w-full bg-slate-100 h-3 rounded-full overflow-hidden">
             <div className={`h-full ${excedido ? 'bg-red-500' : 'bg-[#003DA5]'}`} style={{ width: `${pct}%` }} />
           </div>
           <div className="flex items-center justify-between text-xs text-slate-600">
             <span>{acumulado.categoriaVinculacion}</span>
-            <span><strong className="text-slate-800">{acumulado.totalAsignado} h</strong> de {acumulado.tope} h</span>
+            <span><strong className="text-slate-800">{horasPeriodo} h</strong> de {tope} h</span>
           </div>
-          {excedido && <p className="text-[11px] text-red-600 font-semibold">Estás por encima del tope.</p>}
+          {consumo && consumo.ofertas.length > 1 && (
+            <p className="text-[11px] text-slate-500">{detalleDeOfertas(consumo)} · las ofertas del mismo periodo comparten el tope.</p>
+          )}
+          {excedido && <p className="text-[11px] text-red-600 font-semibold">Estás por encima del tope en {consumo?.periodo ?? 'este periodo'}.</p>}
         </div>
       )}
 
@@ -190,8 +219,8 @@ export default function PortalDocenteProgramacion() {
       ))}
 
       {/* Flujo nuevo (EFDS-2348): grupos asignados, sin tomar ni soltar */}
-      {!tomaFranjas && (periodosConDocencia.length
-        ? periodosConDocencia.map((p) => <GruposAsignados key={p.idPeriodo} idPeriodo={p.idPeriodo} codigoPeriodo={p.codigoPeriodo} concertacionHabilitada={concertacionHabilitada} />)
+      {!tomaFranjas && (periodosAsignados.length
+        ? periodosAsignados.map((p) => <GruposAsignados key={p.idPeriodo} idPeriodo={p.idPeriodo} codigoPeriodo={p.codigoPeriodo} concertacionHabilitada={concertacionHabilitada} />)
         : <GruposAsignados concertacionHabilitada={concertacionHabilitada} />)}
 
       {/* Flujo anterior (EFDS-1938): mis franjas y disponibles */}

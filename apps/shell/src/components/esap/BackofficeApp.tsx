@@ -14,6 +14,7 @@ import { NotificationsProvider } from './NotificationsContext';
 import { TourProvider } from './gestion-legal/design-system/TourContext';
 import { modulesService, type ActiveModuleInfo } from '../../services/api/modules.service';
 import { config } from '../../config/environment';
+import { canOpenRund, canReadRund } from '../../../../shared/rund-permissions';
 
 function isReactComponentCandidate(value: unknown): boolean {
   if (typeof value === 'function') {
@@ -380,6 +381,8 @@ export function BackofficeApp({ onLogout, onBackToSystemSelector, onSystemChange
 
   const userPermissionsList = (userData?.permissions as string[]) || [];
   const normalizedRoleCodes = ((userData?.roles || []) as string[]).map(normalizeRoleCode);
+  const isRundSuperAdmin = userData?.roles?.some((role: string) => role.trim().toUpperCase() === 'SUPER_ADMIN') ?? false;
+  const canAccessRund = canOpenRund(userPermissionsList, isRundSuperAdmin);
   const normalizedEmail = String(currentUser.email || userData?.email || '').trim().toLowerCase();
   const isSuperAdmin =
     normalizedRoleCodes.some((role) => ['SUPER_ADMIN', 'SUPERADMIN', 'SUPER_ADMINISTRADOR'].includes(role)) ||
@@ -427,6 +430,7 @@ export function BackofficeApp({ onLogout, onBackToSystemSelector, onSystemChange
 
   const isViewAccessible = (view?: ModuleView) => {
     if (!view) return false;
+    if (view === 'banco-docentes-pta') return canAccessRund;
     if (hasAllAssignedModules) return true;
     // Sesiones antiguas o mock pueden no traer modules. En ese caso se respeta el module explicito.
     if (assignedModuleCodes.length === 0) return true;
@@ -631,7 +635,8 @@ export function BackofficeApp({ onLogout, onBackToSystemSelector, onSystemChange
       case 'executive':
         return (
           <Suspense fallback={<ModuleLoader />}>
-            <DashboardExecutivo onNavigateToModule={(sid) => setCurrentModule(sid as ModuleView)} />
+            <DashboardExecutivo canReadRund={canReadRund(userPermissionsList, isRundSuperAdmin)}
+              onNavigateToModule={(sid) => setCurrentModule(sid as ModuleView)} />
           </Suspense>
         );
 
@@ -803,6 +808,7 @@ export function BackofficeApp({ onLogout, onBackToSystemSelector, onSystemChange
         );
 
       case 'banco-docentes-pta':
+        if (!canAccessRund) return <p role="alert">No tienes permiso para acceder a RUND.</p>;
         return (
           <Suspense fallback={<ModuleLoader />}>
             <PTAModule
@@ -904,14 +910,18 @@ export function BackofficeApp({ onLogout, onBackToSystemSelector, onSystemChange
       case 'chatbot':
         return (
           <ChatbotFullPageScope>
-          <Suspense fallback={<ModuleLoader />}>
-            <ChatbotModule
-              apiBaseUrl={config.API_BASE_URL}
-              userEmail={currentUser.email}
-              userId={currentUser.personId}
-              userName={currentUser.name}
-            />
-          </Suspense>
+            {messages => <Suspense fallback={<ModuleLoader />}>
+              <ChatbotModule
+                apiBaseUrl={config.API_BASE_URL}
+                userEmail={currentUser.email}
+                userId={currentUser.personId}
+                userName={currentUser.name}
+                messages={messages}
+                canEditMessages={userPermissionsList.includes('chatbot.mensajes.edit')}
+                canViewMetrics={userPermissionsList.includes('chatbot.metricas.read')}
+                canAuditTrace={userPermissionsList.includes('chatbot.trazabilidad.audit')}
+              />
+            </Suspense>}
           </ChatbotFullPageScope>
         );
 

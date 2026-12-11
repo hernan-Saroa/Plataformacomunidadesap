@@ -20,7 +20,6 @@ import { PanelInformeFinal } from '../informe-final/PanelInformeFinal';
 import { PanelDeLaLiquidacion } from '../tramites-liquidacion/PanelDeLaLiquidacion';
 import { PanelCierreFinanciero } from '../cierre-financiero/PanelCierreFinanciero';
 import { PanelArchivoExpediente } from '../archivo-expediente/PanelArchivoExpediente';
-import { PanelModificaciones } from '../modificaciones/PanelModificaciones';
 import { PanelContrato } from '../contrato/PanelContrato';
 import { PanelLegalizacion } from '../legalizacion/PanelLegalizacion';
 import { PanelSupervision } from '../supervision/PanelSupervision';
@@ -61,7 +60,6 @@ import {
   NUMERAL_INFORME_FINAL,
   NUMERAL_LIQUIDACION,
   NUMERAL_MIPYME,
-  NUMERAL_MODIFICACIONES,
   NUMERAL_OBSERVACIONES,
   NUMERAL_OBSERVACIONES_DEFINITIVO,
   NUMERAL_OFERTAS,
@@ -175,8 +173,6 @@ export function PanelDeLaActividad({
         <PanelDeLaLiquidacion procesoId={procesoId} onCambio={onCambio} />
       ) : numeral === NUMERAL_INFORME_FINAL ? (
         <PanelInformeFinal procesoId={procesoId} onCambio={onCambio} />
-      ) : numeral === NUMERAL_MODIFICACIONES ? (
-        <PanelModificaciones procesoId={procesoId} onCambio={onCambio} />
       ) : numeral === NUMERAL_PAGOS ? (
         <PanelPagos procesoId={procesoId} onCambio={onCambio} />
       ) : numeral === NUMERAL_ACTA_INICIO_LEGALIZACION ? (

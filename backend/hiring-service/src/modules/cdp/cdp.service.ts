@@ -38,6 +38,8 @@ import {
 import { CierreActividadService } from '../cierre-actividad/cierre-actividad.service';
 import { cargarResponde, respondeEn, secuenciaEn } from '../participacion/quien-responde';
 import { FirmaOtpDto } from '../cierre-actividad/dto/firma-otp.dto';
+import { TipoRubro, resolverTipoRubro } from './tipo-rubro';
+import { rutaDeDescarga } from '../documentos-actividad/documentos-actividad.service';
 /**
  * La actividad en que se carga el CDP.
  *
@@ -82,6 +84,18 @@ export const NUMERAL_DOCUMENTOS = '5.1';
  * no de una política que la entidad pueda cambiar.
  */
 export const MODALIDAD_CONTRATACION_DIRECTA = 'CONTRATACION_DIRECTA';
+
+/** Contratación Directa – Persona Natural (165): modalidad aparte de la general. */
+export const MODALIDAD_CONTRATACION_DIRECTA_PN = 'CONTRATACION_DIRECTA_PN';
+
+/** Las dos directas: la general y la de persona natural. */
+export const MODALIDADES_DIRECTAS: ReadonlySet<string> = new Set([
+  MODALIDAD_CONTRATACION_DIRECTA,
+  MODALIDAD_CONTRATACION_DIRECTA_PN,
+]);
+
+/** El registro presupuestal: donde la modalidad lo expide, lleva CDP. */
+const NUMERAL_RP = '8.3';
 
 /**
  * Etapas con actividades ya construidas.
@@ -246,15 +260,29 @@ export class CdpService {
    * Se resuelve contra la matriz y no con una constante: enajenación por
    * subasta es hoy la única exenta, pero la exclusión es un dato de la matriz y
    * mañana puede cambiar sin tocar código.
+   *
+   * Lleva CDP la que recorre la etapa 4 o la que expide RP (8.3): el registro
+   * presupuestal compromete lo que el CDP certificó, así que donde hay RP tiene
+   * que haber CDP aunque no haya etapa 4. Es el caso de Contratación Directa –
+   * Persona Natural (165), que carga el CDP en el estudio previo y pasa de la
+   * etapa 3 a la 8.
    */
   async aplicaCdp(modalidad: string | null, em?: EntityManager): Promise<boolean> {
     if (!modalidad) return true;
+    if (await this.recorreLaEtapa4(modalidad, em)) return true;
+    const sinRp = await (em ?? this.dataSource.manager)
+      .getRepository(ActividadExcluida)
+      .count({ where: { modalidad, numeral: NUMERAL_RP } });
+    return sinRp === 0;
+  }
+
+  /** Si la modalidad tiene alguna actividad de la etapa 4. */
+  async recorreLaEtapa4(modalidad: string | null, em?: EntityManager): Promise<boolean> {
+    if (!modalidad) return true;
     const repo = (em ?? this.dataSource.manager).getRepository(ActividadExcluida);
-    const excluidas = await repo.count({
-      where: { modalidad, numeral: In(await this.numeralesEtapa4(em)) },
-    });
-    // Excluida de todas las actividades de la etapa: la modalidad no lleva CDP.
-    return excluidas === 0;
+    const numerales = await this.numeralesEtapa4(em);
+    const excluidas = await repo.count({ where: { modalidad, numeral: In(numerales) } });
+    return excluidas < numerales.length;
   }
 
   private async numeralesEtapa4(em?: EntityManager): Promise<string[]> {
@@ -463,8 +491,8 @@ export class CdpService {
     return {
       aplica: true,
       cdp,
-      /** Todos los CDP en curso del proceso (152), del primero al último. */
-      cdps,
+      /** Todos los CDP en curso del proceso (152), del primero al último, con su certificado. */
+      cdps: await this.conSoportes(manager, cdps),
       /** Lo que suman los expedidos: es lo que respalda el gasto. */
       valorTotal: respaldo.valor,
       cubreValorEstimado: cubre,
@@ -593,6 +621,7 @@ export class CdpService {
         numero: guardado.numero,
         valor: guardado.valor,
         rubro: guardado.rubro,
+        tipoRubro: guardado.tipoRubro,
         fechaExpedicion: guardado.fechaExpedicion,
         enviado: dto.enviar !== false,
       });
@@ -729,6 +758,7 @@ export class CdpService {
         numero: guardado.numero,
         valor: guardado.valor,
         rubro: guardado.rubro,
+        tipoRubro: guardado.tipoRubro,
         fechaExpedicion: guardado.fechaExpedicion,
         documento: documento?.id ?? null,
       });
@@ -813,14 +843,50 @@ export class CdpService {
   }
 
   /** Los datos del certificado, iguales en la 3.1 y en la 4.2. */
+  /**
+   * Cada CDP con su certificado, para consultarlo y descargarlo desde la lista
+   * (AJU-005): cada uno tiene el suyo y ninguno pisa el de otro.
+   */
+  private async conSoportes(em: EntityManager, cdps: Cdp[]) {
+    const ids = cdps.map((c) => c.documentoId).filter((id): id is string => !!id);
+    const documentos = ids.length ? await em.getRepository(Documento).find({ where: { id: In(ids) } }) : [];
+    const porId = new Map(documentos.map((d) => [d.id, d]));
+    return cdps.map((c) => {
+      const d = c.documentoId ? porId.get(c.documentoId) : undefined;
+      return {
+        ...c,
+        soporte: d
+          ? {
+              nombre: d.archivoNombreOriginal ?? d.nombre,
+              descargaUrl: rutaDeDescarga(d.archivoUrl),
+              mimeType: d.archivoMimeType ?? null,
+            }
+          : null,
+      };
+    });
+  }
+
   private ponerDatos(
     cdp: Cdp,
-    dto: { numero: string; valor: number; rubro: string; fechaExpedicion: string; vigenciaFiscal?: number },
+    dto: {
+      numero: string;
+      valor: number;
+      rubro: string;
+      fechaExpedicion: string;
+      vigenciaFiscal?: number;
+      tipoRubro?: TipoRubro;
+      justificacionTipoRubro?: string;
+    },
     acceso: HiringAccess,
   ) {
+    // El tipo sale del prefijo (C inversión, A funcionamiento); con otro
+    // prefijo se elige y se justifica, nunca se supone (AJU-004).
+    const tipo = resolverTipoRubro(dto.rubro, dto.tipoRubro, dto.justificacionTipoRubro);
     cdp.numero = dto.numero.trim();
     cdp.valor = dto.valor;
     cdp.rubro = dto.rubro.trim();
+    cdp.tipoRubro = tipo.tipo;
+    cdp.tipoRubroJustificacion = tipo.justificacion;
     cdp.fechaExpedicion = dto.fechaExpedicion;
     cdp.vigenciaFiscal = dto.vigenciaFiscal ?? Number(dto.fechaExpedicion.slice(0, 4));
     // Quién lo cargó, que no es quien lo expidió: el certificado lo firmó la
@@ -910,10 +976,12 @@ export class CdpService {
     return {
       aplica,
       obligatorio,
+      /** Sin etapa 4 (Persona Natural, 165) el CDP solo se carga aquí. */
+      recorreEtapa4: await this.recorreLaEtapa4(proceso.modalidad, manager),
       /** El primero, para quien todavía lee uno solo. */
       cdp: cdps[0] ?? null,
-      /** Todos los CDP en curso (152): se pueden cargar uno o más. */
-      cdps,
+      /** Todos los CDP en curso (152): se pueden cargar uno o más, cada uno con su certificado. */
+      cdps: await this.conSoportes(manager, cdps),
       valorTotal: respaldo.valor,
       cubreValorEstimado: cubre,
       advertencia,
@@ -1010,6 +1078,7 @@ export class CdpService {
       numero: guardado.numero,
       valor: guardado.valor,
       rubro: guardado.rubro,
+      tipoRubro: guardado.tipoRubro,
       fechaExpedicion: guardado.fechaExpedicion,
       ...(archivo ? { soporte: archivo.originalname } : {}),
     });
@@ -1193,7 +1262,7 @@ export class CdpService {
     const manager = em ?? this.dataSource.manager;
     const proceso = await this.exigirProceso(manager, procesoId);
 
-    if (proceso.modalidad !== MODALIDAD_CONTRATACION_DIRECTA) return;
+    if (!MODALIDADES_DIRECTAS.has(proceso.modalidad ?? '')) return;
 
     const respaldo = await this.estadoRespaldo(procesoId, em);
     if (respaldo.puedeAbrirse) return;
@@ -1302,7 +1371,8 @@ export class CdpService {
     // Un proceso negado o cerrado no sigue: lo que terminó fue la
     // contratación, no la etapa.
     if (!proceso || proceso.estado !== 'EN_CURSO') return;
-    if (!(await this.aplicaCdp(proceso.modalidad, em))) return;
+    // Sin etapa 4 (Persona Natural, 165) el CDP ya quedó en el estudio previo.
+    if (!(await this.recorreLaEtapa4(proceso.modalidad, em))) return;
     if (!(await this.etapa3Cerrada(em, proceso))) return;
 
     await this.instanciarEtapa4(em, proceso);

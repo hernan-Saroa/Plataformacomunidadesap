@@ -5,8 +5,9 @@ import { DataSource } from 'typeorm';
 import { AcumuladoService, type AcumuladoDocente } from '../asignaciones/acumulado.service.js';
 import { superaElTope, topeDeDocencia } from '../asignaciones/tope.js';
 import { DocenciaService } from '../docencia/docencia.service.js';
-import { buscarChoque, cargarFranjasCruceables } from '../horarios/choque.js';
+import { buscarChoque, cargarFranjasCruceables, type EjecutorSql } from '../horarios/choque.js';
 import { sqlPeriodoNoCerrado } from '../periodos/periodo-ref.js';
+import { tomarTurnoDeDocentes } from '../comun/en-transaccion.js';
 import { MENSAJE_TOMA_DESHABILITADA, tomaDeFranjasHabilitada } from './flujo-docente.js';
 
 /**
@@ -166,7 +167,7 @@ export class PortalDocenteService {
     try {
       // Un docente a la vez: dos tomas simultáneas del MISMO docente se serializan,
       // así la segunda ve lo que la primera ya confirmó y no se pasan del tope entre las dos.
-      await qr.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`tope-docente:${idPerson}`]);
+      await tomarTurnoDeDocentes(qr, [idPerson]);
       const filas = await qr.query(
         `SELECT id_franja, estado, id_docente, dia_semana,
                 hora_inicio, hora_fin
@@ -209,7 +210,7 @@ export class PortalDocenteService {
       // RN-04 — el tope se valida AQUÍ, en el servidor, con la misma regla y el mismo
       // cálculo único (contrato + reparto por días) que el backoffice y el acumulado.
       // Re-tomar una devuelta PROPIA no suma carga (ya la cuenta): no se bloquea.
-      if (!devueltaMia) await this.exigirDentroDelTope(idPerson, idFranja, token);
+      if (!devueltaMia) await this.exigirDentroDelTope(qr, idPerson, idFranja, token);
 
       // Tomarla (o re-tomar una devuelta) la deja TOMADA y limpia el comentario
       // de la jefatura: el motivo de la devolución ya fue atendido.
@@ -235,8 +236,8 @@ export class PortalDocenteService {
    * verificar, y sin el contrato (503) no hay horas que calcular; en ninguno de
    * los dos casos se deja tomar «a ciegas».
    */
-  private async exigirDentroDelTope(idPerson: string, idFranja: string, token: string | null): Promise<void> {
-    const filas: Array<{ vinculacion: string | null; horasAsignables: string | number | null }> = await this.dataSource.query(
+  private async exigirDentroDelTope(q: EjecutorSql, idPerson: string, idFranja: string, token: string | null): Promise<void> {
+    const filas: Array<{ vinculacion: string | null; horasAsignables: string | number | null }> = await q.query(
       `SELECT d."tipoVinculacion" AS vinculacion, d."horasAsignables" AS "horasAsignables"
          FROM academic_work_plan."Docente" d
         WHERE d."personaId" = $1
@@ -250,7 +251,7 @@ export class PortalDocenteService {
     const tope = topeDeDocencia(filas[0].vinculacion, filas[0].horasAsignables);
     if (tope <= 0) return; // tope no definido: no hay límite que exceder (igual que en el backoffice)
 
-    const total = await this.docencia.total(idPerson, filas[0].vinculacion, token, undefined, idFranja);
+    const total = await this.docencia.en(q).total(idPerson, filas[0].vinculacion, token, undefined, idFranja);
     if (superaElTope(total, tope)) {
       throw new ConflictException(
         `No puede tomar esta franja: con ella tendría ${total} h de docencia y su tope es de ${tope} h.`);

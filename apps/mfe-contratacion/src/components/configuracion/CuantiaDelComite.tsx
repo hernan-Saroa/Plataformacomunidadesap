@@ -8,6 +8,7 @@ import { ParametroAlerta, UmbralesComite } from '../../types';
 import { PERMISOS } from '../../auth/permisos';
 import { useAlcance } from '../../auth/alcance';
 import { Modal } from '../shared/Modal';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 /** La fila de `parametros_alerta` que guarda la cuantía general (126). */
 export const CLAVE_CUANTIA_COMITE = 'cuantia_minima_comite';
@@ -200,15 +201,17 @@ function EditorCuantia({
         </span>
       </label>
 
-      <button
-        type="button"
-        disabled={guardando || !valido}
-        onClick={guardar}
-        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 transition-all"
-      >
-        <Check className="w-3.5 h-3.5" strokeWidth={3} />
-        Guardar cuantía
-      </button>
+      <ConFaltantes falta={faltantes([valido, `Escribir un número entero entre ${parametro.minimo.toLocaleString('es-CO')} y ${parametro.maximo.toLocaleString('es-CO')}`])}>
+        <button
+          type="button"
+          disabled={guardando || !valido}
+          onClick={guardar}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 transition-all"
+        >
+          <Check className="w-3.5 h-3.5" strokeWidth={3} />
+          Guardar cuantía
+        </button>
+      </ConFaltantes>
     </div>
   );
 }

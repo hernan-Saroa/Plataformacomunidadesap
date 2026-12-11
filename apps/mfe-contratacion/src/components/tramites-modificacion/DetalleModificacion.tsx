@@ -1,16 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Ban, ExternalLink, FileText, Inbox, Send, Stamp, Upload, X } from 'lucide-react';
+import { ArrowLeft, Ban, ExternalLink, FileText, Send, Stamp, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
-import { DocumentoTramiteModificacion, TramiteModificacionDetalle } from '../../types';
+import { TramiteModificacionDetalle } from '../../types';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
-import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
+import { DocumentoVisible, VisorDocumento, verODescargar } from '../shared/VisorDocumento';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { DatosContratoPasado } from './ContratoPasado';
 import { useDialogo } from '../shared/useDialogo';
-import { AsignarPuestos, CorregirEnRevision, DecidirEscalon, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { faltantes } from '../shared/InfoAyuda';
+import { AsignarPuestos, CorregirEnRevision, AvisoDeDevolucion, DarPorRecibida, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
+import { DocumentosDelTramite } from '../tramites-cadena/DocumentosDelTramite';
 
 const pesos = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
 
@@ -46,7 +48,12 @@ const NOMBRE_ACCION: Record<string, string> = {
   PUBLICAR: 'Cargó la publicación en SECOP',
   CORREO_SUPERVISOR: 'Correo al supervisor',
   DESISTIR: 'Desistió',
+  ADJUNTAR: 'Adjuntó documentos adicionales',
+  RETIRAR_ADICIONAL: 'Retiró un documento adicional',
 };
+
+/** Lo que produce el trámite, con el nombre que se lee en Documentos. */
+const NOMBRES_DE_CLASE: Record<string, string> = { MINUTA: 'Minuta de la modificación', MINUTA_FIRMADA: 'Minuta firmada', EVIDENCIA_SECOP: 'Evidencia de la publicación en SECOP II', OTRO: 'Otro documento' };
 
 const Tarjeta = ({ titulo, children }: { titulo: string; children: React.ReactNode }) => (
   <section className="bg-white border border-gray-200 rounded-xl px-4 py-4 space-y-2.5">
@@ -120,23 +127,12 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
   if (!t) return <p className="text-[11.5px] text-slate-400 m-0">Cargando la modificación…</p>;
 
   const a = t.acciones;
-  const ver = (d: DocumentoTramiteModificacion) =>
-    setVisto({ nombre: d.archivoNombreOriginal ?? d.nombre, descargaUrl: d.archivoUrl, detalle: `${d.subidoPor ?? ''} · ${momento(d.createdAt)}` });
 
-  const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
+  const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null, soportes: File[] = []) =>
     hacer(
-      () => contratacionService.decidirModificacion(t.id, accion, observaciones, devolverA),
+      () => contratacionService.decidirModificacion(t.id, accion, observaciones, devolverA, soportes),
       accion === 'APROBAR' ? 'Aprobado' : accion === 'DEVOLVER' ? 'Devuelta' : 'Modificación negada',
     );
-
-  const pedirMotivoNegar = () =>
-    dialogo.pedirMotivo({
-      titulo: 'Negar la modificación',
-      descripcion: 'La modificación termina sin perfeccionarse. Queda el registro con el motivo.',
-      etiqueta: 'Por qué se niega',
-      confirmar: 'Negar la modificación',
-      tono: 'peligro',
-    });
 
   const desistir = async () => {
     const motivo = await dialogo.pedirMotivo({
@@ -150,17 +146,8 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
     await hacer(() => contratacionService.desistirModificacion(t.id, motivo), 'Modificación desistida');
   };
 
-  const recibir = async () => {
-    const nota = await dialogo.pedirMotivo({
-      titulo: 'Dar por recibida la notificación',
-      descripcion: 'El trámite sigue por fuera de la plataforma; aquí queda el registro.',
-      etiqueta: 'Nota para el área',
-      confirmar: 'Dar por recibida',
-      opcional: true,
-    });
-    if (nota === null) return;
-    await hacer(() => contratacionService.recibirModificacion(t.id, nota || undefined), 'Notificación recibida');
-  };
+  const recibir = (nota: string | undefined, evidencias: File[]) =>
+    hacer(() => contratacionService.recibirModificacion(t.id, nota, evidencias), 'Notificación recibida');
 
   const rechazar = async () => {
     const motivo = await dialogo.pedirMotivo({
@@ -186,7 +173,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
     await hacer(() => contratacionService.reenviarModificacion(t.id, nota || undefined), 'Reenviada a revisión');
   };
 
-  const minutas = t.documentos.filter((d) => d.clase !== 'REQUISITO');
+  const minutas = t.documentos.filter((d) => d.clase !== 'REQUISITO' && d.clase !== 'SOPORTE');
   const viva = t.rondas.find((r) => r.estado === 'EN_CURSO');
 
   return (
@@ -218,7 +205,17 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
         <PuestosDelTramite puestos={t.puestos} />
         <p className="text-[12px] text-slate-700 m-0 whitespace-pre-line">{t.justificacion}</p>
         {t.motivoCierre && <Aviso tono="error" titulo={t.estadoNombre}>{t.motivoCierre}</Aviso>}
-        {t.notaRecibido && <Aviso tono="ok" titulo="Nota de Contratación">{t.notaRecibido}</Aviso>}
+        {t.estado === 'RECIBIDA' && (
+          <Aviso tono="ok" titulo={`Recibida por Contratación${t.recibidaAt ? ` el ${momento(t.recibidaAt)}` : ''}`}>
+            El trámite terminó aquí: la modificación sigue por fuera de la plataforma y esto queda como registro.
+            {t.recibidaPor && (
+              <>
+                {' '}Recibió <NombrePersona correo={t.recibidaPor} />.
+              </>
+            )}
+            {t.notaRecibido && <span className="block mt-1 whitespace-pre-line">Nota: {t.notaRecibido}</span>}
+          </Aviso>
+        )}
         {t.estado === 'PUBLICADA' && (
           <Aviso tono="ok" titulo={`${t.numeroModificacion} · publicada el ${fechaLarga(t.fechaPublicacion!)}`}>
             Suscrita el {fechaLarga(t.fechaSuscripcion!)}{t.secopNumero ? ` · SECOP ${t.secopNumero}` : ''}.
@@ -236,20 +233,21 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
         <section className="bg-white border-2 border-[#003DA5] rounded-xl px-4 py-4 space-y-3">
           <h3 className="text-[13px] font-extrabold text-[#003DA5] m-0">Te toca</h3>
 
-          {(a.recibir || a.rechazar) && (
-            <div className="flex items-center gap-2 flex-wrap">
-              {a.recibir && (
-                <Boton icono={<Inbox className="w-3.5 h-3.5" />} disabled={ocupado} onClick={recibir}>
-                  Dar por recibida
-                </Boton>
-              )}
-              {a.rechazar && (
+          <AvisoDeDevolucion eventos={t.eventos} documentos={t.documentos} onVer={(d) => verODescargar(d, setVisto)} />
+
+          {(a.recibir || a.rechazar) &&
+            (() => {
+              const noValido = a.rechazar && (
                 <BotonSecundario icono={<Ban className="w-3.5 h-3.5" />} disabled={ocupado} onClick={rechazar}>
                   Proceso no válido
                 </BotonSecundario>
-              )}
-            </div>
-          )}
+              );
+              return a.recibir ? (
+                <DarPorRecibida ocupado={ocupado} onRecibir={recibir} junto={noValido} />
+              ) : (
+                <div className="flex items-center gap-2 flex-wrap">{noValido}</div>
+              );
+            })()}
 
           {a.asignar && (
             <AsignarPuestos
@@ -269,7 +267,6 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
               alQueEnvio={a.escalonPendiente.fase === 'REVISION' ? 'El área (vuelve a radicar)' : `Quien elaboró la minuta${t.abogadoNombre ? ` (${t.abogadoNombre})` : ''}`}
               ocupado={ocupado}
               onDecidir={decidir}
-              pedirMotivoNegar={pedirMotivoNegar}
             />
           )}
 
@@ -296,7 +293,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
           {a.enviarMinuta && (
             <div className="space-y-2">
               <SelectorArchivo etiqueta="Minuta de la modificación" archivo={archivo} onElegir={setArchivo} id="mod-minuta" />
-              <Boton icono={<Send className="w-3.5 h-3.5" />} disabled={ocupado || !archivo} onClick={() => hacer(() => contratacionService.enviarMinutaModificacion(t.id, archivo!), 'Minuta enviada al visto bueno')}>
+              <Boton icono={<Send className="w-3.5 h-3.5" />} disabled={ocupado || !archivo} falta={faltantes([!!archivo, 'Cargar la minuta de la modificación'])} onClick={() => hacer(() => contratacionService.enviarMinutaModificacion(t.id, archivo!), 'Minuta enviada al visto bueno')}>
                 Enviar al visto bueno
               </Boton>
             </div>
@@ -331,6 +328,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
               <Boton
                 icono={<Stamp className="w-3.5 h-3.5" />}
                 disabled={ocupado || !archivo || !firma.numero.trim() || (a.pideRp && !firma.rpNumero.trim())}
+                falta={faltantes([!!firma.numero.trim(), 'Escribir el número de la modificación'], [!a.pideRp || !!firma.rpNumero.trim(), 'Escribir el número del RP de la adición'], [!!archivo, 'Cargar la minuta firmada'])}
                 onClick={() =>
                   hacer(
                     () =>
@@ -343,7 +341,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
                   )
                 }
               >
-                Perfeccionar
+                Enviar minuta definitiva
               </Boton>
             </div>
           )}
@@ -368,6 +366,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
               <Boton
                 icono={<Upload className="w-3.5 h-3.5" />}
                 disabled={ocupado || !archivo}
+                falta={faltantes([!!archivo, 'Cargar la evidencia de la publicación'])}
                 onClick={() =>
                   hacer(
                     () =>
@@ -412,38 +411,23 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
       )}
 
       <Tarjeta titulo="Documentos">
-        {t.requisitos.map((r) => (
-          <div key={r.id} className="space-y-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[12px] font-semibold text-slate-800">{r.nombre}</span>
-              {r.obligatorio && <span className="text-[10px] font-bold text-red-700">obligatorio</span>}
-              {r.documento ? (
-                <button type="button" className="text-[11.5px] font-bold text-[#003DA5] hover:underline" onClick={() => ver(r.documento!)}>
-                  Ver{r.documento.version > 1 ? ` (versión ${r.documento.version})` : ''}
-                </button>
-              ) : (
-                <span className="text-[11px] text-slate-500">sin cargar</span>
-              )}
-            </div>
-            {a.corregirDocumentos && (
-              <ReemplazarDocumento
-                onSubir={(f) => hacer(() => contratacionService.subirDocumentoModificacion(t.id, r.id, f), 'Documento cargado')}
-                ocupado={ocupado}
-                id={r.id}
-              />
-            )}
-          </div>
-        ))}
-        {minutas.length > 0 && (
-          <div className="pt-2 border-t border-gray-100 space-y-1">
-            {minutas.map((d) => (
-              <div key={d.id} className={`flex items-center gap-2 ${d.vigente ? '' : 'opacity-60'}`}>
-                <span className="text-[12px] text-slate-700">{d.nombre}{d.version > 1 ? ` · versión ${d.version}` : ''}</span>
-                <button type="button" className="text-[11.5px] font-bold text-[#003DA5] hover:underline" onClick={() => ver(d)}>Ver</button>
-              </div>
-            ))}
-          </div>
-        )}
+        <DocumentosDelTramite
+          requisitos={t.requisitos}
+          documentos={t.documentos}
+          nombresDeClase={NOMBRES_DE_CLASE}
+          puedeCargar={!!a.corregirDocumentos && !ocupado}
+          onSubir={(requisitoId, f) => hacer(() => contratacionService.subirDocumentoModificacion(t.id, requisitoId, f), 'Documento cargado')}
+          onVer={(d) => verODescargar(d, setVisto)}
+          adicionales={{
+            puede: !!a.adjuntar,
+            onAdjuntar: (archivos) =>
+              hacer(
+                () => contratacionService.adjuntarAdicionalesModificacion(t.id, archivos),
+                archivos.length === 1 ? 'Documento adjuntado' : `${archivos.length} documentos adjuntados`,
+              ),
+            onRetirar: (documentoId) => hacer(() => contratacionService.retirarAdicionalModificacion(t.id, documentoId), 'Documento retirado'),
+          }}
+        />
       </Tarjeta>
 
       {t.rondas.length > 0 && (
@@ -453,14 +437,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
       )}
 
       <Tarjeta titulo="Historial">
-        {t.eventos.map((e) => (
-          <div key={e.id}>
-            <p className="text-[11.5px] text-slate-700 m-0">
-              <strong>{e.por}</strong> · {NOMBRE_ACCION[e.accion] ?? e.accion} · <span className="text-slate-500">{momento(e.at)}</span>
-            </p>
-            {e.observaciones && <p className="text-[11.5px] text-slate-600 m-0 pl-3 whitespace-pre-line">{e.observaciones}</p>}
-          </div>
-        ))}
+        <HistorialDelTramite eventos={t.eventos} nombres={NOMBRE_ACCION} documentos={t.documentos} onVer={(d) => verODescargar(d, setVisto)} />
       </Tarjeta>
 
       {a.desistir && (
@@ -471,21 +448,6 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
 
       <VisorDocumento documento={visto} onClose={() => setVisto(null)} />
       {dialogo.elemento}
-    </div>
-  );
-}
-
-/** Cargar o reemplazar un documento requerido, mientras el área puede corregir. */
-function ReemplazarDocumento({ onSubir, ocupado, id }: { onSubir: (f: File) => void; ocupado: boolean; id: string }) {
-  const [archivo, setArchivo] = useState<File | null>(null);
-  return (
-    <div className="flex items-end gap-2 flex-wrap pl-3">
-      <SelectorArchivo etiqueta="Cargar otra versión" archivo={archivo} onElegir={setArchivo} obligatorio={false} id={`reemplazo-${id}`} />
-      {archivo && (
-        <BotonSecundario icono={<Upload className="w-3.5 h-3.5" />} disabled={ocupado} onClick={() => { onSubir(archivo); setArchivo(null); }}>
-          Subir
-        </BotonSecundario>
-      )}
     </div>
   );
 }

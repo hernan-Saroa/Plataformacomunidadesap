@@ -26,15 +26,16 @@ describe('Archivos estáticos RUND: URLs históricas, JWT y auditoría', () => {
   );
 
   it.each(['GESTION_PROFESORAL', 'SUPER_ADMIN'])('mantiene la descarga original para %s y la audita', async (role) => {
+    db.query.mockResolvedValueOnce([{ role_code: role, permission_code: 'banco-docentes.rund.view' }]);
     const response = await request(app).get('/uploads/rund-documentos/original.pdf')
       .set('Authorization', `Bearer ${token(role)}`).expect(200);
     expect(response.text).toBe(binary);
     expect(response.headers['cache-control']).toBe('private, no-store');
-    expect(db.query.mock.calls[0][1]).toContain('COMPLETO');
+    expect(db.query.mock.calls[1][1]).toContain('COMPLETO');
   });
 
   it.each(['RUND_CARGADOR', 'RUND_APROBADOR'])('autoriza el original histórico para %s solo con permiso explícito del servidor', async role => {
-    db.query.mockImplementation(async (sql: string) => sql.includes('SELECT DISTINCT p.code') ? [{ code: 'banco-docentes.rund.sensitive.view' }] : []);
+    db.query.mockResolvedValueOnce([{ role_code: role, permission_code: 'banco-docentes.rund.sensitive.view' }]);
     await request(app).get('/uploads/rund-documentos/original.pdf').set('Authorization', `Bearer ${token(role)}`).expect(200, binary);
     const audits = db.query.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO'));
     expect(audits[0][1]).toContain('COMPLETO');
@@ -46,8 +47,20 @@ describe('Archivos estáticos RUND: URLs históricas, JWT y auditoría', () => {
   });
 
   it.each(['carga', 'revision', 'incorporacion'])('el permiso funcional %s autoriza originales sin depender del nombre del rol', async profile => {
-    db.query.mockImplementation(async (sql: string) => sql.includes('SELECT DISTINCT p.code') ? [{ code: `banco-docentes.rund.${profile}` }] : []);
+    db.query.mockResolvedValueOnce([{ role_code: 'PERSONALIZADO', permission_code: `banco-docentes.rund.${profile}` }]);
     await request(app).get('/uploads/rund-documentos/original.pdf').set('Authorization', `Bearer ${token('PERSONALIZADO')}`).expect(200, binary);
+  });
+
+  it('bloquea originales históricos para Consulta RUND y para roles revocados', async () => {
+    const url = '/uploads/rund-documentos/original.pdf';
+    const bearer = `Bearer ${token('GESTION_PROFESORAL')}`;
+    db.query.mockResolvedValueOnce([{ role_code: 'RUND_CONSULTA', permission_code: 'banco-docentes.rund.consulta' }]);
+    await request(app).get(url).set('Authorization', bearer).expect(403);
+    db.query.mockResolvedValueOnce([{ role_code: 'GESTION_PROFESORAL', permission_code: null }]);
+    await request(app).get(url).set('Authorization', bearer).expect(403);
+    await request(app).get(url).set('Authorization', bearer).expect(403);
+    const audits = db.query.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO'));
+    expect(audits.map(([, params]) => params[7])).toEqual(['DENEGADO', 'DENEGADO', 'DENEGADO']);
   });
 
   it('no entrega el archivo si falla la auditoría', async () => {

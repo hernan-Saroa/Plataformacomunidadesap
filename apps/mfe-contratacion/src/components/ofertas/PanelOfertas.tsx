@@ -19,6 +19,7 @@ import { useDialogo } from '../shared/useDialogo';
 import { LARGO_MAXIMO_NIT, problemaDelNit } from '../shared/nit';
 import { Carga, useCargaPorPartes } from '../shared/useCargaPorPartes';
 import { BarraDeCarga } from '../shared/BarraDeCarga';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -174,10 +175,53 @@ export function PanelOfertas({ procesoId, onCambio, onIrAAdendas }: Props) {
     }
   };
 
+  /**
+   * Cerrar siempre se confirma: congela la lista y no tiene vuelta atrás
+   * (AJU-008). Sin ofertas, además, se advierte en rojo y se pide decir por
+   * qué no hay ninguna —casi siempre es un olvido: las que llegaron a
+   * ventanilla no se transcribieron—, y la justificación queda con el cierre.
+   */
   const cerrar = async () => {
+    if (!estado) return;
+    const cuantas = estado.oferentes.length;
+    const aMedias = registrando && (!!soporte || !!nombre.trim() || !!identificacion.trim());
+    const pendiente = aMedias ? ' La oferta que tienes a medio registrar no se guarda.' : '';
+
+    let justificacion: string | undefined;
+    if (cuantas === 0) {
+      const datos = await dialogo.pedirDatos({
+        titulo: 'Cerrar la recepción sin ofertas',
+        descripcion: `Al cerrar, la lista se publica vacía y ya no se podrán registrar ofertas.${pendiente}`,
+        alerta: {
+          titulo: 'No hay ninguna oferta registrada',
+          texto:
+            'El proceso se cerrará sin ofertas y quedará para declararse desierto. Si llegaron ofertas a la entidad, cancela y regístralas antes de cerrar.',
+        },
+        campos: [
+          {
+            nombre: 'justificacion',
+            etiqueta: 'Por qué se cierra sin ofertas',
+            placeholder: 'Ej.: vencido el plazo no se radicó ninguna oferta en la ventanilla ni por correo',
+            ayuda: 'Queda en el expediente con el cierre.',
+          },
+        ],
+        confirmar: 'Cerrar sin ofertas',
+        tono: 'peligro',
+      });
+      if (!datos) return;
+      justificacion = datos.justificacion;
+    } else {
+      const seguro = await dialogo.confirmar({
+        titulo: 'Cerrar la recepción de ofertas',
+        descripcion: `Se publica la lista con ${cuantas} ${cuantas === 1 ? 'oferta' : 'ofertas'} y ya no admite cambios: no se podrán registrar ni retirar ofertas.${pendiente}`,
+        confirmar: 'Cerrar y publicar la lista',
+      });
+      if (!seguro) return;
+    }
+
     setGuardando(true);
     try {
-      const tras = await contratacionService.cerrarRecepcion(procesoId);
+      const tras = await contratacionService.cerrarRecepcion(procesoId, justificacion);
       setEstado(tras);
       toast.success(
         tras.oferentes.length > 0
@@ -324,6 +368,11 @@ export function PanelOfertas({ procesoId, onCambio, onIrAAdendas }: Props) {
           Cerrada el {momentoConHora(recepcion.cerradaAt!)}
           {recepcion.cerradaPor ? ` por ${recepcion.cerradaPor}` : ''}. La lista ya no admite
           cambios.
+          {recepcion.justificacionCierre ? (
+            <span className="block mt-1">
+              Se cerró sin ofertas: «{recepcion.justificacionCierre}»
+            </span>
+          ) : null}
         </Aviso>
       ) : null}
 
@@ -503,6 +552,7 @@ export function PanelOfertas({ procesoId, onCambio, onIrAAdendas }: Props) {
                 !radicacion ||
                 !soporteListo
               }
+              falta={faltantes([!!nombre.trim(), 'Escribir el nombre del proponente'], [!!identificacion.trim(), 'Escribir el NIT o la cédula'], [!problemaNit, problemaNit ?? ''], [!!radicacion, 'Indicar la fecha y hora de radicación'], [soporteListo, soporte ? 'Esperar a que termine de subir el soporte' : 'Adjuntar el soporte de la oferta'])}
               onClick={registrar}
             >
               {guardando
@@ -628,6 +678,7 @@ function FormularioPlazo({
         <Boton
           icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
           disabled={!completo || sinCambio || guardando}
+          falta={faltantes([!!dia, 'Indicar el día'], [!!hora, 'Indicar la hora'], [!sinCambio, 'Elegir un vencimiento distinto del actual'])}
           onClick={onGuardar}
         >
           {guardando ? 'Guardando…' : 'Guardar el vencimiento'}

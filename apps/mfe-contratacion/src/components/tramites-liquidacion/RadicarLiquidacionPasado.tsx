@@ -5,7 +5,8 @@ import { toast } from 'sonner';
 import { contratacionService } from '../../services/contratacionService';
 import { ClaseTramiteLiquidacion, ParaRadicarLiquidacionPasado, TramiteLiquidacionDetalle } from '../../types';
 import { Aviso, Boton, campo, SelectorArchivo } from '../shared/PiezasPanel';
-import { CamposContratoPasado, camposQueFaltan, datosParaEnviar } from '../tramites-modificacion/ContratoPasado';
+import { faltantes, InfoAyuda } from '../shared/InfoAyuda';
+import { CamposContratoPasado, camposQueFaltan, datosParaEnviar, fechasFueraDeOrden } from '../tramites-modificacion/ContratoPasado';
 
 const CLASES: { valor: ClaseTramiteLiquidacion; titulo: string; ayuda: string }[] = [
   { valor: 'LIQUIDACION', titulo: 'Liquidación', ayuda: 'Cualquier contrato que no sea PSPAG.' },
@@ -23,9 +24,11 @@ const CLASES: { valor: ClaseTramiteLiquidacion; titulo: string; ayuda: string }[
 export function RadicarLiquidacionPasado({
   onVolver,
   onRadicada,
+  incrustado = false,
 }: {
-  /** Sin él no pinta «Volver»: lo pone quien lo contiene. */
-  onVolver?: () => void;
+  onVolver: () => void;
+  /** Dentro de «Radicar una liquidación o cierre»: sin su propio botón de volver. */
+  incrustado?: boolean;
   onRadicada: (t: TramiteLiquidacionDetalle) => void;
 }) {
   const [clase, setClase] = useState<ClaseTramiteLiquidacion>('LIQUIDACION');
@@ -47,8 +50,10 @@ export function RadicarLiquidacionPasado({
   const campos = catalogo?.campos ?? [];
   const requisitos = catalogo?.requisitos ?? [];
   const faltanDatos = camposQueFaltan(campos, valores);
+  const errorDeFechas = fechasFueraDeOrden(campos, valores);
   const faltanDocs = requisitos.filter((r) => r.obligatorio && !archivos[r.id]).map((r) => r.nombre);
-  const listo = !!catalogo && numero.trim().length > 0 && faltanDatos.length === 0 && faltanDocs.length === 0;
+  const listo =
+    !!catalogo && numero.trim().length > 0 && faltanDatos.length === 0 && !errorDeFechas && faltanDocs.length === 0;
   const nombreClase = clase === 'CIERRE' ? 'el cierre' : 'la liquidación';
 
   const radicar = async () => {
@@ -77,28 +82,27 @@ export function RadicarLiquidacionPasado({
 
   return (
     <div className="space-y-4">
-      {onVolver && (
+      {!incrustado && (
         <button type="button" onClick={onVolver} className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#003DA5] hover:underline">
           <ArrowLeft className="w-3.5 h-3.5" /> Volver a la bandeja
         </button>
       )}
 
-      {clase === 'CIERRE' ? (
-        <Aviso tono="aviso" titulo="Cierre de un contrato pasado">
-          Es para contratos firmados antes de la plataforma. Sigue el flujo del cierre: quien asigna elige al abogado, lo
-          devuelve o lo rechaza como proceso no válido, y el abogado lo cierra en SECOP II con la evidencia. Los contratos
-          de la plataforma se cierran desde su proceso, en la etapa 10.
-        </Aviso>
-      ) : (
-        <Aviso tono="aviso" titulo="Liquidación de un contrato pasado: se radica como notificación">
-          Es para contratos firmados antes de la plataforma. Le llega a la Dirección de Contratación con los datos y los
-          documentos, y el trámite se hace por fuera; Contratación la da por recibida o la rechaza como proceso no válido.
-          Los contratos de la plataforma se liquidan desde su proceso, en la etapa 10.
-        </Aviso>
-      )}
-
       <section className="bg-white border border-gray-200 rounded-xl px-4 py-4 space-y-3">
-        <h2 className="text-[13px] font-extrabold text-slate-800 m-0">1. Qué se radica</h2>
+        <h2 className="text-[13px] font-extrabold text-slate-800 m-0 flex items-center gap-1.5">
+          1. Qué se radica
+          {clase === 'CIERRE' ? (
+            <InfoAyuda titulo="Cierre de un contrato pasado" etiqueta="Cómo sigue el cierre de un contrato pasado">
+              Es para contratos firmados antes de la plataforma. Sigue el flujo del cierre: quien asigna elige al abogado, lo
+              devuelve o lo rechaza como proceso no válido, y el abogado lo cierra en SECOP II con la evidencia.
+            </InfoAyuda>
+          ) : (
+            <InfoAyuda titulo="Liquidación de un contrato pasado: se radica como notificación" etiqueta="Cómo sigue la liquidación de un contrato pasado">
+              Es para contratos firmados antes de la plataforma. Le llega a la Dirección de Contratación con los datos y los
+              documentos, y el trámite se hace por fuera; Contratación la da por recibida o la rechaza como proceso no válido.
+            </InfoAyuda>
+          )}
+        </h2>
         <div role="radiogroup" aria-label="Clase de trámite" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {CLASES.map((c) => (
             <button
@@ -172,18 +176,23 @@ export function RadicarLiquidacionPasado({
       </section>
 
       <div className="flex items-center gap-3 flex-wrap">
-        <Boton icono={<Send className="w-3.5 h-3.5" />} onClick={radicar} disabled={!listo || enviando}>
+        <Boton
+          icono={<Send className="w-3.5 h-3.5" />}
+          onClick={radicar}
+          disabled={!listo || enviando}
+          falta={
+            catalogo
+              ? [
+                  ...faltantes([numero.trim().length > 0, 'Escribir el número del contrato']),
+                  ...faltanDatos.map((d) => `Llenar «${d}»`),
+                  ...(errorDeFechas ? [`Corregir las fechas: ${errorDeFechas.charAt(0).toLowerCase()}${errorDeFechas.slice(1)}`] : []),
+                  ...faltanDocs.map((d) => `Cargar «${d}»`),
+                ]
+              : undefined
+          }
+        >
           {enviando ? 'Radicando…' : `Radicar ${nombreClase}`}
         </Boton>
-        {!listo && catalogo && (
-          <p className="text-[11px] text-slate-500 m-0">
-            {!numero.trim()
-              ? 'Escribe el número del contrato.'
-              : faltanDatos.length
-                ? `Faltan datos: ${faltanDatos.join(', ')}.`
-                : `Faltan: ${faltanDocs.join(', ')}.`}
-          </p>
-        )}
       </div>
     </div>
   );

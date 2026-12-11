@@ -33,6 +33,7 @@ import {
 import { momentoConHora } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { PanelDesierta } from '../adjudicacion/PanelDesierta';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -343,6 +344,7 @@ export function PanelEvaluacion({ procesoId, onCambio }: Props) {
               <Boton
                 icono={<UploadCloud className="w-3.5 h-3.5" />}
                 disabled={guardando || !evidencia || !descripcion.trim()}
+                falta={faltantes([!!descripcion.trim(), 'Escribir la descripción'], [!!evidencia, 'Adjuntar la evidencia'])}
                 onClick={cargarEvidencia}
               >
                 {guardando ? 'Cargando…' : 'Cargar documento'}
@@ -417,6 +419,7 @@ export function PanelEvaluacion({ procesoId, onCambio }: Props) {
             <Boton
               icono={<UploadCloud className="w-3.5 h-3.5" />}
               disabled={guardando || !listoParaEnviar}
+              falta={faltantes([archivos.length > 0, 'Cargar al menos un archivo'], [!actualizando || motivo.trim().length > 0, 'Escribir el motivo de la actualización'])}
               onClick={() => firma.conFirma(enviar)}
             >
               {guardando ? 'Cargando…' : actualizando ? 'Volver a cargar' : 'Cargar informe'}

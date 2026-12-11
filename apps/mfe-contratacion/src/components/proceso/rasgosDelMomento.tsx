@@ -3,6 +3,7 @@ import {
   Activity,
   Ban,
   CheckCircle2,
+  CircleSlash,
   ClipboardCheck,
   FilePen,
   PauseCircle,
@@ -63,6 +64,13 @@ export const RASGOS_DEL_MOMENTO: Record<
     clase: 'bg-red-50 text-red-700',
     color: 'text-red-700',
     Icono: Ban,
+  },
+  // Gris y no rojo: no es un rechazo, es que la convocatoria no dio fruto.
+  desierto: {
+    etiqueta: 'Desierto',
+    clase: 'bg-slate-100 text-slate-600',
+    color: 'text-slate-600',
+    Icono: CircleSlash,
   },
   detenido: {
     etiqueta: 'Detenido',

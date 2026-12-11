@@ -310,7 +310,18 @@ export class PuestosService {
     if (modalidad === undefined) {
       for (const f of filas) desde(f.numeral, f.modalidad, f.laHace, f.aprobacion);
     } else {
+      // Lo que la modalidad no recorre no pide puesto: en Persona Natural (165)
+      // las etapas 4 a 7 no existen, y quien solo trabaja en ellas no se
+      // designa en la 3.3.
+      const excluidas = new Set<string>(
+        modalidad
+          ? (
+              await manager.query(`SELECT numeral FROM hiring.actividades_excluidas WHERE modalidad = $1`, [modalidad])
+            ).map((f: { numeral: string }) => f.numeral)
+          : [],
+      );
       for (const numeral of new Set(filas.map((f) => f.numeral))) {
+        if (excluidas.has(numeral)) continue;
         const rige = asignacionQueRige(filas, numeral, modalidad);
         desde(numeral, null, rige.laHace, rige.aprobacion);
       }

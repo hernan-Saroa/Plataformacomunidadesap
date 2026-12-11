@@ -30,6 +30,7 @@ interface SolicitudesMantenimientoProps {
   onGestionar?: (idSolicitud: string) => void;
   loading?: boolean;
   onRefresh?: () => void;
+  refreshKey?: number;
   catalogoCS?: CatalogoItem[];
 }
 
@@ -85,6 +86,7 @@ export const SolicitudesMantenimientoView: React.FC<SolicitudesMantenimientoProp
   onGestionar,
   loading,
   onRefresh,
+  refreshKey,
   catalogoCS = [],
 }) => {
   const sesionUmi = useMemo(() => obtenerSesionUMI(), []);
@@ -134,7 +136,18 @@ export const SolicitudesMantenimientoView: React.FC<SolicitudesMantenimientoProp
   const puedeVerRemitidasTI =
     bypassRolesConsulta || hasPerm(sesionUmi, ['infraestructura.view_all_ti', 'infraestructura.view_all', 'infraestructura.solicitud.read_ti', 'infraestructura.solicitud.ti_tracing_full', 'infraestructura.solicitud.read_all']);
   const puedeVerAsignadasMi = hasPerm(sesionUmi, ['infraestructura.solicitud.cierre_tecnico', 'infraestructura.view_all', 'infraestructura.view_all_ti', 'infraestructura.solicitud.execute_assigned']) || tieneVinculoTecnico;
-  const puedeRadicarLocal = !tieneVinculoTecnico && !esRolTecnico(sesionUmi) && hasPerm(sesionUmi, 'infraestructura.solicitud.create');
+  const tieneRolNoTecnicoRadicador =
+    rolesNorm.has('SUPER_ADMIN') ||
+    rolesNorm.has('SOLICITANTE_INFRA') ||
+    rolesNorm.has('RADICADOR_INFRA') ||
+    rolesNorm.has('ANALISTA_ASIGNADOR_UMI') ||
+    rolesNorm.has('ADMINISTRADOR_MODULO_INFRA') ||
+    rolesNorm.has('ADMINISTRADOR_FUNCIONAL_INFRA') ||
+    rolesNorm.has('COORDINADOR_ADMINISTRATIVO_DT') ||
+    rolesNorm.has('RESPONSABLE_CETAP');
+  const esSoloTecnicoOperativo =
+    (tieneVinculoTecnico || esRolTecnico(sesionUmi)) && !tieneRolNoTecnicoRadicador;
+  const puedeRadicarLocal = !esSoloTecnicoOperativo && hasPerm(sesionUmi, 'infraestructura.solicitud.create');
   function esRolTecnico(ses: any) {
     const roles = (ses?.roles ?? []).map((r: any) => String(r ?? '').trim().toUpperCase());
     const set = new Set(roles);
@@ -164,7 +177,7 @@ export const SolicitudesMantenimientoView: React.FC<SolicitudesMantenimientoProp
     let cancelado = false;
     cargarMisSolicitudes().then(() => { /* noop */ }).catch(() => { });
     return () => { cancelado = true; };
-  }, [cargarMisSolicitudes, onRefresh]);
+  }, [cargarMisSolicitudes, onRefresh, refreshKey]);
   const asignadasMi = useMemo(() => {
     const cods: string[] = Array.isArray(codigosTecnicosSesion) ? codigosTecnicosSesion : [];
     const upper = (s: any) => String(s || '').trim().toUpperCase();
@@ -626,7 +639,7 @@ export const SolicitudesMantenimientoView: React.FC<SolicitudesMantenimientoProp
               </span>
             </button>
           )}
-          {sesionUmi.userId && !tieneVinculoTecnico && !esRolTecnico(sesionUmi) && (misSolicitudes.length > 0 || hasPerm(sesionUmi, 'infraestructura.solicitud.create')) && (
+          {sesionUmi.userId && !esSoloTecnicoOperativo && (misSolicitudes.length > 0 || hasPerm(sesionUmi, 'infraestructura.solicitud.create')) && (
             <button
               type="button"
               onClick={() => onChangeVista('misSolicitudes')}

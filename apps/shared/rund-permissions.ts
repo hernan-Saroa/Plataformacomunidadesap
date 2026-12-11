@@ -6,6 +6,11 @@ export const RUND_PROFILE_PERMISSIONS = {
   CONSULTA: 'banco-docentes.rund.consulta',
 } as const;
 
+export const RUND_PHOTO_PERMISSIONS = {
+  MANAGE: 'banco-docentes.rund.photos.manage',
+  VALIDATE: 'banco-docentes.rund.photos.validate',
+} as const;
+
 export const RUND_PROFILE_CAPABILITIES: Record<string, readonly string[]> = {
   [RUND_PROFILE_PERMISSIONS.CARGADOR]: [
     'banco-docentes.rund.view', 'banco-docentes.rund.create',
@@ -46,6 +51,19 @@ export function expandRundPermissions(permissions: Iterable<string>): Set<string
     for (const capability of RUND_PROFILE_CAPABILITIES[permission] || []) result.add(capability);
   }
   return result;
+}
+
+export function canReadRund(permissions: readonly string[] = [], isSuperUser = false): boolean {
+  const effective = expandRundPermissions(permissions);
+  return isSuperUser || effective.has('banco-docentes.rund.view') || effective.has('banco-docentes.rund.manage');
+}
+
+export function canOpenRund(permissions: readonly string[] = [], isSuperUser = false): boolean {
+  return canReadRund(permissions, isSuperUser) || [
+    'banco-docentes.rund.create', 'banco-docentes.rund.import',
+    'banco-docentes.rund.invite', 'banco-docentes.rund.configure',
+    RUND_PHOTO_PERMISSIONS.MANAGE, RUND_PHOTO_PERMISSIONS.VALIDATE,
+  ].some(permission => permissions.includes(permission));
 }
 
 export const RUND_INCORPORATION_SUPPORTS = ['contrato', 'acto_administrativo_vinculacion'] as const;

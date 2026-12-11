@@ -140,7 +140,7 @@ export class TramitesLiquidacionService {
       };
     }
 
-    const clase = claseDelContrato(proceso.causal, contrato.contratistaTipo);
+    const clase = claseDelContrato(proceso.causal, contrato.contratistaTipo, proceso.modalidad);
     const faltan = vivo ? [] : await this.faltanParaRadicar(em, proceso, contrato);
     const puedeRadicarPorRol = await this.puedeRadicar(acceso, clase, proceso);
     const anteriores = await em.getRepository(TramiteLiquidacion).find({
@@ -173,6 +173,71 @@ export class TramitesLiquidacionService {
     };
   }
 
+  /**
+   * Los procesos que están en la etapa 9 y todavía no radicaron su liquidación
+   * o cierre. Se radican desde la bandeja de Liquidaciones, no desde el
+   * proceso: radicar abre la etapa 10. Cada uno dice qué le falta, si algo.
+   *
+   * Quien radica cualquier liquidación o cierre los ve todos; el área, los
+   * procesos que creó.
+   */
+  async porRadicar(acceso: HiringAccess) {
+    const em = this.dataSource.manager;
+    const veTodos =
+      esSuperAdmin(acceso) || (await this.puede(acceso, 'editar', 'LIQUIDACION')) || (await this.puede(acceso, 'editar', 'CIERRE'));
+
+    const filas: { proceso_id: string }[] = await em.query(
+      `SELECT c.proceso_id
+         FROM hiring.contratos c
+         JOIN hiring.procesos p ON p.id = c.proceso_id
+        WHERE c.estado IN ('EJECUCION', 'TERMINADO', 'SUSPENDIDO')
+          AND NOT EXISTS (SELECT 1 FROM hiring.tramites_liquidacion t
+                           WHERE t.contrato_id = c.id AND t.estado <> 'DESISTIDA')
+          AND ($1::boolean OR p.created_by = $2)
+        ORDER BY c.created_at DESC`,
+      [veTodos, acceso.userName],
+    );
+
+    const lista = [];
+    for (const { proceso_id } of filas) {
+      // Un proceso que ya trabajó la etapa 10 por el camino de antes no se
+      // ofrece: su liquidación va por la 10.2 como siempre.
+      if (await etapa10AbiertaEn(em, proceso_id)) continue;
+      const proceso = await em.getRepository(Proceso).findOne({ where: { id: proceso_id } });
+      const contrato = await this.contratoDelProceso(em, proceso_id);
+      if (!proceso || !contrato) continue;
+      const clase = claseDelContrato(proceso.causal, contrato.contratistaTipo, proceso.modalidad);
+      const faltan = await this.faltanParaRadicar(em, proceso, contrato);
+      lista.push({
+        procesoId: proceso.id,
+        radicadoProceso: proceso.radicado,
+        objeto: proceso.objeto,
+        contratoNumero: contrato.numero,
+        contratistaNombre: contrato.contratistaNombre,
+        clase,
+        claseNombre: NOMBRE_CLASE[clase],
+        listo: faltan.length === 0,
+        faltan,
+      });
+    }
+    return lista;
+  }
+
+  /**
+   * La opción de desarrollo de Configuración (164). Sin la fila —la migración
+   * sin aplicar— o si la consulta falla, se exige, que es lo de producción.
+   */
+  private async exigeFinDelPlazo(em: EntityManager): Promise<boolean> {
+    try {
+      const [fila] = await em.query(
+        `SELECT valor FROM hiring.parametros_alerta WHERE clave = 'exigir_fin_plazo_para_liquidar'`,
+      );
+      return fila ? Number(fila.valor) !== 0 : true;
+    } catch {
+      return true;
+    }
+  }
+
   /** Lo que falta para radicar, en palabras; vacío si nada. */
   private async faltanParaRadicar(em: EntityManager, proceso: Proceso, contrato: Contrato): Promise<string[]> {
     const faltan: string[] = [];
@@ -185,12 +250,14 @@ export class TramitesLiquidacionService {
             : 'el contrato todavía no está en ejecución',
       );
     }
-    // El plazo de ejecución tiene que haber terminado (AJUSTE-005 de QA).
+    // El plazo de ejecución tiene que haber terminado (AJUSTE-005 de QA),
+    // salvo que la opción de desarrollo lo apague (164).
     const acta = await em.getRepository(ActaInicio).findOne({ where: { contratoId: contrato.id } });
     const vigente = porQueSigueVigente(
       contrato.estado,
       finDelPlazo(acta?.fechaInicio ?? null, contrato.plazoDias, contrato.plazoFechaFin),
       this.hoy(),
+      await this.exigeFinDelPlazo(em),
     );
     if (vigente) faltan.push(vigente);
     const etapa9 = await situacionDeLaEtapa9(em, proceso.id, contrato.id);
@@ -348,7 +415,7 @@ export class TramitesLiquidacionService {
       const contrato = await this.contratoDelProceso(em, procesoId, true);
       if (!contrato) throw new NotFoundException('El proceso todavía no tiene contrato: se genera en la 8.1');
 
-      const clase = claseDelContrato(proceso.causal, contrato.contratistaTipo);
+      const clase = claseDelContrato(proceso.causal, contrato.contratistaTipo, proceso.modalidad);
       if (!(await this.puedeRadicar(acceso, clase, proceso))) {
         throw new ForbiddenException(`Radica la ${NOMBRE_CLASE[clase].toLowerCase()} el área radicadora o quien creó el proceso`);
       }
@@ -554,8 +621,11 @@ export class TramitesLiquidacionService {
     return this.detalle(id, acceso);
   }
 
-  /** Contratación da por recibida la notificación de un contrato pasado y la tramita por fuera. */
-  async recibirPasado(id: string, dto: RecibirLiquidacionPasadoDto, acceso: HiringAccess) {
+  /**
+   * Contratación da por recibida la notificación de un contrato pasado y la
+   * tramita por fuera. Las evidencias son opcionales: soportes del evento.
+   */
+  async recibirPasado(id: string, dto: RecibirLiquidacionPasadoDto, acceso: HiringAccess, evidencias: ArchivoSubido[] = []) {
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirPasadoPendiente(em, id, acceso);
       if (tramite.clase === 'CIERRE') {
@@ -566,7 +636,15 @@ export class TramitesLiquidacionService {
       tramite.recibidaPor = acceso.userName;
       tramite.recibidaAt = new Date();
       await this.guardar(em, tramite);
-      await this.evento(em, tramite.id, 'RECIBIR', acceso, tramite.notaRecibido);
+      const guardados = await this.guardarSoportes(em, tramite.id, evidencias, acceso);
+      await this.evento(
+        em,
+        tramite.id,
+        'RECIBIR',
+        acceso,
+        tramite.notaRecibido,
+        guardados.length ? { soportes: guardados.map((d) => ({ id: d.id, nombre: d.nombre })) } : {},
+      );
     });
     const tramite = await this.exigirTramite(this.dataSource.manager, id);
     await this.avisarA(
@@ -727,8 +805,11 @@ export class TramitesLiquidacionService {
    * devolver al que envió la cierra —en la revisión vuelve al área, en el
    * visto bueno a quien ajusta el acta—. La liquidación no se niega.
    */
-  async decidir(id: string, dto: DecidirEnTramiteDto, acceso: HiringAccess) {
+  async decidir(id: string, dto: DecidirEnTramiteDto, acceso: HiringAccess, soportes: ArchivoSubido[] = []) {
     const observaciones = dto.observaciones?.trim() || null;
+    if (soportes.length && dto.accion === 'APROBAR') {
+      throw new BadRequestException('Aprobar no lleva soportes: se adjuntan al devolver o al negar');
+    }
     if (dto.accion === 'NEGAR') throw new BadRequestException('La liquidación no se niega: se devuelve o el área desiste');
     if (dto.accion === 'DEVOLVER' && !observaciones) throw new BadRequestException('Di qué hay que corregir para devolverla');
 
@@ -775,13 +856,19 @@ export class TramitesLiquidacionService {
       else if (tras.resultado === 'DEVUELTA') tramite.estado = ronda.fase === 'REVISION' ? 'DEVUELTA' : 'ACTA';
       await this.guardar(em, tramite);
       const devueltoA = tras.devueltoA ? ronda.escalones.find((e) => e.orden === tras.devueltoA)?.nombre : null;
+      const guardados = await this.guardarSoportes(em, tramite.id, soportes, acceso);
       await this.evento(
         em,
         tramite.id,
         dto.accion,
         acceso,
         observaciones,
-        { fase: ronda.fase, escalon: escalon.nombre, ...(devueltoA ? { devueltoA } : {}) },
+        {
+          fase: ronda.fase,
+          escalon: escalon.nombre,
+          ...(devueltoA ? { devueltoA } : {}),
+          ...(guardados.length ? { soportes: guardados.map((d) => ({ id: d.id, nombre: d.nombre })) } : {}),
+        },
         ronda.id,
         escalon.orden,
       );
@@ -1512,6 +1599,8 @@ export class TramitesLiquidacionService {
       contratoPasado: !t.contratoId,
       contratoNumero: t.contratoNumero,
       notaRecibido: t.notaRecibido,
+      recibidaPor: t.recibidaPor,
+      recibidaAt: t.recibidaAt,
       estado: t.estado,
       estadoNombre: NOMBRE_ESTADO[t.estado],
       abogadoNombre: t.abogadoNombre,
@@ -1534,6 +1623,7 @@ export class TramitesLiquidacionService {
       nombre: d.nombre,
       archivoUrl: d.archivoUrl,
       archivoNombreOriginal: d.archivoNombreOriginal,
+      mimeType: d.archivoMimeType,
       version: d.version,
       vigente: d.vigente,
       subidoPor: d.subidoPor,
@@ -1579,6 +1669,36 @@ export class TramitesLiquidacionService {
         subidoPor: acceso.userName,
       }),
     );
+  }
+
+  /**
+   * Los soportes de una devolución o una negativa (163): cada uno es un
+   * documento suelto del trámite, no una versión de otro. El evento dice cuáles.
+   */
+  private async guardarSoportes(em: EntityManager, tramiteId: string, archivos: ArchivoSubido[], acceso: HiringAccess) {
+    const repo = em.getRepository(DocumentoTramiteLiquidacion);
+    const guardados: DocumentoTramiteLiquidacion[] = [];
+    for (const archivo of archivos) {
+      guardados.push(
+        await repo.save(
+          repo.create({
+            tramiteId,
+            clase: 'SOPORTE',
+            requisitoId: null,
+            nombre: archivo.originalname,
+            archivoUrl: `hiring/files/${archivo.filename}`,
+            archivoNombreOriginal: archivo.originalname,
+            archivoMimeType: archivo.mimetype,
+            archivoTamano: archivo.size,
+            hashSha256: archivo.hash,
+            version: 1,
+            vigente: true,
+            subidoPor: acceso.userName,
+          }),
+        ),
+      );
+    }
+    return guardados;
   }
 
   private evento(

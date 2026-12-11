@@ -12,6 +12,7 @@ import {
 } from '../../types';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { fechaLarga, hoyEnBogota, momentoConHora } from '../shared/fechas';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -263,6 +264,7 @@ export function TramiteSancionatorio({ procesoId, caso, onEstado, onCambio }: Pr
           ayuda="Es lo que convierte el reporte en un procedimiento: hasta aquí hay un hecho observado, y desde aquí una entidad que decidió examinarlo."
           guardando={guardando}
           completo={resolucionCompleta && !!archivo}
+          falta={faltantes([resolucion.numero.trim().length > 0, 'Escribir el número de la resolución'], [!!resolucion.fechaExpedicion, 'Indicar la fecha de expedición'], [!!archivo, 'Adjuntar la resolución'])}
           etiquetaAccion="Abrir el trámite"
           onCancelar={cerrar}
           onAceptar={() =>
@@ -296,6 +298,7 @@ export function TramiteSancionatorio({ procesoId, caso, onEstado, onCambio }: Pr
           ayuda="Es lo único de este módulo que mira hacia adelante: se cita para una fecha y una hora que todavía no llegan."
           guardando={guardando}
           completo={!!citacion.citadaPara && !!archivo}
+          falta={faltantes([!!citacion.citadaPara, 'Indicar la fecha y hora de la citación'], [!!archivo, 'Adjuntar el acto que cita'])}
           etiquetaAccion="Citar la audiencia"
           onCancelar={cerrar}
           onAceptar={() =>
@@ -357,6 +360,7 @@ export function TramiteSancionatorio({ procesoId, caso, onEstado, onCambio }: Pr
           ayuda="La caducidad termina el contrato; declarar el incumplimiento puede imponer multa o cláusula penal y la ejecución sigue."
           guardando={guardando}
           completo={resolucionCompleta && !!archivo}
+          falta={faltantes([resolucion.numero.trim().length > 0, 'Escribir el número de la resolución'], [!!resolucion.fechaExpedicion, 'Indicar la fecha de expedición'], [!!archivo, 'Adjuntar la resolución'])}
           etiquetaAccion="Expedir la resolución"
           onCancelar={cerrar}
           onAceptar={() =>
@@ -495,6 +499,7 @@ function Formulario({
   ayuda,
   children,
   completo,
+  falta,
   guardando,
   etiquetaAccion,
   onAceptar,
@@ -504,6 +509,8 @@ function Formulario({
   ayuda: string;
   children: React.ReactNode;
   completo: boolean;
+  /** Lo que falta para habilitar el botón, en el icono de información. */
+  falta?: string[];
   guardando: boolean;
   etiquetaAccion: string;
   onAceptar: () => void;
@@ -521,6 +528,7 @@ function Formulario({
       <Acciones
         etiqueta={etiquetaAccion}
         completo={completo}
+        falta={falta}
         guardando={guardando}
         onAceptar={onAceptar}
         onCancelar={onCancelar}
@@ -663,6 +671,7 @@ function Resolucion({
           <Acciones
             etiqueta="Registrar"
             completo={!!notificacion.notificadaEl}
+            falta={faltantes([!!notificacion.notificadaEl, 'Indicar la fecha de notificación'])}
             guardando={guardando}
             onAceptar={onNotificar}
             onCancelar={onCerrar}
@@ -690,6 +699,7 @@ function Resolucion({
           <Acciones
             etiqueta="Revocar"
             completo={motivo.trim().length >= 10}
+            falta={faltantes(minimoCaracteres('Escribir el motivo', motivo, 10))}
             guardando={guardando}
             onAceptar={onRevocar}
             onCancelar={onCerrar}
@@ -858,6 +868,7 @@ function Audiencia({
           <Acciones
             etiqueta="Registrar la audiencia"
             completo={!!datos.celebradaEl && datos.resumen.trim().length >= 10 && !!archivo}
+            falta={faltantes([!!datos.celebradaEl, 'Indicar cuándo se celebró'], minimoCaracteres('Escribir el resumen', datos.resumen, 10), [!!archivo, 'Adjuntar el acta'])}
             guardando={guardando}
             onAceptar={onCelebrar}
             onCancelar={onCerrar}
@@ -881,6 +892,7 @@ function Audiencia({
           <Acciones
             etiqueta={abierto?.startsWith('suspender') ? 'Suspenderla' : 'Cancelarla'}
             completo={motivo.trim().length >= 10}
+            falta={faltantes(minimoCaracteres('Escribir el motivo', motivo, 10))}
             guardando={guardando}
             onAceptar={() =>
               onCerrarSinCelebrar(abierto?.startsWith('suspender') ? 'suspender' : 'cancelar')
@@ -897,12 +909,14 @@ function Audiencia({
 function Acciones({
   etiqueta,
   completo,
+  falta,
   guardando,
   onAceptar,
   onCancelar,
 }: {
   etiqueta: string;
   completo: boolean;
+  falta?: string[];
   guardando: boolean;
   onAceptar: () => void;
   onCancelar: () => void;
@@ -912,6 +926,7 @@ function Acciones({
       <Boton
         icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
         disabled={!completo || guardando}
+        falta={falta}
         onClick={onAceptar}
       >
         {guardando ? 'Guardando…' : etiqueta}

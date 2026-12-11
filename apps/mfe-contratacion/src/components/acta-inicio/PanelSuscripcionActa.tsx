@@ -7,7 +7,8 @@ import { EstadoSuscripcionActa, EvidenciaFirmaOtp } from '../../types';
 import { Aviso, Ayuda, Boton, campo, Marco, Pendiente, SelectorArchivo, Titulo } from '../shared/PiezasPanel';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
-import { DocumentoVisible, VisorDocumento } from '../shared/VisorDocumento';
+import { DocumentoVisible, VisorDocumento, verODescargar } from '../shared/VisorDocumento';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -129,11 +130,14 @@ export function PanelSuscripcionActa({ procesoId, onCambio }: Props) {
                 <button
                   type="button"
                   onClick={() =>
-                    setViendo({
-                      nombre: suscrita.documento!.nombre,
-                      descargaUrl: suscrita.documento!.url,
-                      mimeType: suscrita.documento!.mimeType,
-                    })
+                    verODescargar(
+                      {
+                        nombre: suscrita.documento!.nombre,
+                        descargaUrl: suscrita.documento!.url,
+                        mimeType: suscrita.documento!.mimeType,
+                      },
+                      setViendo,
+                    )
                   }
                   className="inline-flex items-center gap-1.5 mt-1.5 text-[11.5px] font-bold text-[#003DA5] hover:underline"
                 >
@@ -173,6 +177,7 @@ export function PanelSuscripcionActa({ procesoId, onCambio }: Props) {
           <Boton
             icono={<FileSignature className="w-3.5 h-3.5" />}
             disabled={!fecha || !acta || guardando}
+            falta={faltantes([!!fecha, 'Indicar la fecha en que se firmó'], [!!acta, 'Adjuntar el acta firmada'])}
             onClick={() => firma.conFirma(registrar)}
           >
             {guardando ? 'Registrando…' : 'Registrar acta de inicio'}

@@ -1,4 +1,4 @@
-import { platformGuidance } from './platform-guidance';
+import { contractingManualReference, platformGuidance } from './platform-guidance';
 import services = require('./platform-services.json');
 import { contentPolicy } from './content-policy';
 import { interpretQuery } from './query-language';
@@ -8,6 +8,8 @@ export function institutionalGuidance(pregunta: string, contexto: string): strin
     if (policy) return policy.contenido;
     const navigation = platformGuidance(pregunta);
     if (navigation) return navigation;
+    const manual = contractingManualReference(pregunta);
+    if (manual) return manual;
     const p = interpretQuery(pregunta);
 
     if (/\bviaticos?\b|\bgastos de viaje\b|\bcomision(?:es)?\b/.test(p)) {

@@ -17,7 +17,7 @@ describe('RegistroActividadService · a qué requisito queda atado el soporte', 
   };
 
   /** Guarda un soporte y dice qué se hizo con él. */
-  const guardar = async (faltantes: { codigo: string; nombre: string }[]) => {
+  const guardar = async (faltantes: { codigo: string; nombre: string; obligatorio?: boolean; motivo?: string }[]) => {
     let cargadoComo: string | undefined | null = null;
     let suelto: Record<string, unknown> | null = null;
 
@@ -53,8 +53,8 @@ describe('RegistroActividadService · a qué requisito queda atado el soporte', 
 
   it('cubre el primer obligatorio pendiente de la actividad', async () => {
     const r = await guardar([
-      { codigo: 'BS-FO-101', nombre: 'Análisis del sector' },
-      { codigo: 'BS-FO-102', nombre: 'Radicación' },
+      { codigo: 'BS-FO-101', nombre: 'Análisis del sector', obligatorio: true, motivo: 'SIN_CARGAR' },
+      { codigo: 'BS-FO-102', nombre: 'Radicación', obligatorio: true, motivo: 'SIN_CARGAR' },
     ]);
 
     expect(r.cargadoComo).toBe('BS-FO-101');
@@ -94,7 +94,7 @@ describe('RegistroActividadService · cuándo se sigue exigiendo el soporte', ()
     ).documentoPendiente({}, 'proc-1', '3.3');
 
   it('lo exige mientras quede un obligatorio sin entregar', async () => {
-    await expect(pendiente([{ codigo: 'BS-FO-102' }])).resolves.toBe(true);
+    await expect(pendiente([{ codigo: 'BS-FO-102', obligatorio: true, motivo: 'SIN_CARGAR' }])).resolves.toBe(true);
   });
 
   it('deja de exigirlo cuando los obligatorios ya están cargados', async () => {

@@ -1,10 +1,27 @@
 import { ChatbotHttpError, ChatbotServiceError, createChatbotService, resolveChatbotGatewayBaseUrl } from '../services/chatbot.service';
 import type { ChatbotProcessId } from '../components/chatbotProcesses';
 
-type Exchange = { question: string; answer: string; detailsUnavailable?: boolean };
+type Exchange = {
+  question: string;
+  answer: string;
+  detailsUnavailable?: boolean;
+  plainText?: boolean;
+  ratingToken?: string;
+  traceReference?: string;
+  traceTextUnavailable?: boolean;
+  rating?: 'saving' | 'saved' | 'error';
+};
 export type ChatView = 'menu' | 'conversation' | ChatbotProcessId;
-type Snapshot = { messages: Exchange[]; draft: string; busy: boolean; error: string; view: ChatView };
-const initialState: Snapshot = { messages: [], draft: '', busy: false, error: '', view: 'menu' };
+type Snapshot = {
+  messages: Exchange[];
+  draft: string;
+  busy: boolean;
+  error: string;
+  view: ChatView;
+  processFilter: string;
+  traceConsent?: boolean;
+};
+const initialState: Snapshot = { messages: [], draft: '', busy: false, error: '', view: 'menu', processFilter: '' };
 const followupAspects = ['Requisitos', 'Soportes', 'Plazos'];
 // El endpoint devuelve este texto cuando no puede resolver el contexto.
 const clarificationAnswer = 'Puedo orientarte sobre la plataforma y los documentos de ESAP. Indícame el módulo, el trámite o el código del documento que necesitas consultar.';
@@ -26,6 +43,8 @@ class TransientChat {
     this.listeners.forEach(listener => listener());
   }
   setDraft = (draft: string) => { if (!this.state.busy) this.update({ draft: draft.slice(0, 2000) }); };
+  setProcessFilter = (processFilter: string) => this.update({ processFilter });
+  setTraceConsent = (traceConsent: boolean) => { if (!this.state.busy) this.update({ traceConsent }); };
   prepareFollowup = () => {
     const last = this.state.messages.at(-1);
     if (!last || this.state.draft.trim()) return;
@@ -47,21 +66,45 @@ class TransientChat {
     return messages.slice(-2);
   }
 
-  send = async () => {
+  rate = async (token: string, correct: boolean) => {
+    const exchange = this.state.messages.find(message => message.ratingToken === token);
+    if (!exchange || exchange.rating === 'saving' || exchange.rating === 'saved') return;
+    const revision = this.revision;
+    const setRating = (rating: Exchange['rating']) => {
+      if (revision !== this.revision) return;
+      this.update({ messages: this.state.messages.map(message => message.ratingToken === token ? { ...message, rating } : message) });
+    };
+    setRating('saving');
+    try {
+      await this.api.valorarRespuesta(token, correct);
+      setRating('saved');
+    } catch {
+      setRating('error');
+    }
+  };
+
+  send = async (authenticatedConsent = false) => {
     const question = this.state.draft.trim();
     if (!question || this.state.busy) return;
     const revision = this.revision;
     const history = this.historyFor(question);
+    const consent = this.state.traceConsent === true;
     this.update({ busy: true, error: '' });
     try {
-      const result = await this.api.consultarPublico(question, history.map((message) => ({ pregunta: message.question, respuesta: message.answer })));
+      const result = await this.api.consultarPublico(question,
+        history.map((message) => ({ pregunta: message.question, respuesta: message.answer })), consent, authenticatedConsent);
       if (revision !== this.revision) return;
       const answer = result.respuesta;
       const messages = this.state.messages;
       const detailsUnavailable = isGuidedFollowup(question) && history.length > 0
         && (answer.trim() === clarificationAnswer
           || messages.slice(messages.lastIndexOf(history[0])).some(message => message.answer.trim() === answer.trim()));
-      this.update({ messages: [...messages, { question, answer, detailsUnavailable }], draft: '', view: 'conversation' });
+      this.update({
+        messages: [...messages, { question, answer, detailsUnavailable, plainText: result.tipo === 'despedida',
+          ratingToken: detailsUnavailable ? undefined : result.tokenValoracion,
+          traceReference: result.referenciaTrazabilidad, traceTextUnavailable: consent && !result.referenciaTrazabilidad }],
+        draft: '', view: 'conversation', traceConsent: false,
+      });
     } catch (failure) {
       if (revision !== this.revision) return;
       this.update({ error: failure instanceof ChatbotHttpError && failure.status === 404

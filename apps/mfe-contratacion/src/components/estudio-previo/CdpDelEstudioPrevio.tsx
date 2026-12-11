@@ -5,8 +5,12 @@ import { toast } from 'sonner';
 import { contratacionService } from '../../services/contratacionService';
 import { Cdp, CdpDelEstudioPrevio as EstadoCdpDelEstudio } from '../../types';
 import { frenteAlEstimado } from '../cdp/PanelCdp';
+import { CampoTipoRubro } from '../cdp/CampoTipoRubro';
+import { CertificadoDelCdp } from '../cdp/CertificadoDelCdp';
+import { TipoRubro, datosTipoRubro, rotuloTipoRubro, tipoRubroCompleto } from '../cdp/tipoRubro';
 import { useDialogo } from '../shared/useDialogo';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -38,7 +42,7 @@ function situacion(cdp: Cdp): { titulo: string; detalle: string; tono: 'ok' | 'a
       titulo: `CDP ${cdp.numero} cargado`,
       detalle: `Por ${pesos(cdp.valor)} del ${cdp.fechaExpedicion}${
         cdp.rubro ? `, contra el rubro ${cdp.rubro}` : ''
-      }. Lo cargó ${cdp.expedidoPor ?? 'el área'}.`,
+      }${rotuloTipoRubro(cdp.tipoRubro) ? ` (${rotuloTipoRubro(cdp.tipoRubro)!.toLowerCase()})` : ''}. Lo cargó ${cdp.expedidoPor ?? 'el área'}.`,
       tono: 'ok',
     };
   }
@@ -69,6 +73,9 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
 
   const [valorTexto, setValorTexto] = useState('');
   const [rubro, setRubro] = useState('');
+  /** Solo cuenta si el prefijo del rubro no es C ni A (AJU-004). */
+  const [tipoRubro, setTipoRubro] = useState<TipoRubro | ''>('');
+  const [justificacionRubro, setJustificacionRubro] = useState('');
   const [numero, setNumero] = useState('');
   const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
   const [soporte, setSoporte] = useState<File | null>(null);
@@ -88,6 +95,8 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
   if (!estado || !estado.aplica) return null;
 
   const cdps = estado.cdps ?? (estado.cdp ? [estado.cdp] : []);
+  // Persona Natural (165): el CDP de aquí es el del proceso, no hay 4.2.
+  const sinEtapa4 = estado.recorreEtapa4 === false;
   const expedidos = cdps.filter((c) => c.estado === 'EXPEDIDO');
   const sumaDe = (salvo?: string) =>
     expedidos.filter((c) => c.id !== salvo).reduce((suma, c) => suma + Number(c.valor ?? 0), 0);
@@ -101,6 +110,8 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
     const sugerido = valorEstimado ? Math.max(Math.round(valorEstimado) - otros, 0) : 0;
     setValorTexto(base?.valor ? String(base.valor) : sugerido > 0 ? String(sugerido) : '');
     setRubro(base?.rubro ?? '');
+    setTipoRubro(base?.tipoRubro ?? '');
+    setJustificacionRubro(base?.tipoRubroJustificacion ?? '');
     setNumero(base?.numero ?? '');
     setFecha(base?.fechaExpedicion ?? new Date().toISOString().slice(0, 10));
     setSoporte(null);
@@ -123,7 +134,11 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
   const valor = aNumero(valorTexto);
   const frente = formulario ? frenteAlEstimado(valor, valorEstimado, sumaDe(corrigiendo?.id)) : null;
   const registroCompleto =
-    !!numero.trim() && valor !== null && !!rubro.trim() && !!fecha && (!!corrigiendo || !!soporte);
+    !!numero.trim() &&
+    valor !== null &&
+    tipoRubroCompleto(rubro, tipoRubro, justificacionRubro) &&
+    !!fecha &&
+    (!!corrigiendo || !!soporte);
 
   const registrar = () =>
     ejecutar(
@@ -134,6 +149,7 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
             numero: numero.trim(),
             valor: valor!,
             rubro: rubro.trim(),
+            ...datosTipoRubro(rubro, tipoRubro, justificacionRubro),
             fechaExpedicion: fecha,
             cdpId: corrigiendo?.id,
           },
@@ -194,6 +210,7 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
                 <Aviso tono={s.tono} titulo={s.titulo}>
                   {s.detalle}
                 </Aviso>
+                <CertificadoDelCdp cdp={cdp} />
                 {estado.puedeGestionar && !formulario && (
                   <div className="flex items-center gap-2 flex-wrap">
                     {cdp.origen === 'REGISTRADO_EN_ETAPA_3' && !enEdicion && (
@@ -219,8 +236,10 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
           {expedidos.length > 0 && (
             <p className="text-[11.5px] text-slate-600 m-0 leading-relaxed">
               {expedidos.length > 1 ? `Los ${expedidos.length} CDP suman ${pesos(total)}. ` : ''}
-              Al aprobarse el estudio previo, la etapa 4 se da por atendida con{' '}
-              {expedidos.length > 1 ? 'estos certificados' : 'este certificado'}.
+              {sinEtapa4
+                ? `Los abogados ${expedidos.length > 1 ? 'los' : 'lo'} revisan con el estudio previo; al aprobarse, ${expedidos.length > 1 ? 'quedan' : 'queda'} en el expediente como respaldo del registro presupuestal (8.3), sin volver a cargar${expedidos.length > 1 ? 'los' : 'lo'}.`
+                : <>Al aprobarse el estudio previo, la etapa 4 se da por atendida con{' '}
+                    {expedidos.length > 1 ? 'estos certificados' : 'este certificado'}.</>}
             </p>
           )}
           {frenteTotal?.tono === 'aviso' && (
@@ -233,8 +252,10 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
       ) : (
         <p className="text-[11.5px] text-slate-600 m-0 leading-relaxed">
           {estado.obligatorio
-            ? 'Esta modalidad exige el CDP cargado antes de enviar el estudio previo. Se solicita y se expide por fuera del aplicativo; aquí se cargan los certificados (uno o más).'
-            : 'Si ya tienes el CDP, puedes cargarlo ahora; si el proceso lleva más de uno, cárgalos uno a uno. Si no, los cargas en la etapa 4, cuando se apruebe el estudio previo.'}
+            ? `Esta modalidad exige el CDP cargado antes de enviar el estudio previo. Se solicita y se expide por fuera del aplicativo; aquí se cargan los certificados (uno o más)${sinEtapa4 ? ', y los abogados los revisan con el estudio previo' : ''}.`
+            : sinEtapa4
+              ? 'Esta modalidad no tiene etapa 4: el CDP se carga aquí. Si el proceso lleva más de uno, cárgalos uno a uno.'
+              : 'Si ya tienes el CDP, puedes cargarlo ahora; si el proceso lleva más de uno, cárgalos uno a uno. Si no, los cargas en la etapa 4, cuando se apruebe el estudio previo.'}
         </p>
       )}
 
@@ -255,7 +276,7 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
           <p className="text-[11.5px] text-slate-600 m-0">
             {corrigiendo
               ? `Corrige los datos del CDP ${corrigiendo.numero}.`
-              : 'Transcribe el certificado tal como lo expidió la Dirección Financiera y adjúntalo. Al aprobarse el estudio previo, la etapa 4 queda atendida con los CDP cargados.'}
+              : `Transcribe el certificado tal como lo expidió la Dirección Financiera y adjúntalo. ${sinEtapa4 ? 'Los abogados lo revisan con el estudio previo y queda en el expediente.' : 'Al aprobarse el estudio previo, la etapa 4 queda atendida con los CDP cargados.'}`}
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             <input
@@ -287,6 +308,14 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
               aria-label="Fecha de expedición"
               className={campo}
             />
+            <CampoTipoRubro
+              id="cdp-31"
+              rubro={rubro}
+              elegido={tipoRubro}
+              justificacion={justificacionRubro}
+              onElegir={setTipoRubro}
+              onJustificar={setJustificacionRubro}
+            />
           </div>
           {frente && (
             <Aviso
@@ -309,6 +338,7 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
           <div className="flex items-center gap-2">
             <Boton
               disabled={trabajando || !registroCompleto}
+              falta={faltantes([!!numero.trim(), 'Escribir el número del CDP'], [valor !== null, 'Escribir el valor certificado'], [!!rubro.trim(), 'Escribir el rubro presupuestal'], [!!fecha, 'Indicar la fecha de expedición'], [!!corrigiendo || !!soporte, 'Cargar el certificado expedido'])}
               onClick={registrar}
               icono={<FilePlus2 className="w-3.5 h-3.5" />}
             >

@@ -19,6 +19,7 @@ import {
   EstadoDocumentos,
   EstadoDocumentosActividad,
   DocumentoRequeridoConfig,
+  CategoriaDocumento,
   DatosDocumentoRequerido,
   EstadoMipyme,
   EstadoComite,
@@ -189,6 +190,7 @@ import {
   RondaDeAprobacion,
   ConfiguracionDeTramites,
   ContratoBuscado,
+  ContratoModificable,
   ParaAsignarTramite,
   GuardarTipoModificacion,
   ParaRadicarModificacion,
@@ -197,6 +199,7 @@ import {
   TramiteModificacionDetalle,
   TramiteLiquidacionDetalle,
   TramiteLiquidacionResumen,
+  ProcesoPorLiquidar,
   SituacionTramiteLiquidacion,
   EvidenciaSecop,
   TramiteModificacionResumen,
@@ -225,6 +228,37 @@ export function textoDelError(mensaje: unknown): string | null {
     return null;
   }
   return texto;
+}
+
+/**
+ * La decisión de un escalón en un trámite: JSON, o multipart si lleva los
+ * soportes de la devolución o de la negativa (163).
+ */
+/**
+ * Dar por recibida la notificación de un contrato pasado: JSON, o multipart si
+ * lleva evidencias de lo tramitado por fuera (opcionales).
+ */
+function cuerpoDeRecibido(nota: string | undefined, evidencias: File[]): string | FormData {
+  if (!evidencias.length) return JSON.stringify({ nota });
+  const cuerpo = new FormData();
+  if (nota) cuerpo.append('nota', nota);
+  evidencias.forEach((archivo) => cuerpo.append('files', archivo));
+  return cuerpo;
+}
+
+function cuerpoDeDecision(
+  accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR',
+  observaciones: string | undefined,
+  devolverA: number | null | undefined,
+  soportes: File[],
+): string | FormData {
+  if (!soportes.length) return JSON.stringify({ accion, observaciones, devolverA: devolverA ?? undefined });
+  const cuerpo = new FormData();
+  cuerpo.append('accion', accion);
+  if (observaciones) cuerpo.append('observaciones', observaciones);
+  if (devolverA != null) cuerpo.append('devolverA', String(devolverA));
+  soportes.forEach((archivo) => cuerpo.append('files', archivo));
+  return cuerpo;
 }
 
 async function pedir<T>(ruta: string, init?: RequestInit): Promise<T> {
@@ -460,6 +494,9 @@ export const contratacionService = {
       numero: string;
       valor: number;
       fechaExpedicion: string;
+      /** Solo si el prefijo del rubro no es C ni A (AJU-004). */
+      tipoRubro?: string;
+      justificacionTipoRubro?: string;
       firma?: EvidenciaFirmaOtp;
       /** En falso queda cargado sin enviar la 4.2, para agregar otros (152). */
       enviar?: boolean;
@@ -472,6 +509,8 @@ export const contratacionService = {
     cuerpo.append('numero', datos.numero);
     cuerpo.append('valor', String(datos.valor));
     cuerpo.append('fechaExpedicion', datos.fechaExpedicion);
+    if (datos.tipoRubro) cuerpo.append('tipoRubro', datos.tipoRubro);
+    if (datos.justificacionTipoRubro) cuerpo.append('justificacionTipoRubro', datos.justificacionTipoRubro);
     if (datos.enviar !== undefined) cuerpo.append('enviar', String(datos.enviar));
     if (datos.firma) cuerpo.append('firma', JSON.stringify(datos.firma));
     return pedir<Cdp>(`/procesos/${procesoId}/cdp/cargue`, { method: 'POST', body: cuerpo });
@@ -489,6 +528,9 @@ export const contratacionService = {
       numero: string;
       valor: number;
       fechaExpedicion: string;
+      /** Solo si el prefijo del rubro no es C ni A (AJU-004). */
+      tipoRubro?: string;
+      justificacionTipoRubro?: string;
       firma?: EvidenciaFirmaOtp;
       enviar?: boolean;
     },
@@ -500,6 +542,8 @@ export const contratacionService = {
     cuerpo.append('numero', datos.numero);
     cuerpo.append('valor', String(datos.valor));
     cuerpo.append('fechaExpedicion', datos.fechaExpedicion);
+    if (datos.tipoRubro) cuerpo.append('tipoRubro', datos.tipoRubro);
+    if (datos.justificacionTipoRubro) cuerpo.append('justificacionTipoRubro', datos.justificacionTipoRubro);
     if (datos.enviar !== undefined) cuerpo.append('enviar', String(datos.enviar));
     if (datos.firma) cuerpo.append('firma', JSON.stringify(datos.firma));
     return pedir<Cdp>(`/procesos/${procesoId}/cdp/cargue/${cdpId}`, { method: 'PUT', body: cuerpo });
@@ -530,7 +574,15 @@ export const contratacionService = {
    */
   registrarCdpDesdeElEstudioPrevio: (
     procesoId: string,
-    datos: { numero: string; valor: number; rubro: string; fechaExpedicion: string; cdpId?: string },
+    datos: {
+      numero: string;
+      valor: number;
+      rubro: string;
+      fechaExpedicion: string;
+      cdpId?: string;
+      tipoRubro?: string;
+      justificacionTipoRubro?: string;
+    },
     archivo: File | null,
   ) => {
     const cuerpo = new FormData();
@@ -540,6 +592,8 @@ export const contratacionService = {
     cuerpo.append('valor', String(datos.valor));
     cuerpo.append('rubro', datos.rubro);
     cuerpo.append('fechaExpedicion', datos.fechaExpedicion);
+    if (datos.tipoRubro) cuerpo.append('tipoRubro', datos.tipoRubro);
+    if (datos.justificacionTipoRubro) cuerpo.append('justificacionTipoRubro', datos.justificacionTipoRubro);
     return pedir<CdpDelEstudioPrevio>(`/procesos/${procesoId}/estudio-previo/cdp/registro`, {
       method: 'POST',
       body: cuerpo,
@@ -716,8 +770,12 @@ export const contratacionService = {
     pedir<EstadoOfertas>(`/procesos/${procesoId}/ofertas/${oferenteId}`, { method: 'DELETE' }),
 
   /** Cierra la recepción al vencimiento y con ello publica la lista. */
-  cerrarRecepcion: (procesoId: string) =>
-    pedir<EstadoOfertas>(`/procesos/${procesoId}/ofertas/cerrar`, { method: 'POST' }),
+  /** Sin ofertas exige la justificación (AJU-008); con ofertas no hace falta. */
+  cerrarRecepcion: (procesoId: string, justificacion?: string) =>
+    pedir<EstadoOfertas>(`/procesos/${procesoId}/ofertas/cerrar`, {
+      method: 'POST',
+      body: JSON.stringify(justificacion ? { justificacion } : {}),
+    }),
 
   // -------------------------- etapa 6 · comité evaluador (6.2) --------------
 
@@ -1087,6 +1145,27 @@ export const contratacionService = {
     pedir<EstadoSegundaSesion>(
       `/procesos/${procesoId}/segunda-sesion-comite/documentos/${encodeURIComponent(codigo)}`,
       { method: 'POST', body: conArchivo({}, archivo) },
+    ),
+
+  /** Lleva tal cual al pliego definitivo un documento del estudio previo (AJU-007). */
+  incorporarDelEstudioPrevio: (procesoId: string, codigo: string) =>
+    pedir<EstadoSegundaSesion>(
+      `/procesos/${procesoId}/segunda-sesion-comite/estudio-previo/${encodeURIComponent(codigo)}/incorporar`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
+  /** Versión nueva de un documento del estudio previo, enlazada al original (AJU-007). */
+  versionDelEstudioPrevio: (procesoId: string, codigo: string, archivo: File, observacion: string) =>
+    pedir<EstadoSegundaSesion>(
+      `/procesos/${procesoId}/segunda-sesion-comite/estudio-previo/${encodeURIComponent(codigo)}/version`,
+      { method: 'POST', body: conArchivo({ observacion }, archivo) },
+    ),
+
+  /** Saca del pliego definitivo un documento del estudio previo; queda en el historial. */
+  quitarDelEstudioPrevio: (procesoId: string, codigo: string) =>
+    pedir<EstadoSegundaSesion>(
+      `/procesos/${procesoId}/segunda-sesion-comite/estudio-previo/${encodeURIComponent(codigo)}/quitar`,
+      { method: 'POST', body: JSON.stringify({}) },
     ),
 
   /** Envía el pliego definitivo a su cadena: lo hace quien ocupa el puesto de la 5.6.1. */
@@ -1931,10 +2010,13 @@ export const contratacionService = {
     numeral: string,
     archivo: File,
     codigo?: string,
+    /** `YYYY-MM-DD`; la pide el servidor si el documento controla vigencia (169). */
+    fechaExpedicion?: string,
   ) => {
     const cuerpo = new FormData();
     cuerpo.append('file', archivo);
     if (codigo) cuerpo.append('codigo', codigo);
+    if (fechaExpedicion) cuerpo.append('fechaExpedicion', fechaExpedicion);
 
     return pedir<{ id: string; nombre: string }>(
       `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/documentos`,
@@ -1950,6 +2032,20 @@ export const contratacionService = {
     pedir<{ anulado: boolean }>(
       `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/documentos/${entregaId}/anular`,
       { method: 'POST', body: '{}' },
+    ),
+
+  /** Marca un documento opcional «No aplica», con su justificación (169). */
+  marcarNoAplica: (procesoId: string, numeral: string, codigo: string, justificacion: string) =>
+    pedir<{ id: string }>(
+      `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/documentos/no-aplica/${encodeURIComponent(codigo)}`,
+      { method: 'POST', body: JSON.stringify({ justificacion }) },
+    ),
+
+  /** Quita el «No aplica»: la marca se anula y queda la traza (169). */
+  quitarNoAplica: (procesoId: string, numeral: string, codigo: string) =>
+    pedir<{ quitado: boolean }>(
+      `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/documentos/no-aplica/${encodeURIComponent(codigo)}`,
+      { method: 'DELETE' },
     ),
 
   /** Retira un anexo adicional de la actividad; la traza queda. */
@@ -2507,6 +2603,10 @@ export const contratacionService = {
   /** Tipos activos y documentos que se piden, para el formulario de radicación. */
   paraRadicarModificacion: () => pedir<ParaRadicarModificacion>('/modificaciones/para-radicar'),
 
+  /** Contratos que se pueden modificar; `q` filtra por número, radicado, contratista u objeto. */
+  contratosModificables: (q: string) =>
+    pedir<ContratoModificable[]>(`/modificaciones/contratos${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+
   /** El contrato de la plataforma con ese número, si lo hay; si no, es una notificación. */
   buscarContratoParaModificar: (numero: string) =>
     pedir<ContratoBuscado>(`/modificaciones/contrato?numero=${encodeURIComponent(numero)}`),
@@ -2517,12 +2617,24 @@ export const contratacionService = {
   tramiteModificacion: (id: string) => pedir<TramiteModificacionDetalle>(`/modificaciones/${id}`),
 
   /** Radica: los datos como JSON y un archivo por documento, con el id del requisito como campo. */
-  radicarModificacion: (datos: RadicarModificacion, documentos: Record<string, File>) => {
+  /** Los adicionales (MEJ-006) van en el campo `adicional`, sin requisito. */
+  radicarModificacion: (datos: RadicarModificacion, documentos: Record<string, File>, adicionales: File[] = []) => {
     const cuerpo = new FormData();
     cuerpo.append('datos', JSON.stringify(datos));
     for (const [requisitoId, archivo] of Object.entries(documentos)) cuerpo.append(requisitoId, archivo);
+    adicionales.forEach((archivo) => cuerpo.append('adicional', archivo));
     return pedir<TramiteModificacionDetalle>('/modificaciones', { method: 'POST', body: cuerpo });
   },
+
+  /** Documentos que ninguna fila pide, durante el trámite (MEJ-006). */
+  adjuntarAdicionalesModificacion: (id: string, archivos: File[]) => {
+    const cuerpo = new FormData();
+    archivos.forEach((archivo) => cuerpo.append('files', archivo));
+    return pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/adicionales`, { method: 'POST', body: cuerpo });
+  },
+
+  retirarAdicionalModificacion: (id: string, documentoId: string) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/adicionales/${documentoId}`, { method: 'DELETE' }),
 
   subirDocumentoModificacion: (id: string, requisitoId: string, archivo: File) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/documentos/${requisitoId}`, {
@@ -2530,10 +2642,10 @@ export const contratacionService = {
       body: conArchivo({}, archivo),
     }),
 
-  recibirModificacion: (id: string, nota?: string) =>
+  recibirModificacion: (id: string, nota?: string, evidencias: File[] = []) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/recibir`, {
       method: 'POST',
-      body: JSON.stringify({ nota }),
+      body: cuerpoDeRecibido(nota, evidencias),
     }),
 
   /** Rechaza la notificación de un contrato pasado: proceso no válido (156). */
@@ -2550,10 +2662,16 @@ export const contratacionService = {
     }),
 
   /** Sin `devolverA`, devolver va a quien envió; con él, a ese escalón anterior (157). */
-  decidirModificacion: (id: string, accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
+  decidirModificacion: (
+    id: string,
+    accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR',
+    observaciones?: string,
+    devolverA?: number | null,
+    soportes: File[] = [],
+  ) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/decidir`, {
       method: 'POST',
-      body: JSON.stringify({ accion, observaciones, devolverA: devolverA ?? undefined }),
+      body: cuerpoDeDecision(accion, observaciones, devolverA, soportes),
     }),
 
   /** El escalón que revisa corrige un documento; sin requisito, la minuta (157). */
@@ -2617,6 +2735,8 @@ export const contratacionService = {
 
   bandejaLiquidaciones: () => pedir<TramiteLiquidacionResumen[]>('/tramites-liquidacion'),
 
+  /** Procesos en la etapa 9 sin liquidación ni cierre radicados: se radican desde la bandeja. */
+  procesosPorLiquidar: () => pedir<ProcesoPorLiquidar[]>('/tramites-liquidacion/por-radicar'),
   /** Un contrato de la plataforma por número, para radicar su liquidación o su cierre desde la bandeja. */
   buscarContratoParaLiquidar: (numero: string) =>
     pedir<ContratoBuscadoLiquidacion>(`/tramites-liquidacion/contrato?numero=${encodeURIComponent(numero)}`),
@@ -2640,10 +2760,10 @@ export const contratacionService = {
     return pedir<TramiteLiquidacionDetalle>('/tramites-liquidacion/contrato-pasado', { method: 'POST', body: cuerpo });
   },
 
-  recibirLiquidacionPasado: (id: string, nota?: string) =>
+  recibirLiquidacionPasado: (id: string, nota?: string, evidencias: File[] = []) =>
     pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/recibir`, {
       method: 'POST',
-      body: JSON.stringify({ nota }),
+      body: cuerpoDeRecibido(nota, evidencias),
     }),
 
   rechazarLiquidacionPasado: (id: string, motivo: string) =>
@@ -2684,10 +2804,16 @@ export const contratacionService = {
       body: JSON.stringify({ observaciones }),
     }),
 
-  decidirLiquidacion: (id: string, accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null) =>
+  decidirLiquidacion: (
+    id: string,
+    accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR',
+    observaciones?: string,
+    devolverA?: number | null,
+    soportes: File[] = [],
+  ) =>
     pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/decidir`, {
       method: 'POST',
-      body: JSON.stringify({ accion, observaciones, devolverA: devolverA ?? undefined }),
+      body: cuerpoDeDecision(accion, observaciones, devolverA, soportes),
     }),
 
   /** El escalón que revisa corrige un documento; sin requisito, el acta (157). */
@@ -2930,6 +3056,44 @@ export const contratacionService = {
       method: 'PUT',
       body: JSON.stringify(datos),
     }),
+
+  /** Las categorías de documentos (168), activas y retiradas: las carpetas del .ZIP. */
+  categoriasDocumento: () => pedir<CategoriaDocumento[]>('/configuracion/categorias-documento'),
+
+  crearCategoriaDocumento: (datos: { nombre: string; orden?: number }) =>
+    pedir<CategoriaDocumento>('/configuracion/categorias-documento', {
+      method: 'POST',
+      body: JSON.stringify(datos),
+    }),
+
+  /** Renombra, reordena o retira una categoría. */
+  actualizarCategoriaDocumento: (id: string, datos: { nombre?: string; orden?: number; activa?: boolean }) =>
+    pedir<CategoriaDocumento>(`/configuracion/categorias-documento/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(datos),
+    }),
+
+  /**
+   * Todos los documentos vigentes del expediente en un .ZIP, por categoría
+   * (168). Con `numeral`, solo los de esa actividad. Por `fetch` con la cookie,
+   * como el resto de descargas, y se entrega con el nombre que manda el servidor.
+   */
+  descargarExpedienteZip: async (procesoId: string, numeral?: string): Promise<{ blob: Blob; nombre: string }> => {
+    const consulta = numeral ? `?numeral=${encodeURIComponent(numeral)}` : '';
+    const res = await fetch(`${getApiGatewayBaseUrl()}${SERVICE_PREFIX}/procesos/${procesoId}/expediente/zip${consulta}`, {
+      credentials: 'include',
+    });
+    if (res.status === 401) throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
+    if (!res.ok) {
+      const cuerpo = await res.json().catch(() => ({}));
+      throw new Error(cuerpo?.message ?? `No se pudo armar el .ZIP (error ${res.status})`);
+    }
+    const disposicion = res.headers.get('Content-Disposition') ?? '';
+    const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(disposicion)?.[1];
+    const plano = /filename="([^"]+)"/i.exec(disposicion)?.[1];
+    const nombre = utf8 ? decodeURIComponent(utf8) : (plano ?? 'expediente.zip');
+    return { blob: await res.blob(), nombre };
+  },
 
   /** Pide el mismo documento, con su plantilla y su alcance, en otra actividad. */
   copiarDocumentoRequerido: (id: string, numeral: string) =>

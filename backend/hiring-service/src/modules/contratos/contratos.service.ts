@@ -18,6 +18,7 @@ import { AccionTraza, Trazabilidad } from '../../entities/trazabilidad.entity';
 import { Documento } from '../../entities/documento.entity';
 import { Expediente } from '../../entities/expediente.entity';
 import { ActoAdjudicacion } from '../../entities/acto-adjudicacion.entity';
+import { DeclaratoriaDesierta } from '../../entities/declaratoria-desierta.entity';
 import { aplicaArl, aplicanGarantias } from '../legalizacion/legalizacion.service';
 import { ActividadExcluida } from '../../entities/actividad.entity';
 import { InformeDefinitivo } from '../../entities/informe-definitivo.entity';
@@ -115,11 +116,15 @@ export function actividadCumplida(estado: EstadoContrato | null | undefined): bo
 /** El acto de adjudicación: donde la matriz lo excluye, vale el informe definitivo. */
 const NUMERAL_ACTO_ADJUDICACION = '7.3';
 
+/** El informe definitivo: donde tampoco aplica, el contrato parte del estudio previo. */
+const NUMERAL_INFORME_DEFINITIVO = '7.2';
+
 /** Lo que la adjudicación vigente dice del contrato que sigue. */
 export interface AdjudicacionVigente {
   /** De dónde sale, para los mensajes: «el acto RES-1» o «el informe definitivo (7.2)». */
   fuente: string;
-  valor: number;
+  /** Tope del contrato; nulo si nada lo fija (proceso sin valor estimado). */
+  valor: number | null;
   contratista: {
     nombre: string;
     documento: string | null;
@@ -160,7 +165,7 @@ export function contradiceElActo(
   contrato: { valor: number; contratistaDocumento: string },
   acto: AdjudicacionVigente,
 ): string | null {
-  if (contrato.valor > acto.valor) {
+  if (acto.valor != null && contrato.valor > acto.valor) {
     return (
       `El valor del contrato ($ ${contrato.valor.toLocaleString('es-CO')}) supera el adjudicado ` +
       `en ${acto.fuente} ($ ${acto.valor.toLocaleString('es-CO')})`
@@ -211,7 +216,7 @@ export class ContratosService {
       order: { orden: 'ASC', nombre: 'ASC' },
     });
 
-    const { adjudicado, motivo, acto } = await this.estadoDeLaAdjudicacion(
+    const { adjudicado, motivo, acto, desierto } = await this.estadoDeLaAdjudicacion(
       this.dataSource.manager,
       procesoId,
     );
@@ -244,6 +249,8 @@ export class ContratosService {
       // falta, no solo que no se puede.
       adjudicado,
       motivoNoAdjudicado: motivo,
+      // Desierto no es «falta algo»: el proceso terminó, y la pantalla lo dice así.
+      desierto,
       // Lo que fija el acto: la pantalla parte de aquí en vez de un formulario
       // en blanco, y el servidor rechaza el contrato que se aparte.
       adjudicacion: acto,
@@ -337,7 +344,8 @@ export class ContratosService {
     await this.dataSource.transaction(async (em) => {
       await this.exigirProceso(em, procesoId);
 
-      const { adjudicado, motivo, acto } = await this.estadoDeLaAdjudicacion(em, procesoId);
+      const { adjudicado, motivo, acto, desierto } = await this.estadoDeLaAdjudicacion(em, procesoId);
+      if (desierto) throw new ConflictException(motivo);
       if (!adjudicado || !acto) {
         throw new ConflictException(
           `El proceso todavía no está adjudicado: ${motivo}`,
@@ -778,6 +786,21 @@ export class ContratosService {
     });
     if (!sinActo) return null;
 
+    // Sin acto ni informe definitivo —Contratación Directa – Persona Natural
+    // (165) pasa del estudio previo al contrato—: no hay adjudicación que
+    // copiar. El contratista se escribe en la 8.1 y el tope es el valor del
+    // proceso, que sale del PAA y respalda el CDP de la 3.1.
+    const sinDefinitivo = await em.getRepository(ActividadExcluida).findOne({
+      where: { numeral: NUMERAL_INFORME_DEFINITIVO, modalidad: proceso?.modalidad ?? '' },
+    });
+    if (sinDefinitivo) {
+      return {
+        fuente: 'el estudio previo',
+        valor: proceso?.valorEstimado != null ? Number(proceso.valorEstimado) : null,
+        contratista: { nombre: '', documento: null, tipo: null },
+      };
+    }
+
     const definitivo = await em
       .getRepository(InformeDefinitivo)
       .findOne({ where: { procesoId, estado: 'PUBLICADO' } });
@@ -796,8 +819,23 @@ export class ContratosService {
   }
 
   private async estadoDeLaAdjudicacion(em: EntityManager, procesoId: string) {
+    // Desierto, no hay contrato. Va primero y no se deja a la falta del acto:
+    // el mensaje tiene que decir por qué, y donde la modalidad no tiene acto
+    // (TVEC) el definitivo publicado podría pasar por adjudicación.
+    const desierta = await em
+      .getRepository(DeclaratoriaDesierta)
+      .findOne({ where: { procesoId, estado: 'VIGENTE' } });
+    if (desierta) {
+      return {
+        adjudicado: false,
+        motivo: `El proceso se declaró desierto con la resolución ${desierta.numeroActo}: sin adjudicación no hay contrato que elaborar`,
+        acto: null,
+        desierto: true,
+      };
+    }
+
     const acto = await this.adjudicacionVigente(em, procesoId);
-    return { ...evaluarAdjudicacion(acto), acto };
+    return { ...evaluarAdjudicacion(acto), acto, desierto: false };
   }
 
   /**

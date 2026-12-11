@@ -10,6 +10,7 @@ import { Permitido } from '../shared/Permitido';
 import { fechaLarga, hoyEnBogota } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -280,6 +281,7 @@ export function PanelAudienciaRiesgos({ procesoId, onCambio }: Props) {
         <Boton
           icono={<ShieldAlert className="w-3.5 h-3.5" />}
           disabled={!listo || guardando}
+          falta={faltantes([!!fecha, 'Indicar la fecha de la audiencia'], [!!acta, 'Adjuntar el acta de la audiencia'], [!!matriz, 'Adjuntar la matriz de riesgos consolidada'])}
           onClick={() => firma.conFirma(registrar)}
         >
           {guardando ? 'Registrando…' : 'Registrar la audiencia'}

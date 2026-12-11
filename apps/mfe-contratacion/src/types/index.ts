@@ -110,6 +110,11 @@ export interface CdpDelEstudioPrevio {
   /** Si la modalidad exige el CDP cargado para enviar el estudio previo. */
   obligatorio: boolean;
   /**
+   * Si la modalidad tiene etapa 4. Sin ella (Persona Natural, 165) el CDP solo
+   * se carga aquí y es el que respalda el registro presupuestal.
+   */
+  recorreEtapa4?: boolean;
+  /**
    * El CDP en curso. Desde la 103 se carga ya expedido; uno solicitado o
    * verificado solo puede venir de antes, cuando el aplicativo lo tramitaba.
    */
@@ -143,6 +148,11 @@ export interface Cdp {
   numero: string | null;
   valor: number | null;
   rubro: string | null;
+  /** Por el prefijo (C inversión, A funcionamiento) o elegido y justificado (160, AJU-004). */
+  tipoRubro?: 'INVERSION' | 'FUNCIONAMIENTO' | 'SERVICIO_DEUDA' | 'OTRO' | null;
+  tipoRubroJustificacion?: string | null;
+  /** El certificado cargado, para consultarlo o descargarlo (AJU-005). */
+  soporte?: { nombre: string; descargaUrl: string | null; mimeType: string | null } | null;
   fechaExpedicion: string | null;
   vigenciaFiscal: number | null;
   estado: EstadoCdp;
@@ -668,6 +678,40 @@ export interface DocumentoDelPliegoDefinitivo {
   nuevaVersion: boolean;
 }
 
+/** Lo que el pliego definitivo lleva de un documento del estudio previo (162, AJU-007). */
+export interface VersionEnElPliego {
+  id: string;
+  /** Falso: el mismo documento de la 3.1, reutilizado. */
+  nuevaVersion: boolean;
+  nombre: string;
+  descargaUrl: string | null;
+  mimeType: string | null;
+  /** Qué cambió, en una versión nueva. */
+  observacion: string | null;
+  registradoPor: string | null;
+  registradoAt: string;
+  retiradoAt: string | null;
+  retiradoPor: string | null;
+}
+
+/** Un documento cargado del estudio previo (3.1) visto desde el pliego definitivo. */
+export interface DocumentoDelEstudioEnElPliego {
+  codigo: string;
+  nombre: string;
+  /** El de la 3.1, que no cambia. */
+  original: {
+    nombre: string;
+    descargaUrl: string | null;
+    mimeType: string | null;
+    subidoPor: string | null;
+    cargadoAt: string;
+  };
+  incorporado: boolean;
+  vigente: VersionEnElPliego | null;
+  /** Lo que el pliego llevó antes, de lo más nuevo a lo más viejo. */
+  historial: VersionEnElPliego[];
+}
+
 /** Pliego definitivo y segunda sesión del Comité — actividad 5.6.1 (113). */
 export interface EstadoSegundaSesion {
   aplica: boolean;
@@ -678,6 +722,8 @@ export interface EstadoSegundaSesion {
   /** Cuándo se registró la publicación del proyecto de pliego (5.3). */
   publicadoEl: string | null;
   documentos: DocumentoDelPliegoDefinitivo[];
+  /** Los del estudio previo, reutilizados o en versión nueva (162, AJU-007). */
+  documentosEstudioPrevio?: DocumentoDelEstudioEnElPliego[];
   /** Si quien mira sube versiones: le toca y el pliego no está en revisión ni aprobado. */
   puedeAjustar: boolean;
   /** Si quien mira puede retirarlo de revisión: le toca y está en revisión. */
@@ -1054,6 +1100,8 @@ export interface RecepcionOfertas {
   estadoPlazo: 'VIGENTE' | 'POR_VENCER' | 'VENCIDO' | 'SIN_PLAZO';
   cerradaAt: string | null;
   cerradaPor: string | null;
+  /** Por qué se cerró sin ninguna oferta (161, AJU-008). */
+  justificacionCierre?: string | null;
 }
 
 /** Cómo va una etapa del cronograma de la 5.2 (135). */
@@ -1291,6 +1339,12 @@ export interface DocumentoCargado {
 }
 
 /**
+ * Por qué un documento de la lista traba la actividad (169): un obligatorio
+ * sin cargar, uno vencido o un opcional ni cargado ni marcado «No aplica».
+ */
+export type MotivoPendiente = 'SIN_CARGAR' | 'VENCIDO' | 'SIN_RESOLVER';
+
+/**
  * Un documento que la actividad pide, con lo que se haya entregado de él
  * (EFDS-2066).
  *
@@ -1313,7 +1367,13 @@ export interface DocumentoDeLaActividad {
    * equipo aún no ha contrastado con el formato oficial.
    */
   confirmado: boolean;
-  estado: 'PENDIENTE' | 'CARGADO';
+  estado: 'PENDIENTE' | 'CARGADO' | 'NO_APLICA';
+  /** Si controla vigencia (169): cuántos días vale y cómo se cuentan. */
+  vigencia?: { dias: number; tipo: 'HABILES' | 'CALENDARIO' } | null;
+  /** El «No aplica» de un opcional (169), con su justificación. */
+  noAplica?: { justificacion: string; marcadoPor: string | null; marcadoAt: string } | null;
+  /** Si traba la actividad y por qué (169); null si está resuelto. */
+  pendiente?: MotivoPendiente | null;
   /** La plantilla en blanco; null si el documento no tiene. */
   plantilla: {
     codigo: string;
@@ -1331,6 +1391,10 @@ export interface DocumentoDeLaActividad {
     mimeType?: string | null;
     subidoPor: string | null;
     cargadoAt: string;
+    /** Fecha de expedición y hasta cuándo vale, si controla vigencia (169). */
+    fechaExpedicion?: string | null;
+    venceEl?: string | null;
+    vencido?: boolean;
   } | null;
   /** Las versiones que se sustituyeron, de la más reciente a la más vieja. */
   anteriores?: VersionSustituida[];
@@ -1397,7 +1461,7 @@ export interface EstadoDocumentosActividad {
   /** Lo que se cargó para la modalidad anterior y la lista de ahora no pide. */
   deOtraModalidad?: DocumentoDeOtraModalidad[];
   /** Los obligatorios que todavía no están. */
-  faltantes: { codigo: string; nombre: string }[];
+  faltantes: { codigo: string; nombre: string; motivo?: MotivoPendiente }[];
   completo: boolean;
   /** Si quien mira puede cargar y retirar; lo resuelve el servidor. */
   puedeCargar: boolean;
@@ -1427,6 +1491,12 @@ export interface DocumentoRequeridoConfig {
   tramiteLiquidacion?: 'LIQUIDACION' | 'CIERRE' | null;
   /** Solo en la 9.5 y la 10.2: a qué contratos se pide (156). */
   contratoPasado?: AlcanceContratoPasado;
+  /** Categoría (168): la carpeta en la que va en el .ZIP del expediente. */
+  categoriaId?: string | null;
+  /** Vigencia (169): al cargarlo se pide la fecha de expedición. */
+  controlaVigencia?: boolean;
+  vigenciaDias?: number | null;
+  vigenciaTipoDias?: 'HABILES' | 'CALENDARIO' | null;
   orden: number;
   activo: boolean;
   confirmado: boolean;
@@ -1441,6 +1511,14 @@ export interface DocumentoRequeridoConfig {
     version: string;
     tieneArchivo: boolean;
   } | null;
+}
+
+/** Categoría de documentos (168): una carpeta del .ZIP del expediente, «1. ANTECEDENTES». */
+export interface CategoriaDocumento {
+  id: string;
+  nombre: string;
+  orden: number;
+  activa: boolean;
 }
 
 /** Lo que se envía al crear o corregir un documento requerido. */
@@ -1458,6 +1536,10 @@ export interface DatosDocumentoRequerido {
   contratoPasado?: AlcanceContratoPasado;
   orden?: number;
   activo?: boolean;
+  categoriaId?: string | null;
+  controlaVigencia?: boolean;
+  vigenciaDias?: number | null;
+  vigenciaTipoDias?: 'HABILES' | 'CALENDARIO' | null;
 }
 
 export interface PlantillaFormato {
@@ -2163,6 +2245,8 @@ export interface EstadoDeclaratoriaDesierta {
   /** Qué causal cabe según lo que el expediente muestra; la pantalla no ofrece otra. */
   causalesPosibles: CausalDesierta[];
   adjudicado: boolean;
+  /** Sin acto en la modalidad (TVEC), adjudica el definitivo publicado: se anula en la 7.2. */
+  adjudicadoPorDefinitivo?: boolean;
   /** Si el comité nombró una ganadora, declarar desierto se aparta de él. */
   ganadoraDelComite: { oferenteId: string; numero: number; nombre: string } | null;
   /** Con el informe preliminar de la 6.3 cargado, ese es el del comité (EFDS-1157). */
@@ -2291,11 +2375,14 @@ export interface EstadoContratoProceso {
   /** Las dos condiciones por separado, para poder decir cual falta. */
   adjudicado: boolean;
   motivoNoAdjudicado: string | null;
+  /** Hay declaratoria desierta vigente: el proceso terminó sin contrato. */
+  desierto?: boolean;
   /** Lo que fija el acto vigente de la 7.3: el contrato no puede apartarse. */
   adjudicacion: {
-    /** De dónde sale: «el acto RES-1» o «el informe definitivo (7.2)» donde no hay acto. */
+    /** De dónde sale: «el acto RES-1», «el informe definitivo (7.2)» o «el estudio previo» (Persona Natural). */
     fuente: string;
-    valor: number;
+    /** Tope del contrato; nulo si nada lo fija. */
+    valor: number | null;
     contratista: {
       nombre: string;
       documento: string | null;
@@ -2633,9 +2720,19 @@ export interface DatosPublicacionContrato {
 // ---------------------- etapa 9 · reunión y acta de inicio (9.1) ----------
 
 /** La reunión que da comienzo formal a la ejecución (EFDS-1167). */
+/** El plazo pactado del contrato (8.1), como lo manda el servidor (170). */
+export interface PlazoDelContrato {
+  dias: number | null;
+  unidad: 'DIAS' | 'MESES' | 'ANIOS' | null;
+  cantidad: number | null;
+  fechaFin: string | null;
+}
+
 export interface ReunionDeInicio {
   id: string;
   fechaInicio: string;
+  /** El último día de ejecución registrado con la reunión (170, MEJ-016). */
+  fechaFinEjecucion?: string | null;
   temasTratados: string;
   asistentes: string | null;
   /** Si el contrato la pactó; de eso dependía que el acta fuera exigible. */
@@ -2660,6 +2757,10 @@ export interface EstadoActaInicio {
     objeto: string;
     enEjecucion: boolean;
     ejecucionDesde: string | null;
+    /** El plazo pactado en la 8.1, para proponer el último día (170). */
+    plazo?: PlazoDelContrato;
+    /** El último día de ejecución hoy, con las prórrogas que haya (170). */
+    terminaEl?: string | null;
   };
   supervisor: { nombre: string; cargo: string | null } | null;
   acta: ReunionDeInicio | null;
@@ -2691,6 +2792,8 @@ export interface EstadoSuscripcionActa {
 /** Lo que la pantalla envia al registrar la reunion. */
 export interface DatosActaInicio {
   fechaInicio: string;
+  /** Fecha de finalización de ejecución del contrato (170, MEJ-016). */
+  fechaFinEjecucion?: string;
   temasTratados: string;
   asistentes?: string;
   actaPactada?: boolean;
@@ -2725,6 +2828,8 @@ export interface EstadoSeguimiento {
     estado: string;
     valor: number | null;
     ejecucionDesde: string | null;
+    /** El último día de ejecución, con las prórrogas (170, MEJ-016). */
+    terminaEl?: string | null;
     perfeccionadoAt: string | null;
     legalizadoAt: string | null;
   } | null;
@@ -4446,7 +4551,7 @@ export type AlCorregir = 'DIRECTO' | 'EN_ORDEN';
 
 /** Un cambio anotado en una corrección hecha en la revisión (149). */
 export interface CambioDeCorreccion {
-  accion: 'CARGAR' | 'ANULAR' | 'RETIRAR' | 'REEMPLAZAR' | 'DATOS';
+  accion: 'CARGAR' | 'ANULAR' | 'RETIRAR' | 'REEMPLAZAR' | 'DATOS' | 'NO_APLICA' | 'QUITAR_NO_APLICA';
   documento?: string | null;
   archivo?: string | null;
   at: string;
@@ -4959,6 +5064,18 @@ export interface ParaRadicarModificacion {
   requisitos: RequisitoModificacion[];
 }
 
+/** Un contrato de la plataforma que admite modificaciones, para elegirlo en la lista. */
+export interface ContratoModificable {
+  id: string;
+  numero: string;
+  objeto: string;
+  estado: string;
+  valor: number;
+  contratistaNombre: string;
+  contratistaDocumento: string;
+  radicadoProceso: string | null;
+}
+
 export type ContratoBuscado =
   | { encontrado: false; numero: string }
   | {
@@ -5011,6 +5128,8 @@ export interface TramiteModificacionResumen {
   secopNumero: string | null;
   secopUrl: string | null;
   notaRecibido: string | null;
+  recibidaPor?: string | null;
+  recibidaAt?: string | null;
   motivoCierre: string | null;
   radicadaPor: string | null;
   radicadaAt: string;
@@ -5020,11 +5139,14 @@ export interface TramiteModificacionResumen {
 
 export interface DocumentoTramiteModificacion {
   id: string;
-  clase: 'REQUISITO' | 'MINUTA' | 'MINUTA_FIRMADA' | 'EVIDENCIA_SECOP' | 'OTRO';
+  clase: 'REQUISITO' | 'MINUTA' | 'MINUTA_FIRMADA' | 'EVIDENCIA_SECOP' | 'OTRO' | 'SOPORTE';
+  /** Solo en un adicional (OTRO): si quien mira lo puede retirar, porque lo cargó (MEJ-006). */
+  retirable?: boolean;
   requisitoId: string | null;
   nombre: string;
   archivoUrl: string;
   archivoNombreOriginal: string | null;
+  mimeType?: string | null;
   version: number;
   vigente: boolean;
   subidoPor: string | null;
@@ -5090,6 +5212,8 @@ export interface TramiteModificacionDetalle extends TramiteModificacionResumen {
     pideRp: boolean;
     publicar: boolean;
     desistir: boolean;
+    /** Adjuntar documentos adicionales: quien participa, con el trámite en curso (MEJ-006). */
+    adjuntar?: boolean;
   };
 }
 
@@ -5136,6 +5260,20 @@ export type EstadoTramiteLiquidacion =
   | 'CERRADA'
   | 'DESISTIDA';
 
+/** Un proceso en la etapa 9 que todavía no radicó su liquidación o cierre. */
+export interface ProcesoPorLiquidar {
+  procesoId: string;
+  radicadoProceso: string | null;
+  objeto: string | null;
+  contratoNumero: string | null;
+  contratistaNombre: string | null;
+  clase: 'LIQUIDACION' | 'CIERRE';
+  claseNombre: string;
+  /** Sin nada pendiente: se puede radicar ya. */
+  listo: boolean;
+  faltan: string[];
+}
+
 export interface TramiteLiquidacionResumen {
   id: string;
   radicado: string;
@@ -5146,6 +5284,8 @@ export interface TramiteLiquidacionResumen {
   contratoId: string | null;
   contratoPasado?: boolean;
   notaRecibido?: string | null;
+  recibidaPor?: string | null;
+  recibidaAt?: string | null;
   estado: EstadoTramiteLiquidacion;
   estadoNombre: string;
   abogadoNombre: string | null;
@@ -5166,11 +5306,12 @@ export interface TramiteLiquidacionResumen {
 
 export interface DocumentoTramiteLiquidacion {
   id: string;
-  clase: 'REQUISITO' | 'ACTA' | 'ACTA_FIRMADA' | 'PAZ_Y_SALVO' | 'EVIDENCIA_SECOP';
+  clase: 'REQUISITO' | 'ACTA' | 'ACTA_FIRMADA' | 'PAZ_Y_SALVO' | 'EVIDENCIA_SECOP' | 'SOPORTE';
   requisitoId: string | null;
   nombre: string;
   archivoUrl: string;
   archivoNombreOriginal: string | null;
+  mimeType?: string | null;
   version: number;
   vigente: boolean;
   subidoPor: string | null;
@@ -5255,4 +5396,6 @@ export interface ActividadReabrible {
   etapa: number;
   estado: string;
   reapertura: { motivo: string; por: string; porId: string | null; at: string } | null;
+  /** Lo que reabrirla arrastra además de devolverla (la 6.1 reabre la recepción). */
+  aviso?: string | null;
 }

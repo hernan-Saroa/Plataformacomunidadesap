@@ -4,6 +4,8 @@ import { DataSource } from 'typeorm';
 import { mergeMap } from 'rxjs/operators';
 import { findRundSensitiveFields, protectRundSensitiveData } from './banco-docentes-sensitive-data';
 import { recordRundAccess, rundRequestActor } from './rund-access-audit';
+import { resolveCurrentRundAccess } from './rund-current-access';
+import { RUND_PERMISSIONS as P } from './rund-permissions';
 
 /** Protege también docentes incluidos en respuestas de PTA, sin alterar sus catálogos públicos. */
 @Injectable()
@@ -26,6 +28,13 @@ export class PtaRundSensitiveInterceptor implements NestInterceptor {
         } catch { throw new UnauthorizedException('Debe iniciar sesión para consultar información docente.'); }
       }
       const actor = rundRequestActor(req);
+      if (!req.rundPermissions && actor.fullAccess) {
+        const userId = String(req.user.userId || req.user.sub || '');
+        const access = userId ? await resolveCurrentRundAccess(this.db, userId).catch(() => null) : null;
+        actor.roles = access?.roles || [];
+        const canRead = [P.VIEW, P.MANAGE, P.SENSITIVE_VIEW].some(permission => access?.permissions.has(permission));
+        actor.fullAccess = actor.roles.includes('SUPER_ADMIN') || (canRead && actor.roles.includes('GESTION_PROFESORAL'));
+      }
       const docenteIds = new Set<string>();
       const collect = (value: any) => {
         if (!value || typeof value !== 'object') return;

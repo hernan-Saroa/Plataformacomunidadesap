@@ -40,6 +40,10 @@ const SIN_DECORADOR: Record<string, string> = {
   'SegundaSesionController.nuevaVersion': 'quienHace · aprobar 5.6.1',
   'SegundaSesionController.registrar': 'quienHace · aprobar 5.6.1',
   'SegundaSesionController.enviar': 'quienHace · aprobar 5.6.1',
+  // Documentos de la 3.1 en el pliego definitivo (AJU-007): igual que cargar.
+  'SegundaSesionController.incorporarDelEstudioPrevio': 'quienHace · aprobar 5.6.1',
+  'SegundaSesionController.versionDelEstudioPrevio': 'quienHace · aprobar 5.6.1',
+  'SegundaSesionController.quitarDelEstudioPrevio': 'quienHace · aprobar 5.6.1',
   'SegundaSesionController.retirar': 'quienHace · aprobar 5.6.1, y quien la envió',
   // Pasar el proceso a la versión activa del flujo (111): quien lo lleva.
   'FlujoDelProcesoController.actualizar': 'quien lleva el proceso o proceso.assign',
@@ -60,12 +64,16 @@ const SIN_DECORADOR: Record<string, string> = {
   'EstudioPrevioController.obtener': 'participación · pendiente de decidir',
   'EstudioPrevioController.revisiones': 'participación · pendiente de decidir',
   'EstudioPrevioController.expediente': 'participación · pendiente de decidir',
+  // El .ZIP del expediente (168) se descarga con el mismo acceso que su consulta.
+  'EstudioPrevioController.expedienteZip': 'participación · pendiente de decidir, como el expediente',
   // Módulo de Modificaciones (150): lo decide la persona del trámite, no la
   // clase de usuario. Radica el área o quien creó el proceso; el escalón lo
   // decide el abogado o el revisor asignados, o el rol del escalón; la minuta
   // y la publicación son del abogado asignado; corregir, firmar y desistir, del área.
   'TramitesModificacionController.radicar': 'editar MOD o quien creó el proceso',
   'TramitesModificacionController.subirDocumento': 'el área que radicó',
+  'TramitesModificacionController.adjuntar': 'el área que radicó o el escalón que corrige',
+  'TramitesModificacionController.retirarAdicional': 'solo quien lo cargó',
   'TramitesModificacionController.decidir': 'el responsable del escalón pendiente',
   'TramitesModificacionController.reenviar': 'el área que radicó',
   'TramitesModificacionController.enviarMinuta': 'el abogado asignado',
@@ -80,6 +88,7 @@ const SIN_DECORADOR: Record<string, string> = {
   'TramitesLiquidacionController.situacion': 'lo que el proceso muestra; radicar lo comprueba el servicio',
   'TramitesLiquidacionController.radicar': 'editar LIQ/CIE o quien creó el proceso',
   'TramitesLiquidacionController.bandeja': 'filtra por los permisos de LIQ y CIE y por la persona',
+  'TramitesLiquidacionController.porRadicar': 'filtra por editar LIQ/CIE o por quien creó el proceso',
   'TramitesLiquidacionController.buscarContrato': 'consulta para radicar: número, objeto y clase del contrato',
   'TramitesLiquidacionController.paraRadicarPasado': 'catálogo de lo que se pide para radicar',
   'TramitesLiquidacionController.radicarPasado': 'editar LIQ/CIE',

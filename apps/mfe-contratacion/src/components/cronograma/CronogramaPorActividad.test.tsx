@@ -161,13 +161,23 @@ describe('CronogramaPorActividad', () => {
     render(<CronogramaPorActividad procesoId="p-1" />);
 
     await usuario.click(await screen.findByRole('button', { name: /Programar actividades/ }));
-    await usuario.selectOptions(screen.getByLabelText('Agregar una actividad propia al cronograma'), '6');
+    // Un botón a la vista, no un desplegable de etapas (BUG-012 de QA, 03/12).
+    await usuario.click(screen.getByRole('button', { name: 'Añadir actividad personalizada' }));
+    const anadir = screen.getByRole('button', { name: /Añadir al cronograma/ });
+    // Sin nombre ni fin no se deja añadir.
+    expect(anadir).toBeDisabled();
 
-    // Sin nombre no se deja guardar.
-    expect(screen.getByRole('button', { name: /Guardar el cronograma por actividad/ })).toBeDisabled();
+    await usuario.type(screen.getByLabelText('Nombre de la actividad personalizada'), 'Visita técnica');
+    await usuario.selectOptions(screen.getByLabelText('Etapa de la actividad personalizada'), '6');
+    await usuario.type(screen.getByLabelText('Inicio de la actividad personalizada'), '2026-12-05');
+    await usuario.type(screen.getByLabelText('Fin de la actividad personalizada'), '2026-12-03');
+    // El inicio después del fin no se deja añadir.
+    expect(anadir).toBeDisabled();
+    await usuario.clear(screen.getByLabelText('Inicio de la actividad personalizada'));
+    await usuario.click(anadir);
 
-    await usuario.type(screen.getByLabelText('Nombre de la actividad propia'), 'Visita técnica');
-    await usuario.type(screen.getByLabelText('Fin de la actividad Visita técnica'), '2026-12-03');
+    // Queda en el formulario, editable como cualquier propia.
+    expect(screen.getByLabelText('Fin de la actividad Visita técnica')).toHaveValue('2026-12-03');
     await usuario.click(screen.getByRole('button', { name: /Guardar el cronograma por actividad/ }));
 
     await waitFor(() => expect(guardar).toHaveBeenCalled());

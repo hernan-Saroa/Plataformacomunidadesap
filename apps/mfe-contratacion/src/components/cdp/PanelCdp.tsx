@@ -8,6 +8,15 @@ import { useDialogo } from '../shared/useDialogo';
 import { useFirma } from '../shared/useFirma';
 import { NombrePersona } from '../shared/NombrePersona';
 import { fechaLarga } from '../shared/fechas';
+import { CampoTipoRubro } from './CampoTipoRubro';
+import { CertificadoDelCdp } from './CertificadoDelCdp';
+import {
+  TipoRubro,
+  datosTipoRubro,
+  rotuloTipoRubro,
+  tipoPorPrefijo,
+  tipoRubroCompleto,
+} from './tipoRubro';
 import {
   Aviso,
   Ayuda,
@@ -19,6 +28,7 @@ import {
   SinPermiso,
   Titulo,
 } from '../shared/PiezasPanel';
+import { faltantes } from '../shared/InfoAyuda';
 
 /** La actividad en que se carga el CDP (migración 103). */
 const NUMERAL_CARGUE = '4.2';
@@ -129,6 +139,9 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
   const [numero, setNumero] = useState('');
   const [fecha, setFecha] = useState(new Date().toISOString().slice(0, 10));
   const [rubro, setRubro] = useState('');
+  /** Solo cuenta si el prefijo del rubro no es C ni A (AJU-004). */
+  const [tipoRubro, setTipoRubro] = useState<TipoRubro | ''>('');
+  const [justificacionRubro, setJustificacionRubro] = useState('');
   const [soporte, setSoporte] = useState<File | null>(null);
   /** Soporte para un CDP que quedó sin él, por id. */
   const [soportes, setSoportes] = useState<Record<string, File | null>>({});
@@ -144,6 +157,8 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
     setValorTexto('');
     setFecha(new Date().toISOString().slice(0, 10));
     setRubro('');
+    setTipoRubro('');
+    setJustificacionRubro('');
     setSoporte(null);
     setCorrigiendo(null);
     setAgregando(false);
@@ -154,6 +169,8 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
     setValorTexto(actual.valor !== null && actual.valor !== undefined ? String(actual.valor) : '');
     setFecha(actual.fechaExpedicion ?? new Date().toISOString().slice(0, 10));
     setRubro(actual.rubro ?? '');
+    setTipoRubro(actual.tipoRubro ?? '');
+    setJustificacionRubro(actual.tipoRubroJustificacion ?? '');
     setSoporte(null);
     setCorrigiendo(actual);
     setAgregando(false);
@@ -230,7 +247,20 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
   const otros = sumaDe(expedidos, corrigiendo?.id);
   const frente = frenteAlEstimado(valor, valorEstimado, otros);
   const completo =
-    !!rubro.trim() && !!numero.trim() && valor !== null && !!fecha && (!!soporte || !!corrigiendo);
+    tipoRubroCompleto(rubro, tipoRubro, justificacionRubro) &&
+    !!numero.trim() &&
+    valor !== null &&
+    !!fecha &&
+    (!!soporte || !!corrigiendo);
+  const faltaCdp = faltantes(
+    [!!rubro.trim(), 'Escribir el rubro presupuestal'],
+    [tipoRubroCompleto(rubro, tipoRubro, justificacionRubro) || !rubro.trim(), 'Elegir el tipo de rubro y justificarlo'],
+    [!!numero.trim(), 'Escribir el número del CDP'],
+    [valor !== null, 'Escribir el valor certificado'],
+    [!!fecha, 'Indicar la fecha de expedición'],
+    [!!soporte || !!corrigiendo, 'Cargar el certificado expedido'],
+  );
+  const tipoElegido = rotuloTipoRubro(tipoPorPrefijo(rubro) ?? (tipoRubro || null));
 
   /*
    * Confirmar antes de cargar, con la comparación a la vista.
@@ -243,7 +273,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
     if (!completo) return;
     const resumen =
       `CDP ${numero.trim()} por ${formatoPesos.format(valor!)} del ${fecha}, ` +
-      `contra el rubro ${rubro.trim()}, ` +
+      `contra el rubro ${rubro.trim()}${tipoElegido ? ` (${tipoElegido.toLowerCase()})` : ''}, ` +
       (soporte ? `con el soporte «${soporte.name}».` : 'con el soporte que ya estaba.');
     const despues = corrigiendo
       ? enviar
@@ -274,6 +304,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
       numero: numero.trim(),
       valor: valor!,
       fechaExpedicion: fecha,
+      ...datosTipoRubro(rubro, tipoRubro, justificacionRubro),
       enviar,
     };
     const accion = (firmaOtp?: Parameters<typeof contratacionService.cargarCdp>[1]['firma']) =>
@@ -367,6 +398,14 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
         aria-label="Rubro presupuestal"
         className={campo}
       />
+      <CampoTipoRubro
+        id="cdp-42"
+        rubro={rubro}
+        elegido={tipoRubro}
+        justificacion={justificacionRubro}
+        onElegir={setTipoRubro}
+        onJustificar={setJustificacionRubro}
+      />
       <div className="grid grid-cols-3 gap-2.5">
         <input
           value={numero}
@@ -415,6 +454,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
       <div className="flex items-center gap-2 flex-wrap">
         <Boton
           disabled={trabajando || !completo}
+          falta={faltaCdp}
           onClick={() => confirmarCargue(true)}
           icono={<FilePlus2 className="w-3.5 h-3.5" />}
         >
@@ -422,6 +462,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
         </Boton>
         <BotonSecundario
           disabled={trabajando || !completo}
+          falta={faltaCdp}
           onClick={() => confirmarCargue(false)}
           icono={corrigiendo ? <Pencil className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
         >
@@ -508,6 +549,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
                     {pesos(c.valor)}
                     {c.fechaExpedicion ? ` · ${fechaLarga(c.fechaExpedicion.slice(0, 10))}` : ''}
                     {c.rubro ? ` · rubro ${c.rubro}` : ''}
+                    {rotuloTipoRubro(c.tipoRubro) ? ` · ${rotuloTipoRubro(c.tipoRubro)}` : ''}
                   </p>
                 </div>
                 {editable && (
@@ -531,6 +573,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
                 )}
               </div>
               <Origen cdp={c} conSoporte={!!c.documentoId} />
+              <CertificadoDelCdp cdp={c} />
               {!c.documentoId && respaldo.puedeCargar && (
                 <div className="flex items-end gap-2 flex-wrap">
                   <SelectorArchivo
@@ -541,6 +584,7 @@ export function PanelCdp({ procesoId, valorEstimado, onCambio, recargarToken }: 
                   />
                   <Boton
                     disabled={trabajando || !soportes[c.id]}
+                    falta={faltantes([!!soportes[c.id], 'Cargar el certificado firmado'])}
                     onClick={() =>
                       ejecutar(
                         () => contratacionService.adjuntarCdp(procesoId, soportes[c.id]!, c.id),
