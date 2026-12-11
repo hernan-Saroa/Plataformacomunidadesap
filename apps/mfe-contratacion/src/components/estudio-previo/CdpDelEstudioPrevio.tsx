@@ -95,6 +95,8 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
   if (!estado || !estado.aplica) return null;
 
   const cdps = estado.cdps ?? (estado.cdp ? [estado.cdp] : []);
+  // Persona Natural (165): el CDP de aquí es el del proceso, no hay 4.2.
+  const sinEtapa4 = estado.recorreEtapa4 === false;
   const expedidos = cdps.filter((c) => c.estado === 'EXPEDIDO');
   const sumaDe = (salvo?: string) =>
     expedidos.filter((c) => c.id !== salvo).reduce((suma, c) => suma + Number(c.valor ?? 0), 0);
@@ -234,8 +236,10 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
           {expedidos.length > 0 && (
             <p className="text-[11.5px] text-slate-600 m-0 leading-relaxed">
               {expedidos.length > 1 ? `Los ${expedidos.length} CDP suman ${pesos(total)}. ` : ''}
-              Al aprobarse el estudio previo, la etapa 4 se da por atendida con{' '}
-              {expedidos.length > 1 ? 'estos certificados' : 'este certificado'}.
+              {sinEtapa4
+                ? `Los abogados ${expedidos.length > 1 ? 'los' : 'lo'} revisan con el estudio previo; al aprobarse, ${expedidos.length > 1 ? 'quedan' : 'queda'} en el expediente como respaldo del registro presupuestal (8.3), sin volver a cargar${expedidos.length > 1 ? 'los' : 'lo'}.`
+                : <>Al aprobarse el estudio previo, la etapa 4 se da por atendida con{' '}
+                    {expedidos.length > 1 ? 'estos certificados' : 'este certificado'}.</>}
             </p>
           )}
           {frenteTotal?.tono === 'aviso' && (
@@ -248,8 +252,10 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
       ) : (
         <p className="text-[11.5px] text-slate-600 m-0 leading-relaxed">
           {estado.obligatorio
-            ? 'Esta modalidad exige el CDP cargado antes de enviar el estudio previo. Se solicita y se expide por fuera del aplicativo; aquí se cargan los certificados (uno o más).'
-            : 'Si ya tienes el CDP, puedes cargarlo ahora; si el proceso lleva más de uno, cárgalos uno a uno. Si no, los cargas en la etapa 4, cuando se apruebe el estudio previo.'}
+            ? `Esta modalidad exige el CDP cargado antes de enviar el estudio previo. Se solicita y se expide por fuera del aplicativo; aquí se cargan los certificados (uno o más)${sinEtapa4 ? ', y los abogados los revisan con el estudio previo' : ''}.`
+            : sinEtapa4
+              ? 'Esta modalidad no tiene etapa 4: el CDP se carga aquí. Si el proceso lleva más de uno, cárgalos uno a uno.'
+              : 'Si ya tienes el CDP, puedes cargarlo ahora; si el proceso lleva más de uno, cárgalos uno a uno. Si no, los cargas en la etapa 4, cuando se apruebe el estudio previo.'}
         </p>
       )}
 
@@ -270,7 +276,7 @@ export function CdpDelEstudioPrevio({ procesoId, valorEstimado, onEstado }: Prop
           <p className="text-[11.5px] text-slate-600 m-0">
             {corrigiendo
               ? `Corrige los datos del CDP ${corrigiendo.numero}.`
-              : 'Transcribe el certificado tal como lo expidió la Dirección Financiera y adjúntalo. Al aprobarse el estudio previo, la etapa 4 queda atendida con los CDP cargados.'}
+              : `Transcribe el certificado tal como lo expidió la Dirección Financiera y adjúntalo. ${sinEtapa4 ? 'Los abogados lo revisan con el estudio previo y queda en el expediente.' : 'Al aprobarse el estudio previo, la etapa 4 queda atendida con los CDP cargados.'}`}
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             <input

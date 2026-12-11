@@ -81,7 +81,8 @@ export function briefDocumentAnswer(query: string, sources: DocumentSource[], qu
   }
   if (best) {
     return { contenido: `Según **${sourceTitle(best.source)}** [1]:\n\n${best.text}\n\n${sourceCitation(best.source, 1)}`,
-      metadatos: { motor: 'isolucion-lectura-rapida', fuentes: [citedSource(best.source)], estado_fuente: 'consultada' } };
+      metadatos: { motor: 'isolucion-lectura-rapida', fuentes: [citedSource(best.source)], estado_fuente: 'consultada' },
+      evidencia: { texto: best.text, pasajes: [{ numero: 1, documento: best.source, extracto: best.text }] } };
   }
   const source = sources[0];
   return source ? documentMetadataAnswer(source) : noDocumentMatches();

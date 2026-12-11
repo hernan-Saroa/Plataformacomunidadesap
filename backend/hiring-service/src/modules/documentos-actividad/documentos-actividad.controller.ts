@@ -68,7 +68,7 @@ export class DocumentosActividadController {
   async cargar(
     @Param('id', ParseUUIDPipe) procesoId: string,
     @Param('numeral') numeral: string,
-    @Body() body: { codigo?: string },
+    @Body() body: { codigo?: string; fechaExpedicion?: string },
     @UploadedFile() file: any,
     @Req() req: any,
   ) {
@@ -83,6 +83,8 @@ export class DocumentosActividadController {
         file,
         await sha256Archivo(ruta),
         getHiringAccess(req),
+        undefined,
+        body?.fechaExpedicion || null,
       );
       return { id: documento.id, nombre: documento.nombre };
     } catch (error) {
@@ -137,6 +139,38 @@ export class DocumentosActividadController {
       await unlink(ruta).catch(() => undefined);
       throw error;
     }
+  }
+
+  @Post('no-aplica/:codigo')
+  @Puede('editar', { param: 'numeral' }, { oQuienCorrige: 'DOCUMENTOS' })
+  @ApiOperation({
+    summary: 'Marcar un documento opcional «No aplica»',
+    description:
+      'Con una justificación escrita (169). Un opcional se carga o se marca «No aplica»: mientras no se resuelva, la actividad no avanza.',
+  })
+  marcarNoAplica(
+    @Param('id', ParseUUIDPipe) procesoId: string,
+    @Param('numeral') numeral: string,
+    @Param('codigo') codigo: string,
+    @Body() body: { justificacion?: string },
+    @Req() req: any,
+  ) {
+    return this.service.marcarNoAplica(procesoId, numeral, codigo, body?.justificacion ?? '', getHiringAccess(req));
+  }
+
+  @Delete('no-aplica/:codigo')
+  @Puede('editar', { param: 'numeral' }, { oQuienCorrige: 'DOCUMENTOS' })
+  @ApiOperation({
+    summary: 'Quitar el «No aplica» de un documento opcional',
+    description: 'La marca se anula, no se borra: queda la traza de quién la puso y quién la quitó.',
+  })
+  quitarNoAplica(
+    @Param('id', ParseUUIDPipe) procesoId: string,
+    @Param('numeral') numeral: string,
+    @Param('codigo') codigo: string,
+    @Req() req: any,
+  ) {
+    return this.service.quitarNoAplica(procesoId, numeral, codigo, getHiringAccess(req));
   }
 
   @Post(':documentoProcesoId/anular')

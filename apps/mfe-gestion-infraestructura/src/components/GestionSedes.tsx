@@ -380,12 +380,12 @@ export const GestionSedes: React.FC<GestionSedesProps> = ({
       {subTab === 'territoriales' && (
         <div className="p-6 space-y-6">
           {/* Banner Informativo a Ancho Completo */}
-          <div className="p-4 rounded-2xl bg-gradient-to-r from-indigo-50/90 via-blue-50/70 to-slate-50 border border-indigo-200/80 text-xs text-indigo-950 flex items-start gap-3 shadow-sm">
-            <div className="p-2 rounded-xl bg-indigo-600 text-white shrink-0 mt-0.5 shadow-sm">
+          <div className="p-4 rounded-2xl bg-gradient-to-r from-blue-50/90 via-blue-50/50 to-slate-50 border border-blue-200/80 text-xs text-slate-900 flex items-start gap-3 shadow-sm">
+            <div className="p-2 rounded-xl bg-blue-600 text-white shrink-0 mt-0.5 shadow-sm ring-2 ring-blue-100">
               <Globe className="w-4 h-4" />
             </div>
             <div className="flex-1">
-              <p className="font-bold text-sm text-indigo-950 mb-1">
+              <p className="font-bold text-sm text-slate-900 mb-1">
                 Catálogo Maestro Nacional de Direcciones Territoriales y CETAPs
               </p>
               <p className="text-slate-600 leading-relaxed">
@@ -415,7 +415,7 @@ export const GestionSedes: React.FC<GestionSedesProps> = ({
                   onClick={() => setFiltroTipoInventario('TODOS')}
                   className={`px-3 py-1.5 rounded-lg transition-all ${
                     filtroTipoInventario === 'TODOS'
-                      ? 'bg-indigo-600 text-white shadow-sm'
+                      ? 'bg-blue-600 text-white shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >

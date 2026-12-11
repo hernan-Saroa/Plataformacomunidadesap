@@ -27,10 +27,11 @@ describe('REQ-RUND-F015: HTTP, JWT real, RBAC y contrato PTA', () => {
   const oldPublicPaths = process.env.JWT_PUBLIC_PATHS;
   let rows: any[];
   let failAudit: boolean;
+  let liveRoles: string[];
   const query = jest.fn(async (sql: string, params?: any[]) => {
     if (sql.includes('auth.role_permissions')) {
-      return params?.[0].some((role: string) => ['CONSULTOR_PTA', 'GESTION_PROFESORAL', 'ADMIN'].includes(role))
-        ? [{ code: RUND_PERMISSIONS.VIEW }] : [];
+      return liveRoles.map(role => ({ role_code: role,
+        permission_code: ['CONSULTOR_PTA', 'GESTION_PROFESORAL', 'ADMIN'].includes(role) ? RUND_PERMISSIONS.VIEW : null }));
     }
     if (sql.includes('INSERT INTO')) {
       if (failAudit) throw new Error('audit unavailable');
@@ -43,7 +44,10 @@ describe('REQ-RUND-F015: HTTP, JWT real, RBAC y contrato PTA', () => {
     getById: jest.fn().mockResolvedValue(legacyProfile),
     logSensitiveDataAccess: jest.fn().mockResolvedValue(undefined),
   };
-  const token = (roles = ['SUPER_ADMIN'], options: any = {}) => jwt.sign({ sub: actorId, roles }, { expiresIn: '5m', ...options });
+  const token = (roles = ['SUPER_ADMIN'], options: any = {}) => {
+    liveRoles = roles;
+    return jwt.sign({ sub: actorId, roles }, { expiresIn: '5m', ...options });
+  };
 
   beforeAll(async () => {
     process.env.JWT_SECRET = secret;
@@ -180,16 +184,16 @@ describe('REQ-RUND-F015: HTTP, JWT real, RBAC y contrato PTA', () => {
   );
 
   it.each(['abc', '123.456', '11111111-1111-4111-8111-111111111111', '1'.repeat(21), "1' OR 1=1"])(
-    '400: rechaza cédula inválida %s sin consultas', async (value) => {
+    '400: rechaza cédula inválida %s sin consultar perfiles', async (value) => {
       await request(app.getHttpServer()).get(`${base}/${encodeURIComponent(value)}`).auth(token(), { type: 'bearer' }).expect(400);
-      expect(query).not.toHaveBeenCalled();
+      expect(query.mock.calls.map(([sql]) => sql)).toEqual([expect.stringContaining('auth.user_roles')]);
     },
   );
 
   it.each(['', '2026-3', '2026', '2026-1&periodo=2026-2'])(
     '400: rechaza periodo inválido o repetido %s', async (value) => {
       await request(app.getHttpServer()).get(`${base}/${cedula}?periodo=${value}`).auth(token(), { type: 'bearer' }).expect(400);
-      expect(query).not.toHaveBeenCalled();
+      expect(query.mock.calls.map(([sql]) => sql)).toEqual([expect.stringContaining('auth.user_roles')]);
     },
   );
 

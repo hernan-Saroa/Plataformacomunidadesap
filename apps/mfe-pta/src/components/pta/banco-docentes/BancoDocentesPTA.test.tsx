@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { BancoDocentesPTA } from './BancoDocentesPTA';
-import { getBancoDocentes, getAlertasPeriodoPrueba, previewRundDeletion, confirmRundDeletion } from '../../../services/api/ptaApi';
+import { getBancoDocentes, getBancoDocenteStats, getAlertasPeriodoPrueba, previewRundDeletion, confirmRundDeletion } from '../../../services/api/ptaApi';
 import { downloadBancoDocentesExport } from '../../../utils/bancoDocentesExcel';
 
 vi.mock('../../../services/api/ptaApi', () => ({ getRundConvocatorias: vi.fn().mockResolvedValue([]),
@@ -12,7 +12,8 @@ vi.mock('../../../services/api/ptaApi', () => ({ getRundConvocatorias: vi.fn().m
   getAlertasPeriodoPrueba: vi.fn().mockResolvedValue({ success: false, data: null }),
 }));
 vi.mock('../../../../../shell/src/services/api', () => ({ apiClient: {
-  get: vi.fn().mockResolvedValue([{ codigo: '2026-2', estado: 'en_curso' }]),
+  get: vi.fn(async (url: string) => url.endsWith('/fotos-perfil/pendientes')
+    ? { items: [], total: 0 } : [{ codigo: '2026-2', estado: 'en_curso' }]),
 } }));
 let grantedPermissions: string[] | null = null;
 vi.mock('../../../contexts/AuthContext', () => ({ useAuth: () => ({ hasPermission: (permission: string) => grantedPermissions === null || grantedPermissions.includes(permission), session: { permisos: grantedPermissions ?? [] } }) }));
@@ -233,6 +234,23 @@ it('RUND-002: con el permiso de configuración se abre la pestaña Configuració
   render(<BancoDocentesPTA />);
   fireEvent.click(screen.getByRole('button', { name: 'Configuración' }));
   expect(await screen.findByText('Configuración de carpetas abierta')).toBeTruthy();
+  expect(getBancoDocentes).not.toHaveBeenCalled();
+  expect(getBancoDocenteStats).not.toHaveBeenCalled();
+});
+
+it.each([
+  { permission: 'banco-docentes.rund.photos.manage', available: 'Carga de fotos', unavailable: 'Validación de fotos', title: /Carga masiva de fotos/ },
+  { permission: 'banco-docentes.rund.photos.validate', available: 'Validación de fotos', unavailable: 'Carga de fotos', title: /Fotos pendientes de validación/ },
+])('habilita la operación específica de fotos con $permission', async ({ permission, available, unavailable, title }) => {
+  grantedPermissions = [permission];
+  render(<BancoDocentesPTA />);
+  expect(await screen.findByRole('heading', { name: title })).toBeTruthy();
+  expect(screen.getByRole('button', { name: available })).toBeTruthy();
+  for (const name of [unavailable, 'Listado de Docentes', 'Estadísticas', 'Crear Docente (Canal 2)']) {
+    expect(screen.queryByRole('button', { name })).toBeNull();
+  }
+  expect(getBancoDocentes).not.toHaveBeenCalled();
+  expect(getBancoDocenteStats).not.toHaveBeenCalled();
 });
 
 it('HU 2426: el perfil Consulta RUND busca y lista, pero no ve trazabilidad, cargue masivo, exportación ni acciones de cambio', async () => {

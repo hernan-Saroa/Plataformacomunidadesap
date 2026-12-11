@@ -91,6 +91,25 @@ export class DocumentoRequerido {
   @Column({ default: 0 })
   orden: number;
 
+  /** Carpeta en la que va en el .ZIP del expediente (168); null, «Sin categoría». */
+  @Column({ name: 'categoria_id', type: 'uuid', nullable: true })
+  categoriaId: string | null;
+
+  /**
+   * Si vale un tiempo desde que se expide (169): al cargarlo se pide la fecha
+   * de expedición y no se acepta vencido.
+   */
+  @Column({ name: 'controla_vigencia', default: false })
+  controlaVigencia: boolean;
+
+  /** Cuántos días vale desde la expedición, si controla vigencia. */
+  @Column({ name: 'vigencia_dias', type: 'int', nullable: true })
+  vigenciaDias: number | null;
+
+  /** Cómo se cuentan esos días. */
+  @Column({ name: 'vigencia_tipo_dias', type: 'varchar', length: 10, nullable: true })
+  vigenciaTipoDias: 'HABILES' | 'CALENDARIO' | null;
+
   @Column({ default: true })
   activo: boolean;
 

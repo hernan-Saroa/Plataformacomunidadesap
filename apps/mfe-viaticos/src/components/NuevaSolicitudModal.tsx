@@ -2408,9 +2408,22 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
         ...prev,
         documentos: [...(prev.documentos || []), doc],
       }));
-    } catch (e) {
+    } catch (e: any) {
       console.error('Error subiendo documento:', e);
-      setErrorDocumentos('No fue posible cargar el documento. Intente nuevamente.');
+      const rawMsg = e?.response?.data?.message;
+      const backendMsg = Array.isArray(rawMsg)
+        ? rawMsg.join(', ')
+        : typeof rawMsg === 'string' && rawMsg.trim()
+          ? rawMsg.trim()
+          : typeof e?.message === 'string' &&
+              e.message.trim() &&
+              !/^API error 5\d\d/i.test(e.message) &&
+              !/Failed to fetch|Network Error/i.test(e.message)
+            ? e.message.trim()
+            : null;
+      setErrorDocumentos(
+        backendMsg || 'No fue posible cargar el documento. Intente nuevamente.',
+      );
     } finally {
       setSubiendoDocs(false);
     }
@@ -4920,6 +4933,7 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
                                 hidden
                                 onChange={(e) => {
                                   const file = e.target.files?.[0];
+                                  e.target.value = '';
                                   if (file) void subirDocumentoEspecifico(doc.codigo, file);
                                 }}
                               />
@@ -5074,6 +5088,7 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
                                 hidden
                                 onChange={(e) => {
                                   const file = e.target.files?.[0];
+                                  e.target.value = '';
                                   if (file) void subirDocumentoEspecifico(doc.codigo, file);
                                 }}
                               />

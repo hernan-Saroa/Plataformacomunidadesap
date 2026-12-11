@@ -17,6 +17,7 @@ describe('LiquidationConfigController (integration)', () => {
           provide: LiquidationConfigService,
           useValue: {
             obtenerEscalas: jest.fn(),
+            obtenerAuditoriaEscalas: jest.fn(),
             crearEscala: jest.fn(),
             actualizarEscala: jest.fn(),
             eliminarEscala: jest.fn(),

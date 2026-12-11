@@ -6,6 +6,7 @@ import { Roles } from '../../auth/decorators/roles.decorator';
 import { BancoDocentesRolesGuard } from './banco-docentes-roles.guard';
 import { RequireRundPermissions, RUND_PERMISSIONS } from './rund-permissions';
 import { RundNucleosService } from './rund-nucleos.service';
+import { rundRequestActor } from './rund-access-audit';
 
 /**
  * EFDS-2345 / EFDS-2375 — Núcleo de los docentes. Mismos roles y permisos que la
@@ -37,7 +38,7 @@ export class RundNucleosController {
     if (!['.csv', '.xlsx'].includes(extname(file.originalname || '').toLowerCase())) {
       throw new BadRequestException('El puente debe ser CSV o XLSX.');
     }
-    const data = await this.nucleos.cargarPuente(file.buffer, { dryRun: dryRun !== 'false', actor: actorDe(req) });
+    const data = await this.nucleos.cargarPuente(file.buffer, { dryRun: dryRun !== 'false', actor: rundRequestActor(req) });
     return { success: true, data };
   }
 }

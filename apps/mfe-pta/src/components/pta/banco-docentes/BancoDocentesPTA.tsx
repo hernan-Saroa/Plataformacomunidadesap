@@ -26,7 +26,8 @@ import { TableroInvitacionesRUND } from './TableroInvitacionesRUND';
 import { useAuth } from '../../../contexts/AuthContext';
 import { RundExtractionNotificationDetail } from './RundExtractionNotificationDetail';
 import { rundReviewStatus } from '../../../utils/rundReviewStatus';
-import { hasRundPermission, isRundReadOnly } from '../../../../../shared/rund-permissions';
+import { hasRundPermission, isRundReadOnly, RUND_PHOTO_PERMISSIONS } from '../../../../../shared/rund-permissions';
+import { RundPhotoBulkUpload, RundPhotoInbox } from './RundPhotoPanel';
 import { RundRegistrationHistory } from './RundRegistrationHistory';
 import { RundConfiguracionCarpetas } from './RundConfiguracionCarpetas';
 import { RUND_CONFIGURE_PERMISSION } from '../../../utils/rundCarpetasConfig';
@@ -140,7 +141,7 @@ function BarChart({ data }: { data: { label: string; value: number }[] }) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-type Tab = 'listado' | 'estadisticas' | 'carga-masiva' | 'invitaciones' | 'trazabilidad' | 'configuracion';
+type Tab = 'listado' | 'estadisticas' | 'carga-masiva' | 'invitaciones' | 'trazabilidad' | 'configuracion' | 'carga-fotos' | 'revision-fotos';
 
 export function BancoDocentesPTA() {
   const auth = useAuth();
@@ -150,8 +151,20 @@ export function BancoDocentesPTA() {
   const hasPermission = (perm: string) => hasRundPermission({ isSuperUser: auth.isSuperUser,
     hasAnyPermission: codes => codes.some(code => auth.hasPermission(code)),
   }, perm);
-  
-  const [tab, setTab] = useState<Tab>('listado');
+  const canManage = hasPermission('banco-docentes.rund.manage');
+  const canRead = hasPermission('banco-docentes.rund.view') || canManage;
+  const availableTabs: Record<Tab, boolean> = {
+    listado: canRead,
+    estadisticas: canRead,
+    'carga-masiva': hasPermission('banco-docentes.rund.import') || canManage,
+    invitaciones: hasPermission('banco-docentes.rund.invite') || canManage,
+    trazabilidad: !readOnly && canRead,
+    configuracion: hasPermission(RUND_CONFIGURE_PERMISSION),
+    'carga-fotos': hasPermission(RUND_PHOTO_PERMISSIONS.MANAGE),
+    'revision-fotos': hasPermission(RUND_PHOTO_PERMISSIONS.VALIDATE),
+  };
+  const [requestedTab, setTab] = useState<Tab>('listado');
+  const tab = availableTabs[requestedTab] ? requestedTab : (Object.keys(availableTabs) as Tab[]).find(key => availableTabs[key]);
   const [docentes, setDocentes] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [listStats, setListStats] = useState<any>(null);
@@ -331,6 +344,7 @@ export function BancoDocentesPTA() {
   };
 
   const loadData = useCallback(async (p = page) => {
+    if (!canRead) return;
     const requestId = ++listadoRequest.current;
     setLoading(true);
     try {
@@ -359,14 +373,27 @@ export function BancoDocentesPTA() {
     } finally {
       if (requestId === listadoRequest.current) setLoading(false);
     }
-  }, [filterTerritorial, filterDedicacion, filterClase, filterPrueba, filterVinculacion, filterEstado, search, page, filterPeriodo]);
+  }, [canRead, filterTerritorial, filterDedicacion, filterClase, filterPrueba, filterVinculacion, filterEstado, search, page, filterPeriodo]);
 
-  useEffect(() => { loadData(1); setPage(1); }, [filterTerritorial, filterDedicacion, filterClase, filterPrueba, filterVinculacion, filterEstado, filterPeriodo]);
+  useEffect(() => {
+    if (!canRead) {
+      ++listadoRequest.current;
+      setDocentes([]);
+      setListStats(null);
+      setStats(null);
+      setTotal(0);
+      setPages(1);
+      setSelectedDocente(null);
+      return;
+    }
+    loadData(1);
+    setPage(1);
+  }, [canRead, filterTerritorial, filterDedicacion, filterClase, filterPrueba, filterVinculacion, filterEstado, filterPeriodo]);
   useEffect(() => {
     clearTimeout(searchTimeout.current);
     searchTimeout.current = setTimeout(() => { loadData(1); setPage(1); }, 400);
     return () => clearTimeout(searchTimeout.current);
-  }, [search, filterPeriodo, filterTerritorial, filterDedicacion, filterClase, filterPrueba, filterVinculacion, filterEstado]);
+  }, [canRead, search, filterPeriodo, filterTerritorial, filterDedicacion, filterClase, filterPrueba, filterVinculacion, filterEstado]);
   useEffect(() => {
     clearTimeout(searchTimeout.current);
     loadData(page);
@@ -504,7 +531,7 @@ export function BancoDocentesPTA() {
     flexShrink: 0,
   });
 
-  if(notificationDocente)return <RundExtractionNotificationDetail docenteId={notificationDocente} onClose={()=>{
+  if (canRead && notificationDocente) return <RundExtractionNotificationDetail docenteId={notificationDocente} onClose={()=>{
     const url=new URL(window.location.href);url.searchParams.delete('rundDocenteId');
     window.history.replaceState(window.history.state,'',url);setNotificationDocente(null);
   }}/>;
@@ -540,9 +567,9 @@ export function BancoDocentesPTA() {
             </div>
             <div>
               <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.025em' }}>Banco de Docentes ESAP</h2>
-              <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
+              {canRead && <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
                 {total} docentes oficiales sincronizados desde el listado maestro y almacenados en Personas
-              </p>
+              </p>}
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap', minWidth: 0 }}>
@@ -619,32 +646,38 @@ export function BancoDocentesPTA() {
 
         {/* Tabs */}
         <div style={{ display: 'flex', gap: '12px', borderBottom: '1px solid #e2e8f0', overflowX: 'auto', overflowY: 'hidden' }}>
-          <button style={TAB_STYLES(tab === 'listado')} onClick={() => setTab('listado')}>
+          {availableTabs.listado && <button style={TAB_STYLES(tab === 'listado')} onClick={() => setTab('listado')}>
             <Users size={14} /> Listado de Docentes
-          </button>
-          <button style={TAB_STYLES(tab === 'estadisticas')} onClick={() => setTab('estadisticas')}>
+          </button>}
+          {availableTabs.estadisticas && <button style={TAB_STYLES(tab === 'estadisticas')} onClick={() => setTab('estadisticas')}>
             <BarChart2 size={14} /> Estadísticas
-          </button>
-          {(hasPermission('banco-docentes.rund.import') || hasPermission('banco-docentes.rund.manage')) && (
+          </button>}
+          {availableTabs['carga-masiva'] && (
             <button style={TAB_STYLES(tab === 'carga-masiva')} onClick={() => setTab('carga-masiva')}>
               <Upload size={14} /> Carga Masiva
             </button>
           )}
-          {(hasPermission('banco-docentes.rund.invite') || hasPermission('banco-docentes.rund.manage')) && (
+          {availableTabs.invitaciones && (
             <button style={TAB_STYLES(tab === 'invitaciones')} onClick={() => setTab('invitaciones')}>
               <MailPlus size={14} /> Invitaciones
             </button>
           )}
-          {!readOnly && (hasPermission('banco-docentes.rund.view') || hasPermission('banco-docentes.rund.manage')) && (
+          {availableTabs.trazabilidad && (
             <button style={TAB_STYLES(tab === 'trazabilidad')} onClick={() => setTab('trazabilidad')}>
               <History size={14} /> Trazabilidad
             </button>
           )}
-          {hasPermission(RUND_CONFIGURE_PERMISSION) && (
+          {availableTabs.configuracion && (
             <button style={TAB_STYLES(tab === 'configuracion')} onClick={() => setTab('configuracion')}>
               <Settings size={14} /> Configuración
             </button>
           )}
+          {availableTabs['carga-fotos'] && <button style={TAB_STYLES(tab === 'carga-fotos')} onClick={() => setTab('carga-fotos')}>
+            <Upload size={14} /> Carga de fotos
+          </button>}
+          {availableTabs['revision-fotos'] && <button style={TAB_STYLES(tab === 'revision-fotos')} onClick={() => setTab('revision-fotos')}>
+            <CheckCircle size={14} /> Validación de fotos
+          </button>}
         </div>
       </div>
 
@@ -1595,6 +1628,9 @@ export function BancoDocentesPTA() {
       )}
 
       {tab === 'configuracion' && hasPermission(RUND_CONFIGURE_PERMISSION) && <RundConfiguracionCarpetas />}
+
+      {tab === 'carga-fotos' && <RundPhotoBulkUpload />}
+      {tab === 'revision-fotos' && <RundPhotoInbox />}
 
       {tab === 'invitaciones' && (
         <div style={{ padding: '20px 24px' }}>

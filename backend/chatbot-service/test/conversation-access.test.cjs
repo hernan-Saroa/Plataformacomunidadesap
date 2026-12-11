@@ -35,7 +35,10 @@ const { ChatController } = require('../src/modules/chat/chat.controller.ts');
 const { ChatService } = require('../src/modules/chat/chat.service.ts');
 const { PublicChatController } = require('../src/modules/chat/public-chat.controller.ts');
 const { PublicChatService } = require('../src/modules/chat/public-chat.service.ts');
-const { ChatbotAuthGuard, ChatbotEditMessagesGuard, ChatbotMetricsGuard, READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES, VIEW_CHATBOT_METRICS } = require('../src/auth/chatbot-auth.guard.ts');
+const { ChatbotAuthGuard, ChatbotEditMessagesGuard, ChatbotMetricsGuard, READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES, VIEW_CHATBOT_METRICS, AUDIT_CHATBOT_TRACE } = require('../src/auth/chatbot-auth.guard.ts');
+const { ChatbotTraceController, ChatbotTraceGuard } = require('../src/modules/chat/chatbot-trace.controller.ts');
+const { ChatbotTraceService } = require('../src/modules/chat/chatbot-trace.service.ts');
+const { TRACE_CONSENT_VERSION, auditResponse } = require('../src/modules/chat/trace-evidence.ts');
 const { ChatbotMetricsService } = require('../src/modules/chat/chatbot-metrics.service.ts');
 const { ChatbotMetricsController } = require('../src/modules/chat/chatbot-metrics.controller.ts');
 const { ChatbotMessagesController } = require('../src/modules/chat/chatbot-messages.controller.ts');
@@ -119,6 +122,25 @@ conversationRepo.manager = {
 };
 const usageRows = [];
 const usageVotes = new Map();
+const traceWrites = [];
+const traceReads = [];
+const traceRecordId = randomUUID();
+const traceFixture = {
+  ensureReady: async () => {},
+  record: async (question, reply, canal, consent, actor, transaction) => {
+    const audited = auditResponse(question, reply.contenido, reply.metadatos, reply.evidencia, consent);
+    traceWrites.push({ canal, actor: audited.consent ? actor : undefined, transaction: Boolean(transaction), ...audited });
+    return audited.consent ? traceRecordId : undefined;
+  },
+  denied: async (actor) => traceReads.push(['denegado', actor]),
+  list: async (actor, filters) => {
+    traceReads.push(['listar', actor, filters]);
+    return { registros: [], hayMas: false };
+  },
+  get: async (actor, id) => { traceReads.push(['detalle', actor, id]); return { id }; },
+  review: async (actor, id, version, decision) => { traceReads.push(['revisar', actor, id, version, decision]); return { id, revision: decision }; },
+  access: async (actor, page) => { traceReads.push(['accesos', actor, page]); return { registros: [], hayMas: false }; },
+};
 const dataSource = { query: async (sql, params) => {
   if (sql.includes('FROM auth.module')) {
     assert.deepEqual(params, ['chatbot']);
@@ -148,7 +170,7 @@ const dataSource = { query: async (sql, params) => {
   }
   if (sql.includes('FROM chatbot.usage_vote')) return [{ total: usageVotes.size, correct: [...usageVotes.values()].filter(Boolean).length }];
   authSql = sql;
-  assert.deepEqual(params.slice(1), [READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES, VIEW_CHATBOT_METRICS]);
+  assert.deepEqual(params.slice(1), [READ_ALL_CONVERSATIONS, EDIT_CHATBOT_MESSAGES, VIEW_CHATBOT_METRICS, AUDIT_CHATBOT_TRACE]);
   if (databaseFailure) throw new Error('Synthetic unavailable database');
   const actor = actors.get(params[0]);
   return actor ? [structuredClone(actor)] : [];
@@ -158,9 +180,10 @@ before(async () => {
   class TestModule {}
   Module({
     imports: [JwtModule.register({}), HealthModule],
-    controllers: [ChatController, PublicChatController, ChatbotMessagesController, ChatbotMetricsController],
+    controllers: [ChatController, PublicChatController, ChatbotMessagesController, ChatbotMetricsController, ChatbotTraceController],
     providers: [ChatService, ChatbotAuthGuard, ChatbotEditMessagesGuard, ChatbotMetricsGuard, ChatbotEnabledGuard,
-      PublicChatService, ChatbotMessagesService, ChatbotMetricsService,
+      PublicChatService, ChatbotMessagesService, ChatbotMetricsService, ChatbotTraceGuard,
+      { provide: ChatbotTraceService, useValue: traceFixture },
       { provide: IsolucionService, useValue: documentSource },
       { provide: DocumentReaderService, useValue: {
         cached: (source) => source,
@@ -191,8 +214,10 @@ beforeEach(() => {
   verifyFixtureLink = undefined; verifiedCandidates = [];
   conversations.clear(); messages.length = 0; actors.clear();
   usageRows.length = 0; usageVotes.clear();
+  traceWrites.length = 0; traceReads.length = 0;
   for (const [id, name, canReadAll] of [[alice, 'Alice', false], [bob, 'Bob', false], [admin, 'Supervisor', true]]) {
-    actors.set(id, { userId: id, email: `${name.toLowerCase()}@example.invalid`, name, canReadAll, canEditMessages: false, canViewMetrics: false });
+    actors.set(id, { userId: id, email: `${name.toLowerCase()}@example.invalid`, name, canReadAll,
+      canEditMessages: false, canViewMetrics: false, canAuditTrace: false });
   }
   for (const [id, propietarioUsuarioId, usuarioEmail] of [[ownId, alice, null], [otherId, bob, 'bob@example.invalid'], [legacyId, null, 'alice@example.invalid']]) {
     conversations.set(id, { id, propietarioUsuarioId, usuarioId: alice, usuarioEmail,
@@ -558,6 +583,94 @@ test('valida las consultas públicas antes de procesarlas', async () => {
     assert.equal((await request('/public/consultas', { method: 'POST', body: { contenido } })).status, 400);
   }
   assert.equal((await request('/public/consultas', { method: 'POST', body: {} })).status, 400);
+});
+
+test('registra todas las respuestas públicas, incluida la despedida, y conserva texto solo con autorización', async () => {
+  for (const [contenido, metadata] of [
+    ['¿Dónde consulto el Manual de Contratación de la ESAP?', {}],
+    ['Adiós', {}],
+    ['¿Dónde consulto el Manual de Contratación de la ESAP? contacto prueba@example.invalid', { consentimientoAuditoria: TRACE_CONSENT_VERSION }],
+  ]) {
+    const result = await request('/api/v1/public/consultas', { method: 'POST', body: { contenido, ...metadata } });
+    assert.equal(result.status, 200);
+    assert.equal(result.data.referenciaTrazabilidad, metadata.consentimientoAuditoria ? traceRecordId : undefined);
+  }
+  assert.equal(traceWrites.length, 3);
+  assert(traceWrites.every(row => row.canal === 'publico' && row.actor === undefined));
+  assert.equal(traceWrites[0].question, null);
+  assert.equal(traceWrites[0].answer, null);
+  assert.match(traceWrites[0].sources[0].url, /manual-de-contratacion-juridica/);
+  assert.equal(traceWrites[1].question, null);
+  assert.equal(traceWrites[2].consent, TRACE_CONSENT_VERSION);
+  assert.doesNotMatch(traceWrites[2].question, /example.invalid/);
+  assert.equal((await request('/public/consultas', { method: 'POST', body: { contenido: 'Hola', consentimientoAuditoria: true } })).status, 400);
+});
+
+test('la consulta autenticada registra el actor con autorización dentro de la transacción de mensajes', async () => {
+  const result = await request(`/chat/conversaciones/${ownId}/mensajes`, { actor: alice, method: 'POST',
+    body: { contenido: '¿Dónde consulto el Manual de Contratación de la ESAP?', consentimientoAuditoria: TRACE_CONSENT_VERSION } });
+  assert.equal(result.status, 200);
+  assert.equal(result.data.referenciaTrazabilidad, traceRecordId);
+  assert.equal(traceWrites[0].actor, alice);
+  assert.equal(traceWrites[0].canal, 'autenticado');
+  assert.equal(traceWrites[0].transaction, true);
+});
+
+test('el asistente temporal vincula la cuenta únicamente por la ruta autenticada y con autorización', async () => {
+  const route = '/chat/consultas-temporales';
+  const contenido = '¿Dónde consulto el Manual de Contratación de la ESAP?';
+  const authorized = { contenido, consentimientoAuditoria: TRACE_CONSENT_VERSION, usuarioId: admin };
+  assert.equal((await request(route, { method: 'POST', body: authorized })).status, 401);
+  assert.equal((await request(route, { actor: alice, method: 'POST', body: { contenido } })).status, 400);
+  const { data, status } = await request(route, { actor: alice, method: 'POST', body: authorized });
+  assert.equal(status, 200);
+  assert.equal(data.referenciaTrazabilidad, traceRecordId);
+  assert.equal(traceWrites.length, 1);
+  assert.equal(traceWrites[0].canal, 'autenticado');
+  assert.equal(traceWrites[0].actor, alice);
+  assert.equal(messages.length, 0);
+});
+
+test('la trazabilidad exige el permiso separado y revoca acceso aunque la sesión siga abierta', async () => {
+  const route = '/api/v1/chat/trazabilidad';
+  const session = tokenFor(alice);
+  assert.equal((await request(route)).status, 401);
+  actors.get(alice).canReadAll = true;
+  actors.get(alice).canViewMetrics = true;
+  actors.get(alice).canEditMessages = true;
+  assert.equal((await request(route, { token: session })).status, 403);
+  assert.deepEqual(traceReads.shift(), ['denegado', alice]);
+  actors.get(alice).canAuditTrace = true;
+  assert.equal((await request(route + '?pagina=1&alerta=true&documento=Manual', { token: session })).status, 200);
+  assert.equal((await request(route + '/accesos', { token: session })).status, 200);
+  assert.equal((await request(route + '/' + traceRecordId, { token: session })).status, 200);
+  const review = { token: session, method: 'PUT', body: { version: 0, decision: 'inconsistente' } };
+  assert.equal((await request(route + '/' + traceRecordId + '/revision', review)).status, 200);
+  assert.equal((await request(route + '?pagina=0', { token: session })).status, 400);
+  assert.deepEqual(traceReads.map(row => row[0]), ['listar', 'accesos', 'detalle', 'revisar']);
+  actors.get(alice).canAuditTrace = false;
+  assert.equal((await request(route + '/' + traceRecordId + '/revision', review)).status, 403);
+});
+
+test('la comprobación contrasta cada cifra con los pasajes asociados a sus propias citas', () => {
+  const a = { id: '2', titulo: 'Fuente sobre plazos' };
+  const b = { id: '3', titulo: 'Otra fase del trámite' };
+  const metadatos = { motor: 'ollama-isolucion' };
+  const texto = 'El plazo de esta fase es de 30 días [2]. La autorización es obligatoria.';
+  const evidence = { texto, pasajes: [{ numero: 2, documento: a, extracto: 'La fase tarda 10 días.' },
+    { numero: 3, documento: b, extracto: 'La fase termina a los 30 días.' }] };
+  const result = auditResponse('Pregunta', texto, metadatos, evidence, true);
+  assert.equal(result.checks.estado, 'alerta');
+  assert.deepEqual(result.checks.alertas, ['dato_sin_respaldo', 'afirmacion_sin_cita']);
+  assert.equal(result.sources[0].numero, 2);
+  assert.match(result.sources[0].extracto, /10 días/);
+  assert.equal(auditResponse('Pregunta', texto, metadatos, evidence, false).sources[0].extracto, undefined);
+  assert.equal(auditResponse('Mi contraseña es reservada', 'El asistente no comparte credenciales.',
+    { motor: 'politica-institucional', motivo: 'datos_reservados' }, undefined, true).question, null);
+  const unrelated = 'El comité académico designa supervisores externos [2].';
+  assert(auditResponse('Pregunta', unrelated, metadatos, { texto: unrelated,
+    pasajes: [{ numero: 2, documento: a, extracto: 'Se debe radicar la solicitud en la ventanilla de atención.' }] }, true)
+    .checks.alertas.includes('pasaje_poco_relacionado'));
 });
 
 test('las métricas agregan consultas sin texto y requieren el permiso vigente de reportes', async () => {

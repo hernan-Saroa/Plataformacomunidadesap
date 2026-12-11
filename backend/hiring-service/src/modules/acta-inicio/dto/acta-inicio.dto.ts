@@ -35,6 +35,15 @@ export class SuscribirActaInicioDto {
   @IsDateString({}, { message: 'La fecha de inicio debe tener el formato AAAA-MM-DD' })
   fechaInicio: string;
 
+  /**
+   * El último día de ejecución (170, MEJ-016). Si no llega se calcula del
+   * plazo pactado en la 8.1; tiene que ser posterior al inicio.
+   */
+  @ApiPropertyOptional({ description: 'Fecha de finalización de ejecución del contrato (YYYY-MM-DD)' })
+  @IsOptional()
+  @IsDateString({}, { message: 'La fecha de finalización debe tener el formato AAAA-MM-DD' })
+  fechaFinEjecucion?: string;
+
   @ApiProperty({ description: 'Alcance, cronograma y entregables socializados' })
   @IsString()
   @IsNotEmpty({ message: 'Registra que se socializó en la reunión de inicio' })

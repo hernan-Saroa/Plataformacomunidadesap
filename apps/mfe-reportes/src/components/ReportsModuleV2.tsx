@@ -53,6 +53,7 @@ import { ScheduleReportModal } from './ScheduleReportModal';
 import { UnifiedStatsCards, type StatCardData } from './UnifiedStatsCards';
 import { PlantaDocenteReportView } from './PlantaDocenteReportView';
 import { MacroDocenteReportView } from './MacroDocenteReportView';
+import { canReadRund, isRundReadOnly } from '../../../shared/rund-permissions';
 
 // ═══════════════════════════════════════════════════════════════
 // TIPOS Y ENUMS
@@ -713,6 +714,7 @@ export function ReportsModuleV2() {
   const [customReports, setCustomReports] = useState<Report[]>([]);
   const [scheduledReports, setScheduledReports] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState('reports');
+  const [rundAccess, setRundAccess] = useState({ planta: false, macro: false, readOnly: false });
   // null = cargando, [] = sin restricción (acceso total)
   const [allowedCategories, setAllowedCategories] = useState<string[] | null>(null);
 
@@ -723,6 +725,7 @@ export function ReportsModuleV2() {
   useEffect(() => {
     const resolveFromUser = (user: any) => {
       if (!user) {
+        setRundAccess({ planta: false, macro: false, readOnly: false });
         setAllowedCategories([]); // sin datos → no restringir
         return;
       }
@@ -730,8 +733,15 @@ export function ReportsModuleV2() {
       const perms: string[] = user.permissions ?? [];
       const modules: string[] = user.modules ?? [];
       const roles: string[] = (user.roles ?? []).map((r: any) =>
-        typeof r === 'string' ? r : r.code
+        String(typeof r === 'string' ? r : r?.code || '').trim().toUpperCase()
       );
+      const superAdmin = roles.includes('SUPER_ADMIN');
+      setRundAccess({
+        planta: canReadRund(perms, superAdmin),
+        macro: superAdmin || perms.includes('pta.macro_docente.consultar')
+          || perms.includes('pta.macro_docente.gestionar_accesos_externos'),
+        readOnly: isRundReadOnly(perms, superAdmin),
+      });
 
       // Super admins y usuarios con acceso total ven todas las categorías
       const hasAll =
@@ -770,23 +780,14 @@ export function ReportsModuleV2() {
     };
 
     // Leer del cache compartido que escribe el shell (window.__esap_auth_cache)
-    const cached = (window as any).__esap_auth_cache;
-    if (cached) {
-      resolveFromUser(cached);
-    } else {
-      // Si aún no está disponible, escuchar el evento que dispara el shell
-      const handler = (e: Event) => {
-        resolveFromUser((e as CustomEvent).detail?.user ?? null);
-      };
-      window.addEventListener('esap:auth-user-changed', handler, { once: true });
-      // Timeout de seguridad: si en 3s no llega el evento, no restringir
-      const timer = setTimeout(() => setAllowedCategories([]), 3000);
-      return () => {
-        window.removeEventListener('esap:auth-user-changed', handler);
-        clearTimeout(timer);
-      };
-    }
+    const handler = (e: Event) => resolveFromUser((e as CustomEvent).detail?.user ?? null);
+    window.addEventListener('esap:auth-user-changed', handler);
+    resolveFromUser((window as any).__esap_auth_cache);
+    return () => window.removeEventListener('esap:auth-user-changed', handler);
   }, []);
+
+  const visibleTab = (activeTab === 'planta-docente' && !rundAccess.planta)
+    || (activeTab === 'macro-docente' && !rundAccess.macro) ? 'reports' : activeTab;
 
   // Cargar estadísticas reales de Gestión Legal
   useEffect(() => {
@@ -926,7 +927,7 @@ export function ReportsModuleV2() {
       {/* <StatsCards /> */}
 
       {/* Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+      <Tabs value={visibleTab} onValueChange={setActiveTab} className="w-full">
         <TabsList className="inline-flex h-11 items-center justify-center rounded-lg bg-gray-100 p-1">
           <TabsTrigger value="reports" className="flex items-center gap-2">
             <FileText className="w-4 h-4" />
@@ -940,14 +941,13 @@ export function ReportsModuleV2() {
               <Badge variant="secondary">{scheduledReports.length}</Badge>
             )}
           </TabsTrigger>
-          {(!allowedCategories || allowedCategories.length === 0 || allowedCategories.includes('profesoral')) && (
+          {rundAccess.planta && (
             <TabsTrigger value="planta-docente" className="flex items-center gap-2">
               <BookOpen className="w-4 h-4" />
               <span>Planta Docente</span>
             </TabsTrigger>
           )}
-          {(!allowedCategories || allowedCategories.length === 0
-            || allowedCategories.includes('profesoral') || allowedCategories.includes('control-interno')) && (
+          {rundAccess.macro && (
             <TabsTrigger value="macro-docente" className="flex items-center gap-2">
               <BookOpen className="w-4 h-4" />
               <span>Macro Docente</span>
@@ -1098,14 +1098,14 @@ export function ReportsModuleV2() {
         </TabsContent>
 
         {/* Tab: Planta Docente (REQ-RUND-F019) */}
-        <TabsContent value="planta-docente" className="mt-6">
-          <PlantaDocenteReportView />
-        </TabsContent>
+        {rundAccess.planta && <TabsContent value="planta-docente" className="mt-6">
+          <PlantaDocenteReportView canExport={!rundAccess.readOnly} />
+        </TabsContent>}
 
         {/* Tab: Macro Docente (REQ-RUND-F020/F022) */}
-        <TabsContent value="macro-docente" className="mt-6">
+        {rundAccess.macro && <TabsContent value="macro-docente" className="mt-6">
           <MacroDocenteReportView />
-        </TabsContent>
+        </TabsContent>}
       </Tabs>
 
       {/* Modals */}

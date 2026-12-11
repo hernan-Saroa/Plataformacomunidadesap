@@ -326,6 +326,29 @@ describe('RegistrarRPModal — [RF-PRE-001] Etapa 7: Expedir RP en SIIF Nación'
 
     expect(screen.getByText(/Modalidad proyectada según días hábiles \(RF-PRE-003\)/i)).toBeDefined();
     expect(screen.getByText(/AVANCE \(Pago Anticipado\)/i)).toBeDefined();
+    expect(screen.getByText(/≥ 2 días hábiles/i)).toBeDefined();
+  });
+
+  it('EFDS-1304: clasifica como AVANCE cuando faltan 4 días hábiles previos (umbral >= 2)', () => {
+    const solicitud4Dias = {
+      ...mockSolicitudAutorizada,
+      fechaInicio: '2026-09-28', // Lunes 28 sep
+    };
+
+    render(
+      <RegistrarRPModal
+        abierto={true}
+        solicitud={solicitud4Dias}
+        onCerrar={mockOnCerrar}
+        onExito={mockOnExito}
+      />,
+    );
+
+    const inputFecha = screen.getByDisplayValue(/2026/);
+    fireEvent.change(inputFecha, { target: { value: '2026-09-21' } }); // 4 días hábiles previos
+
+    expect(screen.getByText(/AVANCE \(Pago Anticipado\)/i)).toBeDefined();
+    expect(screen.getByText(/≥ 2 días hábiles/i)).toBeDefined();
   });
 
   it('Modo solo lectura cuando la comisión ya está COMPROMETIDA', () => {

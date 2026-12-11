@@ -25,6 +25,8 @@ describe('Separación de preparación y aprobación RUND por HTTP', () => {
     APROBADOR: [P.VIEW, P.VALIDATE, P.SENSITIVE_VIEW],
     GESTION_PROFESORAL: [P.VIEW, P.EDIT, P.DOCUMENTS_MANAGE, P.SENSITIVE_VIEW],
     CONSULTOR: [P.VIEW],
+    REVISOR_GRANULAR: [P.VALIDATE],
+    GESTOR_DOCUMENTAL_GRANULAR: [P.DOCUMENTS_MANAGE],
     RUND_CARGADOR: [P.CARGADOR],
     RUND_APROBADOR: [P.REVISOR],
     RUND_INCORPORADOR: [P.INCORPORADOR],
@@ -41,6 +43,7 @@ describe('Separación de preparación y aprobación RUND por HTTP', () => {
   const service = {
     getPerfilCabezote: jest.fn().mockResolvedValue({ docente_id: '11111111-1111-4111-8111-111111111111', persona_id: 'persona-1' }),
     getById: jest.fn().mockResolvedValue({ docente_id: '11111111-1111-4111-8111-111111111111', persona_id: 'persona-1' }),
+    getBloques: jest.fn().mockResolvedValue([]),
     list: jest.fn().mockResolvedValue({ data: [], total: 0, page: 1, pages: 1 }),
     aprobarBloque: jest.fn().mockResolvedValue({ estado: 'Aprobado' }),
     devolverBloque: jest.fn().mockResolvedValue({ estado: 'Devuelto' }),
@@ -94,9 +97,10 @@ describe('Separación de preparación y aprobación RUND por HTTP', () => {
           if (sql.includes('auth.user_roles')) {
             liveRoleQueries.push(params);
             if (liveRoles === 'error') throw new Error('BD no disponible');
-            return (liveRoles ?? [role, ...additionalRoles]).map(code => ({ code }));
+            return (liveRoles ?? [role, ...additionalRoles]).flatMap(roleCode =>
+              (granted[roleCode] || [null]).map(permission => ({ role_code: roleCode, permission_code: permission })));
           }
-          return [...new Set((params[0] as string[]).flatMap(code => granted[code] || []))].map(code => ({ code }));
+          return [];
         }) } },
       ],
     }).overrideGuard(RundPtaJwtGuard).useValue({ canActivate: () => true }).compile();
@@ -110,6 +114,23 @@ describe('Separación de preparación y aprobación RUND por HTTP', () => {
   });
   afterAll(async () => app.close());
   beforeEach(() => { jest.clearAllMocks(); accessLog.length = 0; liveRoleQueries.length = 0; liveRoles = null; role = 'CARGADOR'; additionalRoles = []; subjectOnly = false; });
+
+  it.each([
+    ['REVISOR_GRANULAR', 'bloques'],
+    ['GESTOR_DOCUMENTAL_GRANULAR', 'documentos'],
+  ])('el rol DOCENTE puede coexistir con %s y ejercer su permiso específico', async (grantedRole, resource) => {
+    role = 'DOCENTE';
+    const base = '/pta/banco-docentes';
+    const other = `${base}/${suggestionId}/${resource}`;
+    await request(app.getHttpServer()).get(other).expect(403);
+    service.getById.mockClear();
+
+    additionalRoles = [grantedRole];
+    await request(app.getHttpServer()).get(other).expect(200);
+    expect(service.getById).not.toHaveBeenCalled();
+    await request(app.getHttpServer()).get(base).expect(403);
+    expect(service.list).not.toHaveBeenCalled();
+  });
 
   it('autoriza vista previa y carga histórica con permiso documental y comprueba por separado el permiso de publicación de foto', async () => {
     const base = `/pta/banco-docentes/${id}/carpeta-historica`;
@@ -609,12 +630,12 @@ describe('Separación de preparación y aprobación RUND por HTTP', () => {
       expect(service.list).not.toHaveBeenCalled();
     });
 
-    it('la revalidación solo se hace para el perfil de consulta: los demás perfiles no consultan user_roles', async () => {
+    it('consulta las asignaciones vigentes de todos los perfiles operativos', async () => {
       for (const assigned of ['RUND_CARGADOR', 'RUND_APROBADOR', 'CONSULTOR', 'GESTION_PROFESORAL']) {
         role = assigned;
         await request(app.getHttpServer()).get(base).expect(200);
       }
-      expect(liveRoleQueries).toHaveLength(0);
+      expect(liveRoleQueries).toEqual(Array.from({ length: 4 }, () => ['ACTOR_AUTENTICADO']));
     });
 
     it('el superusuario nunca queda limitado', async () => {

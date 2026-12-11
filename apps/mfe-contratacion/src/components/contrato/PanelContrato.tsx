@@ -644,9 +644,10 @@ export function PanelContrato({ procesoId, onCambio }: Props) {
             if (acto) {
               setDatos((previo) => ({
                 ...previo,
-                valor: String(acto.valor),
-                contratistaNombre: acto.contratista.nombre,
-                contratistaDocumento: acto.contratista.documento ?? '',
+                valor: acto.valor != null ? String(acto.valor) : previo.valor,
+                // Sin acto (Persona Natural, 165) el contratista se escribe aquí.
+                contratistaNombre: acto.contratista.nombre || previo.contratistaNombre,
+                contratistaDocumento: acto.contratista.documento ?? previo.contratistaDocumento,
                 contratistaTipo: acto.contratista.tipo ?? previo.contratistaTipo,
               }));
             }

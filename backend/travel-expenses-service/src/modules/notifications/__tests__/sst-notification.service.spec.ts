@@ -37,7 +37,7 @@ describe('RF-PAG-002 — Etapa 8: Notificar Automáticamente a SST (Bandeja In-A
     fechaInicio: new Date('2026-11-10T08:00:00Z'),
     fechaFin: new Date('2026-11-12T18:00:00Z'),
     objetoComision: 'Capacitación presencial en gestión pública territorial y formulación de proyectos',
-    estadoSolicitud: EstadoSolicitud.COMPROMETIDA,
+    estadoSolicitud: EstadoSolicitud.PAGADA,
     notificadoSst: false,
     montoViaticos: 950000,
   };
@@ -114,30 +114,39 @@ describe('RF-PAG-002 — Etapa 8: Notificar Automáticamente a SST (Bandeja In-A
   });
 
   describe('Criterio 1: Despacho automático a la bandeja in-app y correos de usuarios del rol SST', () => {
-    it('notifica a la bandeja in-app del rol SST, despacha correos a los usuarios del rol y marca notificado_sst como true', async () => {
+    it('notifica a la bandeja in-app del rol SST incluyendo el objeto de la comisión al procesar el desembolso (PAGADA), despacha correos y marca notificado_sst como true', async () => {
       await service.handleDisbursementReady({
         solicitudId: 'sol-001',
-        estadoNuevo: EstadoSolicitud.COMPROMETIDA,
+        estadoNuevo: EstadoSolicitud.PAGADA,
         usuarioId: 'user-001',
       });
 
-      // 1. In-App: Se notifica a la bandeja de notificaciones para los roles de SST
+      // 1. In-App: Se notifica a la bandeja de notificaciones para los roles de SST incluyendo nombre, destino, fechas y objeto
       expect(mockNotificationClient.notifyByRole).toHaveBeenCalledWith(
         'SST',
         expect.objectContaining({
           tipo_notificacion: 'NOTIFICACION_SST',
           titulo: expect.stringContaining('COM-2026-0150'),
+          mensaje: expect.stringContaining(
+            'Objeto de la comisión: Capacitación presencial en gestión pública territorial y formulación de proyectos',
+          ),
           icono: 'HeartPulse',
           categoria: 'VIATICOS',
         }),
       );
 
-      // 2. Correo: Se envían correos a los destinatarios (usuarios del rol + buzón institucional)
+      // 2. Correo: Se envían correos a los destinatarios (usuarios del rol + buzón institucional) con el objeto de la comisión
       expect(mockNotificationClient.sendEmail).toHaveBeenCalled();
       const sendEmailCalls = mockNotificationClient.sendEmail.mock.calls;
       const correosEnviados = sendEmailCalls.map((c: any) => c[0].to);
       expect(correosEnviados).toContain('lider.sst@esap.edu.co');
       expect(correosEnviados).toContain('sst@esap.edu.co');
+      expect(sendEmailCalls[0][0].html).toContain(
+        'Capacitación presencial en gestión pública territorial y formulación de proyectos',
+      );
+      expect(sendEmailCalls[0][0].text).toContain(
+        'Objeto de la comisión: Capacitación presencial en gestión pública territorial y formulación de proyectos',
+      );
 
       // 3. Base de Datos: Se marca notificado_sst como true
       expect(mockSolicitudRepo.update).toHaveBeenCalledWith('sol-001', {
@@ -153,6 +162,23 @@ describe('RF-PAG-002 — Etapa 8: Notificar Automáticamente a SST (Bandeja In-A
       );
     });
 
+    it('no dispara notificación a SST al comprometer (COMPROMETIDA) ni al obligar (OBLIGADA), esperando el desembolso (PAGADA) [EFDS-1306]', async () => {
+      await service.handleDisbursementReady({
+        solicitudId: 'sol-001',
+        estadoNuevo: EstadoSolicitud.COMPROMETIDA,
+        usuarioId: 'user-presupuesto',
+      });
+      await service.handleDisbursementReady({
+        solicitudId: 'sol-001',
+        estadoNuevo: EstadoSolicitud.OBLIGADA,
+        usuarioId: 'user-analista',
+      });
+
+      expect(mockNotificationClient.notifyByRole).not.toHaveBeenCalled();
+      expect(mockNotificationClient.sendEmail).not.toHaveBeenCalled();
+      expect(mockSolicitudRepo.update).not.toHaveBeenCalled();
+    });
+
     it('no duplica el despacho si la comisión ya fue notificada previamente y forzar=false', async () => {
       mockSolicitudRepo.findOne.mockResolvedValueOnce({
         ...mockSolicitud,
@@ -161,7 +187,7 @@ describe('RF-PAG-002 — Etapa 8: Notificar Automáticamente a SST (Bandeja In-A
 
       await service.handleDisbursementReady({
         solicitudId: 'sol-001',
-        estadoNuevo: EstadoSolicitud.OBLIGADA,
+        estadoNuevo: EstadoSolicitud.PAGADA,
       });
 
       // No debe despachar correos ni reescribir la BD

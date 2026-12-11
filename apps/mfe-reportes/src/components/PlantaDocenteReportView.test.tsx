@@ -127,6 +127,15 @@ describe('PlantaDocenteReportView — reporte de planta docente (REQ-RUND-F019)'
     expect(screen.getByText('Detalle (1 docente)')).toBeInTheDocument();
   });
 
+  it('permite generar y consultar el reporte en modo solo lectura sin ofrecer exportaciones', async () => {
+    mockGet(async (endpoint: string) => endpoint.endsWith('/stats') ? { data: STATS_SIN_FILTRO }
+      : { items: [], total: 0, pages: 1 });
+    render(<PlantaDocenteReportView canExport={false} />);
+    expect(await screen.findByText('Total docentes')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /generar reporte/i })).toBeInTheDocument();
+    for (const name of [/exportar/i, 'PDF', 'CSV']) expect(screen.queryByRole('button', { name })).toBeNull();
+  });
+
   it('muestra un error legible si el backend rechaza la consulta (p. ej. RBAC)', async () => {
     mockGet(async () => {
       throw new Error('Acceso denegado');

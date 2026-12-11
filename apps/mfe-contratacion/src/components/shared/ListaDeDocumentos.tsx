@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
+  CalendarClock,
   Check,
   ChevronDown,
   ClipboardCheck,
@@ -28,6 +30,7 @@ import {
 import { DocumentoVisible, VisorDocumento, sePuedeVer } from './VisorDocumento';
 import { useSoloLectura } from './SoloLectura';
 import { NombrePersona } from './NombrePersona';
+import { DescargarTodoZip } from './DescargarTodoZip';
 
 interface Props {
   procesoId: string;
@@ -139,18 +142,33 @@ export function ListaDeDocumentos({
     }
   };
 
-  const cargar = (doc: DocumentoDeLaActividad, archivo: File) =>
+  const cargar = (doc: DocumentoDeLaActividad, archivo: File, fechaExpedicion?: string) =>
     tras(
-      () => contratacionService.cargarDocumentoDeActividad(procesoId, numeral, archivo, doc.codigo),
+      () => contratacionService.cargarDocumentoDeActividad(procesoId, numeral, archivo, doc.codigo, fechaExpedicion),
       doc.codigo,
       'Documento cargado',
+    );
+
+  /** Un opcional que no hace falta, con su porqué (169). */
+  const marcarNoAplica = (doc: DocumentoDeLaActividad, justificacion: string) =>
+    tras(
+      () => contratacionService.marcarNoAplica(procesoId, numeral, doc.codigo, justificacion),
+      doc.codigo,
+      'Marcado «No aplica»',
+    );
+
+  const quitarNoAplica = (doc: DocumentoDeLaActividad) =>
+    tras(
+      () => contratacionService.quitarNoAplica(procesoId, numeral, doc.codigo),
+      doc.codigo,
+      'Se quitó el «No aplica»',
     );
 
   /**
    * Sustituir es anular la entrega vigente y cargar la nueva, en un solo gesto.
    * La anterior no se borra: el expediente la conserva como versión previa.
    */
-  const sustituir = (doc: DocumentoDeLaActividad, archivo: File) =>
+  const sustituir = (doc: DocumentoDeLaActividad, archivo: File, fechaExpedicion?: string) =>
     tras(
       async () => {
         if (doc.cargado) {
@@ -161,6 +179,7 @@ export function ListaDeDocumentos({
           numeral,
           archivo,
           doc.codigo,
+          fechaExpedicion,
         );
       },
       doc.codigo,
@@ -227,7 +246,13 @@ export function ListaDeDocumentos({
   const aEntregar = estado.documentos.filter((d) => !d.informativo);
   const deConsulta = estado.documentos.filter((d) => d.informativo);
   const obligatorios = aEntregar.filter((d) => d.obligatorio);
-  const faltan = estado.faltantes.length;
+  /**
+   * Lo que traba, por motivo (169). Sin motivo es un servicio anterior a la
+   * 169, que solo contaba obligatorios.
+   */
+  const faltan = estado.faltantes.filter((f) => !f.motivo || f.motivo === 'SIN_CARGAR').length;
+  const sinResolver = estado.faltantes.filter((f) => f.motivo === 'SIN_RESOLVER').length;
+  const vencidos = estado.faltantes.filter((f) => f.motivo === 'VENCIDO').length;
   /** Alguna fila sale de la lectura del procedimiento y no del formato oficial. */
   const haySupuestos = estado.documentos.some((d) => !d.confirmado);
   const explicacion =
@@ -254,6 +279,11 @@ export function ListaDeDocumentos({
           </div>
         </div>
 
+        <div className="flex items-center gap-2 shrink-0">
+        {/* Todo lo cargado, de una vez y por categoría (168, MEJ-014). */}
+        {(aEntregar.some((d) => d.cargado) || estado.adicionales.length > 0) && (
+          <DescargarTodoZip procesoId={procesoId} numeral={numeral} />
+        )}
         {obligatorios.length > 0 && (
           <span
             className={`text-[10.5px] font-bold rounded-md px-1.5 py-0.5 shrink-0 ${
@@ -265,6 +295,20 @@ export function ListaDeDocumentos({
               : `${faltan === 1 ? 'Falta' : 'Faltan'} ${faltan} de ${obligatorios.length} obligatorios`}
           </span>
         )}
+        {sinResolver > 0 && (
+          <span
+            className="text-[10.5px] font-bold rounded-md px-1.5 py-0.5 shrink-0 bg-amber-50 text-amber-700"
+            title="Cada opcional se carga o se marca «No aplica» con su justificación"
+          >
+            {sinResolver === 1 ? '1 opcional por resolver' : `${sinResolver} opcionales por resolver`}
+          </span>
+        )}
+        {vencidos > 0 && (
+          <span className="text-[10.5px] font-bold rounded-md px-1.5 py-0.5 shrink-0 bg-red-50 text-red-700">
+            {vencidos === 1 ? '1 vencido' : `${vencidos} vencidos`}
+          </span>
+        )}
+        </div>
       </div>
 
       {delRevisor.length > 0 && (
@@ -281,8 +325,10 @@ export function ListaDeDocumentos({
           puedeTocar={puedeTocar}
           sinPermiso={!estado.puedeCargar}
           motivo={motivo}
-          onCargar={(archivo) => cargar(doc, archivo)}
-          onSustituir={(archivo) => sustituir(doc, archivo)}
+          onCargar={(archivo, fecha) => cargar(doc, archivo, fecha)}
+          onSustituir={(archivo, fecha) => sustituir(doc, archivo, fecha)}
+          onNoAplica={(justificacion) => marcarNoAplica(doc, justificacion)}
+          onQuitarNoAplica={() => quitarNoAplica(doc)}
           onVer={setViendo}
         />
       ))}
@@ -427,6 +473,8 @@ export function FilaDocumento({
   motivo,
   onCargar,
   onSustituir,
+  onNoAplica,
+  onQuitarNoAplica,
   onVer,
 }: {
   documento: DocumentoDeLaActividad;
@@ -436,11 +484,23 @@ export function FilaDocumento({
   sinPermiso: boolean;
   /** Por qué no se puede cargar ahora, si es por la secuencia o el estado. */
   motivo: string | null;
-  onCargar: (archivo: File) => void;
-  onSustituir: (archivo: File) => void;
+  /** Con la fecha de expedición si el documento controla vigencia (169). */
+  onCargar: (archivo: File, fechaExpedicion?: string) => void;
+  onSustituir: (archivo: File, fechaExpedicion?: string) => void;
+  /** Marcar un opcional «No aplica» con su justificación (169); sin él, no se ofrece. */
+  onNoAplica?: (justificacion: string) => void;
+  onQuitarNoAplica?: () => void;
   onVer: (documento: DocumentoVisible) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  /** La fecha de expedición que se manda con el archivo (169). */
+  const [fecha, setFecha] = useState('');
+  const [justificando, setJustificando] = useState(false);
+  const [justificacion, setJustificacion] = useState('');
+  const exigeFecha = !!documento.vigencia;
+  const hoy = new Date().toLocaleDateString('en-CA');
+  const noAplica = documento.noAplica ?? null;
+  const vencido = !!documento.cargado?.vencido;
   /** El selector de archivo sirve a los dos gestos; esto dice cuál lo abrió. */
   const gesto = useRef<'cargar' | 'sustituir'>('cargar');
   const cargado = documento.cargado;
@@ -453,7 +513,13 @@ export function FilaDocumento({
   return (
     <div
       className={`rounded-lg border px-3.5 py-3 ${
-        cargado ? 'border-emerald-200 bg-emerald-50' : 'border-gray-200 bg-white'
+        vencido
+          ? 'border-red-200 bg-red-50'
+          : cargado
+            ? 'border-emerald-200 bg-emerald-50'
+            : noAplica
+              ? 'border-slate-200 bg-slate-50'
+              : 'border-gray-200 bg-white'
       }`}
     >
       <div className="flex items-start gap-2.5">
@@ -488,10 +554,16 @@ export function FilaDocumento({
             </span>
             <span
               className={`text-[10.5px] font-bold rounded-md px-1.5 py-0.5 ${
-                cargado ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-50 text-slate-500'
+                vencido
+                  ? 'bg-red-100 text-red-700'
+                  : cargado
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : noAplica
+                      ? 'bg-slate-200 text-slate-700'
+                      : 'bg-slate-50 text-slate-500'
               }`}
             >
-              {cargado ? 'Cargado' : 'Pendiente'}
+              {vencido ? 'Vencido' : cargado ? 'Cargado' : noAplica ? 'No aplica' : 'Pendiente'}
             </span>
           </div>
 
@@ -525,11 +597,34 @@ export function FilaDocumento({
               </p>
             ))}
 
+          {documento.vigencia && (
+            <p className="text-[11px] text-slate-600 m-0 mt-1 flex items-center gap-1">
+              <CalendarClock className="w-3 h-3" aria-hidden="true" />
+              Vale {documento.vigencia.dias} días {documento.vigencia.tipo === 'HABILES' ? 'hábiles' : 'calendario'} desde su
+              expedición.
+            </p>
+          )}
+
           {cargado && (
             <p className="text-[11.5px] text-emerald-900 m-0 mt-1 leading-relaxed break-words">
               {cargado.nombre}
               {cargado.subidoPor ? <> · <NombrePersona correo={cargado.subidoPor} /></> : null}
               {` · ${new Date(cargado.cargadoAt).toLocaleDateString('es-CO')}`}
+            </p>
+          )}
+
+          {cargado?.fechaExpedicion && (
+            <p className={`text-[11px] m-0 mt-0.5 ${vencido ? 'text-red-700 font-bold' : 'text-slate-600'}`}>
+              Expedido el {cargado.fechaExpedicion}
+              {cargado.venceEl ? (vencido ? ` · venció el ${cargado.venceEl}: reemplázalo por uno vigente` : ` · vigente hasta el ${cargado.venceEl}`) : ''}
+            </p>
+          )}
+
+          {noAplica && !cargado && (
+            <p className="text-[11.5px] text-slate-700 m-0 mt-1 leading-relaxed break-words">
+              <span className="font-bold">No aplica:</span> {noAplica.justificacion}
+              {noAplica.marcadoPor ? <> · <NombrePersona correo={noAplica.marcadoPor} /></> : null}
+              {` · ${new Date(noAplica.marcadoAt).toLocaleDateString('es-CO')}`}
             </p>
           )}
         </div>
@@ -577,8 +672,9 @@ export function FilaDocumento({
           const archivo = e.target.files?.[0];
           e.target.value = '';
           if (!archivo) return;
-          if (gesto.current === 'sustituir') onSustituir(archivo);
-          else onCargar(archivo);
+          const conFecha = exigeFecha ? fecha : undefined;
+          if (gesto.current === 'sustituir') onSustituir(archivo, conFecha);
+          else onCargar(archivo, conFecha);
         }}
       />
 
@@ -589,11 +685,26 @@ export function FilaDocumento({
       {/* Sin permiso no se pinta ningún botón: ofrecerle «Cargar» a quien solo
           aprueba sería ofrecerle algo que el servicio va a rechazarle. */}
       {puedeTocar ? (
-        <div className="mt-2.5 flex flex-wrap gap-2">
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          {/* Con vigencia, primero la fecha: el servidor no acepta uno vencido (169). */}
+          {exigeFecha && (
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+              Fecha de expedición
+              <input
+                type="date"
+                aria-label="Fecha de expedición"
+                max={hoy}
+                value={fecha}
+                onChange={(e) => setFecha(e.target.value)}
+                className="rounded-md border border-gray-300 bg-white px-2 py-1 text-[11px] font-normal text-slate-800"
+              />
+            </label>
+          )}
           {cargado ? (
             <button
               type="button"
-              disabled={ocupada}
+              disabled={ocupada || (exigeFecha && !fecha)}
+              title={exigeFecha && !fecha ? 'Indica primero la fecha de expedición' : undefined}
               onClick={() => elegir('sustituir')}
               className={`${boton} border border-amber-300 bg-white text-amber-700 hover:bg-amber-50`}
             >
@@ -603,7 +714,8 @@ export function FilaDocumento({
           ) : (
             <button
               type="button"
-              disabled={ocupada}
+              disabled={ocupada || (exigeFecha && !fecha)}
+              title={exigeFecha && !fecha ? 'Indica primero la fecha de expedición' : undefined}
               onClick={() => elegir('cargar')}
               className={`${boton} bg-[#003DA5] text-white hover:bg-[#002e7d]`}
             >
@@ -611,12 +723,76 @@ export function FilaDocumento({
               {ocupada ? 'Cargando…' : 'Cargar documento'}
             </button>
           )}
+          {/* Un opcional se carga o se dice por qué no hace falta (169). */}
+          {!cargado && !documento.obligatorio && onNoAplica && !noAplica && !justificando && (
+            <button
+              type="button"
+              disabled={ocupada}
+              onClick={() => setJustificando(true)}
+              className={`${boton} border border-gray-300 bg-white text-slate-700 hover:bg-slate-50`}
+            >
+              <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+              No aplica
+            </button>
+          )}
+          {!cargado && noAplica && onQuitarNoAplica && (
+            <button
+              type="button"
+              disabled={ocupada}
+              onClick={onQuitarNoAplica}
+              className={`${boton} border border-gray-300 bg-white text-slate-700 hover:bg-slate-50`}
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              Quitar «No aplica»
+            </button>
+          )}
         </div>
-      ) : !cargado ? (
+      ) : null}
+
+      {puedeTocar && justificando && !cargado && !noAplica && onNoAplica ? (
+        <div className="mt-2 space-y-1.5">
+          <textarea
+            aria-label="Por qué no aplica"
+            placeholder="Por qué este documento no hace falta en este proceso (queda en el expediente)"
+            value={justificacion}
+            onChange={(e) => setJustificacion(e.target.value)}
+            rows={2}
+            className="w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-[12px] text-slate-800"
+          />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={ocupada || justificacion.trim().length < 10}
+              title={justificacion.trim().length < 10 ? 'Escribe al menos 10 caracteres' : undefined}
+              onClick={() => {
+                onNoAplica(justificacion.trim());
+                setJustificando(false);
+                setJustificacion('');
+              }}
+              className={`${boton} bg-[#003DA5] text-white hover:bg-[#002e7d]`}
+            >
+              <Check className="w-3.5 h-3.5" aria-hidden="true" />
+              Guardar «No aplica»
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setJustificando(false);
+                setJustificacion('');
+              }}
+              className={`${boton} border border-gray-300 bg-white text-slate-700 hover:bg-slate-50`}
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {!puedeTocar && !cargado && !noAplica && (
         <p className="text-[11px] text-slate-500 m-0 mt-2">
           {motivo ? `${motivo}.` : sinPermiso ? 'El gestor aún no ha cargado este documento.' : null}
         </p>
-      ) : null}
+      )}
     </div>
   );
 }

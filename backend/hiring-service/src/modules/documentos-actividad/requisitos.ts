@@ -1,6 +1,7 @@
 import { EntityManager } from 'typeorm';
 
 import { HiringAccess } from '../../auth/hiring-access';
+import { aFecha, aYMD, sumarDiasHabiles } from '../publicacion/dias-habiles';
 
 /**
  * Las reglas del catálogo de documentos requeridos que no necesitan base de
@@ -56,6 +57,98 @@ export function obligatoriosPendientes<T extends RequisitoExigible>(
 ): T[] {
   const hay = new Set(entregados);
   return requeridos.filter((r) => r.obligatorio && !hay.has(r.codigo));
+}
+
+/** Lo que un requisito necesita para calcular su vigencia (169). */
+export interface VigenciaDeRequisito {
+  controlaVigencia?: boolean;
+  vigenciaDias?: number | null;
+  vigenciaTipoDias?: 'HABILES' | 'CALENDARIO' | null;
+}
+
+/**
+ * Hasta qué día vale un documento expedido el `expedicion` (169), incluido.
+ *
+ * Los días se cuentan desde el siguiente a la expedición, como cualquier
+ * término: uno de 30 días calendario expedido el 1 de marzo vale hasta el 31.
+ * En hábiles se saltan fines de semana y festivos del calendario de la
+ * entidad. Null si el requisito no controla vigencia.
+ */
+export function venceEl(
+  requisito: VigenciaDeRequisito,
+  expedicion: string,
+  festivos: ReadonlySet<string>,
+): string | null {
+  if (!requisito.controlaVigencia || !requisito.vigenciaDias) return null;
+  if (requisito.vigenciaTipoDias === 'HABILES') {
+    return sumarDiasHabiles(expedicion, requisito.vigenciaDias, festivos);
+  }
+  const fecha = aFecha(expedicion);
+  fecha.setUTCDate(fecha.getUTCDate() + requisito.vigenciaDias);
+  return aYMD(fecha);
+}
+
+/** Por qué un documento de la lista no deja avanzar la actividad (169). */
+export type MotivoPendiente = 'SIN_CARGAR' | 'VENCIDO' | 'SIN_RESOLVER';
+
+/** Lo entregado de un requisito, con su fecha de expedición si la tiene. */
+export interface EntregaVigente {
+  codigo: string;
+  fechaExpedicion?: string | null;
+}
+
+/** Lo mínimo de un requisito para saber si traba la actividad. */
+export interface RequisitoPorResolver extends RequisitoExigible, VigenciaDeRequisito {
+  informativo?: boolean;
+}
+
+/**
+ * Lo que traba la actividad: cada documento de la lista que no está resuelto
+ * (169, MEJ-015 del lote QA #6).
+ *
+ * - Un obligatorio sin cargar.
+ * - Cualquiera cargado pero vencido: su fecha de expedición más la vigencia ya
+ *   pasó. Hay que sustituirlo por uno al día.
+ * - Un opcional ni cargado ni marcado «No aplica». Antes lo opcional nunca
+ *   faltaba; desde la 169 se carga o se justifica por qué no hace falta.
+ *
+ * Los de consulta nunca traban: se descargan, no se cargan.
+ */
+export function pendientesDeLaLista<T extends RequisitoPorResolver>(
+  requeridos: T[],
+  entregas: EntregaVigente[],
+  noAplica: string[],
+  hoy: string,
+  festivos: ReadonlySet<string>,
+): { requisito: T; motivo: MotivoPendiente; vencio?: string }[] {
+  const porCodigo = new Map(entregas.map((e) => [e.codigo, e]));
+  const justificados = new Set(noAplica);
+  const pendientes: { requisito: T; motivo: MotivoPendiente; vencio?: string }[] = [];
+
+  for (const r of requeridos) {
+    if (r.informativo) continue;
+    const entrega = porCodigo.get(r.codigo);
+    if (entrega) {
+      const vence = entrega.fechaExpedicion ? venceEl(r, entrega.fechaExpedicion, festivos) : null;
+      if (vence && vence < hoy) pendientes.push({ requisito: r, motivo: 'VENCIDO', vencio: vence });
+      continue;
+    }
+    if (r.obligatorio) pendientes.push({ requisito: r, motivo: 'SIN_CARGAR' });
+    else if (!justificados.has(r.codigo)) pendientes.push({ requisito: r, motivo: 'SIN_RESOLVER' });
+  }
+  return pendientes;
+}
+
+/** Cómo se nombra un pendiente en los mensajes: «Antecedentes (vencido el 2026-12-01)». */
+export function nombreDelPendiente(nombre: string, motivo: MotivoPendiente, vencio?: string): string {
+  if (motivo === 'VENCIDO') return `${nombre} (vencido el ${vencio})`;
+  if (motivo === 'SIN_RESOLVER') return `${nombre} (cárgalo o márcalo «No aplica»)`;
+  return nombre;
+}
+
+/** Hoy en Bogotá, `YYYY-MM-DD`: la vigencia se mide en días de la entidad. */
+export function hoyEnBogota(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
 }
 
 /** Estados en que la actividad ya no se mueve: su lista queda como se cerró. */
