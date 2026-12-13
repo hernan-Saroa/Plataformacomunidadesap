@@ -1315,6 +1315,30 @@ export function ExpedienteAuditoriaCompleto({
   const [filtroDocumentos, setFiltroDocumentos] = useState<string>('todos');
   const wasOpenRef = useRef(false);
 
+  // El historial se vuelve a pedir al abrir la pestaña: lo que se hizo en las otras pestañas
+  // (por ejemplo, cargar el informe final o el ejecutivo) aparece sin cerrar el expediente
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'historial' || !auditoriaId) return;
+    let vigente = true;
+    controlInternoService
+      .getHistorialAuditoria(auditoriaId)
+      .then((datos) => {
+        if (vigente && Array.isArray(datos)) setHistorial(mapearHistorialBackend(datos));
+      })
+      .catch(() => {});
+    return () => {
+      vigente = false;
+    };
+  }, [isOpen, activeTab, auditoriaId]);
+
+  // Igual con la Documentación: los informes subidos desde Comunicación o Seguimiento aparecen
+  // al abrir la pestaña
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'documentacion' || !auditoriaId) return;
+    void recargarDocumentos();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, activeTab, auditoriaId]);
+
   // Solo aplicar tab automático al ABRIR el modal; no sobrescribir cuando el usuario ya eligió una pestaña
   useEffect(() => {
     const justOpened = isOpen && !wasOpenRef.current;

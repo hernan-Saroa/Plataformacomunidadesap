@@ -9,6 +9,10 @@
  * El final usa la misma plantilla y los mismos datos que el preliminar, y agrega lo que
  * pasó en la etapa de controversia: en cada hallazgo la respuesta del área auditada y la
  * decisión del auditor, y en el resumen si el hallazgo se ratifica o se levanta.
+ *
+ * El ejecutivo (EFDS-2521) también usa la misma plantilla, con los hallazgos definitivos, las
+ * observaciones finales y el plazo del plan, y sin nombres de personas: responsables, equipo
+ * auditor y firmas van solo por cargo o dependencia.
  */
 import plantillaEmFo003 from '@/assets/plantillas/EM-FO-003-v03-informe-auditoria.docx?url';
 import controlInternoService from '../../../../services/api/controlInternoService';
@@ -18,7 +22,10 @@ import { esAuditoriaTerritorial, nombreDireccionTerritorial } from './unidadAudi
 import { tituloConUnidades, unidadesParaExportar } from '../utils/unidadesAuditables';
 import { nombreSoporteLegible } from '../utils/nombreSoporte';
 
-export type TipoInformeWord = 'preliminar' | 'final';
+export type TipoInformeWord = 'preliminar' | 'final' | 'ejecutivo';
+
+const OCI = 'Oficina de Control Interno';
+const JEFE_OCI = 'Jefe de la Oficina de Control Interno';
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
@@ -103,6 +110,13 @@ const normalizar = (s: unknown) =>
 
 const textoLimpio = (s: unknown) => String(s ?? '').trim();
 
+/** Equipo auditor del informe ejecutivo: solo roles, con cuántos hay de cada uno. */
+function rolesSinNombres(roles: string[]): string[] {
+  const conteo = new Map<string, number>();
+  roles.filter(Boolean).forEach((r) => conteo.set(r, (conteo.get(r) ?? 0) + 1));
+  return [...conteo].map(([rol, n]) => `${rol}${n > 1 ? ` (${n})` : ''} – ${OCI}`);
+}
+
 /** Nivel del proceso según el tipo del proceso auditable (Configuración → Procesos). */
 const NIVELES: Record<string, { rotulo: string; casilla?: 'xEstrategico' | 'xMisional' | 'xApoyo' | 'xEvaluacion' }> = {
   estrategico: { rotulo: 'estratégico', casilla: 'xEstrategico' },
@@ -131,10 +145,12 @@ export interface FuentesInformePreliminar {
   /** Lo que resuelve el backend: jefe de la OCI y nivel del proceso auditado */
   datosOficina?: { jefeOci?: string | null; nivelProceso?: string | null } | null;
   hoy?: Date;
-  /** Preliminar (por omisión) o final */
+  /** Preliminar (por omisión), final o ejecutivo */
   tipo?: TipoInformeWord;
-  /** Días calendario para presentar el plan de mejoramiento (solo el final; por omisión 30) */
+  /** Días calendario para presentar el plan de mejoramiento (final y ejecutivo; por omisión 30) */
   plazoDias?: number;
+  /** Observaciones finales / conclusiones que escribe la OCI para el informe ejecutivo */
+  observacionesFinales?: string;
 }
 
 /** Plazo para presentar el plan de mejoramiento: 30 días calendario salvo que la OCI fije otro. */
@@ -150,7 +166,9 @@ export function plazoPlanValido(valor: unknown): number {
 
 /** Arma los datos del formato a partir de lo registrado en la auditoría. */
 export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlantilla {
-  const esFinal = f.tipo === 'final';
+  const esEjecutivo = f.tipo === 'ejecutivo';
+  // El ejecutivo lleva el resultado de la controversia igual que el final
+  const esFinal = f.tipo === 'final' || esEjecutivo;
   const a = f.auditoria || {};
   const territorial = esAuditoriaTerritorial(a.territorial);
   const nombreTerritorial = territorial ? nombreDireccionTerritorial(a.territorial) : '';
@@ -167,9 +185,12 @@ export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlanti
 
   const responsableNombre = textoLimpio(a.responsableAreaNombre);
   const responsableCargo = textoLimpio(a.responsableAreaCargo);
-  const responsables = responsableNombre
-    ? [responsableNombre, responsableCargo].filter(Boolean).join(' – ')
-    : MARCA_AUDITOR;
+  // El ejecutivo no lleva nombres: el responsable va por su cargo o por el proceso que lidera
+  const responsables = esEjecutivo
+    ? responsableCargo || (proceso ? `Líder del proceso ${proceso}` : 'Líder del proceso auditado')
+    : responsableNombre
+      ? [responsableNombre, responsableCargo].filter(Boolean).join(' – ')
+      : MARCA_AUDITOR;
 
   const ejecucion = rangoLargo(leerFecha(a.fechaInicioEjecucion), leerFecha(a.fechaFinEjecucion), ' – ');
   const lugar = territorial ? nombreTerritorial : 'Bogotá D.C.';
@@ -189,7 +210,9 @@ export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlanti
       rol: textoLimpio(e?.rol) || 'Auditor',
     }))
     .filter((e: { nombre: string }) => e.nombre && normalizar(e.nombre) !== normalizar(lider));
-  const lineasEquipo = [...(lider ? [`${lider} – ${rolLider}`] : []), ...equipo.map((e: { nombre: string; rol: string }) => `${e.nombre} – ${e.rol}`)];
+  const lineasEquipo = esEjecutivo
+    ? rolesSinNombres([...(lider ? [rolLider] : []), ...equipo.map((e: { rol: string }) => e.rol)])
+    : [...(lider ? [`${lider} – ${rolLider}`] : []), ...equipo.map((e: { nombre: string; rol: string }) => `${e.nombre} – ${e.rol}`)];
   const conSaltoInicial = (lineas: string[]) => (lineas.length > 1 ? `\n${lineas.join('\n')}` : lineas.join(''));
 
   const objetivos = (Array.isArray(a.objetivos) ? a.objetivos : [])
@@ -208,9 +231,10 @@ export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlanti
   };
 
   // Hallazgos en el orden en que se registraron. El preliminar deja por fuera los retirados;
-  // el final los muestra con la decisión del auditor y "Levanta" en el resumen.
+  // el final los muestra con la decisión del auditor y "Levanta" en el resumen. El ejecutivo
+  // solo trae los definitivos (sin los retirados), con la decisión del auditor.
   const hallazgos = (f.hallazgos || [])
-    .filter((h) => esFinal || normalizar(h?.estado) !== 'retirado')
+    .filter((h) => (f.tipo === 'final' ? true : normalizar(h?.estado) !== 'retirado'))
     .sort((x, y) => String(x.createdAt ?? '').localeCompare(String(y.createdAt ?? '')))
     .map((h, i) => {
       const descripcion = textoLimpio(h.descripcion);
@@ -241,13 +265,15 @@ export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlanti
 
   const jefeOci = textoLimpio(f.datosOficina?.jefeOci);
   const hoy = f.hoy ?? new Date();
-  const conclusiones = textoLimpio(a.conclusiones);
+  const conclusiones = (esEjecutivo && textoLimpio(f.observacionesFinales)) || textoLimpio(a.conclusiones);
   const lista = (v: unknown) => (Array.isArray(v) ? v.map(textoLimpio).filter(Boolean) : []);
 
   return {
-    tipoInforme: esFinal
-      ? 'Informe final de auditoría de evaluación y seguimiento.'
-      : 'Informe preliminar de auditoría de evaluación y seguimiento.',
+    tipoInforme: esEjecutivo
+      ? 'Informe ejecutivo de auditoría de evaluación y seguimiento.'
+      : esFinal
+        ? 'Informe final de auditoría de evaluación y seguimiento.'
+        : 'Informe preliminar de auditoría de evaluación y seguimiento.',
     tituloAuditoria: tituloAuditoria || MARCA_AUDITOR,
     responsables,
     lugarFecha,
@@ -294,16 +320,30 @@ export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlanti
         'Las conclusiones de auditoría deben dar respuesta de manera estricta al objetivo, alcance y posible materialización de riesgos de la auditoría y deben estar respaldadas en los hallazgos de auditoría.',
       ),
     fechaFirma: fechaLarga({ dia: hoy.getDate(), mes: hoy.getMonth() + 1, anio: hoy.getFullYear() }).replace(/^0/, ''),
-    jefeOci: jefeOci || '(nombre y firma)',
-    elaboro: equipo.length ? equipo.map((e: { nombre: string }) => e.nombre).join(', ') : lider,
-    reviso: lider,
-    aprobo: jefeOci,
+    // El ejecutivo deja la línea de la firma sin nombre; debajo el formato ya dice el cargo
+    jefeOci: esEjecutivo ? '' : jefeOci || '(nombre y firma)',
+    elaboro: esEjecutivo
+      ? `Equipo auditor de la ${OCI}`
+      : equipo.length ? equipo.map((e: { nombre: string }) => e.nombre).join(', ') : lider,
+    reviso: esEjecutivo ? rolLider : lider,
+    aprobo: esEjecutivo ? JEFE_OCI : jefeOci,
   };
 }
 
 /** Consulta lo registrado en la auditoría y devuelve el informe preliminar en Word. */
 export function generarInformePreliminarWord(auditoriaId: string): Promise<{ blob: Blob; nombreArchivo: string }> {
   return generarInformeWord(auditoriaId, 'preliminar');
+}
+
+/**
+ * El informe ejecutivo en Word (EFDS-2521): el mismo formato, con los hallazgos definitivos, la
+ * decisión del auditor, el plazo del plan y las observaciones finales, sin nombres de personas.
+ */
+export function generarInformeEjecutivoWord(
+  auditoriaId: string,
+  opciones: { plazoDias?: number; observacionesFinales?: string } = {},
+): Promise<{ blob: Blob; nombreArchivo: string }> {
+  return generarInformeWord(auditoriaId, 'ejecutivo', opciones.plazoDias, opciones.observacionesFinales);
 }
 
 /** El informe final en Word: el mismo formato, con el resultado de la controversia y el plazo del plan. */
@@ -318,6 +358,7 @@ async function generarInformeWord(
   auditoriaId: string,
   tipo: TipoInformeWord,
   plazoDias?: number,
+  observacionesFinales?: string,
 ): Promise<{ blob: Blob; nombreArchivo: string }> {
   const [auditoria, hallazgos, reunionApertura, reunionCierre, datosOficina, plantilla] = await Promise.all([
     controlInternoService.getAuditoriaById(auditoriaId),
@@ -339,8 +380,10 @@ async function generarInformeWord(
     datosOficina,
     tipo,
     plazoDias,
+    observacionesFinales,
   });
   const blob = await rellenarPlantillaWord(plantilla, datos);
   const codigo = textoLimpio(auditoria?.codigo) || auditoriaId;
-  return { blob, nombreArchivo: `Informe_${tipo === 'final' ? 'Final' : 'Preliminar'}_${codigo}.docx` };
+  const rotulo = { preliminar: 'Preliminar', final: 'Final', ejecutivo: 'Ejecutivo' }[tipo];
+  return { blob, nombreArchivo: `Informe_${rotulo}_${codigo}.docx` };
 }

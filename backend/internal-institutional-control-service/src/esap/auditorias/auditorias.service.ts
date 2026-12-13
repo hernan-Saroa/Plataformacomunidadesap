@@ -4711,6 +4711,69 @@ export class AuditoriasService {
     }
   }
 
+  /**
+   * Deja un evento de los informes de la auditoría en el historial (EFDS-2518, EFDS-2521).
+   * Si no se puede guardar no detiene la operación.
+   */
+  async registrarEventoInforme(
+    auditoriaId: string,
+    datos: {
+      tipoEvento: TipoEvento;
+      accion: string;
+      descripcion: string;
+      usuarioId?: string | null;
+      nombreUsuario?: string | null;
+      userEmail?: string | null;
+      documentoAdjunto?: string;
+    },
+  ): Promise<void> {
+    try {
+      const { fecha, hora } = getFechaHoraColombia();
+      const historial = new HistorialAuditoria();
+      historial.auditoriaId = auditoriaId;
+      historial.tipoEvento = datos.tipoEvento;
+      historial.fecha = fecha;
+      historial.hora = hora;
+      historial.usuarioId = datos.usuarioId && this.isValidUUID(String(datos.usuarioId)) ? String(datos.usuarioId) : null;
+      historial.nombreUsuario = datos.nombreUsuario ?? null;
+      historial.userEmail = datos.userEmail ?? null;
+      historial.accion = datos.accion;
+      historial.descripcion = datos.descripcion;
+      if (datos.documentoAdjunto) historial.documentoAdjunto = datos.documentoAdjunto.slice(0, 500);
+      historial.cambios = [];
+      await this.historialRepository.save(historial);
+    } catch (err: any) {
+      console.error(`[AuditoriasService] No se pudo registrar "${datos.accion}" en el historial:`, err?.message);
+    }
+  }
+
+  /**
+   * Avisa que el Jefe OCI aprobó el Informe Ejecutivo, con el archivo adjunto, a los Jefes OCIG
+   * y a los roles configurados en el evento EVT-AUD-INF-EJECUTIVO (EFDS-2521). El aviso no
+   * lleva nombres de personas. Devuelve cuántos destinatarios se notificaron.
+   */
+  async notificarInformeEjecutivoAprobado(
+    auditoriaId: string,
+    adjuntos: AdjuntoCorreo[],
+  ): Promise<{ total: number; exitosos: number }> {
+    const auditoria = await this.auditoriaRepository.findOne({ where: { id: auditoriaId } });
+    if (!auditoria) return { total: 0, exitosos: 0 };
+    const jefes = await this.notificacionesService.obtenerJefesOcig();
+    return this.notificacionesService.dispararEvento('EVT-AUD-INF-EJECUTIVO', {
+      auditoriaId: auditoria.id,
+      auditoriaCodigo: auditoria.codigo,
+      auditoriaNombre: auditoria.nombre,
+      usuariosIds: jefes,
+      tituloCustom: `Informe ejecutivo aprobado — ${auditoria.codigo}`,
+      mensajeCustom:
+        `El Jefe de la Oficina de Control Interno aprobó el Informe Ejecutivo de la auditoría ` +
+        `"${auditoria.nombre}" (${auditoria.codigo}). El informe va adjunto y quedó en los documentos de la auditoría.`,
+      metadata: { auditoriaCodigo: auditoria.codigo, informeEjecutivo: adjuntos.map((a) => a.filename) },
+      url_accion: `/control-interno/auditorias/${auditoria.id}`,
+      adjuntos,
+    });
+  }
+
   /** Deja en el historial de la auditoría la carga del informe final y su notificación (EFDS-2518). */
   async registrarInformeFinalEnHistorial(
     auditoriaId: string,
@@ -4724,27 +4787,18 @@ export class AuditoriasService {
       areaNotificada: boolean;
     },
   ): Promise<void> {
-    try {
-      const { fecha, hora } = getFechaHoraColombia();
-      const historial = new HistorialAuditoria();
-      historial.auditoriaId = auditoriaId;
-      historial.tipoEvento = TipoEvento.DOCUMENTO;
-      historial.fecha = fecha;
-      historial.hora = hora;
-      historial.usuarioId = datos.usuarioId && this.isValidUUID(String(datos.usuarioId)) ? String(datos.usuarioId) : null;
-      historial.nombreUsuario = datos.nombreUsuario ?? null;
-      historial.userEmail = datos.userEmail ?? null;
-      historial.accion = 'Informe final cargado';
-      historial.descripcion = datos.areaNotificada
+    await this.registrarEventoInforme(auditoriaId, {
+      tipoEvento: TipoEvento.DOCUMENTO,
+      accion: 'Informe final cargado',
+      descripcion: datos.areaNotificada
         ? `Se cargó el informe final "${datos.nombreArchivo}" y se notificó al área auditada. ` +
           `Plazo para presentar el plan de mejoramiento: ${datos.dias} días calendario, hasta el ${datos.fechaLimite}.`
-        : `Se cargó el informe final "${datos.nombreArchivo}", pero el área auditada no fue notificada (sin responsable del área registrado).`;
-      historial.documentoAdjunto = datos.nombreArchivo.slice(0, 500);
-      historial.cambios = [];
-      await this.historialRepository.save(historial);
-    } catch (err: any) {
-      console.error('[AuditoriasService] No se pudo registrar el informe final en el historial:', err?.message);
-    }
+        : `Se cargó el informe final "${datos.nombreArchivo}", pero el área auditada no fue notificada (sin responsable del área registrado).`,
+      usuarioId: datos.usuarioId,
+      nombreUsuario: datos.nombreUsuario,
+      userEmail: datos.userEmail,
+      documentoAdjunto: datos.nombreArchivo,
+    });
   }
 
   private async crearNotificacionesAuditoriaCreada(auditoria: Auditoria): Promise<void> {

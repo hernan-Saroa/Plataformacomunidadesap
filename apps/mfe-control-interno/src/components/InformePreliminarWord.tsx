@@ -24,7 +24,7 @@ export const ModalVistaInformeWord: React.FC<{
   nombreArchivo: string;
   onDescargar: () => void;
   onClose: () => void;
-  tipo?: 'preliminar' | 'final';
+  tipo?: 'preliminar' | 'final' | 'ejecutivo';
 }> = ({ blob, nombreArchivo, onDescargar, onClose, tipo = 'preliminar' }) => {
   // Ref con estado: el contenido del diálogo se monta después del primer efecto
   const [contenedor, setContenedor] = useState<HTMLDivElement | null>(null);
@@ -65,7 +65,8 @@ export const ModalVistaInformeWord: React.FC<{
               Vista previa — Informe {tipo} (EM-FO-003)
             </DialogTitle>
             <p className="text-sm text-gray-600 m-0">
-              Borrador para completar en Word. Lo resaltado en amarillo lo diligencia el auditor. Aún no se ha notificado al área auditada.
+              Borrador para completar en Word. Lo resaltado en amarillo lo diligencia el auditor.{' '}
+              {tipo === 'ejecutivo' ? 'Aún no está aprobado ni se ha notificado.' : 'Aún no se ha notificado al área auditada.'}
             </p>
           </DialogHeader>
           <Button size="sm" className="bg-[#003DA5] hover:bg-[#002D7A] text-white font-medium" onClick={onDescargar} title={nombreArchivo}>
@@ -102,7 +103,7 @@ export const ModalConfirmarNotificacionInforme: React.FC<{
   enviando: boolean;
   onConfirmar: () => void;
   onClose: () => void;
-  tipo?: 'preliminar' | 'final';
+  tipo?: 'preliminar' | 'final' | 'ejecutivo';
   /** Días calendario para presentar el plan de mejoramiento (solo el final) */
   plazoDias?: number;
 }> = ({ archivo, responsable, enviando, onConfirmar, onClose, tipo = 'preliminar', plazoDias = 30 }) => (
@@ -111,7 +112,7 @@ export const ModalConfirmarNotificacionInforme: React.FC<{
       <DialogHeader>
         <DialogTitle className="text-lg font-bold flex items-center gap-2 text-gray-900">
           <Send className="w-5 h-5 text-green-600" />
-          Notificar el informe {tipo}
+          {tipo === 'ejecutivo' ? 'Aprobar y notificar el informe ejecutivo' : `Notificar el informe ${tipo}`}
         </DialogTitle>
       </DialogHeader>
       <div className="space-y-3 text-sm text-gray-700">
@@ -121,10 +122,21 @@ export const ModalConfirmarNotificacionInforme: React.FC<{
         </div>
         <p>Al confirmar:</p>
         <ul className="list-disc list-inside space-y-1">
+          {tipo === 'ejecutivo' ? (
+            <>
+              <li>Queda registrada la aprobación del Jefe de la Oficina de Control Interno.</li>
+              <li>
+                Se notifica, con este archivo adjunto, a los Jefes OCIG y a los destinatarios configurados en Notificaciones
+                («Informe ejecutivo aprobado»).
+              </li>
+              <li>El informe queda en la Documentación y la carga y la aprobación, en el historial de la auditoría.</li>
+            </>
+          ) : (
           <li>
             Se notifica al área auditada{responsable ? ` (${responsable})` : ''} por el portal y por correo, con este archivo adjunto.
           </li>
-          {tipo === 'final' ? (
+          )}
+          {tipo === 'ejecutivo' ? null : tipo === 'final' ? (
             <>
               <li>El informe queda guardado en los documentos de la auditoría.</li>
               <li>Empiezan a correr los {plazoDias} días calendario para que el área presente el plan de mejoramiento.</li>
@@ -145,7 +157,7 @@ export const ModalConfirmarNotificacionInforme: React.FC<{
         </Button>
         <Button size="sm" onClick={onConfirmar} disabled={enviando} className="font-medium bg-green-600 hover:bg-green-700 text-white">
           <Send className="w-4 h-4 mr-2" />
-          {enviando ? 'Notificando...' : 'Notificar al área auditada'}
+          {enviando ? 'Notificando...' : tipo === 'ejecutivo' ? 'Aprobar como Jefe OCI y notificar' : 'Notificar al área auditada'}
         </Button>
       </div>
     </DialogContent>

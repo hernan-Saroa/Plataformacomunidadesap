@@ -883,8 +883,22 @@ class ControlInternoService {
     return client.upload<any>(`/auditorias/${auditoriaId}/informe-final/generar`, formData);
   }
 
-  async generarInformeEjecutivo(auditoriaId: string) {
-    return client.post<any>(`/auditorias/${auditoriaId}/informe-ejecutivo/generar`, {});
+  /**
+   * Sube el Informe Ejecutivo terminado (Word o PDF, formato EM-FO-003), registra la aprobación
+   * del Jefe OCI y notifica con el archivo adjunto (EFDS-2521). Requiere el permiso de aprobar.
+   */
+  async generarInformeEjecutivo(
+    auditoriaId: string,
+    informe: File,
+  ): Promise<{ generado: boolean; aprobado: boolean; notificados: number; mensaje: string }> {
+    const formData = new FormData();
+    formData.append('informe', informe);
+    return client.upload<any>(`/auditorias/${auditoriaId}/informe-ejecutivo/generar`, formData);
+  }
+
+  /** Deja en el historial que se generó el borrador del Informe Ejecutivo (no aprueba ni notifica). */
+  async registrarBorradorInformeEjecutivo(auditoriaId: string) {
+    return client.post<any>(`/auditorias/${auditoriaId}/informe-ejecutivo/borrador`, {});
   }
   
   // ==========================================================================
