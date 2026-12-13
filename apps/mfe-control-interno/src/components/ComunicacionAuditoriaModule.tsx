@@ -41,6 +41,7 @@ import { onlyOfficePuedeAbrir } from './services/onlyofficeVisor';
 import { esAuditoriaTerritorial, nombreDireccionTerritorial, nombreUnidadAuditada } from './services/unidadAuditada';
 import { agruparNormasPorTipo, textoNorma } from './services/normatividad';
 import { ModalVistaInformeWord, ModalConfirmarNotificacionInforme, descargarArchivo } from './InformePreliminarWord';
+import { plazoPlanValido, PLAZO_PLAN_MINIMO, PLAZO_PLAN_MAXIMO } from './services/informeWordEM-FO-003';
 import { nombreSoporteLegible } from './utils/nombreSoporte';
 
 
@@ -892,7 +893,7 @@ export const ComunicacionAuditoriaModule: React.FC<{
     toast.loading('Generando el informe final en Word...', { id: 'informe-final-word' });
     try {
       const { generarInformeFinalWord } = await import('./services/informeWordEM-FO-003');
-      const generado = await generarInformeFinalWord(id);
+      const generado = await generarInformeFinalWord(id, plazoPlanValido(informeFinal.plazosPlanMejora));
       setBorradorWordFinal(generado);
       setVistaWordFinalAbierta(true);
       toast.success('Informe final generado. Revíselo, descárguelo y complételo en Word; el área auditada aún no ha sido notificada.', { id: 'informe-final-word', duration: 7000 });
@@ -902,7 +903,7 @@ export const ComunicacionAuditoriaModule: React.FC<{
     } finally {
       setGenerandoWordFinal(false);
     }
-  }, [estadoComunicacion, useAPI, id]);
+  }, [estadoComunicacion, useAPI, id, informeFinal.plazosPlanMejora]);
 
   const handleDescargarWordFinal = useCallback(() => {
     if (borradorWordFinal) descargarArchivo(borradorWordFinal.blob, borradorWordFinal.nombreArchivo);
@@ -913,12 +914,16 @@ export const ComunicacionAuditoriaModule: React.FC<{
   }, []);
 
   // Al subir el informe final terminado se guarda en el expediente y se avisa al área auditada
-  // que tiene 30 días hábiles para formular el plan de mejoramiento
+  // que tiene el plazo fijado (30 días calendario por defecto) para presentar el plan de mejoramiento
   const handleNotificarInformeFinal = useCallback(async () => {
     if (!archivoFinalPorNotificar) return;
     setNotificandoFinal(true);
     try {
-      const res = await controlInternoService.generarInformeFinal(id, archivoFinalPorNotificar);
+      const res = await controlInternoService.generarInformeFinal(
+        id,
+        archivoFinalPorNotificar,
+        plazoPlanValido(informeFinal.plazosPlanMejora),
+      );
       toast.success(res?.mensaje || 'Informe final notificado');
       if (res?.areaNotificada === false) {
         toast.error('No se notificó al área auditada: revise el responsable del área registrado en la auditoría.', { duration: 12000 });
@@ -933,7 +938,7 @@ export const ComunicacionAuditoriaModule: React.FC<{
     } finally {
       setNotificandoFinal(false);
     }
-  }, [archivoFinalPorNotificar, id, cargarDatos]);
+  }, [archivoFinalPorNotificar, id, cargarDatos, informeFinal.plazosPlanMejora]);
 
   const handleDescargarInformeFinalNotificado = useCallback(
     () => descargarInformeGuardado(informeFinalNotificado, 'final'),
@@ -1756,6 +1761,7 @@ export const ComunicacionAuditoriaModule: React.FC<{
         {archivoFinalPorNotificar && (
           <ModalConfirmarNotificacionInforme
             tipo="final"
+            plazoDias={plazoPlanValido(informeFinal.plazosPlanMejora)}
             archivo={archivoFinalPorNotificar}
             responsable={(auditoria as any).responsableUnidad || (auditoria as any).responsableUnidadAuditada}
             enviando={notificandoFinal}
@@ -2653,7 +2659,7 @@ const SeccionInformeFinal: React.FC<{
                 disabled={informe.generado}
               />
               <p className="text-xs text-gray-500 mt-1">
-                Plazo normativo: 30 días calendario tras la entrega de este informe.
+                Plazo normativo: 30 días calendario desde la notificación del informe final (entre {PLAZO_PLAN_MINIMO} y {PLAZO_PLAN_MAXIMO}). Si el valor no es válido se usan 30.
               </p>
             </div>
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-center gap-3">
@@ -2720,7 +2726,7 @@ const SeccionInformeFinal: React.FC<{
                 <div className="min-w-0 flex-1">
                   <h4 className="font-semibold text-gray-900">Subir el informe final y notificar</h4>
                   <p className="text-sm text-gray-600 mt-1">
-                    Suba el informe terminado en Word (.docx) o PDF. Al confirmarlo queda en los documentos de la auditoría, se notifica al área auditada con el archivo adjunto y empiezan a correr los 30 días hábiles para formular el plan de mejoramiento.
+                    Suba el informe terminado en Word (.docx) o PDF. Al confirmarlo queda en los documentos de la auditoría, se notifica al área auditada con el archivo adjunto y empiezan a correr los {plazoPlanValido(informe.plazosPlanMejora)} días calendario para presentar el plan de mejoramiento.
                   </p>
                   <input
                     ref={inputInformeRef}

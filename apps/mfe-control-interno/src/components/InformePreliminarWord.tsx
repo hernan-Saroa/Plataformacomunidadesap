@@ -103,7 +103,9 @@ export const ModalConfirmarNotificacionInforme: React.FC<{
   onConfirmar: () => void;
   onClose: () => void;
   tipo?: 'preliminar' | 'final';
-}> = ({ archivo, responsable, enviando, onConfirmar, onClose, tipo = 'preliminar' }) => (
+  /** Días calendario para presentar el plan de mejoramiento (solo el final) */
+  plazoDias?: number;
+}> = ({ archivo, responsable, enviando, onConfirmar, onClose, tipo = 'preliminar', plazoDias = 30 }) => (
   <Dialog open onOpenChange={(open) => !open && !enviando && onClose()}>
     <DialogContent size="md">
       <DialogHeader>
@@ -125,7 +127,8 @@ export const ModalConfirmarNotificacionInforme: React.FC<{
           {tipo === 'final' ? (
             <>
               <li>El informe queda guardado en los documentos de la auditoría.</li>
-              <li>Empiezan a correr los 30 días hábiles para que el área formule el plan de mejoramiento.</li>
+              <li>Empiezan a correr los {plazoDias} días calendario para que el área presente el plan de mejoramiento.</li>
+              <li>El evento queda en el historial de la auditoría.</li>
             </>
           ) : (
             <>

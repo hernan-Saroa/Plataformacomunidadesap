@@ -26,6 +26,7 @@ import { EtapaDocumento, TipoDocumento } from '../documentos/entities/documento.
 import { informePreliminarYaEnviado } from './informe-preliminar-estado';
 import { AdjuntoCorreo } from '../notificaciones/notificaciones.service';
 import { AuditoriasService } from './auditorias.service';
+import { fechaLimitePlanMejoramiento, plazoPlanMejoramiento } from './plazo-plan-mejoramiento';
 import { HallazgosService } from '../hallazgos/hallazgos.service';
 import { PlanesMejoramientoService } from '../planes-mejoramiento/planes-mejoramiento.service';
 import { CreateAuditoriaDto } from './dto/create-auditoria.dto';
@@ -842,8 +843,9 @@ export class AuditoriasController {
   /**
    * POST /auditorias/:id/informe-final/generar
    * Recibe el informe final que terminó el auditor (Word o PDF, formato EM-FO-003), lo guarda en
-   * los documentos de la auditoría, lo marca como generado y avisa al área auditada, con el
-   * archivo adjunto, que tiene 30 días hábiles para formular el plan de mejoramiento.
+   * los documentos de la auditoría, lo marca como generado, lo deja en el historial y avisa al
+   * área auditada, con el archivo adjunto, que tiene el plazo fijado (30 días calendario por
+   * defecto, contados desde hoy) para presentar el plan de mejoramiento (EFDS-2518).
    */
   @Post(':id/informe-final/generar')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -853,6 +855,7 @@ export class AuditoriasController {
     @Param('id') id: string,
     @Req() req: any,
     @UploadedFile() informe?: any,
+    @Body('plazoDias') plazoDiasPedido?: string,
   ) {
     // Como el preliminar: se notifica con el informe que subió el auditor
     if (!informe?.buffer?.length) {
@@ -869,18 +872,31 @@ export class AuditoriasController {
     await this.auditoriasService.update(id, {
       checklistCompletados: { informeFinalGenerado: true },
     });
+    // El plazo corre desde hoy, la fecha en que se notifica el informe final cargado
+    const dias = plazoPlanMejoramiento(plazoDiasPedido);
+    const fechaLimite = fechaLimitePlanMejoramiento(dias);
     let areaNotificada = false;
     try {
-      areaNotificada = await this.auditoriasService.notificarInformeFinalGenerado(id, adjuntos);
+      areaNotificada = await this.auditoriasService.notificarInformeFinalGenerado(id, adjuntos, { dias, fechaLimite });
     } catch (notifErr) {
       console.error('[AuditoriasController] Error notificando informe final al auditado:', notifErr.message);
     }
+    const contexto = this.extractUserContext(req);
+    await this.auditoriasService.registrarInformeFinalEnHistorial(id, {
+      ...contexto,
+      nombreArchivo: adjuntos[0]?.filename || nombreArchivoSubido(informe) || 'Informe final',
+      dias,
+      fechaLimite,
+      areaNotificada,
+    });
     return {
       generado: true,
       informeAdjunto: adjuntos.length > 0,
       areaNotificada,
+      plazoDias: dias,
+      fechaLimitePlan: fechaLimite,
       mensaje: areaNotificada
-        ? 'Informe final notificado. El área auditada tiene 30 días hábiles para formular el plan de mejoramiento.'
+        ? `Informe final notificado. El área auditada tiene ${dias} días calendario, hasta el ${fechaLimite}, para presentar el plan de mejoramiento.`
         : 'Informe final guardado, pero el área auditada no fue notificada.',
     };
   }

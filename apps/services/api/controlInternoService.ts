@@ -874,9 +874,12 @@ class ControlInternoService {
   async generarInformeFinal(
     auditoriaId: string,
     informe: File,
-  ): Promise<{ generado: boolean; informeAdjunto?: boolean; areaNotificada?: boolean; mensaje: string }> {
+    plazoDias?: number,
+  ): Promise<{ generado: boolean; informeAdjunto?: boolean; areaNotificada?: boolean; fechaLimitePlan?: string; mensaje: string }> {
     const formData = new FormData();
     formData.append('informe', informe);
+    // Días calendario para presentar el plan de mejoramiento; el servidor usa 30 si no llega
+    if (plazoDias) formData.append('plazoDias', String(plazoDias));
     return client.upload<any>(`/auditorias/${auditoriaId}/informe-final/generar`, formData);
   }
 

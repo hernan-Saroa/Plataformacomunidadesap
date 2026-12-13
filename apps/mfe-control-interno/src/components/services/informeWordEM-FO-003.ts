@@ -133,6 +133,19 @@ export interface FuentesInformePreliminar {
   hoy?: Date;
   /** Preliminar (por omisión) o final */
   tipo?: TipoInformeWord;
+  /** Días calendario para presentar el plan de mejoramiento (solo el final; por omisión 30) */
+  plazoDias?: number;
+}
+
+/** Plazo para presentar el plan de mejoramiento: 30 días calendario salvo que la OCI fije otro. */
+export const PLAZO_PLAN_POR_DEFECTO = 30;
+export const PLAZO_PLAN_MINIMO = 15;
+export const PLAZO_PLAN_MAXIMO = 90;
+
+/** Días válidos del plazo del plan de mejoramiento, o el de por defecto. */
+export function plazoPlanValido(valor: unknown): number {
+  const dias = Number.parseInt(String(valor ?? ''), 10);
+  return Number.isInteger(dias) && dias >= PLAZO_PLAN_MINIMO && dias <= PLAZO_PLAN_MAXIMO ? dias : PLAZO_PLAN_POR_DEFECTO;
 }
 
 /** Arma los datos del formato a partir de lo registrado en la auditoría. */
@@ -269,6 +282,8 @@ export function datosInformePreliminar(f: FuentesInformePreliminar): DatosPlanti
     recomendaciones: itemsOMarca(lista(a.recomendacionesGenerales)),
     hallazgos,
     sinHallazgos: hallazgos.length ? [] : [{}],
+    // Solo el final dice cuántos días tiene el área para presentar el plan de mejoramiento
+    plazoPlan: esFinal ? [{ dias: String(plazoPlanValido(f.plazoDias)) }] : [],
     resumen: hallazgos.length
       ? hallazgos.map((h) => ({ n: h.n, titulo: h.titulo, observacion: h.observacion }))
       : [{ n: '—', titulo: 'No se identificaron hallazgos.', observacion: '' }],
@@ -291,12 +306,19 @@ export function generarInformePreliminarWord(auditoriaId: string): Promise<{ blo
   return generarInformeWord(auditoriaId, 'preliminar');
 }
 
-/** El informe final en Word: el mismo formato, con el resultado de la controversia. */
-export function generarInformeFinalWord(auditoriaId: string): Promise<{ blob: Blob; nombreArchivo: string }> {
-  return generarInformeWord(auditoriaId, 'final');
+/** El informe final en Word: el mismo formato, con el resultado de la controversia y el plazo del plan. */
+export function generarInformeFinalWord(
+  auditoriaId: string,
+  plazoDias?: number,
+): Promise<{ blob: Blob; nombreArchivo: string }> {
+  return generarInformeWord(auditoriaId, 'final', plazoDias);
 }
 
-async function generarInformeWord(auditoriaId: string, tipo: TipoInformeWord): Promise<{ blob: Blob; nombreArchivo: string }> {
+async function generarInformeWord(
+  auditoriaId: string,
+  tipo: TipoInformeWord,
+  plazoDias?: number,
+): Promise<{ blob: Blob; nombreArchivo: string }> {
   const [auditoria, hallazgos, reunionApertura, reunionCierre, datosOficina, plantilla] = await Promise.all([
     controlInternoService.getAuditoriaById(auditoriaId),
     controlInternoService.getHallazgosByAuditoria(auditoriaId),
@@ -316,6 +338,7 @@ async function generarInformeWord(auditoriaId: string, tipo: TipoInformeWord): P
     reunionCierre,
     datosOficina,
     tipo,
+    plazoDias,
   });
   const blob = await rellenarPlantillaWord(plantilla, datos);
   const codigo = textoLimpio(auditoria?.codigo) || auditoriaId;

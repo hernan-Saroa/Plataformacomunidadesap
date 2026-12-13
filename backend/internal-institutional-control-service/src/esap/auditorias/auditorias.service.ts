@@ -23,6 +23,7 @@ import { NotificacionesService, AdjuntoCorreo } from '../notificaciones/notifica
 import { TipoNotificacion, PrioridadNotificacion, CanalNotificacion } from '../notificaciones/entities/notificacion.entity';
 import { ConfiguracionesProfesionalesOCIGService } from '../configuraciones/configuraciones-profesionales-ocig.service';
 import { ROL_OCIG_JEFE, variantesRolOcigOperativo } from '../configuraciones/roles-ocig-operativos.constants';
+import { PLAZO_PLAN_POR_DEFECTO, fechaLimitePlanMejoramiento } from './plazo-plan-mejoramiento';
 
 const COLOMBIA_TIME_ZONE = 'America/Bogota';
 
@@ -45,6 +46,7 @@ function getFechaHoraColombia(): { fecha: Date; hora: string } {
 
   return { fecha: new Date(year, month - 1, day, 12), hora };
 }
+
 
 export interface ConflictoDisponibilidadEquipoAuditor {
   personaId: string;
@@ -4662,10 +4664,18 @@ export class AuditoriasService {
    * Los duplicados se eliminan automáticamente usando Set.
    */
   /**
-   * Notifica al auditado que puede formular el plan de mejoramiento (30 días hábiles), con el
-   * informe final que subió el auditor adjunto al correo. Devuelve si se pudo notificar.
+   * Notifica al auditado que debe presentar el plan de mejoramiento en el plazo fijado (días
+   * calendario desde hoy), con el informe final que subió el auditor adjunto al correo.
+   * Devuelve si se pudo notificar.
    */
-  async notificarInformeFinalGenerado(auditoriaId: string, adjuntos?: AdjuntoCorreo[]): Promise<boolean> {
+  async notificarInformeFinalGenerado(
+    auditoriaId: string,
+    adjuntos?: AdjuntoCorreo[],
+    plazo: { dias: number; fechaLimite: string } = {
+      dias: PLAZO_PLAN_POR_DEFECTO,
+      fechaLimite: fechaLimitePlanMejoramiento(PLAZO_PLAN_POR_DEFECTO),
+    },
+  ): Promise<boolean> {
     const auditoria = await this.auditoriaRepository.findOne({ where: { id: auditoriaId } });
     if (!auditoria?.responsableAreaEmail) {
       console.warn(
@@ -4684,10 +4694,12 @@ export class AuditoriasService {
         titulo: `Informe final — formule su plan de mejoramiento (${auditoria.codigo})`,
         mensaje:
           `La OCI cerró la etapa de comunicación de la auditoría "${auditoria.nombre}" (${auditoria.codigo}). ` +
-          `Tiene 30 días hábiles para formular y enviar el plan de mejoramiento en el portal transaccional.`,
+          `Tiene ${plazo.dias} días calendario, hasta el ${plazo.fechaLimite}, para formular y enviar el plan de mejoramiento en el portal transaccional.`,
         prioridad: PrioridadNotificacion.CRITICA,
         metadata: {
-          plazoDiasHabiles: 30,
+          dias: plazo.dias,
+          plazoDiasCalendario: plazo.dias,
+          fechaLimitePlan: plazo.fechaLimite,
           informeFinal: adjuntos?.length ? adjuntos.map((a) => a.filename) : true,
         },
         // El informe final que subió el auditor va adjunto al correo, como el preliminar
@@ -4696,6 +4708,42 @@ export class AuditoriasService {
     } catch (err) {
       console.error('[AuditoriasService] Error notificando informe final al auditado:', err.message);
       return false;
+    }
+  }
+
+  /** Deja en el historial de la auditoría la carga del informe final y su notificación (EFDS-2518). */
+  async registrarInformeFinalEnHistorial(
+    auditoriaId: string,
+    datos: {
+      usuarioId?: string | null;
+      nombreUsuario?: string | null;
+      userEmail?: string | null;
+      nombreArchivo: string;
+      dias: number;
+      fechaLimite: string;
+      areaNotificada: boolean;
+    },
+  ): Promise<void> {
+    try {
+      const { fecha, hora } = getFechaHoraColombia();
+      const historial = new HistorialAuditoria();
+      historial.auditoriaId = auditoriaId;
+      historial.tipoEvento = TipoEvento.DOCUMENTO;
+      historial.fecha = fecha;
+      historial.hora = hora;
+      historial.usuarioId = datos.usuarioId && this.isValidUUID(String(datos.usuarioId)) ? String(datos.usuarioId) : null;
+      historial.nombreUsuario = datos.nombreUsuario ?? null;
+      historial.userEmail = datos.userEmail ?? null;
+      historial.accion = 'Informe final cargado';
+      historial.descripcion = datos.areaNotificada
+        ? `Se cargó el informe final "${datos.nombreArchivo}" y se notificó al área auditada. ` +
+          `Plazo para presentar el plan de mejoramiento: ${datos.dias} días calendario, hasta el ${datos.fechaLimite}.`
+        : `Se cargó el informe final "${datos.nombreArchivo}", pero el área auditada no fue notificada (sin responsable del área registrado).`;
+      historial.documentoAdjunto = datos.nombreArchivo.slice(0, 500);
+      historial.cambios = [];
+      await this.historialRepository.save(historial);
+    } catch (err: any) {
+      console.error('[AuditoriasService] No se pudo registrar el informe final en el historial:', err?.message);
     }
   }
 

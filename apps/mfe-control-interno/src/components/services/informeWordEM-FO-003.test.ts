@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@/assets/plantillas/EM-FO-003-v03-informe-auditoria.docx?url', () => ({ default: '' }));
 vi.mock('../../../../services/api/controlInternoService', () => ({ default: {} }));
 
-import { controversiaDelHallazgo, datosInformePreliminar } from './informeWordEM-FO-003';
+import { controversiaDelHallazgo, datosInformePreliminar, plazoPlanValido } from './informeWordEM-FO-003';
 
 const hallazgo = (extra: Record<string, unknown>) => ({
   titulo: 'Hallazgo',
@@ -84,5 +84,24 @@ describe('datosInformePreliminar con tipo final', () => {
   it('sin hallazgos el resumen deja la fila de aviso', () => {
     const d: any = datosInformePreliminar({ auditoria: { nombre: 'Auditoría X' }, hallazgos: [], tipo: 'final' });
     expect(d.resumen).toEqual([{ n: '—', titulo: 'No se identificaron hallazgos.', observacion: '' }]);
+  });
+});
+
+describe('plazo del plan de mejoramiento en el informe final (EFDS-2518)', () => {
+  it('el final dice el plazo fijado; el preliminar no lo menciona', () => {
+    const final: any = datosInformePreliminar({ auditoria: {}, hallazgos: [], tipo: 'final', plazoDias: 45 });
+    expect(final.plazoPlan).toEqual([{ dias: '45' }]);
+    const preliminar: any = datosInformePreliminar({ auditoria: {}, hallazgos: [] });
+    expect(preliminar.plazoPlan).toEqual([]);
+  });
+
+  it('sin plazo o con uno fuera de 15–90 se usan 30 días calendario', () => {
+    expect(plazoPlanValido(undefined)).toBe(30);
+    expect(plazoPlanValido('')).toBe(30);
+    expect(plazoPlanValido('10')).toBe(30);
+    expect(plazoPlanValido('120')).toBe(30);
+    expect(plazoPlanValido('60')).toBe(60);
+    const d: any = datosInformePreliminar({ auditoria: {}, hallazgos: [], tipo: 'final' });
+    expect(d.plazoPlan).toEqual([{ dias: '30' }]);
   });
 });
