@@ -102,8 +102,9 @@ describe('EFDS-2519 :: corte de la interoperabilidad con periodos personalizados
   /** Docente de planta sintético con un PTA en borrador por periodo pedido. */
   const docenteConPtas = async (documento: string, periodos: string[]) => {
     const persona = (await client!.query(
-      `INSERT INTO auth.personas (id_tercero, num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
-       VALUES ($1::bigint, $1::text, 'CC', 'Docente QA 2519', 'Docente QA 2519', 'N') RETURNING id_person::text AS id`, [documento])).rows[0].id;
+      // Sin id_tercero: es una columna antigua que una base creada desde las migraciones ya no tiene.
+      `INSERT INTO auth.personas (num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
+       VALUES ($1::text, 'CC', 'Docente QA 2519', 'Docente QA 2519', 'N') RETURNING id_person::text AS id`, [documento])).rows[0].id;
     const ptas: Record<string, string> = {};
     // Un solo perfil: la aplicación ubica el PTA por documento y periodo del PTA, no por el perfil.
     const docente = (await client!.query(
