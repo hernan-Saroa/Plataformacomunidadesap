@@ -1,5 +1,6 @@
 import { Client } from 'pg';
 
+import { GrupoEntity } from '../grupos/grupo.entity.js';
 import { HorariosService } from './horarios.service.js';
 import {
   buscarChoque, chocan, ciclosSeSolapan, encontrarCruces, type FranjaCruceable,
@@ -101,8 +102,10 @@ describe('choque :: crear una franja con DOS periodos (agregado real, en transac
   /** HorariosService real sobre la base: repositorios mínimos respaldados por el cliente pg. */
   const servicio = () => {
     const q = (sql: string, p?: any[]) => client!.query(sql, p).then((r) => r.rows);
+    const manager: any = { query: q, transaction: (cb: (m: any) => Promise<any>) => cb(manager),
+      getRepository: (e: any) => (e === GrupoEntity ? grupoRepo : franjaRepo) };
     const franjaRepo: any = {
-      manager: { query: q },
+      manager,
       query: q,
       find: ({ where }: any) => q(
         `SELECT id_franja AS "idFranja", dia_semana AS "diaSemana", hora_inicio AS "horaInicio", hora_fin AS "horaFin"
