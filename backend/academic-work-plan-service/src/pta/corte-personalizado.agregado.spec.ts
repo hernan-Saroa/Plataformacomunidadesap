@@ -1,7 +1,8 @@
 import { Client } from 'pg';
 
 import { aplicarDecision, periodoEnCorte, regimenDocencia } from './docencia-programacion';
-import { CLAVE_INTEROPERABILIDAD, registrarFuenteInteroperabilidad } from './interoperabilidad';
+import { CLAVE_INTEROPERABILIDAD, periodoReconocido, registrarFuenteInteroperabilidad } from './interoperabilidad';
+import { DocenciaDecisionesService } from '../contrato-programacion/v1/docencia-decisiones.service';
 
 /**
  * EFDS-2519 :: el corte de la interoperabilidad con periodos PERSONALIZADOS (agregado real, en una
@@ -163,5 +164,25 @@ describe('EFDS-2519 :: corte de la interoperabilidad con periodos personalizados
     await decision('00000000-0000-4000-8000-000000032519', '9925190002', '2090-INT', 32);
     expect(await aplicarDecision(q, '00000000-0000-4000-8000-000000032519')).toBe('pendiente_interoperabilidad_apagada');
     expect(await asignaturas(ptas['2090-INT'])).toEqual([]);
+  });
+caso('la pantalla del PTA reconoce un interperiodo del catálogo (régimen y docencia aprobada) y sigue rechazando lo inválido', async () => {
+    await interop(true);
+    const svc = new DocenciaDecisionesService(q as any, null as any);
+    // Semestrales: exactamente como antes, estén o no en el catálogo.
+    expect(await periodoReconocido('2090-2', q)).toBe(true);
+    expect(await periodoReconocido('2095-1', q)).toBe(true);
+    expect(await periodoReconocido('2090-INT', q)).toBe(true);   // personalizado del catálogo
+    expect(await periodoReconocido('2090-XYZ', q)).toBe(false);  // no existe
+    expect(await periodoReconocido('', q)).toBe(false);
+    expect(await periodoReconocido("2090-INT' OR '1'='1", q)).toBe(false);
+    expect(await svc.regimen('2090-INT', undefined)).toEqual({ regimen: 'programacion' }); // antes: 400
+    expect(await svc.regimen('2089-INT', undefined)).toEqual({ regimen: 'actual' });       // anterior al corte
+    expect(await svc.regimen(CORTE, undefined)).toEqual({ regimen: 'programacion' });
+    await expect(svc.regimen('2090-XYZ', undefined)).rejects.toThrow(/AAAA-S/);
+    await expect(svc.regimen(undefined, undefined)).rejects.toThrow(/AAAA-S/);
+    const vacio = { asignaturas: [], horas: 0, ptaVigente: null };
+    expect(await svc.aprobadaDelUsuario(undefined, '2090-INT')).toEqual(vacio);           // antes: 400
+    expect(await svc.aprobadaDelUsuario(undefined, '2090-2')).toEqual(vacio);
+    await expect(svc.aprobadaDelUsuario(undefined, '2090-XYZ')).rejects.toThrow(/AAAA-S/);
   });
 });

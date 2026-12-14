@@ -59,6 +59,20 @@ export async function periodoEnCorte(periodo: unknown, desde: string | null, q: 
   return filas[0]?.enCorte === true;
 }
 
+/**
+ * ¿Es un código de periodo que el PTA reconoce? AAAA-1/AAAA-2 se aceptan como siempre (sin consultar);
+ * cualquier otro código solo si es un periodo PERSONALIZADO del catálogo (p. ej. un interperiodo).
+ * Misma fuente que `periodoEnCorte`, para que ambos servicios lean igual un periodo.
+ */
+export async function periodoReconocido(periodo: unknown, q: Queryable | null = fuente): Promise<boolean> {
+  const p = String(periodo ?? '').trim();
+  if (CORTE_VALIDO.test(p)) return true;
+  if (!p || !q) return false;
+  const filas: any[] = await q.query(
+    `SELECT 1 FROM academic_work_plan.periodo_academico WHERE codigo = $1 AND tipo = 'personalizado'`, [p]);
+  return filas.length > 0;
+}
+
 function booleanoDeVariable(): { valor: boolean; definida: boolean } {
   const v = String(process.env.PROG_CONCERTACION_HABILITADA ?? '').trim().toLowerCase();
   return { valor: v === 'true', definida: v !== '' };
