@@ -24,8 +24,8 @@ conBaseConfigurada('EFDS-1375: consumo por periodo sobre PostgreSQL', () => {
     await client.connect();
     await client.query('BEGIN');
     const persona = async (doc: string) => (await client.query(`INSERT INTO auth.personas
-      (id_tercero,num_identificacion,tip_identificacion,nom_largo,nom_tercero,gen_tercero)
-      VALUES ($1,$2,'CC','QA consumo periodo','QA consumo periodo','N') RETURNING id_person`,[Number(doc),doc])).rows[0].id_person;
+      (num_identificacion,tip_identificacion,nom_largo,nom_tercero,gen_tercero)
+      VALUES ($1,'CC','QA consumo periodo','QA consumo periodo','N') RETURNING id_person`,[doc])).rows[0].id_person;
     docente = await persona('9900137591');
     otroDocente = await persona('9900137592');
     const u = unico();

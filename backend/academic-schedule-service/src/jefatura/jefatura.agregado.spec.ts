@@ -98,9 +98,9 @@ describe('EFDS-1939 :: aprobacion de jefatura (agregado real)', () => {
       idGrupo = g.rows[0].id_grupo;
       const docenteQa = async (documento: string, territorial: string) => {
         const id = (await client!.query(
-          `INSERT INTO auth.personas (id_tercero, num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
-           VALUES ($1::bigint, $2, 'CC', $3, $3, 'N') RETURNING id_person::text AS id`,
-          [Number(documento), documento, `Docente QA jefatura ${territorial}`])).rows[0].id;
+          `INSERT INTO auth.personas (num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
+           VALUES ($1, 'CC', $2, $2, 'N') RETURNING id_person::text AS id`,
+          [documento, `Docente QA jefatura ${territorial}`])).rows[0].id;
         await client!.query(
           `INSERT INTO academic_work_plan."Docente" ("personaId", "territorialId", "tipoVinculacion", dedicacion, "updatedAt",
                      "horasAsignables", "situacionCategoria")
