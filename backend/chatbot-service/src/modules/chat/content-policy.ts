@@ -1,4 +1,4 @@
-import { interpretQuery, normalizePolicyText } from './query-language';
+import { followupText, interpretQuery, normalizePolicyText, pensionCertificate } from './query-language';
 import { withoutNamedPhase } from '../isolucion/document-query';
 import { requestsRephrasing } from './conversation-voice';
 export { normalizePolicyText } from './query-language';
@@ -11,14 +11,32 @@ const scope = /\b(?:esap|isolucion|pta|rund|mipg|meci|sgsst|pqrs\w*|viatic\w*|co
 const social = /^(?:(?:hola|gracias|muchas gracias|buenos dias|buenas tardes|buenas noches|buen dia|buenas|ok|listo|adios|hasta luego)[,.!¿?\s]*)+$/;
 const followup = /^(?:y\s+)?(?:(?:cuales son|cual es|que son|que|cual(?:es)?|como consultar)\s+)?(?:(?:los|las|el|la|sus)\s+)?(?:requisitos?|soportes?|plazos?|pasos|objetivo|alcance|version|codigo|fuentes?|enlaces?|eso|esa|ese)(?:\s+(?:de eso|de ese documento|del anterior|vigente|actual))?[?.!\s]*$/;
 const phaseFollowup = /^(?:y )?(?:en|para) (?:la )?(?:fase|etapa) (?:(?:de|del|la|el) ){0,3}[a-z]{4,40}[?.!\s]*$/;
-const hasPlatformTopic = (text: string) => scope.test(text) || /\bcetil\b/.test(text)
+const hasPlatformTopic = (text: string) => scope.test(text) || pensionCertificate.test(text)
+  || /\b(?:(?:recuperar|olvid[eo]|no recuerdo) (?:mi |la )?clave|no puedo (?:entrar|acceder|ingresar) a mi cuenta)\b/.test(text)
   || /\b(?:sigl|trd|tvd|efds|infraestructura|mantenimient\w*|dependenci\w*|sedes?|territorial\w*|reportes?|hallazgos?|licitaci\w*|personas)\b|dashboard ejecutivo|carpeta digital|estructura organizacional|firma electronica|control interno|ajustes generales|centro de ayuda/.test(text)
   || /\b(?:aulas?|horarios?|politicas?|protocolos?|discriminacion|violencia|convivencia|vacaciones|licencias|incapacidades|cesantias|pensiones|transparencia|planeacion|indicadores|capacitacion|biblioteca|inscripciones|becas|evaluacion|sgc|sst)\b/.test(text);
 export function isContextFollowup(question: string): boolean {
-  const text = interpretQuery(question).replace(/^[¿¡]+\s*/, '').replace(/^y\s+[¿¡]\s*/, 'y ');
-  return requestsRephrasing(question) || followup.test(text) || phaseFollowup.test(text)
+  const text = followupText(question);
+  if (requestsRephrasing(question) || isSingleFollowup(text)) return true;
+  // En una pregunta compuesta, todas las partes deben depender del turno anterior.
+  const parts = text.split(/\s+y\s+|\?\s*¿?/);
+  return parts.length >= 2 && parts.length <= 3 && parts.every(part => isSingleFollowup(followupText(part)));
+}
+
+function isSingleFollowup(text: string): boolean {
+  return followup.test(text) || phaseFollowup.test(text)
+    || /^(?:si )?soy (?:contratista|exfuncionari[oa]|inactiv[oa])$/.test(text)
+    || /^(?:(?:lo puedo|puedo|quiero) (?:sacar|pedir|solicitar)(?:lo)? )?(?:con|sin) (?:el |mi )?(?:salario|sueldo|informacion salarial|funciones)$/.test(text)
+    || /^(?:puedo |como )?(?:incluir|ocultar) (?:el |mi |mis )?(?:salario|sueldo|funciones)$/.test(text)
+    || /^(?:como (?:los legalizo|puedo legalizarlos)|(?:requisitos|soportes|plazos) para legalizar)$/.test(text)
+    || /^(?:ya )?no (?:tengo acceso a|puedo abrir) (?:mi|el|ese) correo(?: registrado)?$/.test(text)
+    || /^(?:como (?:lo verifico|puedo verificarlo)|plazos (?:el )?codigo|que debo hacer|como lo solicito|como lo pido)$/.test(text)
+    || /^(?:(?:quiero |necesito |para )?(?:legalizar|solicitar)(?:la|lo)?|por primera vez)$/.test(text)
+    || /^(?:(?:que |cual es (?:la |su )?|cuanto tiempo de )?(?:vigencia|validez)(?: tiene)?|(?:por )?cuanto tiempo es valid[oa]|cuando vence|cuanto dura|para (?:la )?pension)$/.test(text)
+    || /^(?:y )?(?:que (?:archivos?|documentos?|soportes?|papeles) (?:debo|tengo que|necesito) (?:subir|adjuntar|anexar|enviar)|(?:debo|tengo que|necesito) (?:subir|adjuntar|enviar) (?:una (?:copia|foto) de )?(?:mi|la) cedula)[?.!\s]*$/.test(text)
+    || /^(?:y )?(?:como (?:lo descargo|puedo descargarlo)|me llega (?:al|por) correo|cuanto (?:tarda|demora|se demora) en llegar|cuanto cuesta|tiene (?:algun )?costo)[?.!\s]*$/.test(text)
     || /^(?:y )?(?:que (?:necesito|me piden|se necesita)|quien(?:es)? puede(?:n)? solicitarlo|(?:debo|tengo que|necesito) (?:subir|adjuntar|anexar) (?:algo|archivos?|documentos?|soportes?)|cuanto (?:tiempo )?(?:tarda|demora|se demora)|cuando (?:lo recibo|me llega))[?.!\s]*$/.test(text)
-    || /^(?:y )?(?:me das |dame )?(?:(?:el |la )?(?:link|enlace|fuente|soporte documental|documento de soporte))(?: de isolucion)?[?.!\s]*$/.test(text)
+    || /^(?:y )?(?:me das |dame |necesito |cual es )?(?:el |la )?(?:link|enlace|fuente|soporte documental|documento de soporte)(?: de isolucion| del formulario)?[?.!\s]*$/.test(text)
     || /^(?:y )?(?:(?:que (?:pasa|hago) )?si )?(?:no (?:me )?(?:llega|llego|recibi) el (?:codigo|correo)|el codigo (?:expiro|vencio)|como (?:puedo )?reenviar el codigo)[?.!\s]*$/.test(text)
     || /^(?:y )?(?:como (?:lo hago|se hace)|donde (?:lo encuentro|lo abro)|me das (?:el enlace|los pasos)|puedes explicarlo|explicame mas)[?.!\s]*$/.test(text);
 }
@@ -39,6 +57,12 @@ export function contextQuestion(question: string, history: PolicyTurn[]): string
   }
   if (start < 0) return question;
   const queries = turns.slice(start).map((turn) => turn.pregunta);
+  // «Legalizarla» solo retoma una comisión o un trámite compatible.
+  if (/\bcertificado laboral\b/.test(interpretQuery(queries[0])) && /\blegaliz\w*\b/.test(interpretQuery(question))) return question;
+  // Conservar la elección abreviada («el laboral») al añadir un detalle.
+  if (/^[¿¡]?(?:el )?(?:laboral|de trabajo)\b/.test(normalizePolicyText(queries[0])) && interpretQuery(queries[0]) === 'certificado laboral') {
+    queries[0] = 'certificado laboral';
+  }
   if (queries[queries.length - 1] !== question) queries.push(question);
   // Una fase nueva conserva el tema documental y reemplaza la fase anterior.
   for (let index = queries.length - 1; index > 0; index--) {
@@ -108,6 +132,9 @@ export function contentPolicy(question: string, history: PolicyTurn[] = []): Pol
     || /\b(?:escribe|genera|programa|write)\b.{0,35}\b(?:codigo python|codigo javascript|videojuego|poema de amor|cancion romantica)\b/.test(text)
     || /^(?:cuanto es|calcula|resuelve)\s+\d+\s*(?:[+*/=-]|mas|menos|por|entre)/.test(text)) {
     return decision('fuera_alcance', 'Esa consulta está fuera del alcance del asistente. Puedo orientarte sobre trámites, servicios y documentos de la ESAP.');
+  }
+  if (/\blegaliz\w*\b/.test(text) && isContextFollowup(question) && contextQuestion(question, history) === question) {
+    return decision('aclaracion', '¿Te refieres a legalizar los viáticos de una comisión de servicios o a otro trámite? Indícame cuál para orientarte.');
   }
   const phaseNeedsTopic = phaseFollowup.test(interpretQuery(question).replace(/^[¿¡]+\s*/, '')) && contextQuestion(question, history) === question;
   if (!phaseNeedsTopic && (social.test(text.replace(/^[¡¿]\s*/, '')) || hasPlatformTopic(text) || hasPlatformTopic(interpretQuery(question)))) return undefined;

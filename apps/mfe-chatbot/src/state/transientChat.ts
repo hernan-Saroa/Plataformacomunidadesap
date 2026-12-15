@@ -17,6 +17,8 @@ export type ChatView = 'menu' | 'conversation' | ChatbotProcessId;
 type Snapshot = {
   messages: Exchange[];
   draft: string;
+  draftFromOption?: boolean;
+  previousDraft?: string;
   busy: boolean;
   error: string;
   view: ChatView;
@@ -24,9 +26,8 @@ type Snapshot = {
   traceConsent?: boolean;
 };
 const initialState: Snapshot = { messages: [], draft: '', busy: false, error: '', view: 'menu', processFilter: '' };
-const followupAspects = ['Requisitos', 'Soportes', 'Plazos'];
-const isGuidedFollowup = (question: string) => question.toLowerCase() === 'fuente'
-  || followupAspects.some(aspect => aspect.toLowerCase() === question.toLowerCase());
+const followupAspects = ['Requisitos', 'Soportes', 'Plazos', 'Fuente'];
+const isGuidedFollowup = (question: string) => followupAspects.some(aspect => aspect.toLowerCase() === question.toLowerCase());
 const isPhaseFollowup = (question: string) => /^[¿¡]?(?:y )?(?:en|para) (?:la )?(?:fase|etapa) (?:(?:de|del|la|el) ){0,3}[a-z]{4,40}[?.!\s]*$/
   .test(question.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim());
 
@@ -43,15 +44,17 @@ class TransientChat {
     this.state = { ...this.state, ...change };
     this.listeners.forEach(listener => listener());
   }
-  setDraft = (draft: string) => { if (!this.state.busy) this.update({ draft: draft.slice(0, 2000) }); };
+  setDraft = (draft: string) => {
+    if (!this.state.busy) this.update({ draft: draft.slice(0, 2000), draftFromOption: false, previousDraft: undefined });
+  };
+  chooseQuestion = (question: string) => {
+    const { busy, draft, draftFromOption, previousDraft } = this.state;
+    if (busy) return;
+    this.update({ draft: question, draftFromOption: true, error: '',
+      previousDraft: draftFromOption ? previousDraft : draft.trim() ? draft : undefined });
+  };
   setProcessFilter = (processFilter: string) => this.update({ processFilter });
   setTraceConsent = (traceConsent: boolean) => { if (!this.state.busy) this.update({ traceConsent }); };
-  prepareFollowup = () => {
-    const last = this.state.messages.at(-1);
-    if (!last || this.state.draft.trim()) return;
-    const previousAspect = followupAspects.findIndex(aspect => new RegExp(`\\b${aspect}\\b`, 'i').test(last.question));
-    this.setDraft(followupAspects[(previousAspect + 1) % followupAspects.length]);
-  };
   navigate = (view: ChatView) => { if (!this.state.busy) this.update({ view }); };
   reset = () => { ++this.revision; this.update(initialState); };
 
@@ -105,10 +108,11 @@ class TransientChat {
       const answer = result.respuesta;
       const messages = this.state.messages;
       this.update({
-        messages: [...messages, { question, answer, followup: result.seguimiento, rephrased: result.reformulacion, suggestions: result.sugerencias,
+        messages: [...messages, { question, answer, followup: result.seguimiento, rephrased: result.reformulacion,
+          suggestions: [...new Set(result.sugerencias?.filter(label => followupAspects.includes(label)))],
           plainText: result.tipo === 'despedida', ratingToken: result.tokenValoracion,
           traceReference: result.referenciaTrazabilidad, traceTextUnavailable: consent && !result.referenciaTrazabilidad }],
-        draft: '', view: 'conversation', traceConsent: false,
+        draft: '', draftFromOption: false, previousDraft: undefined, view: 'conversation', traceConsent: false,
       });
     } catch (failure) {
       if (revision !== this.revision) return;

@@ -1,6 +1,6 @@
 import { alternatives } from './conversation-voice';
 import services = require('./platform-services.json');
-import { documentCode, interpretQuery, normalizePolicyText } from './query-language';
+import { conversationText, documentCode, followupText, interpretQuery, normalizePolicyText, pensionCertificate, validityQuestion } from './query-language';
 import { isolucionPortal } from '../knowledge/source-citation';
 
 const contractingManual = /\bmanual (?:de )?contratacion\b/;
@@ -33,7 +33,6 @@ export function contractingManualNavigation(question: string): string | undefine
 
 const laborForm = `[Solicitar certificado laboral](${services.labor.path})`;
 const laborMenu = `**Servicios → ${services.labor.name}**`;
-const pensionCertificate = /\b(?:cetil|pensional\w*|pensiones?|tiempo laborado)\b/;
 const privacy = 'No compartas tu cédula ni el código en el chat.';
 const laborSteps = alternatives(
   `Puedes hacerlo en línea. Abre ${laborForm} desde ${laborMenu}.\n\n1. Selecciona **Cédula de Ciudadanía** y escribe el número sin puntos ni espacios.\n2. Elige qué datos incluir y pulsa **Solicitar Certificado**.\n3. Escribe el código de 6 dígitos que recibas por correo. Pulsa **Validar y Generar Certificado** y luego **Descargar PDF**.\n\n${privacy}`,
@@ -63,23 +62,75 @@ const laborReference = alternatives(
   `Los pasos corresponden al formulario ${laborForm}. Para la solicitud en línea no necesitas adjuntar el formato de Isolución.`,
   `Puedes consultar el formato de Isolución como referencia. Para pedir el certificado, abre ${laborForm}. No tienes que subir ese formato.`,
 );
-export const asksForSource = (question: string) => /\b(?:fuentes?|enlaces?|link|soporte documental|documento de soporte)\b/.test(interpretQuery(question));
+const downloadHelp = () => 'Cuando se genere el certificado, pulsa **Descargar PDF**. La pantalla te dirá si la copia se envió al correo, quedó pendiente o falló. Si el envío falla, puedes descargar el archivo desde esa misma pantalla.\n\n' + laborForm;
+const priceHelp = () => 'El formulario no indica una tarifa. Para confirmar si hay algún costo, consulta a Talento Humano.\n\n' + laborForm;
+const eligibilityHelp = () => eligible + ' Si tienes otra vinculación o el certificado no está disponible, consulta tu caso con Talento Humano.\n\n' + laborForm;
+const formLink = () => 'Abre ' + laborForm + ' para comenzar la solicitud. También lo encuentras en la portada, en ' + laborMenu + '.';
+const lostEmail = () => 'Si ya no puedes abrir el correo registrado, comunícate con Talento Humano para actualizarlo. La validación del certificado requiere el código que llega a ese correo. No compartas tus datos por el chat.';
+const codeTiming = () => 'No puedo confirmar cuánto tardará en llegar el código. Comprueba el correo que aparece en el formulario y usa **Reenviar Código** si lo necesitas. No compartas el código aquí.';
+const certificateOptions = () => 'En ' + laborForm + ', marca **Solicitar certificado sin información salarial** para ocultar el salario o deja la casilla sin marcar para incluirlo. Si necesitas que aparezcan tus funciones, selecciona **Incluir mis funciones laborales** y revisa el resultado de la validación.';
+const asksForForm = (text: string) => /\b(?:link|enlace) (?:del formulario|para (?:hacerlo|solicitarlo|pedirlo|solicitar|pedir|sacar))\b/.test(text);
+
+function laborDetails(question: string, text: string) {
+  const raw = normalizePolicyText(question);
+  const includeAttachments = /\b(?:soportes?(?! tecnico)|adjunt\w*|anex\w*|(?:subir|cargar) (?:algo|archivos?|documentos?)|(?:archivos?|documentos?|papeles) (?:debo|tengo que|necesito) (?:subir|enviar)|(?:subir|enviar) (?:una (?:copia|foto) de )?(?:mi|la) cedula)\b/.test(raw);
+  // «Qué documentos debo adjuntar» se normaliza como requisitos para la búsqueda.
+  // En el formulario se responde específicamente sobre los adjuntos.
+  const includeRequirements = /\b(?:requisitos?|que necesito|que se necesita|que me piden|quien(?:es)? puede(?:n)? solicitar(?:lo)?)\b/
+    .test(includeAttachments ? raw : text);
+  const includeDelivery = /\b(?:plazos?|cuanto tiempo|cuando (?:lo |me )?(?:recibo|llega))\b/.test(text);
+  const includeCost = /\b(?:cuanto (?:cuesta|vale)|tiene (?:algun )?costo)\b/.test(text);
+  const details = new Map<() => string, string>();
+  if (includeRequirements) details.set(requirements, 'Necesitas tu **cédula de ciudadanía** y acceso al **correo registrado en la ESAP** para recibir el código. ' + eligible);
+  if (includeAttachments) details.set(attachments, '**No necesitas adjuntar archivos** ni enviar fotos de tu cédula.');
+  if (includeDelivery) details.set(delivery, 'Cuando se valide tu identidad y se genere el certificado, puedes **descargar el PDF**. Si la generación falla, el formulario no indica un plazo de revisión.');
+  if (includeCost) details.set(priceHelp, 'El formulario no indica una tarifa. Para confirmar si hay algún costo, consulta a Talento Humano.');
+  return details;
+}
+
+export const asksForSource = (question: string) => {
+  const text = interpretQuery(question);
+  return /\b(?:fuentes?|soporte documental|documento de soporte)\b/.test(text)
+    || (/\b(?:enlaces?|link)\b/.test(text) && !asksForForm(text));
+};
 export const laborSourceUnavailable = `No pude confirmar el enlace directo. Puedes buscar “Solicitud de Constancias Laborales” en ${isolucionPortal}.`;
+
+// Solo se ofrecen los seguimientos que puede resolver el mismo clasificador.
+// Comparar la intención también excluye el tema ya atendido con otras palabras.
+export function laborSuggestions(question: string, query: string): string[] {
+  const current = laborIntent(question, query);
+  if (!current) return [];
+  // El siguiente envío conserva hasta 500 caracteres de la pregunta original.
+  const retainedTopic = query.slice(0, 500);
+  const answered = laborDetails(question, followupText(question));
+  return ['Requisitos', 'Soportes', 'Plazos', 'Fuente'].filter(label => {
+    const next = laborIntent(label, retainedTopic);
+    return next && next !== current && (current === laborReference || !answered.has(next));
+  });
+}
 
 // La clasificación no consume una variante cuando solo se calculan las sugerencias.
 export function laborIntent(question: string, query = question): (() => string) | undefined {
   const topic = interpretQuery(query);
   if (!/\bcertificado laboral\b/.test(topic) || pensionCertificate.test(topic) || documentCode.test(topic)
-    || workflow.test(topic) || /\b(?:objetivos?|alcance|normas?|normativa|manual|procedimientos?|formatos?|instructivos?|etapas?|fases?|politicas?|segun|qr|autenticidad|titulos?|viaticos?|grados?)\b/.test(topic)) return undefined;
-  const text = interpretQuery(question);
+    || validityQuestion.test(interpretQuery(question))
+    || workflow.test(topic) || /\b(?:objetivos?|alcance|normas?|normativa|manual|procedimientos?|formatos?|instructivos?|etapas?|fases?|politicas?|segun|qr|autenticidad|titulos?|diplomas?|viaticos?|grados?)\b/.test(topic)) return undefined;
+  const text = followupText(question);
   if (asksForSource(question)) return laborReference;
-  if (/\bisolucion\b/.test(topic)) return undefined;
-  if (/\b(?:soportes?(?! tecnico)|adjunt\w*|anex\w*|subir archivos|subir documentos)\b/.test(normalizePolicyText(question))) return attachments;
-  if (/\b(?:requisitos?|que necesito|que se necesita|que me piden|quien(?:es)? puede(?:n)? solicitar(?:lo)?)\b/.test(text)) return requirements;
-  if (/\b(?:plazos?|cuanto (?:tiempo|tarda|demora|se demora)|cuando (?:lo |me )?(?:recibo|llega))\b/.test(text)) return delivery;
-  if (/\b(?:no (?:me )?(?:llega|llego|recibi)|expiro|vencio|reenviar)\b/.test(text) && /\b(?:codigo|correo)\b/.test(text)) return emailHelp;
+  if (/\bisolucion\b/.test(topic) && !asksForSource(query)) return undefined;
+  if (asksForForm(interpretQuery(question))) return formLink;
+  if (/\b(?:contratistas?|inactiv[oa]s?|exfuncionari[oa]s?)\b/.test(text)) return eligibilityHelp;
+  if (/\b(?:con|sin|incluir|ocultar) (?:el |mi |mis )?(?:salario|sueldo|informacion salarial|funciones)\b/.test(text)) return certificateOptions;
+  if (/\bno (?:tengo acceso a|puedo abrir) (?:mi|el|ese) correo\b/.test(text)) return lostEmail;
+  if (/\bplazos (?:el )?codigo\b/.test(text)) return codeTiming;
+  if (/\b(?:no (?:me )?(?:llega|llego|recibi|ha llegado)|expiro|vencio|reenviar)\b/.test(text) && /\b(?:codigo|correo)\b/.test(text)) return emailHelp;
+  if (/^como (?:lo verifico|puedo verificarlo)$/.test(text)) return verifyCertificate;
+  if (/\b(?:como (?:lo descargo|puedo descargarlo)|me llega (?:al|por) correo)\b/.test(text) && !/\bcodigo\b/.test(text)) return downloadHelp;
+  const details = laborDetails(question, text);
+  if (details.size > 1) return () => [...details.values(), laborForm].join('\n\n');
+  if (details.size) return details.keys().next().value;
   if (documentation.test(text) || (/\b(?:valid\w*|verific\w*)\b/.test(text) && !/identidad|correo|codigo de validacion/.test(text))) return undefined;
-  if (/\b(?:donde|como|abrir|ingresar|acceder|necesito|quiero|solicito|busco|pedir|sacar|obtener|bajar|solicitar|descargar|pasos|explicame mas)\b|^¿?(?:consultar\b|certificado laboral[?.!\s]*$)/.test(text)) return laborSteps;
+  if (/\b(?:donde|como|abrir|ingresar|acceder|necesito|quiero|quisiera|solicito|busco|pedir|sacar|obtener|bajar|solicitar|descargar|pasos|explicame mas|ayud\w*|colabor\w*|regal\w*|me urge|que debo hacer)\b|^¿?(?:consultar\b|certificado laboral[?.!\s]*$)/.test(text)) return laborSteps;
 }
 
 const titlesForm = `[${services.titles.name}](${services.titles.path})`;
@@ -114,22 +165,49 @@ const scheduling = alternatives(
 export function platformGuidance(question: string, query = question): string | undefined {
   const labor = laborIntent(question, query)?.();
   if (labor && asksForSource(question)) return `${labor}\n\n${laborSourceUnavailable}`;
-  return labor ?? otherPlatformGuidance(question);
+  return labor ?? otherPlatformGuidance(question, query);
 }
 
-export function otherPlatformGuidance(question: string): string | undefined {
+export function otherPlatformGuidance(question: string, query = question): string | undefined {
   const manual = contractingManualNavigation(question);
   if (manual) return manual;
-  const text = interpretQuery(question);
+  const text = conversationText(question);
   const laborCertificate = /\b(?:certific\w*|constancias?)\b/.test(text) && /\blaboral(?:es)?\b/.test(text);
+  if (/^(?:donde|como|necesito|quiero|me ayud\w*).{0,40}\bsoporte (?:tecnico|tecnologico)(?: (?:para|de) la plataforma)?(?: esap)?$/.test(text)) {
+    return 'Abre el **Centro de Ayuda** de la plataforma y elige **Contacto → Soporte técnico de la plataforma**. Allí encontrarás la Mesa de Servicios de la OTIC. No compartas tu contraseña.';
+  }
   const laborVerification = laborCertificate && /\b(?:valid\w*|verific\w*|autenticidad|qr)\b/.test(text);
   const navigation = /\b(?:donde|como|abrir|ingresar|acceder|necesito|quiero|solicito|busco|pedir|sacar|obtener|bajar|solicitar|descargar)\b|^¿?(?:consultar\b|(?:certificados? laboral(?:es)?|(?:verificacion|certificacion|certificados?) de (?:titulos?(?: academicos?)?|grados?|graduad[oa]s?))[?.!\s]*$)/.test(text);
-  if (documentation.test(text) || documentCode.test(text) || pensionCertificate.test(text)) return undefined;
+  if (documentCode.test(text) || pensionCertificate.test(text)) return undefined;
+  if (laborCertificate && /\b(?:titulos?|diplomas?|grados?|viaticos?)\b/.test(text)) {
+    return 'Mencionas varios trámites. ¿Con cuál quieres empezar? Puedes escribir «certificado laboral», «verificación de títulos» o «viáticos».';
+  }
+  if (documentation.test(text) || validityQuestion.test(text)) return undefined;
   if (laborVerification && !/\b(?:autenticar|validar identidad|codigo de validacion|correo)\b/.test(text)) {
     return verifyCertificate();
   }
-  if (!navigation || workflow.test(text)) return undefined;
+  if (workflow.test(text)) return undefined;
   if (laborCertificate) return undefined;
+  if (/\b(?:(?:olvide|olvido|recuperar|recupero|no recuerdo) (?:mi |la )?(?:clave|contrasena)|no puedo (?:entrar|acceder|ingresar) a mi cuenta)\b/.test(text)) {
+    return access();
+  }
+  const travelTopic = /\b(?:viatic\w*|comision de servicios|solicitar una comision|ya tengo una comision)\b/.test(interpretQuery(query));
+  if (travelTopic) {
+    if (/\b(?:requisit\w*|soport\w*|plazos?|costos?|cuanto|cuando|documentos?|segun|isolucion|quien|normas?|formatos?)\b/.test(text)) return undefined;
+    const legalize = /\blegaliz(?:ar(?:las?|los?)?|o)\b|^ya tengo una comision$/.test(text);
+    const request = /\bsolicit(?:ar(?:la|lo)?|o)\b|^por primera vez$/.test(text);
+    if (legalize && !request) {
+      return 'En **Viáticos**, abre **Legalización de Gastos**. Si ves una comisión pendiente, también puedes pulsar **Ir a Legalizar**. Selecciona la comisión, completa los datos y soportes que te solicite el formulario y pulsa **Enviar a revisión**.';
+    }
+    if (request && !legalize) {
+      return 'Inicia sesión y abre **Viáticos**. Si tu rol lo permite, pulsa **Nueva Solicitud de Comisión** y completa los datos que pide el formulario.';
+    }
+    if (/^(?:y )?(?:para )?(?:los )?viaticos?$/.test(text)) return travel();
+  }
+  if (/^(?:un |una )?(?:certificado|constancia)$/.test(text)) {
+    return '¿Necesitas un certificado laboral, verificar un título académico o consultar otro tipo de constancia?';
+  }
+  if (!navigation && !/\b(?:radicar|radico|interponer|presentar|poner|verificar|validar|ayud\w*|colabor\w*|horarios de atencion)\b/.test(text)) return undefined;
   if (/\b(grados?|graduad[oa]s?|titulos?|diplomas?)\b/.test(text) && /certific|verific|valid/.test(text)) {
     return titles();
   }
@@ -143,8 +221,18 @@ export function otherPlatformGuidance(question: string): string | undefined {
   if (/programacion academica|franjas horarias|asignacion de aulas/.test(text)) {
     return scheduling();
   }
-  if (/contrasena|recuperar.*acceso|iniciar sesion/.test(text)) {
+  if (/contrasena|recuper(?:ar|o).*acceso|iniciar sesion/.test(text)) {
     return access();
+  }
+  if (/\bpqrsd?\b/.test(text) && /\b(?:radic\w*|interponer|presentar|poner|donde|como)\b/.test(text)
+    || /\b(?:enviar|radicar|poner|presentar) una queja (?:ante|a) la esap\b/.test(text)) {
+    return 'Abre [PQRSD de la ESAP](https://www.esap.edu.co/esap/organigrama/subdireccion-nacional-de-gestion-corporativa/direccion-de-atencion-al-ciudadano/pqrsd/) y sigue las indicaciones de radicación. Escribe los datos de tu solicitud únicamente en el canal oficial.';
+  }
+  if (/\b(?:canales y )?horarios de atencion\b/.test(text)) {
+    return 'Consulta los canales y horarios en [Atención al Ciudadano de la ESAP](https://www.esap.edu.co/esap/organigrama/subdireccion-nacional-de-gestion-corporativa/direccion-de-atencion-al-ciudadano/). También puedes verlos en **Centro de Ayuda → Contacto** en la plataforma.';
+  }
+  if (/\b(?:inicio|iniciar|ayudar con) una solicitud de contratacion\b/.test(text)) {
+    return 'Inicia sesión y abre **Contratación**. En **Procesos Contractuales**, elige **Nuevo proceso** o **Nuevo** en el celular. Esta opción solo está disponible para quienes tienen permiso para radicar.';
   }
   return undefined;
 }

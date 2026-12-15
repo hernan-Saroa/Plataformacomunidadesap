@@ -51,6 +51,7 @@ function verifyPlatformGuidance(sources) {
     if (service.component === catalog.labor.component) {
       assert(!jsxAttribute(page, 'type', 'file'), 'El formulario laboral admite archivos. Revise la respuesta sobre soportes.');
       for (const label of ['Personal administrativo activo', 'Docentes de planta, ocasionales y de cátedra',
+        'Solicitar certificado sin información salarial', 'Incluir mis funciones laborales',
         'Solicitar Certificado', 'código de 6 dígitos', 'Validar y Generar Certificado', 'Descargar PDF']) {
         assert(find(page, node => ts.isJsxText(node) && node.text.includes(label)),
           `Revise la orientación laboral del chatbot. El formulario cambió el texto «${label}».`);

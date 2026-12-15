@@ -1,4 +1,4 @@
-import { normalizePolicyText } from './query-language';
+import { conversationText, normalizePolicyText } from './query-language';
 
 // Cada proceso mezcla las variantes revisadas una vez y las recorre en orden
 // circular. Solo conserva un índice, nunca consultas, identidades ni conversaciones.
@@ -34,6 +34,6 @@ export function socialReply(question: string): string | undefined {
 }
 
 export function requestsRephrasing(question: string): boolean {
-  const text = normalizePolicyText(question).replace(/^[¿¡\s]+|[?.!,\s]+$/g, '');
+  const text = conversationText(question);
   return /^(?:no (?:lo )?entendi|no (?:lo )?entiendo|no me quedo claro|(?:me lo )?puedes (?:explicar|repetir)(?: de otra forma| mas (?:facil|simple|claro))?|explica(?:me|melo) (?:de otra forma|mas (?:facil|simple|claro))|en otras palabras|mas (?:facil|simple|claro))(?:,? por favor)?$/.test(text);
 }

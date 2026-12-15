@@ -1,22 +1,22 @@
-import { documentCode, interpretQuery, normalizePolicyText, oneEditAway, searchTermVariants } from '../chat/query-language';
+import { conversationText, documentCode, interpretQuery, normalizePolicyText, oneEditAway, pensionCertificate, searchTermVariants } from '../chat/query-language';
 
 const stopWords = new Set(('para como donde cual cuales sobre quiero quisiera necesito puedes favor documento documentos informacion consultar busco buscar saber esta este esto una unos unas los las del que por con sin desde hasta tiene son uso usar ayuda ayudas ayudes ayudar ayudame hola gracias ' +
   'esap isolucion solicito solicitar solicitud legalizo puedo podemos podrias podrian debo hacer hago pasos requisitos obtener obtengo conseguir funciona funcionan modulo modulos plataforma persona personas servicio servicios realizar tramite tramites sacar saco consigo explicame cuentame orientame indicame dime encontrar encuentro revisar dice ' +
-  'estoy tratando entender conocer posible seria manera forma alguien agradezco ayuden gustaria porfa consulta hablame pregunta preguntas muestrame muestra acerca busqueda quien quienes reviso sirve trata hace').split(' '));
+  'estoy tratando entender conocer posible seria manera forma alguien agradezco ayuden gustaria porfa consulta consulto ofrece participo sus hablame pregunta preguntas muestrame muestra acerca busqueda quien quienes reviso sirve trata hace').split(' '));
 const generic = new Set(('objetivo objetivos alcance requisitos soportes pasos plazos plazo tiempo dias fecha version codigo ' +
   'procedimiento procedimientos proceso procesos manual manuales reglamento reglamentos politica politicas guia guias formato formatos documental documentales certificado certificacion ' +
   'actual vigente realiza realizar actividades explica explicar dime indica detalle detalles otra otro anterior segun isolucion esap fase fases etapa etapas ' +
   'responsable responsables aprueba aprueban valida validan firma firman').split(' '));
 
 export function searchTerms(question: string): string[] {
-  const normalized = interpretQuery(question);
+  const normalized = conversationText(question);
   const code = normalized.match(documentCode)?.[0];
   if (code) return [code];
   if (/\bcetil\b/.test(normalized)) return ['cetil'];
   const phase = namedPhase(normalized);
   const withPhase = (concepts: string[]) => phase ? [...new Set([...concepts, phase])] : concepts;
   if (/\b(?:certific\w*|constancias?)\b/.test(normalized) && /\blaboral(?:es)?\b/.test(normalized)
-    && !/\b(?:pensional\w*|pensiones?|tiempo laborado)\b/.test(normalized)) return withPhase(['certific', 'labor']);
+    && !pensionCertificate.test(normalized)) return withPhase(['certific', 'labor']);
   if (/\bretencion documental\b/.test(normalized)) return withPhase(['retencion documental']);
   if (/\bprogramacion academica\b/.test(normalized)) return withPhase(['programacion academica']);
   if (/\b(?:pta|plan de trabajo academico)\b/.test(normalized)) return withPhase(['pta']);

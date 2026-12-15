@@ -5,7 +5,7 @@ import { Conversacion } from './entities/conversacion.entity';
 import { Mensaje } from './entities/mensaje.entity';
 import { CreateConversacionDto } from './dto/create-conversacion.dto';
 import { CreateMensajeDto } from './dto/create-mensaje.dto';
-import { institutionalGuidance } from './institutional-guidance';
+import { institutionalGuidance, menuSearchHelp } from './institutional-guidance';
 import type { ChatbotAuthContext } from '../../auth/chatbot-auth.guard';
 import { IsolucionService, searchTerms } from '../isolucion/isolucion.service';
 import { KnowledgeAnswerService } from '../knowledge/knowledge-answer.service';
@@ -193,14 +193,14 @@ export class ChatService {
     if (guide) return { contenido: guide, metadatos: { motor: 'plataforma-verificada', fuentes: [] } };
     if (!searchEnabled || !searchTerms(query).length) {
       return {
-        contenido: institutionalGuidance(pregunta, contexto),
+        contenido: institutionalGuidance(pregunta, contexto, query),
         metadatos: { motor: 'esap-knowledge-base' },
       };
     }
     try {
       const sources = relevantSources(query, await this.isolucion.search(query), Boolean(policy));
       if (!sources.length) return policy ?? {
-        contenido: 'No encontré documentos habilitados de Isolución que coincidan con tu consulta. Puedes indicar el nombre del procedimiento o palabras más específicas. No tengo una respuesta documental verificada para esa pregunta.',
+        contenido: menuSearchHelp(query) ?? 'No encontré documentos habilitados de Isolución que coincidan con tu consulta. Puedes indicar el nombre del procedimiento o palabras más específicas. No tengo una respuesta documental verificada para esa pregunta.',
         metadatos: { motor: 'isolucion-documentos', fuentes: [], estado_fuente: 'sin_coincidencias' },
       };
       const reader = this.reader;

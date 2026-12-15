@@ -1,5 +1,10 @@
 import React, { useId, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { ArrowLeft, ArrowRight, Bot, ChevronRight, Info, MessageCircle, Plus, Search, Send, ThumbsDown, ThumbsUp, X } from 'lucide-react';
+import {
+  ArrowLeft, ArrowRight, ArrowUp, BookOpen, Bot, Building2, ChevronRight, ClipboardCheck,
+  Compass, FileText, Globe, GraduationCap, HeartHandshake, Info, Landmark, Laptop, Lightbulb,
+  Loader2, Megaphone, MessageCircle, MessagesSquare, Plus, Scale, Search, ShieldCheck, ShoppingBag,
+  Sparkles, Target, ThumbsDown, ThumbsUp, Users, X,
+} from 'lucide-react';
 import { ChatMessageText } from './ChatMessageText';
 import { chatbotProcesses, isProcessTitleClearlyUnrelated, type ChatbotProcess } from './chatbotProcesses';
 import { defaultMessages } from './chatbotMessages';
@@ -15,6 +20,35 @@ const processSearch = chatbotProcesses.map((process) => ({
   text: normalizeSearch([process.name, ...process.questions].join(' ')),
 }));
 
+const processIcons = {
+  adquisicion: ShoppingBag, bienestar: HeartHandshake, comunicacion: Megaphone, direccionamiento: Compass,
+  efectividad: Target, evaluacion: ClipboardCheck, formacion: GraduationCap, administrativa: Building2,
+  talento: Users, financiera: Landmark, global: Globe, legal: Scale, investigacion: Lightbulb,
+  proyeccion: MessagesSquare, recursos: BookOpen, ciudadania: MessageCircle, digital: Laptop,
+};
+
+// Solo se agrupan las referencias que ya vienen en la respuesta. Los enlaces
+// siguen pasando por el mismo renderizador que valida su protocolo y destino.
+function AnswerText({ text }: { text: string }) {
+  const section = /\n\n(\*\*(?:Formato relacionado|Fuentes de Isolución|Consulta el respaldo en Isolución|Documentación de referencia|Referencia de Isolución)\*\*|Fuentes de Isolución:)\n+(?=\[\d+\])/.exec(text);
+  if (!section) return <ChatMessageText text={text} />;
+  return <>
+    <ChatMessageText text={text.slice(0, section.index)} />
+    <div className="esap-chatbot-temporary__sources">
+      <div><FileText size={15} aria-hidden="true" /><ChatMessageText text={section[1]} /></div>
+      <ChatMessageText text={text.slice(section.index + section[0].length)} />
+    </div>
+  </>;
+}
+
+function alignExchange(container: HTMLElement, latest: Element) {
+  // Si la pregunta ocupa casi toda la pantalla, priorizar el comienzo de la respuesta.
+  const answer = latest.querySelector('.esap-chatbot-temporary__answer');
+  const target = answer && answer.getBoundingClientRect().top - latest.getBoundingClientRect().top > container.clientHeight / 2
+    ? answer : latest;
+  container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top - 12;
+}
+
 export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messageSettingsKey, authenticatedConsent = false }: {
   apiBaseUrl?: string;
   isWidget?: boolean;
@@ -28,9 +62,10 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
   const unavailableId = `${questionGuideId}-process-unavailable`;
   const processLabel = (process: ChatbotProcess) => texts?.[`proceso.${process.id}`] ?? process.name;
   const session = getTransientChat(apiBaseUrl);
-  const { messages, draft, busy, error, view, processFilter, traceConsent } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const { messages, draft, draftFromOption, previousDraft, busy, error, view, processFilter, traceConsent } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const editing = view === 'conversation' && !!draft.trim() && !draftFromOption;
   const messagesRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusAfterNavigation = useRef<ChatView | null>(null);
@@ -48,13 +83,32 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
   });
 
   useLayoutEffect(() => {
+    const field = inputRef.current;
+    if (!field || window.CSS?.supports?.('field-sizing', 'content')) return;
+    // En navegadores sin field-sizing, recalcular también al ampliar el widget.
+    const fit = () => {
+      field.style.height = 'auto';
+      field.style.height = field.scrollHeight + 'px';
+    };
+    fit();
+    if (!window.ResizeObserver) return;
+    let width = field.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (field.clientWidth !== width) {
+        width = field.clientWidth;
+        fit();
+      }
+    });
+    observer.observe(field);
+    return () => observer.disconnect();
+  }, [draft, busy]);
+
+  useLayoutEffect(() => {
     const container = messagesRef.current;
     if (!container) return;
     const latest = showConversation && !busy ? container.querySelector('[role="log"] article:last-child') : null;
-    // En pantallas pequeñas, deja visible el comienzo de la respuesta larga.
-    container.scrollTop = latest
-      ? container.scrollTop + latest.getBoundingClientRect().top - container.getBoundingClientRect().top
-      : showConversation ? container.scrollHeight : 0;
+    if (latest) alignExchange(container, latest);
+    else container.scrollTop = showConversation ? container.scrollHeight : 0;
     const previousView = focusAfterNavigation.current;
     if (previousView) {
       focusAfterNavigation.current = null;
@@ -71,6 +125,26 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
         inputRef.current?.focus({ preventScroll: true });
       }
     }
+    if (!latest || !window.ResizeObserver) return;
+    // La expansión del chat y el teclado móvil cambian el espacio disponible.
+    // Mantener el último turno visible sin interrumpir la lectura de los anteriores.
+    let followLatest: 'start' | 'end' | null = 'start';
+    const rememberPosition = () => {
+      const gap = latest.getBoundingClientRect().top - container.getBoundingClientRect().top;
+      const atEnd = container.scrollHeight - container.scrollTop - container.clientHeight < 2;
+      followLatest = atEnd && gap < 0 ? 'end' : atEnd || Math.abs(gap - 12) <= 2 ? 'start' : null;
+    };
+    const observer = new ResizeObserver(() => {
+      if (!followLatest || !container.clientHeight) return;
+      if (followLatest === 'end') container.scrollTop = container.scrollHeight;
+      else alignExchange(container, latest);
+    });
+    container.addEventListener('scroll', rememberPosition, { passive: true });
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+      container.removeEventListener('scroll', rememberPosition);
+    };
   }, [session, view, showConversation, messages.length, busy]);
 
   function navigate(next: ChatView) {
@@ -78,18 +152,20 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
     session.navigate(next);
   }
 
-  function draftQuestion(question: string) {
-    session.setDraft(question);
-    inputRef.current?.focus({ preventScroll: true });
+  function optionProps(question: string) {
+    return {
+      disabled: editing,
+      title: editing ? 'Envía o borra tu borrador para elegir otra pregunta' : undefined,
+      'aria-pressed': !!draftFromOption && draft === question,
+      onClick: () => {
+        session.chooseQuestion(question);
+        inputRef.current?.focus({ preventScroll: true });
+      },
+    };
   }
 
   function startNewConversation() {
     session.reset();
-    inputRef.current?.focus({ preventScroll: true });
-  }
-
-  function expandQuestion() {
-    session.prepareFollowup();
     inputRef.current?.focus({ preventScroll: true });
   }
 
@@ -124,10 +200,10 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
       {showConversation ? <>
         <div role="log" aria-label="Mensajes de la conversación" aria-relevant="additions text">
           {messages.map((message, index) => <article key={index} className="esap-chatbot-temporary__exchange">
-            <p className="esap-chatbot-module__bubble esap-chatbot-temporary__question"><strong>Tú: </strong>{message.question}</p>
+            <p className="esap-chatbot-module__bubble esap-chatbot-temporary__question"><span className="esap-chatbot-temporary__sr">Tú: </span>{message.question}</p>
             <div className="esap-chatbot-module__bubble esap-chatbot-temporary__answer">
-              <strong>Asistente: </strong>
-              {message.plainText ? message.answer : <ChatMessageText text={message.answer} />}
+              <div className="esap-chatbot-temporary__author"><Bot size={17} aria-hidden="true" />Asistente ESAP</div>
+              {message.plainText ? message.answer : <AnswerText text={message.answer} />}
               {message.traceReference && <p className="esap-chatbot-audit-reference">Referencia de auditoría <code>{message.traceReference}</code></p>}
               {message.traceTextUnavailable && <p className="esap-chatbot-audit-reference">El texto de esta consulta no quedó disponible para auditoría.</p>}
               {message.ratingToken && <div className="esap-chatbot-rating" role="group" aria-label="Valorar respuesta">
@@ -144,16 +220,14 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
           </article>)}
         </div>
         {busy && <div className="esap-chatbot-temporary__exchange">
-          <p className="esap-chatbot-module__bubble esap-chatbot-temporary__question" aria-hidden="true"><strong>Tú: </strong>{draft}</p>
-          <p role="status" className="esap-chatbot-temporary__pending">Preparando respuesta…</p>
+          <p className="esap-chatbot-module__bubble esap-chatbot-temporary__question" aria-hidden="true">{draft}</p>
+          <p role="status" className="esap-chatbot-temporary__pending"><span aria-hidden="true"><i /><i /><i /></span>Preparando respuesta…</p>
         </div>}
-        {!busy && lastExchange && !lastExchange.plainText && <div className="esap-chatbot-temporary__followup">
-          {lastExchange.suggestions?.length ? lastExchange.suggestions.map(item =>
-            <button key={item} type="button" className="esap-chatbot-guide__button"
-              onClick={() => draft.trim() ? inputRef.current?.focus() : draftQuestion(item)}>{item}</button>
-          ) : <button type="button" className="esap-chatbot-guide__button" onClick={expandQuestion}>
-            Ampliar información<ArrowRight size={16} aria-hidden="true" />
-          </button>}
+        {!busy && !lastExchange?.plainText && !!lastExchange?.suggestions?.length && <div
+          className="esap-chatbot-temporary__followup" role="group" aria-label="Ampliar información">
+          {lastExchange.suggestions.map(item =>
+            <button key={item} type="button" className="esap-chatbot-guide__button" {...optionProps(item)}>{item}</button>
+          )}
         </div>}
       </> : <div className="esap-chatbot-guide">
         {selectedUnavailable ? <div className="esap-chatbot-guide__category esap-chatbot-guide__category--unavailable">
@@ -172,14 +246,14 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
           </div>
           <ul className="esap-chatbot-guide__list esap-chatbot-guide__questions" aria-label="Preguntas frecuentes">
             {selectedProcess.questions.map((question) => <li key={question}>
-              <button type="button" className="esap-chatbot-guide__button" onClick={() => draftQuestion(question)}>
+              <button type="button" className="esap-chatbot-guide__button" {...optionProps(question)}>
                 <span>{question}</span><ArrowRight size={16} aria-hidden="true" />
               </button>
             </li>)}
           </ul>
         </> : <>
           <div className="esap-chatbot-guide__welcome">
-            <span className="esap-chatbot-guide__icon"><Bot size={22} aria-hidden="true" /></span>
+            <span className="esap-chatbot-guide__icon"><Sparkles size={21} aria-hidden="true" /></span>
             <div>
               <h3 className="esap-chatbot-guide__title" ref={headingRef} tabIndex={-1}>{copy.saludo}</h3>
               <p className="esap-chatbot-guide__description">{copy.guiaInicio}</p>
@@ -214,9 +288,11 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
                 const label = processLabel(process);
                 const renamed = label !== process.name;
                 const officialNameId = `${questionGuideId}-${process.id}`;
+                const ProcessIcon = processIcons[process.id];
                 return <li key={process.id}>
                   <button type="button" className="esap-chatbot-guide__button" data-process={process.id} onClick={() => navigate(process.id)}
                     aria-label={renamed ? label : undefined} aria-describedby={renamed ? officialNameId : undefined}>
+                    <ProcessIcon className="esap-chatbot-guide__process-icon" size={17} aria-hidden="true" />
                     <span>
                       {label}
                       {renamed && <span id={officialNameId} className="esap-chatbot-guide__official-name">{process.name}</span>}
@@ -233,14 +309,28 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
     <div className="esap-chatbot-module__composer">
       {questionGuide && <p id={questionGuideId} className="esap-chatbot-temporary__question-guide" tabIndex={0}>{questionGuide}</p>}
       <form className="esap-chatbot-temporary__question-form" onSubmit={submitQuestion}>
-        <input ref={inputRef} aria-label="Mensaje para el asistente" type="text" maxLength={2000} value={draft} disabled={busy}
+        <textarea ref={inputRef} aria-label="Mensaje para el asistente" rows={1} enterKeyHint="send"
+          maxLength={2000} value={busy ? '' : draft} disabled={busy}
           aria-describedby={questionGuide ? questionGuideId : undefined}
+          onKeyDown={event => {
+            if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            event.preventDefault();
+            if (!event.repeat) event.currentTarget.form?.requestSubmit();
+          }}
           onChange={event => session.setDraft(event.target.value)} placeholder={defaultMessages.placeholderConsulta} />
-        <button type="submit" disabled={busy || !draft.trim()}><Send size={16} aria-hidden="true" />Enviar</button>
+        {!busy && draft.length >= 1800 && <span className="esap-chatbot-temporary__count" aria-label="Caracteres usados">{draft.length}/2000</span>}
+        <button type="submit" disabled={busy || !draft.trim()} aria-label="Enviar" title="Enviar">
+          {busy ? <Loader2 size={20} aria-hidden="true" /> : <ArrowUp size={21} strokeWidth={2.4} aria-hidden="true" />}
+          <span>Enviar</span>
+        </button>
       </form>
-      <p className="esap-chatbot-temporary__hint">Conversación temporal · Se borra al recargar</p>
+      {previousDraft && !busy ? <button type="button" className="esap-chatbot-temporary__undo" onClick={() => {
+        session.setDraft(previousDraft);
+        inputRef.current?.focus({ preventScroll: true });
+      }}>Recuperar mi borrador</button> :
+        <p className="esap-chatbot-temporary__hint"><span>Conversación temporal · </span>Se borra al recargar</p>}
       <details className="esap-chatbot-audit-notice">
-        <summary>Auditoría y privacidad{traceConsent && ' · Autorización activa'}</summary>
+        <summary><ShieldCheck size={14} aria-hidden="true" />Auditoría y privacidad{traceConsent && ' · Autorización activa'}<ChevronRight size={13} aria-hidden="true" /></summary>
         <p>Se registra la fecha, el resultado y las fuentes. Puedes autorizar que Calidad revise también el texto de tu próxima consulta y su respuesta durante un máximo de 30 días.
           {authenticatedConsent && ' Si autorizas, el registro incluirá el identificador de tu cuenta.'}</p>
         <label><input type="checkbox" checked={traceConsent === true} disabled={busy}

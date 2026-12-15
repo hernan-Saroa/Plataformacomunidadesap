@@ -6,7 +6,7 @@ import { ChatTurn, KnowledgeAnswer, KnowledgeAnswerService } from '../knowledge/
 import { contentPolicy, contextQuestion, isScopeClarification, normalizePolicyText, questionForReply, safeHistory } from './content-policy';
 import { ChatbotMessagesService, DEFAULT_FAREWELL } from './chatbot-messages.service';
 import { ChatbotMetricsService } from './chatbot-metrics.service';
-import { contractingManualNavigation, laborIntent, platformGuidance } from './platform-guidance';
+import { contractingManualNavigation, laborIntent, laborSuggestions, platformGuidance } from './platform-guidance';
 import { ChatbotTraceService } from './chatbot-trace.service';
 import { TRACE_CONSENT_VERSION } from './trace-evidence';
 
@@ -41,7 +41,7 @@ export class PublicChatService {
     const history = safeHistory(historial, !!reply.metricsQuestion);
     const question = reply.metricsQuestion ?? contextQuestion(contenido, history);
     const aspect = questionForReply(contenido, history);
-    const labor = reply.metadatos.motor === 'plataforma-verificada' && laborIntent(aspect, question);
+    const suggestions = reply.metadatos.motor === 'plataforma-verificada' ? laborSuggestions(aspect, question) : [];
     const reference = await this.trace?.record(contenido, reply, actorId ? 'autenticado' : 'publico',
       consent === TRACE_CONSENT_VERSION, actorId);
     const token = reply.tipo ? undefined : this.metrics?.record(question, reply.metadatos,
@@ -49,7 +49,7 @@ export class PublicChatService {
     return { respuesta: reply.contenido, ...(reply.tipo ? { tipo: reply.tipo } : {}),
       ...(question !== contenido ? { seguimiento: true } : {}),
       ...(aspect !== contenido ? { reformulacion: true } : {}),
-      ...(labor ? { sugerencias: ['Requisitos', 'Soportes', 'Plazos', 'Fuente'].filter(item => item.toLowerCase() !== normalizePolicyText(aspect)) } : {}),
+      ...(suggestions.length ? { sugerencias: suggestions } : {}),
       ...(token ? { tokenValoracion: token } : {}), ...(reference ? { referenciaTrazabilidad: reference } : {}) };
   }
 
@@ -70,15 +70,18 @@ export class PublicChatService {
     const manual = contractingManualNavigation(contenido);
     if (manual) return { contenido: manual, metadatos: { motor: 'plataforma-verificada' } };
     const pregunta = contenido.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    if (/contrasena|clave|sesion|ingresar|acceso|login/.test(pregunta)) {
+    const history = safeHistory(historial);
+    const aspect = questionForReply(contenido, history);
+    const query = contextQuestion(contenido, history);
+    if (/contrasena|clave|sesion|login/.test(pregunta)
+      || (/\b(?:ingresar|acceso)\b/.test(pregunta) && !laborIntent(aspect, query))) {
       return { contenido: 'Para acceder a tus gestiones personales, utiliza Iniciar sesión. Si olvidaste tu contraseña, usa la opción de recuperación de acceso de esa pantalla. No compartas tu contraseña en el chat.', metadatos: {} };
     }
     if (/\brund\b|autogestion|vincula/.test(pregunta)) {
       return { contenido: 'La autogestión docente y los formularios de vinculación tienen sus propias instrucciones y validación de identidad. Completa el formulario correspondiente. El asistente ofrece orientación general y no consulta expedientes personales.', metadatos: {} };
     }
-    const history = safeHistory(historial);
-    const guide = platformGuidance(questionForReply(contenido, history), contextQuestion(contenido, history));
+    const guide = platformGuidance(aspect, query);
     return guide ? { contenido: guide, metadatos: { motor: 'plataforma-verificada' } }
-      : { contenido: institutionalGuidance(contenido, 'general'), metadatos: {} };
+      : { contenido: institutionalGuidance(aspect, 'general', query), metadatos: {} };
   }
 }

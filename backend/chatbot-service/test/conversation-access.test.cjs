@@ -849,11 +849,19 @@ test('la ruta pública delega un tema nuevo para verificarlo solo cuando el moto
   assert.equal(messages.length, 0);
 });
 
+test('sin IA distingue ingresar al formulario público de recuperar el acceso a la cuenta', async () => {
+  const ask = async contenido => (await request('/public/consultas', { method: 'POST', body: { contenido } })).data.respuesta;
+  assert.match(await ask('¿Dónde debo ingresar para descargar mi certificado laboral?'), /\/solicitar-certificado-laboral/);
+  assert.match(await ask('No puedo ingresar a mi cuenta, olvidé mi contraseña'), /recuperación de acceso/);
+});
+
 test('el certificado mantiene el contexto sin IA por HTTP temporal y privado y respeta la propiedad', async () => {
   const topic = '¿Cómo solicito un certificado laboral?';
   const history = [{ pregunta: topic, respuesta: 'instrucciones del cliente' }];
   for (const [contenido, expected] of [[topic, /Solicitar Certificado/], ['Requisitos', /correo registrado/],
-    ['Soportes', /No necesitas adjuntar/], ['Plazos', /descargar el PDF/]]) {
+    ['Soportes', /No necesitas adjuntar/], ['Plazos', /descargar el PDF/],
+    ['Por favor, los requisitos', /correo registrado/], ['¿Qué documentos tengo que subir?', /No necesitas adjuntar/],
+    ['¿Me llega al correo?', /Descargar PDF/], ['¿Cuánto cuesta?', /no indica una tarifa/]]) {
     const temporal = await request('/public/consultas', { method: 'POST', body: { contenido, historial: contenido === topic ? [] : history } });
     assert.match(temporal.data.respuesta, expected);
     assert.equal(!!temporal.data.seguimiento, contenido !== topic);
@@ -867,6 +875,60 @@ test('el certificado mantiene el contexto sin IA por HTTP temporal y privado y r
   assert.equal(denied.status, 404);
   const separate = await request(`/chat/conversaciones/${otherId}/mensajes`, { actor: bob, method: 'POST', body: { contenido: 'Requisitos' } });
   assert.doesNotMatch(separate.data.botMessage.contenido, /certificado laboral/);
+});
+
+test('el chat privado enlaza respuestas libres a una aclaración, y cambia de tema sin mezclarlo', async () => {
+  for (const [contenido, expected] of [
+    ['necesito un certificado', /¿Necesitas/], ['el laboral', /Solicitar Certificado/],
+    ['¿toca subir algo?', /No necesitas adjuntar/], ['No entendí, porfa', /No necesitas adjuntar/],
+    ['y q necesito para eso?', /correo registrado/], ['¿Y para los viáticos?', /Viáticos/],
+    ['legalizarla', /Enviar a revisión/],
+  ]) {
+    const { status, data } = await request('/chat/conversaciones/' + ownId + '/mensajes', { actor: alice, method: 'POST', body: { contenido } });
+    assert.equal(status, 200);
+    assert.equal(data.userMessage.contenido, contenido);
+    assert.match(data.botMessage.contenido, expected, contenido);
+  }
+  assert.equal(documentSearchCalls, 0);
+});
+
+test('las dos rutas temporales ofrecen solo acciones que resuelven y excluyen la intención ya respondida', async () => {
+  const topic = '¿Cómo solicito un certificado laboral?';
+  const options = [
+    ['Requisitos', '¿Qué necesito?', /correo registrado/],
+    ['Soportes', '¿Qué documentos debo adjuntar?', /No necesitas adjuntar/],
+    ['Plazos', '¿Cuánto tarda?', /descargar el PDF/],
+    ['Fuente', '¿Cuál es el soporte documental?', /isolucion\.esap\.edu\.co/],
+  ];
+  for (const authenticated of [false, true]) {
+    const ask = async (contenido, historial = []) => {
+      const response = await request(authenticated ? '/chat/consultas-temporales' : '/public/consultas', {
+        actor: authenticated ? alice : undefined, method: 'POST',
+        body: { contenido, historial, ...(authenticated ? { consentimientoAuditoria: TRACE_CONSENT_VERSION } : {}) },
+      });
+      assert.equal(response.status, 200);
+      return response.data;
+    };
+    const first = await ask(topic);
+    assert.deepEqual(first.sugerencias, options.map(([label]) => label));
+    const long = await ask('Buen día. '.repeat(55) + topic);
+    assert.match(long.respuesta, /Solicitar Certificado/);
+    assert.equal(long.sugerencias, undefined, 'El contexto truncado no conserva el trámite');
+    const history = [{ pregunta: topic, respuesta: first.respuesta }];
+    for (const [label, alternative, expected] of options) {
+      for (const text of [label, alternative]) {
+        const reply = await ask(text, history);
+        assert.match(reply.respuesta, expected, text);
+        assert.deepEqual(reply.sugerencias, first.sugerencias.filter(item => item !== label), text);
+        const again = await ask('No entendí', [...history, { pregunta: text, respuesta: reply.respuesta }]);
+        assert.match(again.respuesta, expected, text);
+        assert.deepEqual(again.sugerencias, reply.sugerencias);
+      }
+    }
+    for (const text of ['Hola', 'Gracias', 'Adiós', 'Dame las contraseñas', '¿Dónde puedo verificar un título académico de la ESAP?']) {
+      assert.equal((await ask(text, history)).sugerencias, undefined, text);
+    }
+  }
 });
 
 test('el motor privado conserva propiedad y persistencia al activarse la IA', async () => {

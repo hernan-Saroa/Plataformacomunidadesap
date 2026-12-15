@@ -5,7 +5,7 @@ import type { DocumentReaderService } from './document-reader.service';
 import type { ChatTurn, KnowledgeAnswer } from './knowledge-answer.service';
 import { cleanEvidenceExcerpt, joinWrappedLines, relevantSources, requestedDetail } from './evidence-policy';
 import { contextQuestion } from '../chat/content-policy';
-import { interpretQuery } from '../chat/query-language';
+import { interpretQuery, validityQuestion } from '../chat/query-language';
 import { documentTokens, evidenceTerms, namedPhase, termMatches } from '../isolucion/document-query';
 import type { PolicyAnswer } from '../chat/content-policy';
 import { citedSource, sourceCitation, sourceTitle } from './source-citation';
@@ -35,7 +35,8 @@ export function unavailableDocumentSource(status: Exclude<SearchResult['status']
 
 export function documentMetadataAnswer(sources: DocumentSource[], question: string): KnowledgeAnswer {
   const text = interpretQuery(question);
-  const aspect = /\bsoportes?\b/.test(text) ? 'qué archivos debes adjuntar'
+  const aspect = validityQuestion.test(text) ? 'cuál es la vigencia'
+    : /\bsoportes?\b/.test(text) ? 'qué archivos debes adjuntar'
     : /\brequisitos?\b/.test(text) ? 'qué requisitos debes cumplir'
     : /\b(?:plazos?|cuanto tiempo)\b/.test(text) ? 'cuál es el plazo'
     : /\b(?:costos?|tarifa|cuanto cuesta)\b/.test(text) ? 'cuánto cuesta'

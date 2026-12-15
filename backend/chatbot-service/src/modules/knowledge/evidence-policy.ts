@@ -1,6 +1,6 @@
 import type { DocumentSource } from '../isolucion/isolucion.service';
 import { normalizePolicyText, unsafeAssistantText } from '../chat/content-policy';
-import { documentCode } from '../chat/query-language';
+import { documentCode, pensionCertificate, validityQuestion } from '../chat/query-language';
 import { documentTokens, evidenceTerms, termMatches } from '../isolucion/document-query';
 
 export function relevantSources(question: string, sources: DocumentSource[], requireScopeEvidence = false): DocumentSource[] {
@@ -8,11 +8,13 @@ export function relevantSources(question: string, sources: DocumentSource[], req
   const code = terms.find((word) => documentCode.test(word));
   const travel = terms.length === 2 && terms.includes('viatic') && terms.includes('comision');
   const laborCertificate = terms.includes('certific') && terms.includes('labor');
+  const pension = pensionCertificate.test(normalizePolicyText(question));
   return sources.filter((source) => {
     if ([source.titulo, source.codigo, source.version, source.proceso, source.extracto].some(value => value && unsafeAssistantText(value))) return false;
     if (code) return normalizePolicyText(source.codigo || source.id) === code;
     if (!terms.length) return false;
-    if (laborCertificate && /\b(?:cetil|pensional\w*|pensiones?|tiempo laborado)\b/.test(normalizePolicyText(source.titulo))) return false;
+    if (laborCertificate && pensionCertificate.test(normalizePolicyText(source.titulo))) return false;
+    if (pension && !pensionCertificate.test(normalizePolicyText(source.titulo + ' ' + source.extracto))) return false;
     const tokens = documentTokens([source.titulo, source.proceso, source.codigo].filter(Boolean).join(' '));
     const words = ` ${tokens.join(' ')} `;
     const matches = terms.filter((term) => termMatches(term, tokens, words)).length;
@@ -52,6 +54,8 @@ export function cleanEvidenceExcerpt(value: string): string {
 }
 
 export function requestedDetail(normalizedQuestion: string): RegExp | undefined {
+  // «Se valida la identidad» no indica por cuánto tiempo es válido el documento.
+  if (validityQuestion.test(normalizedQuestion)) return /\b(?:vigencia|validez|(?:valid[oa]|vigente) (?:por|durante|hasta)|vence|vencimiento)\b/;
   return /\bobjetiv\w*\b/.test(normalizedQuestion) ? /\bobjetiv\w*\b/
     : /\balcance\b/.test(normalizedQuestion) ? /\balcance\b/
     : /plazo|cuanto (?:tiempo|tarda|demora|se demora)|cuantos dias|fecha limite/.test(normalizedQuestion) ? /\b(?:plaz\w*|dias?|horas?|meses?|fecha|termino)\b/

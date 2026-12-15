@@ -107,6 +107,21 @@ con compilación Nest/Vite y verificación TypeScript. La prueba reproducible es
 el chatbot y el gateway locales activos. Son medidas locales, no garantías de
 disponibilidad de red. OCR y Gemma no se reiniciaron ni cambiaron su configuración.
 
+## Consultas escritas y seguimiento
+
+Escribir en el cuadro de texto y elegir una sugerencia usan el mismo envío. El
+servidor interpreta la pregunta y las últimas preguntas pertinentes sin depender
+del botón seleccionado. El texto original se conserva en pantalla. La limpieza
+de saludos, expresiones de cortesía y abreviaturas ayuda a entender la consulta
+sin sustituir la evaluación de seguridad del mensaje completo.
+
+La prueba de navegador con `--verify-labor` incluye una conversación de 14 turnos
+escrita con teclado. Comprueba la elección del tipo de certificado, los adjuntos,
+una aclaración, requisitos y plazos en un mismo mensaje, el correo y la fuente.
+Después cambia a viáticos, verificación de títulos, recuperación de acceso y PQRSD.
+Los casos de backend incluyen preguntas sin fuente pública y con búsqueda
+habilitada en ambos modos. El catálogo y el modelo de esas pruebas se simulan.
+
 ## Certificados laborales y referencia de Isolución
 
 El formulario público respalda las instrucciones del autoservicio. La compilación
@@ -114,6 +129,21 @@ en el repositorio completo comprueba la ruta, los campos, los textos de los paso
 la ausencia de un campo de adjuntos. El widget propone preguntas editables sobre
 requisitos, soportes, plazos y fuente. Conserva la pregunta que identifica el trámite
 y muestra la respuesta del servidor con sus enlaces y su valoración.
+
+Las dos rutas temporales devuelven las opciones en `sugerencias` y excluyen el
+aspecto que acaban de responder, incluso si se preguntó con otras palabras.
+El widget solo presenta opciones reconocidas y elimina duplicados. Si la lista
+está vacía o el servidor no la envía, se puede seguir escribiendo libremente.
+Seleccionar una opción prepara un borrador editable. Se puede cambiar de opción
+antes de editar y recuperar el borrador anterior al elegir una pregunta del menú.
+El envío siempre requiere pulsar **Enviar** o **Enter**.
+
+La prueba de navegador con `--verify-labor` recorre también las 35 preguntas de
+los 17 procesos. El servicio orienta directamente en 11 casos y busca respaldo
+documental en los otros 24 cuando la consulta pública está habilitada. Si no hay
+coincidencias, sugiere dónde buscar el tema sin atribuir datos a un documento.
+La prueba local comprueba la integración con datos simulados. La disponibilidad
+de los documentos y sus enlaces se comprueba por separado en cada ambiente.
 
 La referencia complementaria de EFDS-2362 se busca por código en la vista con
 el filtro de la audiencia. Solo se adjunta cuando coincide una ficha del trámite.

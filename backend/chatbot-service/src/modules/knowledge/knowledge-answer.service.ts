@@ -1,7 +1,7 @@
 import { HttpException, Injectable, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentSource, IsolucionService, searchTerms } from '../isolucion/isolucion.service';
-import { institutionalGuidance } from '../chat/institutional-guidance';
+import { institutionalGuidance, menuSearchHelp } from '../chat/institutional-guidance';
 import { DocumentReaderService } from './document-reader.service';
 import { INSUFFICIENT_DOCUMENT_EVIDENCE, OllamaService } from './ollama.service';
 import { asksForSource, contractingManualNavigation, laborIntent, laborSourceUnavailable, otherPlatformGuidance } from '../chat/platform-guidance';
@@ -80,14 +80,18 @@ export class KnowledgeAnswerService implements OnModuleInit, OnModuleDestroy {
       return { contenido: labor + attachment, metadatos: { motor: 'plataforma-verificada',
         fuentes: reference ? [citedSource({ ...reference, extracto: '' })] : [] } };
     }
+    const guide = !policy && otherPlatformGuidance(question, query);
     if (!enabled) {
-      return { contenido: institutionalGuidance(question, 'general'), metadatos: { motor: 'esap-knowledge-base' } };
+      return { contenido: guide || institutionalGuidance(question, 'general', query), metadatos: { motor: 'esap-knowledge-base' } };
     }
-    const guide = !policy && otherPlatformGuidance(question);
     if (guide) return { contenido: guide, metadatos: { motor: 'plataforma-verificada', fuentes: [] } };
     const result = this.config.get('CHATBOT_AI_FAST_MODE') !== 'false'
       ? await this.fast.answer(question, audience, history, policy)
       : await this.answerDocument(question, audience, history);
+    if (!policy && result.metadatos.estado_fuente === 'sin_coincidencias') {
+      const help = menuSearchHelp(query);
+      if (help) return { ...result, contenido: help };
+    }
     // La caché conserva la evidencia validada. Construir la presentación aparte
     // evita modificar una respuesta ya entregada o sus números de referencia.
     if (result.metadatos.motor !== 'ollama-isolucion' || !result.evidencia) return result;
