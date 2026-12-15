@@ -1155,6 +1155,11 @@ export interface ActividadCronograma {
   canal: CanalCronograma;
   correos: string[];
   nota: string | null;
+  /** HH:MM, opcionales (173, BUG-012 de QA). */
+  horaInicio?: string | null;
+  horaFin?: string | null;
+  /** Quién responde por la actividad, texto libre (173). */
+  responsable?: string | null;
   actualizadoPor: string | null;
   actualizadoAt: string | null;
   /** Solo en las propias, que se marcan cumplidas a mano (139). */
