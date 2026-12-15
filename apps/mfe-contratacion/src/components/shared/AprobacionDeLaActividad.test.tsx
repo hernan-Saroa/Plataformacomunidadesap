@@ -507,6 +507,10 @@ describe('AprobacionDeLaActividad · cadena de escalones', () => {
     await userEvent.type(screen.getByLabelText(/Observaciones de la aprobación/), 'Revisado el pliego, sin reparos');
     expect(screen.getByText(/Correcciones que pasan: concepto\.pdf/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+    // Antes de pasar, dice a quién va y que ya no se cambia (AJU-009 de QA, 01/12).
+    expect(await screen.findByText(/Pasa al escalón 3: Director/)).toBeInTheDocument();
+    expect(aprobar).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Sí, aprobar y pasar' }));
 
     await waitFor(() =>
       expect(aprobar).toHaveBeenCalledWith(PROCESO, '5.9', 'Revisado el pliego, sin reparos', undefined),
@@ -570,6 +574,10 @@ describe('AprobacionDeLaActividad · cadena de escalones', () => {
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     await userEvent.upload(input, [concepto, oficio]);
     await userEvent.click(screen.getByRole('button', { name: 'Negar la actividad' }));
+    // Negar termina el proceso: se confirma antes (AJU-009 de QA, 01/12).
+    expect(await screen.findByText('No tiene vuelta atrás')).toBeInTheDocument();
+    expect(negar).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Sí, negar' }));
 
     await waitFor(() => expect(negar).toHaveBeenCalledWith(PROCESO, '5.9', 'No hay apropiación'));
     await waitFor(() => expect(subir).toHaveBeenCalledTimes(2));
@@ -597,5 +605,41 @@ describe('AprobacionDeLaActividad · cadena de escalones', () => {
     );
 
     expect(await screen.findByText(/Ya aprobaste un escalón anterior/)).toBeInTheDocument();
+  });
+
+  /** AJU-009 de QA (01/12, EFDS-1184): confirmar antes de cambiar el estado. */
+  it('cancelar la confirmación de la aprobación no aprueba nada', async () => {
+    montar(
+      estado({ estado: 'EN_REVISION', puedoAprobar: true, acciones: ['APROBAR', 'DEVOLVER'], ronda: ronda(['APROBAR', 'DEVOLVER'], 3) }),
+      'decision',
+    );
+    const aprobar = vi.spyOn(contratacionService, 'aprobarActividad').mockResolvedValue({} as never);
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Aprobar$/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Confirmar la aprobación/ }));
+    expect(await screen.findByText(/queda aprobada y cerrada: ya no se podrá editar/)).toBeInTheDocument();
+    // El Cancelar del diálogo, que es el último en pintarse.
+    const cancelar = screen.getAllByRole('button', { name: 'Cancelar' });
+    await userEvent.click(cancelar[cancelar.length - 1]);
+
+    await waitFor(() => expect(screen.queryByText(/queda aprobada y cerrada/)).toBeNull());
+    expect(aprobar).not.toHaveBeenCalled();
+  });
+
+  it('devolver dice a quién vuelve antes de hacerlo', async () => {
+    montar(
+      estado({ estado: 'EN_REVISION', puedoAprobar: true, acciones: ['APROBAR', 'DEVOLVER'], ronda: ronda(['APROBAR', 'DEVOLVER'], 3) }),
+      'decision',
+    );
+    const devolver = vi.spyOn(contratacionService, 'devolverActividad').mockResolvedValue({} as never);
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Devolver/ }));
+    await userEvent.type(screen.getByLabelText('Observaciones de la devolución'), 'Falta el anexo técnico');
+    await userEvent.click(screen.getByRole('button', { name: /^Devolver$/ }));
+    expect(await screen.findByText(/¿Devolver la actividad 5\.9\?/)).toBeInTheDocument();
+    expect(devolver).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Sí, devolver' }));
+
+    await waitFor(() => expect(devolver).toHaveBeenCalled());
   });
 });
