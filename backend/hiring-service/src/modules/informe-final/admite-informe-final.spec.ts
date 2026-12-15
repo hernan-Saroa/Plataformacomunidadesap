@@ -28,4 +28,10 @@ describe('admiteInformeFinal · qué contrato puede cerrar su ejecución', () =>
     expect(admiteInformeFinal('SUSPENDIDO')).toBe(false);
     expect(admiteInformeFinal('TERMINADO')).toBe(true);
   });
+
+  it('el cerrado por el trámite de cierre todavía puede cargar el informe que le faltó', () => {
+    // El cierre de los PSPAG pasa de ejecución a cerrado sin liquidación: si el
+    // informe no estaba, la 10.1 quedaba pendiente sin salida.
+    expect(admiteInformeFinal('CERRADO')).toBe(true);
+  });
 });
