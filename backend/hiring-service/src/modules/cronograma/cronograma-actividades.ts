@@ -54,6 +54,11 @@ export interface ActividadProgramada {
   canal?: string | null;
   correos?: string[] | null;
   nota?: string | null;
+  /** Hora de inicio y de fin, HH:MM, opcionales (173). */
+  horaInicio?: string | null;
+  horaFin?: string | null;
+  /** Quién responde por la actividad, texto libre (173). */
+  responsable?: string | null;
 }
 
 /** Cómo se nombra una actividad en los mensajes: su numeral, o su nombre si es propia. */
@@ -88,6 +93,10 @@ export function validarActividades(
     const n = nombreEnMensaje(a);
     if (a.fechaInicio && !a.fechaFin) {
       throw new BadRequestException(`${n}: falta la fecha de fin, que es contra la que se alerta`);
+    }
+    const mismoDia = !!a.fechaFin && (!a.fechaInicio || a.fechaInicio === a.fechaFin);
+    if (mismoDia && a.horaInicio && a.horaFin && a.horaInicio > a.horaFin) {
+      throw new BadRequestException(`${n}: la hora de inicio no puede ser posterior a la de fin en el mismo día`);
     }
     if (a.fechaInicio && a.fechaFin && a.fechaInicio > a.fechaFin) {
       throw new BadRequestException(`${n}: la fecha de inicio no puede ser posterior a la de fin`);

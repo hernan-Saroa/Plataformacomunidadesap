@@ -13,6 +13,8 @@ import {
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { fechaLarga, hoyEnBogota, momentoConHora } from '../shared/fechas';
 import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
+import { useDialogo } from '../shared/useDialogo';
+import { confirmarAnulacion } from '../shared/confirmacionesDeDecision';
 
 interface Props {
   procesoId: string;
@@ -66,6 +68,7 @@ export function TramiteSancionatorio({ procesoId, caso, onEstado, onCambio }: Pr
 
   const [abierto, setAbierto] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
+  const dialogo = useDialogo();
 
   const [resolucion, setResolucion] = useState(VACIO_RESOLUCION);
   const [archivo, setArchivo] = useState<File | null>(null);
@@ -147,14 +150,26 @@ export function TramiteSancionatorio({ procesoId, caso, onEstado, onCambio }: Pr
               'Notificación registrada',
             )
           }
-          onRevocar={() =>
-            ejecutar(
+          onRevocar={async () => {
+            // Revocar devuelve el caso atrás: se pregunta antes (AJU-009 de QA, 01/12).
+            const pregunta = {
+              ...confirmarAnulacion(
+                r.tipo === 'DECISION' ? 'la resolución que decidió el caso' : 'la apertura del procedimiento',
+                r.tipo === 'DECISION'
+                  ? 'El caso vuelve al trámite, sin decisión.'
+                  : 'El caso vuelve a ser solo el reporte del incumplimiento.',
+              ),
+              titulo: r.tipo === 'DECISION' ? '¿Revocar la resolución que decidió el caso?' : '¿Revocar la apertura del procedimiento?',
+              confirmar: 'Sí, revocar',
+            };
+            if (!(await dialogo.confirmar(pregunta))) return;
+            await ejecutar(
               () => contratacionService.revocarResolucion(procesoId, caso.id, r.id, motivo.trim()),
               r.tipo === 'DECISION'
                 ? 'Resolución revocada: el caso vuelve al trámite'
                 : 'Apertura revocada: el caso vuelve a ser solo el reporte',
-            )
-          }
+            );
+          }}
         />
       ))}
 
@@ -185,8 +200,20 @@ export function TramiteSancionatorio({ procesoId, caso, onEstado, onCambio }: Pr
               'Audiencia registrada: el contratista fue oído',
             )
           }
-          onCerrarSinCelebrar={(desenlace) =>
-            ejecutar(
+          onCerrarSinCelebrar={async (desenlace) => {
+            const suspender = desenlace === 'suspender';
+            if (
+              !(await dialogo.confirmar({
+                titulo: suspender ? '¿Suspender la audiencia?' : '¿Cancelar la audiencia?',
+                descripcion: suspender
+                  ? 'La audiencia queda suspendida sin celebrarse; para seguir hay que citar otra.'
+                  : 'La audiencia queda cancelada sin celebrarse y no se puede reabrir. El motivo queda en el expediente.',
+                confirmar: suspender ? 'Sí, suspender' : 'Sí, cancelar la audiencia',
+                tono: 'peligro',
+              }))
+            )
+              return;
+            await ejecutar(
               () =>
                 contratacionService.cerrarAudienciaSinCelebrar(
                   procesoId,
@@ -198,8 +225,8 @@ export function TramiteSancionatorio({ procesoId, caso, onEstado, onCambio }: Pr
               desenlace === 'suspender'
                 ? 'Audiencia suspendida: se cita otra cuando corresponda'
                 : 'Audiencia cancelada',
-            )
-          }
+            );
+          }}
         />
       ))}
 
@@ -443,6 +470,7 @@ export function TramiteSancionatorio({ procesoId, caso, onEstado, onCambio }: Pr
           />
         </Formulario>
       ) : null}
+      {dialogo.elemento}
     </div>
   );
 }

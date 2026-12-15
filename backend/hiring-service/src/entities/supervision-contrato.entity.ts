@@ -10,6 +10,18 @@ import { Column, CreateDateColumn, Entity, PrimaryGeneratedColumn } from 'typeor
  */
 export type EstadoSupervision = 'VIGENTE' | 'RELEVADO';
 
+/** Las clases de apoyo que el ordenador del gasto le puede dar al supervisor (171). */
+export const TIPOS_APOYO_SUPERVISION = ['JURIDICO', 'TECNICO', 'FINANCIERO'] as const;
+export type TipoApoyoSupervision = (typeof TIPOS_APOYO_SUPERVISION)[number];
+
+/** Una persona que apoya la supervisión en un frente (171). */
+export interface ApoyoSupervision {
+  tipo: TipoApoyoSupervision;
+  nombre: string;
+  cargo: string | null;
+  email: string | null;
+}
+
 /**
  * Supervisor del contrato, designado por acto administrativo (EFDS-1165).
  *
@@ -89,6 +101,13 @@ export class SupervisionContrato {
   /** Lo que quien designa le escribió en el correo (124). */
   @Column({ name: 'mensaje_correo', type: 'text', nullable: true })
   mensajeCorreo: string | null;
+
+  /**
+   * Apoyos jurídico, técnico y financiero a la supervisión (171). Opcionales;
+   * al reasignar pasan al nuevo supervisor.
+   */
+  @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
+  apoyos: ApoyoSupervision[];
 
   @Column({ name: 'relevado_at', type: 'timestamptz', nullable: true })
   relevadoAt: Date | null;

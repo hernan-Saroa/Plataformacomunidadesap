@@ -76,6 +76,10 @@ interface Fila {
   canal: CanalCronograma;
   correos: string;
   nota: string | null;
+  /** HH:MM o vacío (173). */
+  horaInicio: string;
+  horaFin: string;
+  responsable: string;
 }
 
 const correoValido = (c: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.trim());
@@ -116,6 +120,9 @@ const filaDe = (a: ActividadCronograma): Fila => ({
   canal: a.canal,
   correos: a.correos.join(', '),
   nota: a.nota,
+  horaInicio: a.horaInicio ?? '',
+  horaFin: a.horaFin ?? '',
+  responsable: a.responsable ?? '',
 });
 
 const propiaNueva = (nombre: string, etapa: number): Fila => ({
@@ -131,7 +138,17 @@ const propiaNueva = (nombre: string, etapa: number): Fila => ({
   canal: 'CAMPANA',
   correos: '',
   nota: null,
+  horaInicio: '',
+  horaFin: '',
+  responsable: '',
 });
+
+/** La fecha con su hora, si la tiene (173): HH:MM, como se escribe en el pliego. */
+const conHora = (fecha: string, hora: string | null | undefined) => `${fechaLarga(fecha)}${hora ? `, ${hora}` : ''}`;
+
+/** En el mismo día, la hora de inicio no puede pasar la de fin. */
+const horasAlReves = (f: { fechaInicio: string; fechaFin: string; horaInicio: string; horaFin: string }) =>
+  !!f.fechaFin && (!f.fechaInicio || f.fechaInicio === f.fechaFin) && !!f.horaInicio && !!f.horaFin && f.horaInicio > f.horaFin;
 
 /** Un encabezado de etapa que abre y cierra lo que tiene debajo. */
 function EncabezadoEtapa({
@@ -211,6 +228,10 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
     etapa: number;
     fechaInicio: string;
     fechaFin: string;
+    horaInicio: string;
+    horaFin: string;
+    responsable: string;
+    nota: string;
   } | null>(null);
   /** Las etapas desplegadas, en la vista y en el formulario. */
   const [abiertas, setAbiertas] = useState<Set<number> | null>(null);
@@ -296,7 +317,10 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
     abrir(fila.etapa);
   };
 
-  const agregarPropia = (etapa: number, datos: Partial<Pick<Fila, 'nombre' | 'fechaInicio' | 'fechaFin'>> = {}) => {
+  const agregarPropia = (
+    etapa: number,
+    datos: Partial<Pick<Fila, 'nombre' | 'fechaInicio' | 'fechaFin' | 'horaInicio' | 'horaFin' | 'responsable' | 'nota'>> = {},
+  ) => {
     const clave = `nueva-${nuevas + 1}`;
     setNuevas((n) => n + 1);
     setBorrador((b) => ({ ...b, [clave]: { ...propiaNueva('', etapa), ...datos } }));
@@ -335,6 +359,7 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
       if (f.propia && f.id && !f.fechaFin) return `${n}: una actividad propia necesita fecha de fin; si ya no va, quítala`;
       if (f.fechaInicio && !f.fechaFin) return `${n}: falta la fecha de fin`;
       if (f.fechaInicio && f.fechaFin && f.fechaInicio > f.fechaFin) return `${n}: el inicio va después del fin`;
+      if (horasAlReves(f)) return `${n}: la hora de inicio va después de la de fin`;
       if (f.diasAntes && !(Number.isInteger(Number(f.diasAntes)) && Number(f.diasAntes) >= 0 && Number(f.diasAntes) <= 90)) {
         return `${n}: los días de aviso van de 0 a 90`;
       }
@@ -366,7 +391,10 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
               avisarA: f.avisarA,
               canal: f.canal,
               correos: listaDeCorreos(f.correos),
-              nota: f.nota,
+              nota: f.nota?.trim() || null,
+              horaInicio: f.horaInicio || null,
+              horaFin: f.horaFin || null,
+              responsable: f.responsable.trim() || null,
             })),
           { adendaId: adendaId || undefined, motivo },
         ),
@@ -435,8 +463,8 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
                             ) : null}
                           </p>
                           <p className="text-xs m-0 mt-0.5">
-                            {a.fechaInicio ? `${fechaLarga(a.fechaInicio)} – ` : 'Hasta el '}
-                            {fechaLarga(a.fechaFin!)} · <span className="font-bold">{comoVa(a)}</span>
+                            {a.fechaInicio ? `${conHora(a.fechaInicio, a.horaInicio)} – ` : 'Hasta el '}
+                            {conHora(a.fechaFin!, a.horaFin)} · <span className="font-bold">{comoVa(a)}</span>
                             {a.propia && a.cumplidaAt
                               ? ` · la marcó ${a.cumplidaPor ?? '—'}, ${momento(a.cumplidaAt)}`
                               : ''}
@@ -447,6 +475,13 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
                             {[...a.avisarA.map((d) => nombreDestino(d, a.propia)), ...a.correos].join(', ')} ·{' '}
                             {CANALES.find((c) => c.valor === a.canal)?.nombre}
                           </p>
+                          {a.responsable || a.nota ? (
+                            <p className="text-[11px] m-0 mt-0.5 opacity-80 break-words">
+                              {a.responsable ? `Responsable: ${a.responsable}` : ''}
+                              {a.responsable && a.nota ? ' · ' : ''}
+                              {a.nota ?? ''}
+                            </p>
+                          ) : null}
                         </div>
                         {/* Las del flujo se cumplen solas al aprobarse; las propias, a mano. */}
                         {a.propia ? (
@@ -522,6 +557,14 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
               className={campo}
               style={{ width: 150 }}
             />
+            <input
+              type="time"
+              aria-label={`Hora de inicio de la actividad ${etiqueta}`}
+              value={f.horaInicio}
+              onChange={(e) => cambiar(clave, { horaInicio: e.target.value })}
+              className={campo}
+              style={{ width: 110 }}
+            />
           </label>
           <label className="text-xs text-slate-500 flex items-center gap-1.5">
             Fin
@@ -532,6 +575,14 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
               onChange={(e) => cambiar(clave, { fechaFin: e.target.value })}
               className={campo}
               style={{ width: 150 }}
+            />
+            <input
+              type="time"
+              aria-label={`Hora de fin de la actividad ${etiqueta}`}
+              value={f.horaFin}
+              onChange={(e) => cambiar(clave, { horaFin: e.target.value })}
+              className={campo}
+              style={{ width: 110 }}
             />
           </label>
           {f.fechaFin ? (
@@ -592,6 +643,30 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
               onChange={(e) => cambiar(clave, { correos: e.target.value })}
               className={campo}
               style={{ width: 260 }}
+            />
+          </div>
+        ) : null}
+        {f.fechaFin ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              aria-label={`Responsable de la actividad ${etiqueta}`}
+              placeholder="Responsable (opcional)"
+              value={f.responsable}
+              maxLength={200}
+              onChange={(e) => cambiar(clave, { responsable: e.target.value })}
+              className={campo}
+              style={{ width: 220 }}
+            />
+            <input
+              type="text"
+              aria-label={`Observación de la actividad ${etiqueta}`}
+              placeholder="Observación (opcional)"
+              value={f.nota ?? ''}
+              maxLength={500}
+              onChange={(e) => cambiar(clave, { nota: e.target.value })}
+              className={`${campo} flex-1`}
+              style={{ minWidth: 220 }}
             />
           </div>
         ) : f.propia && !f.id ? (
@@ -669,7 +744,16 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
           <button
             type="button"
             onClick={() =>
-              setPersonalizada({ nombre: '', etapa: ETAPAS_DEL_CRONOGRAMA[0], fechaInicio: '', fechaFin: '' })
+              setPersonalizada({
+                nombre: '',
+                etapa: ETAPAS_DEL_CRONOGRAMA[0],
+                fechaInicio: '',
+                fechaFin: '',
+                horaInicio: '',
+                horaFin: '',
+                responsable: '',
+                nota: '',
+              })
             }
             disabled={!!personalizada}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md border border-blue-300 bg-white text-[#003DA5] hover:bg-blue-50 disabled:opacity-50"
@@ -717,6 +801,14 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
                   className={campo}
                   style={{ width: 150 }}
                 />
+                <input
+                  type="time"
+                  aria-label="Hora de inicio de la actividad personalizada"
+                  value={personalizada.horaInicio}
+                  onChange={(e) => setPersonalizada({ ...personalizada, horaInicio: e.target.value })}
+                  className={campo}
+                  style={{ width: 110 }}
+                />
               </label>
               <label className="text-xs text-slate-600 flex items-center gap-1.5">
                 Fin
@@ -728,7 +820,39 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
                   className={campo}
                   style={{ width: 150 }}
                 />
+                <input
+                  type="time"
+                  aria-label="Hora de fin de la actividad personalizada"
+                  value={personalizada.horaFin}
+                  onChange={(e) => setPersonalizada({ ...personalizada, horaFin: e.target.value })}
+                  className={campo}
+                  style={{ width: 110 }}
+                />
               </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                aria-label="Responsable de la actividad personalizada"
+                placeholder="Responsable (opcional)"
+                value={personalizada.responsable}
+                maxLength={200}
+                onChange={(e) => setPersonalizada({ ...personalizada, responsable: e.target.value })}
+                className={campo}
+                style={{ width: 220 }}
+              />
+              <input
+                type="text"
+                aria-label="Observación de la actividad personalizada"
+                placeholder="Observación (opcional)"
+                value={personalizada.nota}
+                maxLength={500}
+                onChange={(e) => setPersonalizada({ ...personalizada, nota: e.target.value })}
+                className={`${campo} flex-1`}
+                style={{ minWidth: 220 }}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <span className="flex-1" />
               <button
                 type="button"
@@ -737,13 +861,18 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
                     nombre: personalizada.nombre.trim(),
                     fechaInicio: personalizada.fechaInicio,
                     fechaFin: personalizada.fechaFin,
+                    horaInicio: personalizada.horaInicio,
+                    horaFin: personalizada.horaFin,
+                    responsable: personalizada.responsable.trim(),
+                    nota: personalizada.nota.trim() || null,
                   });
                   setPersonalizada(null);
                 }}
                 disabled={
                   !personalizada.nombre.trim() ||
                   !personalizada.fechaFin ||
-                  (!!personalizada.fechaInicio && personalizada.fechaInicio > personalizada.fechaFin)
+                  (!!personalizada.fechaInicio && personalizada.fechaInicio > personalizada.fechaFin) ||
+                  horasAlReves(personalizada)
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-md bg-[#003DA5] text-white hover:opacity-90 disabled:opacity-50"
               >
@@ -760,7 +889,9 @@ export function CronogramaPorActividad({ procesoId, onCambio }: Props) {
             <p className="text-xs text-slate-500 m-0">
               {personalizada.fechaInicio && personalizada.fechaFin && personalizada.fechaInicio > personalizada.fechaFin
                 ? 'El inicio va después del fin.'
-                : 'Queda en su etapa, con los avisos que le configures; se guarda con el cronograma.'}
+                : horasAlReves(personalizada)
+                  ? 'La hora de inicio va después de la de fin.'
+                  : 'Queda en su etapa, con los avisos que le configures; se guarda con el cronograma.'}
             </p>
           </div>
         ) : null}

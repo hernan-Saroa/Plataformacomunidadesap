@@ -19,6 +19,8 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { FirmaOtpModal } from '../shared/FirmaOtpModal';
 import { DocumentoVisible, VisorDocumento, documentoSePuedeVer, verODescargar } from '../shared/VisorDocumento';
 import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
+import { useDialogo } from '../shared/useDialogo';
+import { confirmarAnulacion } from '../shared/confirmacionesDeDecision';
 
 interface Props {
   procesoId: string;
@@ -76,6 +78,7 @@ export function PanelRegistroActividad({
   const [nota, setNota] = useState('');
   const [archivo, setArchivo] = useState<File | null>(null);
   const [anulando, setAnulando] = useState(false);
+  const dialogo = useDialogo();
   const [motivo, setMotivo] = useState('');
   const [viendo, setViendo] = useState<DocumentoVisible | null>(null);
   /** Corrigiendo lo devuelto: el formulario se abre con lo que ya había. */
@@ -164,6 +167,11 @@ export function PanelRegistroActividad({
   };
 
   const anular = async () => {
+    const pregunta = confirmarAnulacion(
+      `el registro de la actividad ${numeral}`,
+      'La actividad vuelve a quedar sin registrar y lo que dependía de ella deja de estar habilitado hasta que se registre de nuevo.',
+    );
+    if (!(await dialogo.confirmar(pregunta))) return;
     setGuardando(true);
     try {
       await contratacionService.anularRegistroActividad(procesoId, numeral, motivo);
@@ -487,6 +495,7 @@ export function PanelRegistroActividad({
           registrar(evidencia);
         }}
       />
+      {dialogo.elemento}
     </Marco>
   );
 }
