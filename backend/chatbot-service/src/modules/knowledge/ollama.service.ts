@@ -90,10 +90,15 @@ export class OllamaService {
         options: { num_ctx: settings.context, num_predict: 512, num_thread: 2, temperature: 0.2 },
       });
       if (result.model !== settings.model || result.done !== true || result.done_reason === 'length') throw new Error('AI_INVALID_RESPONSE');
-      const parsed = JSON.parse(result.message?.content || '');
+      let parsed;
+      try { parsed = JSON.parse(result.message?.content || ''); }
+      catch { throw new Error('AI_INVALID_RESPONSE'); }
+      if (!parsed || typeof parsed !== 'object' || Object.keys(parsed).some(key => key !== 'respuesta' && key !== 'fuentes')) {
+        throw new Error('AI_INVALID_RESPONSE');
+      }
       const response = typeof parsed.respuesta === 'string' ? parsed.respuesta.trim() : '';
       if (!response || parsed.respuesta.length > 5000
-        || !Array.isArray(parsed.fuentes) || parsed.fuentes.length > ids.length
+        || !Array.isArray(parsed.fuentes) || parsed.fuentes.length > ids.length || new Set(parsed.fuentes).size !== parsed.fuentes.length
         || parsed.fuentes.some((id) => !ids.includes(id))
         || (ids.length && !parsed.fuentes.length && response !== INSUFFICIENT_DOCUMENT_EVIDENCE)) throw new Error('AI_INVALID_RESPONSE');
       const references = [...parsed.respuesta.matchAll(/\[(\d+)\]/g)].map((match) => Number(match[1]));
@@ -101,6 +106,7 @@ export class OllamaService {
       return { respuesta: response, fuentes: [...new Set<string>(parsed.fuentes)], modelo: settings.model };
     } catch (error) {
       const ocrBusy = (error as Error).message === 'OCR_BUSY' || ocrBecameBusy;
+      if (!ocrBusy && (error as Error).message === 'AI_INVALID_RESPONSE') throw error;
       if (!ocrBusy) this.retryAfter = Date.now() + 10000;
       throw new Error(ocrBusy ? 'OCR_BUSY' : 'AI_UNAVAILABLE');
     } finally {

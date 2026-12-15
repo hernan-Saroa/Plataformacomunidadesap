@@ -596,24 +596,54 @@ it('ampliar deja el seguimiento editable y usa el mismo envío con el contexto a
   expect(input().value).toBe('Soportes');
 });
 
-it('mantiene el tema al ampliar varias veces y avisa cuando el servidor repite la guía o pide el tema', async () => {
+it('mantiene el tema, la valoración y las citas aunque el servidor repita una respuesta', async () => {
   render(component());
   const question = '¿Cómo solicito un certificado laboral?';
   send(question);
   await screen.findByText(/Respuesta del servicio/);
-  const clarification = 'Puedo orientarte sobre la plataforma y los documentos de ESAP. Indícame el módulo, el trámite o el código del documento que necesitas consultar.';
+  const citation = '[Abrir documento en Isolución](https://docs.example.invalid/ejemplo)';
   for (const [index, aspect] of ['Requisitos', 'Soportes', 'Plazos'].entries()) {
-    fetchMock.mockResolvedValueOnce({ ok:true, json:async () => ({ respuesta:index === 0 ? 'Respuesta del servicio' : clarification }) });
+    fetchMock.mockResolvedValueOnce({ ok:true, json:async () => ({ respuesta: citation, tokenValoracion: 'token-' + index }) });
     fireEvent.click(screen.getByRole('button', { name: 'Ampliar información' }));
     expect(input().value).toBe(aspect);
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
-    await waitFor(() => expect(screen.getAllByText(/No tengo detalles adicionales/)).toHaveLength(index + 1));
+    await waitFor(() => expect(screen.getAllByRole('link', { name: 'Abrir documento en Isolución' })).toHaveLength(index + 1));
+    expect(screen.getAllByRole('group', { name: 'Valorar respuesta' })).toHaveLength(index + 1);
     expect(JSON.parse(fetchMock.mock.calls[index + 1][1].body)).toEqual({
       contenido: aspect,
       historial: [{ pregunta: question, respuesta: 'Respuesta del servicio' }],
     });
   }
   expect(screen.getAllByText(/Respuesta del servicio/)).toHaveLength(1);
+});
+
+it('permite elegir el aspecto y mantiene la solicitud original durante seguimientos escritos y sugeridos', async () => {
+  render(component({ isWidget: true }));
+  const topic = '¿Cómo solicito un certificado laboral?';
+  const sugerencias = ['Requisitos', 'Soportes', 'Plazos', 'Fuente'];
+  const clarifications = ['No entendí', 'En otras palabras'];
+  const questions = [topic, '¿Qué necesito?', 'Soportes', ...clarifications, '¿Cuánto tarda?', 'Fuente'];
+  for (const [index, question] of questions.entries()) {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({
+      respuesta: 'Respuesta ' + index, sugerencias, seguimiento: index > 0, reformulacion: clarifications.includes(question),
+    }) });
+    if (sugerencias.includes(question)) {
+      fireEvent.click(screen.getByRole('button', { name: question }));
+      expect(input().value).toBe(question);
+      expect(fetchMock).toHaveBeenCalledTimes(index);
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+    } else send(question);
+    await screen.findByText('Respuesta ' + index);
+    if (index) {
+      const history = JSON.parse(fetchMock.mock.calls[index][1].body).historial;
+      expect(history[0]).toEqual({ pregunta: topic, respuesta: 'Respuesta 0' });
+      if (sugerencias.includes(question)) expect(history).toHaveLength(1);
+      if (clarifications.includes(question)) expect(history[1].pregunta).toBe('Soportes');
+    }
+  }
+  fireEvent.change(input(), { target: { value: 'Consulta en edición' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Fuente' }));
+  expect(input().value).toBe('Consulta en edición');
 });
 
 it('ampliar conserva un borrador escrito y respeta la edición antes del envío', async () => {

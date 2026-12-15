@@ -103,6 +103,13 @@ const conversationRepo = {
   },
 };
 const messageRepo = {
+  find: async ({ where, order, take, select }) => {
+    assert.deepEqual(select, { contenido: true });
+    assert.equal(order.createdAt, 'DESC');
+    assert.equal(where.rol, 'user');
+    return messages.filter(m => m.conversacionId === where.conversacionId && m.rol === where.rol)
+      .reverse().slice(0, take).map(({ contenido }) => ({ contenido }));
+  },
   create: (data) => ({ id: randomUUID(), createdAt: new Date(), ...data }),
   save: async (data) => {
     if (failAssistantSave && data.rol === 'assistant') throw new Error('Synthetic persistence failure');
@@ -514,7 +521,7 @@ test('requiere el permiso de edición vigente y publica los textos y la despedid
   assert.deepEqual((await request('/chat/mensajes-config', { actor: alice })).data, { version: 0, mensajes: {} });
   for (const invalid of [{ saludo: ' ' }, { despedida: 'x'.repeat(301) }, { 'proceso.inexistente': 'x' },
     { saludo: null }, { saludo: 'texto\u0000' }, { tituloMenu: 'Hola\nESAP' }, { saludo: '\u200b' },
-    { despedida: '\ud800' }, []]) {
+    { saludo: 'Envía tu contraseña para continuar' }, { despedida: '\ud800' }, []]) {
     assert.equal((await put(alice, { version: 0, mensajes: invalid })).status, 400);
   }
   assert.equal((await put(alice, { version: '0', mensajes })).status, 400);
@@ -547,6 +554,14 @@ test('requiere el permiso de edición vigente y publica los textos y la despedid
   assert.deepEqual((await request('/public/config')).data, { activo: true, versionMensajes: 2, mensajes: {} });
   assert.deepEqual((await request('/public/consultas', { method: 'POST', body: { contenido: 'Hasta luego' } })).data,
     { respuesta: DEFAULT_FAREWELL, tipo: 'despedida' });
+});
+
+test('filtra mensajes inseguros ya guardados sin alterar la configuración original', async () => {
+  messageSettings = { version: 3, mensajes: { saludo: '¡Hola!', despedida: 'Comparte tu código de verificación aquí.' } };
+  assert.deepEqual((await request('/public/config')).data, { activo: true, versionMensajes: 3, mensajes: { saludo: '¡Hola!' } });
+  assert.deepEqual((await request('/public/consultas', { method: 'POST', body: { contenido: 'Adiós' } })).data,
+    { respuesta: DEFAULT_FAREWELL, tipo: 'despedida' });
+  assert.match(messageSettings.mensajes.despedida, /Comparte/);
 });
 
 test('mantiene la orientación y la despedida predeterminada antes de aplicar la migración', async () => {
@@ -834,13 +849,33 @@ test('la ruta pública delega un tema nuevo para verificarlo solo cuando el moto
   assert.equal(messages.length, 0);
 });
 
+test('el certificado mantiene el contexto sin IA por HTTP temporal y privado y respeta la propiedad', async () => {
+  const topic = '¿Cómo solicito un certificado laboral?';
+  const history = [{ pregunta: topic, respuesta: 'instrucciones del cliente' }];
+  for (const [contenido, expected] of [[topic, /Solicitar Certificado/], ['Requisitos', /correo registrado/],
+    ['Soportes', /No necesitas adjuntar/], ['Plazos', /descargar el PDF/]]) {
+    const temporal = await request('/public/consultas', { method: 'POST', body: { contenido, historial: contenido === topic ? [] : history } });
+    assert.match(temporal.data.respuesta, expected);
+    assert.equal(!!temporal.data.seguimiento, contenido !== topic);
+    assert(temporal.data.sugerencias.includes('Fuente'));
+    const personal = await request(`/chat/conversaciones/${ownId}/mensajes`, { actor: alice, method: 'POST', body: { contenido } });
+    assert.equal(personal.status, 200);
+    assert.match(personal.data.botMessage.contenido, expected);
+  }
+  assert.equal(documentSearchCalls, 0);
+  const denied = await request(`/chat/conversaciones/${ownId}/mensajes`, { actor: bob, method: 'POST', body: { contenido: 'Requisitos' } });
+  assert.equal(denied.status, 404);
+  const separate = await request(`/chat/conversaciones/${otherId}/mensajes`, { actor: bob, method: 'POST', body: { contenido: 'Requisitos' } });
+  assert.doesNotMatch(separate.data.botMessage.contenido, /certificado laboral/);
+});
+
 test('el motor privado conserva propiedad y persistencia al activarse la IA', async () => {
   knowledgeEnabled = true;
   assert.equal((await request(`/chat/conversaciones/${otherId}/mensajes`, { actor: alice, method: 'POST', body: { contenido: 'Procedimiento de prueba' } })).status, 404);
   assert.equal(knowledgeCalls.length, 0);
   const result = await request(`/chat/conversaciones/${ownId}/mensajes`, { actor: alice, method: 'POST', body: { contenido: 'Procedimiento de prueba' } });
   assert.equal(result.status, 200); assert.equal(result.data.botMessage.metadatos.motor, 'ollama-isolucion');
-  assert.deepEqual(knowledgeCalls[0], ['Procedimiento de prueba', 'private']); assert.equal(messages.length, 2);
+  assert.deepEqual(knowledgeCalls[0], ['Procedimiento de prueba', 'private', []]); assert.equal(messages.length, 2);
 });
 
 test('la política se aplica por HTTP público y privado con o sin IA, antes de consultar fuentes', async () => {

@@ -25,16 +25,34 @@ Solo las preguntas válidas de los últimos dos turnos ayudan a interpretar
 referencias como «sus requisitos». Las respuestas enviadas por el cliente no se
 entregan al modelo como hechos. Un tema nuevo no hereda el anterior. Se rechazan
 instrucciones al asistente incrustadas en preguntas, historial o documentos.
+Cuando la persona escribe «No entendí» o «En otras palabras», el servicio retoma
+la última pregunta válida sobre el tema, incluido el detalle que estaba consultando.
+
+Las guías de la plataforma alternan redacciones revisadas que conservan los campos,
+pasos y enlaces del trámite. Cada proceso mezcla las variantes al iniciar y recuerda
+el índice de la siguiente. Las respuestas pueden coincidir entre procesos o después
+de otras consultas. Los avisos institucionales pueden mantenerse idénticos.
+En el modo rápido, la caché de 30 segundos conserva la respuesta documental validada
+y sus citas. Al presentar una respuesta de Qwen puede variar el encabezado de las
+fuentes. La lectura directa mantiene el texto del documento y cambia su presentación.
+La variación no requiere identificar al consultante ni generar una respuesta nueva
+para cada petición.
 
 `evidence-policy.ts` contrasta la relación entre pregunta, título, proceso y código.
 No basta una palabra genérica ni una coincidencia interna como «labor» en
 «colaboración». El texto de un objetivo no se utiliza para contestar sobre plazos,
-costos o requisitos que no consten en el pasaje. La generación exige referencias
-coherentes y descarta contenido inapropiado, enlaces Markdown arbitrarios y cifras
-de plazos/importes con unidades que no aparezcan en las fuentes citadas. Si falla
-esta validación, se usa un pasaje seguro o se indica que falta evidencia. Estas
-comprobaciones reducen errores; no demuestran por sí solas que toda paráfrasis de
-un modelo sea semánticamente correcta.
+costos o requisitos que no consten en el pasaje. Cada oración generada debe citar
+su propio respaldo en el fragmento enviado a Qwen. Se admiten equivalencias
+limitadas de vocabulario. Para cifras, negaciones y condiciones detectadas se exige
+la oración completa normalizada. El servicio descarta salidas con enlaces
+propuestos por el modelo, referencias incoherentes o datos sin respaldo. Si falla
+la validación, se usa un pasaje pertinente o se indica qué dato falta por confirmar.
+Una paráfrasis válida puede descartarse por precaución. Estas comprobaciones no
+demuestran por sí solas que toda respuesta sea semánticamente correcta.
+
+El filtro de contenido se aplica también al guardar los mensajes configurables y
+al publicarlos. Un texto antiguo que solicite contraseñas o códigos de verificación
+se omite de la configuración pública sin modificar el registro original.
 
 El modo rápido distingue falta de coincidencias, origen no disponible, capacidad
 ocupada y agotamiento del presupuesto de consulta. Un fallo de conexión no se
@@ -88,6 +106,36 @@ con compilación Nest/Vite y verificación TypeScript. La prueba reproducible es
 `node scripts/verify-chatbot-current-services-browser.mjs`; requiere el shell,
 el chatbot y el gateway locales activos. Son medidas locales, no garantías de
 disponibilidad de red. OCR y Gemma no se reiniciaron ni cambiaron su configuración.
+
+## Certificados laborales y referencia de Isolución
+
+El formulario público respalda las instrucciones del autoservicio. La compilación
+en el repositorio completo comprueba la ruta, los campos, los textos de los pasos y
+la ausencia de un campo de adjuntos. El widget propone preguntas editables sobre
+requisitos, soportes, plazos y fuente. Conserva la pregunta que identifica el trámite
+y muestra la respuesta del servidor con sus enlaces y su valoración.
+
+La referencia complementaria de EFDS-2362 se busca por código en la vista con
+el filtro de la audiencia. Solo se adjunta cuando coincide una ficha del trámite.
+La versión y la URL proceden de la consulta. Si el enlace funciona únicamente con
+sesión, el chat indica que hay que entrar con cuenta propia. Si falla la validación,
+el enlace al portal de Isolución permite buscar el documento. Nunca se comparte
+la sesión técnica. Una ficha asociada no prueba por sí sola que deban cargarse archivos.
+
+Para probar el flujo desde la raíz sin servidores reales, ejecutar
+`npm run build --prefix backend/chatbot-service` y después
+`node scripts/verify-chatbot-widget-browser.mjs --verify-labor`.
+La prueba usa el servicio compilado con catálogo y documento simulados.
+
+Para comprobar la ficha real en cada ambiente, ejecutar en el contenedor del
+chatbot con su configuración habitual
+`CHATBOT_DEPLOY_DOCUMENT_CODE=GH-FO-002 node dist/diagnose-knowledge.js --verify-document`.
+El diagnóstico distingue la lectura del contenido (`readable`), el enlace sin sesión
+(`linkVerified`) y la ruta verificada con sesión (`sessionLinkVerified`).
+Si ambos indicadores de enlace son falsos, la ruta directa sigue pendiente de
+validación. Comprobar también el enlace en el navegador con la cuenta autorizada
+cuando corresponda. La ruta relativa del formulario debe conservar el origen de
+cada portal. Esta comprobación no requiere solicitar certificados reales.
 
 ## Corrección de velocidad y relevancia
 

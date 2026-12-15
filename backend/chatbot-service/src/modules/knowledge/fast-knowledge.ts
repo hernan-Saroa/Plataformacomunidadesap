@@ -3,12 +3,17 @@ import type { DocumentSource, IsolucionService } from '../isolucion/isolucion.se
 import { searchTerms } from '../isolucion/isolucion.service';
 import type { DocumentReaderService } from './document-reader.service';
 import type { ChatTurn, KnowledgeAnswer } from './knowledge-answer.service';
-import { cleanEvidenceExcerpt, relevantSources } from './evidence-policy';
+import { cleanEvidenceExcerpt, joinWrappedLines, relevantSources, requestedDetail } from './evidence-policy';
 import { contextQuestion } from '../chat/content-policy';
 import { interpretQuery } from '../chat/query-language';
 import { documentTokens, evidenceTerms, namedPhase, termMatches } from '../isolucion/document-query';
 import type { PolicyAnswer } from '../chat/content-policy';
 import { citedSource, sourceCitation, sourceTitle } from './source-citation';
+import services = require('../chat/platform-services.json');
+import { alternatives } from '../chat/conversation-voice';
+
+const formatExcerpt = alternatives('quote', 'direct', 'reference');
+const missingDetail = alternatives('Con los datos que encontré', 'Con la información disponible', 'Por ahora');
 
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 type SearchResult = { sources: DocumentSource[]; status: 'consultada' | 'no_disponible' | 'ocupada' | 'tiempo_agotado' };
@@ -28,19 +33,29 @@ export function unavailableDocumentSource(status: Exclude<SearchResult['status']
   };
 }
 
-export function documentMetadataAnswer(source: DocumentSource): KnowledgeAnswer {
+export function documentMetadataAnswer(sources: DocumentSource[], question: string): KnowledgeAnswer {
+  const text = interpretQuery(question);
+  const aspect = /\bsoportes?\b/.test(text) ? 'qué archivos debes adjuntar'
+    : /\brequisitos?\b/.test(text) ? 'qué requisitos debes cumplir'
+    : /\b(?:plazos?|cuanto tiempo)\b/.test(text) ? 'cuál es el plazo'
+    : /\b(?:costos?|tarifa|cuanto cuesta)\b/.test(text) ? 'cuánto cuesta'
+    : 'ese dato';
+  const intro = /\b(?:enlaces?|link|fuentes?)\b/.test(text)
+    ? 'Referencias de Isolución'
+    : `${missingDetail()} no puedo confirmar ${aspect}. Puedes consultar ${sources.length > 1 ? 'estos documentos' : 'este documento'} en Isolución.`;
+  const references = sources.map((source, index) => sourceCitation(source, index + 1)).join('\n\n');
   return {
-    contenido: `Encontré esta ficha, pero no tengo un pasaje verificado que responda esa pregunta.\n\n${sourceCitation(source, 1)}`,
-    metadatos: { motor: 'isolucion-catalogo', fuentes: [citedSource({ ...source, extracto: '' })], estado_fuente: 'solo_metadatos' },
+    contenido: `${intro}\n\n${references}`,
+    metadatos: { motor: 'isolucion-catalogo', fuentes: sources.map(source => citedSource({ ...source, extracto: '' })), estado_fuente: 'solo_metadatos' },
   };
 }
 
 export function substantiveText(value: string): string {
-  return value.split(/\n/).map((line) => line.replace(/\s+/g, ' ').trim())
+  return joinWrappedLines(value).split(/\n/).map((line) => line.replace(/\s+/g, ' ').trim())
     .filter((line) => (line.split(/\s+/).length >= 4 || /^(?:\d+[.)]?\s*)?(?:objetivo|alcance|definiciones|responsabilidades)\b/i.test(line))
       && !/^(nombre|cargo|fecha|codigo|version|formato|elabor[oó]|revis[oó]|aprob[oó]|txt_|la impresion|la impresión)/i.test(line)
       && !/migraci[oó]n mapa de procesos|raz[oó]n de la actualizaci[oó]n|se ajust[oó] el nombre del formato/i.test(line))
-    .join('\n').replace(/([^\n.!?:;])\n(?=[a-záéíóú])/g, '$1 ');
+    .join('\n');
 }
 
 export function briefDocumentAnswer(query: string, sources: DocumentSource[], question = query): KnowledgeAnswer {
@@ -49,25 +64,20 @@ export function briefDocumentAnswer(query: string, sources: DocumentSource[], qu
   const normalizedQuestion = interpretQuery(question);
   const phase = namedPhase(interpretQuery(query));
   const intent: string[] = normalizedQuestion.match(/objetiv\w*|alcanc\w*|requisit\w*|soport\w*|plaz\w*|legaliz\w*/g) ?? [];
-  const required = /\bobjetiv\w*\b/.test(normalizedQuestion) ? /\bobjetiv\w*\b/
-    : /\balcance\b/.test(normalizedQuestion) ? /\balcance\b/
-    : /plazo|cuanto tiempo|cuantos dias|fecha limite/.test(normalizedQuestion) ? /\b(?:plaz\w*|dias?|horas?|meses?|fecha|termino)\b/
-    : /requisit|soport|documentos necesarios/.test(normalizedQuestion) ? /\b(?:requisit\w*|soport\w*|adjunt\w*|present\w*|diligenc\w*|documentacion|necesari\w*|entreg\w*|acredit\w*)\b/
-    : /\b(?:quien|quienes|responsables?|aprueb\w*|valida\w*|firma\w*)\b/.test(normalizedQuestion) ? /\b(?:responsabl\w*|encarg\w*|aprueb\w*|aprob\w*|valida\w*|firma\w*)\b/
-    : /cuanto (?:cuesta|debo pagar)|tarifa|costo/.test(normalizedQuestion) ? /\b(?:valor|cost\w*|tarifa|cop|pesos)\b|\$/ : undefined;
+  const required = requestedDetail(normalizedQuestion);
   let best: { text: string; score: number; source: DocumentSource } | undefined;
   for (const source of sources) {
     const clean = substantiveText(cleanEvidenceExcerpt(source.extracto));
     if (!clean) continue;
     const objective = /objetivo\s*[:.\s]+([\s\S]+?)(?=\n\s*(?:\d+[.)]?\s*)?(?:alcance|definiciones|responsab)|$)/i.exec(clean);
-    if (!phase && intent.some((word) => word.startsWith('objetiv')) && objective) {
-      best = { text: objective[1].trim().slice(0, 650), score: 1000, source }; break;
+    if (!phase && intent.some((word) => word.startsWith('objetiv')) && objective && objective[1].trim().length <= 1000) {
+      best = { text: objective[1].trim(), score: 1000, source }; break;
     }
     const scope = /alcance\s*[:.\s]+([\s\S]+?)(?=\n\s*(?:\d+[.)]?\s*)?(?:objetivo|definiciones|responsab|desarrollo)|$)/i.exec(clean);
-    if (!phase && intent.some((word) => word.startsWith('alcanc')) && scope) {
-      best = { text: scope[1].trim().slice(0, 650), score: 1000, source }; break;
+    if (!phase && intent.some((word) => word.startsWith('alcanc')) && scope && scope[1].trim().length <= 1000) {
+      best = { text: scope[1].trim(), score: 1000, source }; break;
     }
-    const paragraphs = clean.split(/\n|(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚ])/).filter((part) => part.length >= 55 && part.length <= 1500);
+    const paragraphs = clean.split(/\n|(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚ])/).filter((part) => part.length >= 30 && part.length <= 1000);
     for (const paragraph of paragraphs) {
       const value = normalize(paragraph);
       if (required && !required.test(value)) continue;
@@ -76,16 +86,20 @@ export function briefDocumentAnswer(query: string, sources: DocumentSource[], qu
       if (phase && !termMatches(phase, tokens, phrase, true)) continue;
       const score = words.reduce((total, word) => total + Number(termMatches(word, tokens, phrase, true)), 0)
         + intent.reduce((total, word) => total + (value.includes(word) ? 5 : 0), 0);
-      if (score > 0 && (!best || score > best.score)) best = { text: paragraph.slice(0, 650), score, source };
+      if (score > 0 && (!best || score > best.score)) best = { text: paragraph, score, source };
     }
   }
   if (best) {
-    return { contenido: `Según **${sourceTitle(best.source)}** [1]:\n\n${best.text}\n\n${sourceCitation(best.source, 1)}`,
+    const style = formatExcerpt();
+    const body = style === 'direct' ? `${best.text} [1]`
+      : style === 'quote' ? `En **${sourceTitle(best.source)}** [1] se indica lo siguiente.\n\n«${best.text}»`
+      : `${best.text}\n\n**Referencia de Isolución**`;
+    return { contenido: `${body}\n\n${sourceCitation(best.source, 1)}`,
       metadatos: { motor: 'isolucion-lectura-rapida', fuentes: [citedSource(best.source)], estado_fuente: 'consultada' },
       evidencia: { texto: best.text, pasajes: [{ numero: 1, documento: best.source, extracto: best.text }] } };
   }
   const source = sources[0];
-  return source ? documentMetadataAnswer(source) : noDocumentMatches();
+  return source ? documentMetadataAnswer([source], question) : noDocumentMatches();
 }
 
 // El camino HTTP tiene un presupuesto total de 1,6 s. La descarga y Qwen se
@@ -117,6 +131,18 @@ export class FastKnowledge {
       this.searches.set(key, { sources, expires: Date.now() + 30000 }); return { sources, status: 'consultada' };
     }).catch((): SearchResult => ({ sources: [], status: 'no_disponible' })).finally(() => this.pending.delete(key));
     this.pending.set(key, task); return task;
+  }
+
+  // Complementa la orientación del formulario sin esperar a Qwen ni usar una ficha
+  // parecida como respaldo. La búsqueda y la caché conservan el filtro por audiencia.
+  async relatedDocument(code: string, audience: 'private' | 'public'): Promise<DocumentSource | undefined> {
+    const started = Date.now();
+    const result = await this.until<SearchResult>(this.search(code, audience), 650, { sources: [], status: 'tiempo_agotado' });
+    const matches = relevantSources(code, result.sources);
+    if (matches.length !== 1) return undefined;
+    const source = matches[0];
+    const checked = await this.reader.enrich(source, Math.max(0, 1600 - (Date.now() - started)));
+    return relevantSources(code, [checked])[0];
   }
 
   async answer(question: string, audience: 'private' | 'public', history: ChatTurn[], clarification?: PolicyAnswer): Promise<KnowledgeAnswer> {
@@ -166,7 +192,7 @@ export class FastKnowledge {
 
   async warm() {
     if (this.config.get('CHATBOT_AI_ENABLED') !== 'true' || !this.source.isPublicSearchEnabled()) return;
-    for (const topic of ['viaticos', 'expedicion resoluciones', 'certificado laboral', 'plan trabajo academico', 'programacion academica']) {
+    for (const topic of [services.labor.relatedCode, 'viaticos', 'expedicion resoluciones', 'plan trabajo academico', 'programacion academica']) {
       if (this.closed) return;
       for (const source of (await this.search(topic, 'public')).sources) { if (this.closed) return; await this.reader.enrich(source); }
     }

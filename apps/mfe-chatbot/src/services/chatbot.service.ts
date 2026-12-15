@@ -44,7 +44,8 @@ export const CHATBOT_REQUEST_TIMEOUT_MS = 20_000;
 export const CHATBOT_ANSWER_TIMEOUT_MS = 4_000;
 export interface ChatTurn { pregunta: string; respuesta: string }
 export interface ChatbotMessageSettings { version: number; mensajes: Record<string, string> }
-type PublicAnswer = { respuesta: string; tipo?: 'despedida'; tokenValoracion?: string; referenciaTrazabilidad?: string };
+type PublicAnswer = { respuesta: string; tipo?: 'despedida'; tokenValoracion?: string; referenciaTrazabilidad?: string;
+  seguimiento?: boolean; reformulacion?: boolean; sugerencias?: string[] };
 export const TRACE_CONSENT_VERSION = 'rf005-auditoria-1';
 export type TraceChannel = 'publico' | 'autenticado';
 export type TraceReview = 'pendiente' | 'respaldada' | 'inconsistente' | 'no_verificable';
@@ -283,6 +284,10 @@ export const createChatbotService = (apiBaseUrl?: string) => ({
     const endpoint = consent && authenticated ? '/chat/consultas-temporales' : '/public/consultas';
     return request(apiBaseUrl, endpoint, (value): value is PublicAnswer => isRecord(value)
       && typeof value.respuesta === 'string' && value.respuesta.trim().length > 0
+      && (value.seguimiento === undefined || typeof value.seguimiento === 'boolean')
+      && (value.reformulacion === undefined || typeof value.reformulacion === 'boolean')
+      && (value.sugerencias === undefined || (Array.isArray(value.sugerencias) && value.sugerencias.length <= 4
+        && value.sugerencias.every(item => typeof item === 'string' && item.length > 0 && item.length <= 60)))
       && (value.tipo === undefined || value.tipo === 'despedida')
       && (value.tokenValoracion === undefined || (typeof value.tokenValoracion === 'string' && value.tokenValoracion.length <= 600))
       && (value.referenciaTrazabilidad === undefined || isUuid(value.referenciaTrazabilidad)),

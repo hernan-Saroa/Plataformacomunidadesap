@@ -50,7 +50,11 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
   useLayoutEffect(() => {
     const container = messagesRef.current;
     if (!container) return;
-    container.scrollTop = showConversation ? container.scrollHeight : 0;
+    const latest = showConversation && !busy ? container.querySelector('[role="log"] article:last-child') : null;
+    // En pantallas pequeñas, deja visible el comienzo de la respuesta larga.
+    container.scrollTop = latest
+      ? container.scrollTop + latest.getBoundingClientRect().top - container.getBoundingClientRect().top
+      : showConversation ? container.scrollHeight : 0;
     const previousView = focusAfterNavigation.current;
     if (previousView) {
       focusAfterNavigation.current = null;
@@ -67,7 +71,7 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
         inputRef.current?.focus({ preventScroll: true });
       }
     }
-  }, [session, view, showConversation, messages, busy]);
+  }, [session, view, showConversation, messages.length, busy]);
 
   function navigate(next: ChatView) {
     focusAfterNavigation.current = view;
@@ -123,9 +127,7 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
             <p className="esap-chatbot-module__bubble esap-chatbot-temporary__question"><strong>Tú: </strong>{message.question}</p>
             <div className="esap-chatbot-module__bubble esap-chatbot-temporary__answer">
               <strong>Asistente: </strong>
-              {message.detailsUnavailable
-                ? 'No tengo detalles adicionales para esta consulta. Puedes preguntar por otro aspecto del trámite.'
-                : message.plainText ? message.answer : <ChatMessageText text={message.answer} />}
+              {message.plainText ? message.answer : <ChatMessageText text={message.answer} />}
               {message.traceReference && <p className="esap-chatbot-audit-reference">Referencia de auditoría <code>{message.traceReference}</code></p>}
               {message.traceTextUnavailable && <p className="esap-chatbot-audit-reference">El texto de esta consulta no quedó disponible para auditoría.</p>}
               {message.ratingToken && <div className="esap-chatbot-rating" role="group" aria-label="Valorar respuesta">
@@ -145,10 +147,13 @@ export function PublicChatbotModule({ apiBaseUrl, isWidget = false, texts, messa
           <p className="esap-chatbot-module__bubble esap-chatbot-temporary__question" aria-hidden="true"><strong>Tú: </strong>{draft}</p>
           <p role="status" className="esap-chatbot-temporary__pending">Preparando respuesta…</p>
         </div>}
-        {!busy && lastExchange && <div className="esap-chatbot-temporary__followup">
-          <button type="button" className="esap-chatbot-guide__button" onClick={expandQuestion}>
+        {!busy && lastExchange && !lastExchange.plainText && <div className="esap-chatbot-temporary__followup">
+          {lastExchange.suggestions?.length ? lastExchange.suggestions.map(item =>
+            <button key={item} type="button" className="esap-chatbot-guide__button"
+              onClick={() => draft.trim() ? inputRef.current?.focus() : draftQuestion(item)}>{item}</button>
+          ) : <button type="button" className="esap-chatbot-guide__button" onClick={expandQuestion}>
             Ampliar información<ArrowRight size={16} aria-hidden="true" />
-          </button>
+          </button>}
         </div>}
       </> : <div className="esap-chatbot-guide">
         {selectedUnavailable ? <div className="esap-chatbot-guide__category esap-chatbot-guide__category--unavailable">

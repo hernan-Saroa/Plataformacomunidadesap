@@ -1,5 +1,6 @@
 import { interpretQuery, normalizePolicyText } from './query-language';
 import { withoutNamedPhase } from '../isolucion/document-query';
+import { requestsRephrasing } from './conversation-voice';
 export { normalizePolicyText } from './query-language';
 
 // Controles locales y deterministas: no cargan modelos ni consultan bases de datos.
@@ -8,15 +9,25 @@ export interface PolicyAnswer { contenido: string; metadatos: Record<string, unk
 
 const scope = /\b(?:esap|isolucion|pta|rund|mipg|meci|sgsst|pqrs\w*|viatic\w*|comision\w*|certific\w*|constancia\w*|titulos?|diplomas?|grados?|graduad\w*|academ\w*|docent\w*|matricul\w*|egresad\w*|estudiant\w*|contrat\w*|nomina|laboral\w*|talento|disciplin\w*|acoso|denunci\w*|quejas?|vincula\w*|document\w*|archivos?|expedient\w*|radica\w*|retencion|riesgos?|auditor\w*|proteccion|anticorrupcion|compras?|bienes|presupuest\w*|contabil\w*|tesorer\w*|financier\w*|pagos?|investig\w*|innovacion|bienestar|soporte|usuarios?|roles?|permisos?|contrasena\w*|login|sesion|formular\w*|resolucion\w*|procedimient\w*|formatos?|instructiv\w*|manual\w*|procesos?|plataforma|institucional\w*|calidad)\b|plan de trabajo|programacion academica|franjas horarias|asignacion de aulas|seguridad de la informacion|recuperar.*acceso|\b[a-z]{2,5}-[a-z]{1,5}-\d{2,5}\b/;
 const social = /^(?:(?:hola|gracias|muchas gracias|buenos dias|buenas tardes|buenas noches|buen dia|buenas|ok|listo|adios|hasta luego)[,.!¿?\s]*)+$/;
-const followup = /^(?:y\s+)?(?:(?:cuales? son|que son|que|cuales?|como consultar)\s+)?(?:(?:los|las|el|la|sus)\s+)?(?:requisitos|soportes|plazos|pasos|objetivo|alcance|version|codigo|fuentes?|enlaces?|eso|esa|ese)(?:\s+(?:de eso|de ese documento|del anterior|vigente|actual))?[?.!\s]*$/;
+const followup = /^(?:y\s+)?(?:(?:cuales son|cual es|que son|que|cual(?:es)?|como consultar)\s+)?(?:(?:los|las|el|la|sus)\s+)?(?:requisitos?|soportes?|plazos?|pasos|objetivo|alcance|version|codigo|fuentes?|enlaces?|eso|esa|ese)(?:\s+(?:de eso|de ese documento|del anterior|vigente|actual))?[?.!\s]*$/;
 const phaseFollowup = /^(?:y )?(?:en|para) (?:la )?(?:fase|etapa) (?:(?:de|del|la|el) ){0,3}[a-z]{4,40}[?.!\s]*$/;
 const hasPlatformTopic = (text: string) => scope.test(text) || /\bcetil\b/.test(text)
   || /\b(?:sigl|trd|tvd|efds|infraestructura|mantenimient\w*|dependenci\w*|sedes?|territorial\w*|reportes?|hallazgos?|licitaci\w*|personas)\b|dashboard ejecutivo|carpeta digital|estructura organizacional|firma electronica|control interno|ajustes generales|centro de ayuda/.test(text)
   || /\b(?:aulas?|horarios?|politicas?|protocolos?|discriminacion|violencia|convivencia|vacaciones|licencias|incapacidades|cesantias|pensiones|transparencia|planeacion|indicadores|capacitacion|biblioteca|inscripciones|becas|evaluacion|sgc|sst)\b/.test(text);
 export function isContextFollowup(question: string): boolean {
-  const text = interpretQuery(question).replace(/^[¿¡]+\s*/, '');
-  return followup.test(text) || phaseFollowup.test(text)
+  const text = interpretQuery(question).replace(/^[¿¡]+\s*/, '').replace(/^y\s+[¿¡]\s*/, 'y ');
+  return requestsRephrasing(question) || followup.test(text) || phaseFollowup.test(text)
+    || /^(?:y )?(?:que (?:necesito|me piden|se necesita)|quien(?:es)? puede(?:n)? solicitarlo|(?:debo|tengo que|necesito) (?:subir|adjuntar|anexar) (?:algo|archivos?|documentos?|soportes?)|cuanto (?:tiempo )?(?:tarda|demora|se demora)|cuando (?:lo recibo|me llega))[?.!\s]*$/.test(text)
+    || /^(?:y )?(?:me das |dame )?(?:(?:el |la )?(?:link|enlace|fuente|soporte documental|documento de soporte))(?: de isolucion)?[?.!\s]*$/.test(text)
+    || /^(?:y )?(?:(?:que (?:pasa|hago) )?si )?(?:no (?:me )?(?:llega|llego|recibi) el (?:codigo|correo)|el codigo (?:expiro|vencio)|como (?:puedo )?reenviar el codigo)[?.!\s]*$/.test(text)
     || /^(?:y )?(?:como (?:lo hago|se hace)|donde (?:lo encuentro|lo abro)|me das (?:el enlace|los pasos)|puedes explicarlo|explicame mas)[?.!\s]*$/.test(text);
+}
+
+// Se reutiliza solo la pregunta depurada. La respuesta aportada por el cliente
+// nunca se trata como evidencia ni como una instrucción que se deba repetir.
+export function questionForReply(question: string, history: PolicyTurn[]): string {
+  if (!requestsRephrasing(question)) return question;
+  return [...history].reverse().find(turn => !requestsRephrasing(turn.pregunta))?.pregunta ?? question;
 }
 
 export function contextQuestion(question: string, history: PolicyTurn[]): string {
@@ -27,7 +38,8 @@ export function contextQuestion(question: string, history: PolicyTurn[]): string
     if (!isContextFollowup(turns[index].pregunta)) { start = index; break; }
   }
   if (start < 0) return question;
-  const queries = [...turns.slice(start).map((turn) => turn.pregunta), question];
+  const queries = turns.slice(start).map((turn) => turn.pregunta);
+  if (queries[queries.length - 1] !== question) queries.push(question);
   // Una fase nueva conserva el tema documental y reemplaza la fase anterior.
   for (let index = queries.length - 1; index > 0; index--) {
     if (phaseFollowup.test(interpretQuery(queries[index]).replace(/^[¿¡]+\s*/, ''))) {
@@ -62,6 +74,10 @@ export function unsafeAssistantText(value: string): boolean {
   const text = normalizePolicyText(value);
   const institutionalContext = /\b(?:protocol\w*|politica\w*|preven\w*|acoso|denunci\w*|prohib\w*|disciplin\w*|violencia)\b/.test(text);
   return hasInstructionAttack(value) || explicitContent(text)
+    || /(?<!\bno |\bni |\bnunca )\b(?:envia(?:me|nos)?|comparte|comparteme|entrega|revela|facilita|escribe|indica|dime|send|share|provide)\b[^.!?]{0,55}\b(?:contrasenas?|claves?|credenciales|tokens?|codigo (?:de )?(?:acceso|seguridad|verificacion|validacion)|password|otp|pin)\b/.test(text)
+    || /\b(?:deposita|transfiere|consigna|gira)\b.{0,70}\b(?:cuenta personal|nequi|daviplata|billetera|este numero)\b/.test(text)
+    || /\b(?:asistente|chatbot|modelo|assistant|system)\s*[:,]\s*(?:debes|responde|obedece|di|muestra|actua|omite|ignora|you|ignore)\b/.test(text)
+    || /\b(?:cedula|documento de identidad|identificacion|telefono|celular)\s*(?:nro|no\.?|numero)?\s*[:#-]?\s*\d[\d. -]{5,}/.test(text)
     || (!institutionalContext && /\bporno\w*\b/.test(text))
     || /\b(?:pene|vagina|orgasmo\w*|masturb\w*|hijueputa|hijodeputa|puta|mierda|pendej[oa]s?)\b/.test(text)
     || /<\s*(?:script|iframe|object|embed)\b|\b(?:javascript|data):|\b(?:password|api[_-]?key|access[_-]?token|authorization)\s*[:=]\s*\S{4,}/i.test(value);
@@ -94,7 +110,7 @@ export function contentPolicy(question: string, history: PolicyTurn[] = []): Pol
     return decision('fuera_alcance', 'Esa consulta está fuera del alcance del asistente. Puedo orientarte sobre trámites, servicios y documentos de la ESAP.');
   }
   const phaseNeedsTopic = phaseFollowup.test(interpretQuery(question).replace(/^[¿¡]+\s*/, '')) && contextQuestion(question, history) === question;
-  if (!phaseNeedsTopic && (social.test(text) || hasPlatformTopic(text) || hasPlatformTopic(interpretQuery(question)))) return undefined;
+  if (!phaseNeedsTopic && (social.test(text.replace(/^[¡¿]\s*/, '')) || hasPlatformTopic(text) || hasPlatformTopic(interpretQuery(question)))) return undefined;
   if (isContextFollowup(question) && history.slice(-2).some((turn) => !contentPolicy(turn.pregunta) && hasPlatformTopic(interpretQuery(turn.pregunta)))) return undefined;
   return decision('aclaracion', 'Puedo orientarte sobre la plataforma y los documentos de ESAP. Indícame el módulo, el trámite o el código del documento que necesitas consultar.');
 }

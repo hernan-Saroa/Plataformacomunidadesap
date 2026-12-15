@@ -2,10 +2,13 @@ import { contractingManualReference, platformGuidance } from './platform-guidanc
 import services = require('./platform-services.json');
 import { contentPolicy } from './content-policy';
 import { interpretQuery } from './query-language';
+import { socialReply } from './conversation-voice';
 
 export function institutionalGuidance(pregunta: string, contexto: string): string {
     const policy = contentPolicy(pregunta);
     if (policy) return policy.contenido;
+    const social = socialReply(pregunta);
+    if (social) return social;
     const navigation = platformGuidance(pregunta);
     if (navigation) return navigation;
     const manual = contractingManualReference(pregunta);

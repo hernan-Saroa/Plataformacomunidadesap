@@ -3,16 +3,17 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { institutionalGuidance } from './institutional-guidance';
 import { ChatTurn, KnowledgeAnswer, KnowledgeAnswerService } from '../knowledge/knowledge-answer.service';
-import { contentPolicy, contextQuestion, isScopeClarification, normalizePolicyText, safeHistory } from './content-policy';
+import { contentPolicy, contextQuestion, isScopeClarification, normalizePolicyText, questionForReply, safeHistory } from './content-policy';
 import { ChatbotMessagesService, DEFAULT_FAREWELL } from './chatbot-messages.service';
 import { ChatbotMetricsService } from './chatbot-metrics.service';
-import { contractingManualNavigation, platformGuidance } from './platform-guidance';
+import { contractingManualNavigation, laborIntent, platformGuidance } from './platform-guidance';
 import { ChatbotTraceService } from './chatbot-trace.service';
 import { TRACE_CONSENT_VERSION } from './trace-evidence';
 
 const farewell = /^(?:(?:muchas )?gracias[,!. ]+)?(?:adios|hasta luego|hasta pronto|hasta la proxima)$/;
 
-type PublicAnswer = { respuesta: string; tipo?: 'despedida'; tokenValoracion?: string; referenciaTrazabilidad?: string };
+type PublicAnswer = { respuesta: string; tipo?: 'despedida'; tokenValoracion?: string; referenciaTrazabilidad?: string;
+  seguimiento?: boolean; reformulacion?: boolean; sugerencias?: string[] };
 type GeneratedReply = KnowledgeAnswer & { tipo?: 'despedida'; metricsQuestion?: string };
 
 @Injectable()
@@ -37,11 +38,18 @@ export class PublicChatService {
     if (!(await this.configuracion()).activo) throw new NotFoundException('El asistente no está habilitado.');
     await this.trace?.ensureReady();
     const reply = await this.respond(contenido, historial);
+    const history = safeHistory(historial, !!reply.metricsQuestion);
+    const question = reply.metricsQuestion ?? contextQuestion(contenido, history);
+    const aspect = questionForReply(contenido, history);
+    const labor = reply.metadatos.motor === 'plataforma-verificada' && laborIntent(aspect, question);
     const reference = await this.trace?.record(contenido, reply, actorId ? 'autenticado' : 'publico',
       consent === TRACE_CONSENT_VERSION, actorId);
-    const token = reply.tipo ? undefined : this.metrics?.record(reply.metricsQuestion ?? contenido, reply.metadatos,
+    const token = reply.tipo ? undefined : this.metrics?.record(question, reply.metadatos,
       reply.metadatos.motor !== 'politica-institucional');
     return { respuesta: reply.contenido, ...(reply.tipo ? { tipo: reply.tipo } : {}),
+      ...(question !== contenido ? { seguimiento: true } : {}),
+      ...(aspect !== contenido ? { reformulacion: true } : {}),
+      ...(labor ? { sugerencias: ['Requisitos', 'Soportes', 'Plazos', 'Fuente'].filter(item => item.toLowerCase() !== normalizePolicyText(aspect)) } : {}),
       ...(token ? { tokenValoracion: token } : {}), ...(reference ? { referenciaTrazabilidad: reference } : {}) };
   }
 
@@ -50,7 +58,8 @@ export class PublicChatService {
     if (policy && !isScopeClarification(policy)) return policy;
     if (farewell.test(normalizePolicyText(contenido).replace(/^[¡¿ ]+|[!.?, ]+$/g, ''))) {
       const published = await this.messages.obtenerPublicos();
-      return { contenido: published?.mensajes.despedida ?? DEFAULT_FAREWELL, tipo: 'despedida', metadatos: { motor: 'orientacion' } };
+      return { contenido: published?.mensajes.despedida || DEFAULT_FAREWELL,
+        tipo: 'despedida', metadatos: { motor: 'orientacion' } };
     }
     if (this.knowledge?.isEnabled()) {
       const result = await this.knowledge.answer(contenido, 'public', historial);
@@ -67,7 +76,8 @@ export class PublicChatService {
     if (/\brund\b|autogestion|vincula/.test(pregunta)) {
       return { contenido: 'La autogestión docente y los formularios de vinculación tienen sus propias instrucciones y validación de identidad. Completa el formulario correspondiente. El asistente ofrece orientación general y no consulta expedientes personales.', metadatos: {} };
     }
-    const guide = platformGuidance(contenido);
+    const history = safeHistory(historial);
+    const guide = platformGuidance(questionForReply(contenido, history), contextQuestion(contenido, history));
     return guide ? { contenido: guide, metadatos: { motor: 'plataforma-verificada' } }
       : { contenido: institutionalGuidance(contenido, 'general'), metadatos: {} };
   }

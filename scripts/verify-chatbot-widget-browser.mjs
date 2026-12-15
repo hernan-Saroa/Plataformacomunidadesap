@@ -20,6 +20,7 @@ const configFile = path.join(appRoot, `.chatbot-browser-${randomUUID()}.mjs`);
 const entryFile = path.join(appRoot, `.chatbot-browser-${randomUUID()}.tsx`);
 const output = path.join(temporary, 'dist');
 let browser, server, crossGateway;
+let laborChat;
 const date = '2026-10-22T12:00:00Z';
 const rows = new Map();
 const requests = [];
@@ -68,6 +69,10 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
 
   server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://fixture.invalid');
+    if (url.pathname === '/docs/constancias') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.end('<main>Código: GH-FO-002<br>Versión: 1<br>Solicitud de Constancias Laborales</main>');
+    }
     if (url.pathname.startsWith('/services/')) {
       requests.push({ url: url.pathname, method: req.method, cookie: req.headers.cookie });
       res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store');
@@ -83,6 +88,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
       }
       if (url.pathname.includes('/chat/') && (rejectSession || req.headers.cookie?.includes('synthetic-expired'))) return send({ message: 'Synthetic rejected session' }, 401);
       if (url.pathname.endsWith('/public/consultas') && req.method === 'POST') {
+        if (laborChat) return send(await laborChat.consultar(body.contenido, body.historial));
         if(failNextSend){failNextSend=false;return send({message:'Synthetic unavailable service'},503);}
         return send({ respuesta: `Orientación pública. ${'texto'.repeat(200)}` });
       }
@@ -202,7 +208,8 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
   await click('Ampliar información');
   assert.equal(await page.$eval(inputSelector, input => input.value), 'Requisitos');
   await click('Enviar');
-  await page.waitForFunction(() => document.querySelector('[role=log]')?.textContent.includes('No tengo detalles adicionales'));
+  await page.waitForFunction(() => [...document.querySelectorAll('[role=log] article')]
+    .filter(article => article.textContent.includes('Orientación pública.')).length === 2);
   await click('Volver al menú');
   await click('Ver conversación');
   await fill('Mantener al navegar');
@@ -260,6 +267,57 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
   assert.equal(creates,0);assert.equal(refreshes,0);
   assert.deepEqual(errors,[]);
   console.log('PASS: gateway separado y prefijo propio, consultas sin cookies, cero llamadas a historial/permisos/refresh y cero conversaciones persistidas.');
+
+  // Con el servicio compilado, prueba la conversación real sin SQL, correo ni llamadas externas.
+  if (process.argv.includes('--verify-labor')) {
+    const { PublicChatService } = await import('../backend/chatbot-service/dist/modules/chat/public-chat.service.js');
+    const { KnowledgeAnswerService } = await import('../backend/chatbot-service/dist/modules/knowledge/knowledge-answer.service.js');
+    const { DocumentReaderService } = await import('../backend/chatbot-service/dist/modules/knowledge/document-reader.service.js');
+    const env = { CHATBOT_AI_ENABLED: 'true', CHATBOT_ISOLUCION_FETCH_DOCUMENTS: 'true',
+      CHATBOT_ISOLUCION_DOCUMENT_BASE_URL: origin, CHATBOT_ISOLUCION_DOCUMENT_PATHS: '/docs/' };
+    const config = { get: key => env[key] };
+    const source = { isPublicSearchEnabled: () => true, isSearchEnabled: () => true,
+      search: async (query, audience) => query === 'GH-FO-002' && audience === 'public'
+        ? [{ id: 'fixture', codigo: query, titulo: 'Solicitud de Constancias Laborales', version: '1',
+          extracto: '', url: origin + '/docs/constancias' }] : [] };
+    const knowledge = new KnowledgeAnswerService(config, source, new DocumentReaderService(config), {});
+    laborChat = new PublicChatService({ query: async () => [{ is_active: true }] }, {}, knowledge);
+    await click('Nueva conversación');
+    await page.setViewport({ width: 480, height: 720 });
+    const explanations = new Set();
+    for (const [index, [question, expected]] of [
+      ['¿Cómo solicito un certificado laboral?', 'Validar y Generar Certificado'],
+      ['Requisitos', 'correo registrado en la ESAP'], ['Soportes', 'No necesitas adjuntar archivos'],
+      ['No entendí', 'No necesitas adjuntar archivos'], ['En otras palabras', 'No necesitas adjuntar archivos'],
+      ['Plazos', 'descargar el PDF'], ['Fuente', 'formato de Isolución'],
+    ].entries()) {
+      if (index === 0 || question === 'No entendí' || question === 'En otras palabras') await fill(question);
+      else await click(question);
+      assert.equal(await page.$eval(inputSelector, input => input.value), question);
+      await click('Enviar');
+      await page.waitForFunction((text, count) => document.querySelectorAll('[role=log] article').length === count
+        && document.querySelector('[role=log] article:last-child')?.textContent.includes(text),
+        { timeout: 5000 }, expected, index + 1);
+      const responseText = await page.$eval('[role=log] article:last-child .esap-chatbot-temporary__answer', el => el.textContent);
+      if (index >= 2 && index <= 4) {
+        assert(!explanations.has(responseText), 'Cada aclaración de soportes debe usar una explicación diferente');
+        explanations.add(responseText);
+      }
+      await checkBounds();
+      const visible = await page.$eval('[role=log] article:last-child', article => {
+        const view = article.closest('[role=region]').getBoundingClientRect();
+        const answer = article.querySelector('.esap-chatbot-temporary__answer').getBoundingClientRect();
+        return answer.top >= view.top - 1 && answer.top + 35 < view.bottom;
+      });
+      assert(visible, 'Debe ser visible el inicio de la respuesta a ' + question);
+      const links = await page.$$eval('[role=log] article:last-child a', items => items.map(item => item.href));
+      assert.deepEqual(links, [origin + '/solicitar-certificado-laboral', origin + '/docs/constancias']);
+      await page.screenshot({ path: path.join(screenshots, 'labor-' + index + '.png') });
+    }
+    knowledge.onModuleDestroy();
+    assert.deepEqual(errors, []);
+    console.log('PASS: certificado laboral, cuatro seguimientos, dos aclaraciones y enlaces de formulario e Isolución con datos simulados.');
+  }
 } finally {
   await browser?.close();
   if (server) await new Promise((resolve) => server.close(resolve));
