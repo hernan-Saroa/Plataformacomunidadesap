@@ -2557,6 +2557,17 @@ export interface GuardarTipoAmparo extends GuardarTipoPoliza {
 // ---------------------- etapa 8 · supervision del contrato (8.2) -----------
 
 /** El supervisor como lo dice el acto: no entra a la aplicación (136). */
+/** Frente en el que una persona apoya al supervisor (171). */
+export type TipoApoyoSupervision = 'JURIDICO' | 'TECNICO' | 'FINANCIERO';
+
+/** Apoyo a la supervisión que asigna el ordenador del gasto (171). Opcional. */
+export interface ApoyoSupervision {
+  tipo: TipoApoyoSupervision;
+  nombre: string;
+  cargo?: string | null;
+  email?: string | null;
+}
+
 export interface SupervisorContrato {
   id: string;
   nombre: string;
@@ -2572,6 +2583,8 @@ export interface SupervisorContrato {
   mensajeCorreo?: string | null;
   /** El soporte de que se le notificó por fuera, si el correo no salió (138). */
   evidenciaAviso?: { nombre: string; url: string } | null;
+  /** Apoyos jurídico, técnico y financiero (171). */
+  apoyos?: ApoyoSupervision[];
 }
 
 /** Si salió el correo de la designación (124) y, si no, por qué. */
@@ -2593,6 +2606,10 @@ export interface SupervisionRelevada {
   fechaDesignacion: string;
   relevadoAt: string | null;
   motivoRelevo: string | null;
+  /** El memorando que lo designó, para abrirlo desde el historial. */
+  acto?: { nombre: string; url: string | null } | null;
+  /** Los apoyos que tenía mientras fue supervisor (171). */
+  apoyos?: ApoyoSupervision[];
 }
 
 export interface EstadoSupervision {
