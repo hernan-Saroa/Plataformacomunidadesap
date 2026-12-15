@@ -54,8 +54,18 @@ const PENDIENTES: EstadoPago[] = ['RADICADO', 'AVALADO', 'DEVUELTO'];
 // y el que está detenido todavía no sabe cuándo lo hará. TERMINADO sí, y con más
 // razón que ninguno: el contrato que se terminó antes de tiempo ya no va a
 // ejecutar nada más, y el informe final es el paso que sigue.
+//
+// CERRADO también: el trámite de cierre de los PSPAG (151) pasa el contrato de
+// ejecución a cerrado sin acta de liquidación, y un contrato que se cerró antes
+// de que se cargara el informe del supervisor dejaba la 10.1 pendiente para
+// siempre, con un aviso que decía que el contrato no estaba legalizado.
 export function admiteInformeFinal(estado: EstadoContrato): boolean {
-  return estado === 'EJECUCION' || estado === 'TERMINADO' || estado === 'LIQUIDADO';
+  return (
+    estado === 'EJECUCION' ||
+    estado === 'TERMINADO' ||
+    estado === 'LIQUIDADO' ||
+    estado === 'CERRADO'
+  );
 }
 
 interface ArchivoCargado {
@@ -396,6 +406,9 @@ export class InformeFinalService {
     if (estado === 'RECHAZADO') return 'el proponente rechazó la minuta y no hay contrato';
     if (estado === 'LEGALIZADO') {
       return 'el contrato todavía no tiene acta de inicio: no ha empezado a ejecutarse (9.1)';
+    }
+    if (estado === 'SUSPENDIDO') {
+      return 'el contrato está suspendido: el informe final se elabora cuando se reanude o se termine';
     }
     return 'el contrato todavía no está legalizado';
   }
