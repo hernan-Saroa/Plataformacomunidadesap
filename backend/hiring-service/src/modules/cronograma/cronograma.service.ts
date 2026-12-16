@@ -176,6 +176,8 @@ export class CronogramaService {
         `SELECT c.id::text AS id, c.numeral, c.nombre, c.etapa,
                 c.fecha_inicio::text AS fecha_inicio, c.fecha_fin::text AS fecha_fin,
                 c.dias_antes, c.avisar_a, c.canal, c.correos, c.nota, c.updated_by, c.updated_at,
+                to_char(c.hora_inicio, 'HH24:MI') AS hora_inicio, to_char(c.hora_fin, 'HH24:MI') AS hora_fin,
+                c.responsable,
                 c.cumplida_at, c.cumplida_por, ${SQL_ACTIVIDAD_CUMPLIDA} AS cumplida
            FROM hiring.cronograma_actividades c
            JOIN hiring.procesos p ON p.id = c.proceso_id
@@ -202,6 +204,9 @@ export class CronogramaService {
         canal: (f?.canal as string | undefined) ?? 'CAMPANA',
         correos: (f?.correos as string[] | undefined) ?? [],
         nota: (f?.nota as string | undefined) ?? null,
+        horaInicio: (f?.hora_inicio as string | undefined) ?? null,
+        horaFin: (f?.hora_fin as string | undefined) ?? null,
+        responsable: (f?.responsable as string | undefined) ?? null,
         actualizadoPor: (f?.updated_by as string | undefined) ?? null,
         actualizadoAt: (f?.updated_at as Date | undefined) ?? null,
         /** Solo las propias se marcan a mano (139); las del flujo lo derivan. */
@@ -308,10 +313,13 @@ export class CronogramaService {
         await em.query(
           `INSERT INTO hiring.cronograma_actividades
                   (proceso_id, numeral, fecha_inicio, fecha_fin, dias_antes, avisar_a, canal, correos, nota,
-                   updated_by, updated_by_id)
-           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9, $10, $11)
+                   hora_inicio, hora_fin, responsable, updated_by, updated_by_id)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8::jsonb, $9, $10::time, $11::time, $12, $13, $14)
            ON CONFLICT (proceso_id, numeral) DO UPDATE
               SET fecha_inicio = EXCLUDED.fecha_inicio,
+                  hora_inicio = EXCLUDED.hora_inicio,
+                  hora_fin = EXCLUDED.hora_fin,
+                  responsable = EXCLUDED.responsable,
                   fecha_fin = EXCLUDED.fecha_fin,
                   dias_antes = EXCLUDED.dias_antes,
                   avisar_a = EXCLUDED.avisar_a,
@@ -335,7 +343,8 @@ export class CronogramaService {
             `UPDATE hiring.cronograma_actividades
                 SET nombre = $3, etapa = $4, fecha_inicio = $5, fecha_fin = $6, dias_antes = $7,
                     avisar_a = $8::jsonb, canal = $9, correos = $10::jsonb, nota = $11,
-                    updated_by = $12, updated_by_id = $13, updated_at = now()
+                    hora_inicio = $12::time, hora_fin = $13::time, responsable = $14,
+                    updated_by = $15, updated_by_id = $16, updated_at = now()
               WHERE id = $1 AND proceso_id = $2 AND numeral IS NULL`,
             [id, procesoId, nombre, a.etapa, a.fechaInicio || null, a.fechaFin, ...valoresDelAviso(a), ...quien(acceso)],
           );
@@ -343,8 +352,8 @@ export class CronogramaService {
           const [nueva] = await em.query(
             `INSERT INTO hiring.cronograma_actividades
                     (proceso_id, nombre, etapa, fecha_inicio, fecha_fin, dias_antes, avisar_a, canal, correos, nota,
-                     updated_by, updated_by_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10, $11, $12)
+                     hora_inicio, hora_fin, responsable, updated_by, updated_by_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9::jsonb, $10, $11::time, $12::time, $13, $14, $15)
              RETURNING id::text AS id`,
             [procesoId, nombre, a.etapa, a.fechaInicio || null, a.fechaFin, ...valoresDelAviso(a), ...quien(acceso)],
           );
@@ -729,6 +738,9 @@ function valoresDelAviso(a: ActividadProgramada) {
     a.canal || 'CAMPANA',
     JSON.stringify((a.correos ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean)),
     a.nota?.trim() || null,
+    a.horaInicio || null,
+    a.horaFin || null,
+    a.responsable?.trim() || null,
   ];
 }
 

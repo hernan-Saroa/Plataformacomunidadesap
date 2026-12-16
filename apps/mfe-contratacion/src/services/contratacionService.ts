@@ -44,6 +44,7 @@ import {
   EstadoLegalizacion,
   EstadoSupervision,
   DatosSupervisor,
+  ApoyoSupervision,
   CuentaCandidata,
   EstadoParticipacion,
   DecisionComite,
@@ -1293,6 +1294,16 @@ export const contratacionService = {
       body: cuerpo,
     });
   },
+
+  /**
+   * Registra los apoyos a la supervisión vigente (171). Se mandan todos: los
+   * que no van se quitan.
+   */
+  apoyosSupervision: (procesoId: string, apoyos: ApoyoSupervision[]) =>
+    pedir<EstadoSupervision>(`/procesos/${procesoId}/supervision/apoyos`, {
+      method: 'PUT',
+      body: JSON.stringify({ apoyos }),
+    }),
 
   /** Releva al supervisor vigente; el anterior se conserva en el expediente. */
   relevarSupervisor: (procesoId: string, motivo: string) =>
