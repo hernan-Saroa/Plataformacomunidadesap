@@ -1157,6 +1157,18 @@ export class TramitesLiquidacionService {
       if (tramite.estado !== 'EN_REVISION') throw new ConflictException('El cierre no está en revisión del abogado');
       this.validarFecha(dto.fecha, null, '');
 
+      // Lo mismo que pide el acta de liquidación: cerrar sin el informe del
+      // supervisor dejaba la 10.1 pendiente en un contrato ya cerrado.
+      if (
+        tramite.procesoId &&
+        tramite.contratoId &&
+        (await this.liquidacion.faltaInformeFinal(em, tramite.procesoId, tramite.contratoId))
+      ) {
+        throw new ConflictException(
+          'El contrato no tiene informe final de supervisión (10.1): cárgalo en el proceso antes de cerrar. Si en esta modalidad basta el acta de recibo, la 10.1 se configura como opcional',
+        );
+      }
+
       await this.guardarArchivo(em, tramite.id, 'EVIDENCIA_SECOP', 'Evidencia del cierre en SECOP II', archivo, acceso);
       // Un contrato pasado (156) no tiene proceso ni contrato que cerrar aquí:
       // queda la evidencia en el trámite.

@@ -26,6 +26,8 @@ import { EtapaDocumento, TipoDocumento } from '../documentos/entities/documento.
 import { informePreliminarYaEnviado } from './informe-preliminar-estado';
 import { AdjuntoCorreo } from '../notificaciones/notificaciones.service';
 import { AuditoriasService } from './auditorias.service';
+import { TipoEvento } from './entities/historial-auditoria.entity';
+import { fechaLimitePlanMejoramiento, plazoPlanMejoramiento } from './plazo-plan-mejoramiento';
 import { HallazgosService } from '../hallazgos/hallazgos.service';
 import { PlanesMejoramientoService } from '../planes-mejoramiento/planes-mejoramiento.service';
 import { CreateAuditoriaDto } from './dto/create-auditoria.dto';
@@ -57,11 +59,29 @@ function nombreArchivoSubido(archivo: { originalname?: string }): string {
   return utf8.includes('�') ? original : utf8;
 }
 
-/** El informe preliminar se genera en Word, el auditor lo termina y sube el Word o un PDF (EFDS-2455). */
+/**
+ * Los informes preliminar y final se generan en Word, el auditor los termina y sube el Word
+ * o un PDF (EFDS-2455).
+ */
 const TIPOS_INFORME_PRELIMINAR: Record<string, string> = {
   '.pdf': 'application/pdf',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 };
+
+type ClaseInforme = 'preliminar' | 'final' | 'ejecutivo';
+
+/** Recibe el informe (preliminar, final o ejecutivo) que se sube: Word o PDF de hasta 50 MB. */
+const subidaDeInforme = (tipo: ClaseInforme) =>
+  FileInterceptor('informe', {
+    storage: memoryStorage(),
+    limits: { fileSize: 50 * 1024 * 1024 },
+    fileFilter: (_req, file, cb) => {
+      if (!TIPOS_INFORME_PRELIMINAR[extname(file.originalname || '').toLowerCase()]) {
+        return cb(new BadRequestException(`El informe ${tipo} debe ser un archivo Word (.docx) o PDF.`), false);
+      }
+      cb(null, true);
+    },
+  });
 
 /** Que el contenido sea de verdad lo que dice la extensión: un PDF empieza por %PDF y un .docx es un ZIP. */
 function contenidoCorrespondeAExtension(archivo: { originalname?: string; buffer: Buffer }): boolean {
@@ -825,39 +845,146 @@ export class AuditoriasController {
 
   /**
    * POST /auditorias/:id/informe-final/generar
-   * Marca informe final como generado (persiste en checklist)
+   * Recibe el informe final que terminó el auditor (Word o PDF, formato EM-FO-003), lo guarda en
+   * los documentos de la auditoría, lo marca como generado, lo deja en el historial y avisa al
+   * área auditada, con el archivo adjunto, que tiene el plazo fijado (30 días calendario por
+   * defecto, contados desde hoy) para presentar el plan de mejoramiento (EFDS-2518).
    */
   @Post(':id/informe-final/generar')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @Permissions(CIP.AUDITORIA_EDIT)
-  async generarInformeFinal(@Param('id') id: string) {
+  @UseInterceptors(subidaDeInforme('final'))
+  async generarInformeFinal(
+    @Param('id') id: string,
+    @Req() req: any,
+    @UploadedFile() informe?: any,
+    @Body('plazoDias') plazoDiasPedido?: string,
+  ) {
+    // Como el preliminar: se notifica con el informe que subió el auditor
+    if (!informe?.buffer?.length) {
+      throw new BadRequestException('Adjunte el informe final en Word (.docx) o PDF para notificar al área auditada.');
+    }
+    if (!contenidoCorrespondeAExtension(informe)) {
+      throw new BadRequestException('El archivo no es un Word (.docx) o PDF válido.');
+    }
+    if (await this.hallazgosService.hayControversiasPendientes(id)) {
+      throw new BadRequestException('No se puede generar el Informe Final mientras existan controversias pendientes de decisión.');
+    }
+    const user = req.user || this.extractUserFromToken(req);
+    const adjuntos = await this.guardarInforme(id, informe, user, 'final');
     await this.auditoriasService.update(id, {
       checklistCompletados: { informeFinalGenerado: true },
     });
+    // El plazo corre desde hoy, la fecha en que se notifica el informe final cargado
+    const dias = plazoPlanMejoramiento(plazoDiasPedido);
+    const fechaLimite = fechaLimitePlanMejoramiento(dias);
+    let areaNotificada = false;
     try {
-      await this.auditoriasService.notificarInformeFinalGenerado(id);
+      areaNotificada = await this.auditoriasService.notificarInformeFinalGenerado(id, adjuntos, { dias, fechaLimite });
     } catch (notifErr) {
       console.error('[AuditoriasController] Error notificando informe final al auditado:', notifErr.message);
     }
+    const contexto = this.extractUserContext(req);
+    await this.auditoriasService.registrarInformeFinalEnHistorial(id, {
+      ...contexto,
+      nombreArchivo: adjuntos[0]?.filename || nombreArchivoSubido(informe) || 'Informe final',
+      dias,
+      fechaLimite,
+      areaNotificada,
+    });
     return {
       generado: true,
-      mensaje:
-        'Informe Final generado. Se notificó al área auditada para formular el plan de mejoramiento (30 días hábiles).',
+      informeAdjunto: adjuntos.length > 0,
+      areaNotificada,
+      plazoDias: dias,
+      fechaLimitePlan: fechaLimite,
+      mensaje: areaNotificada
+        ? `Informe final notificado. El área auditada tiene ${dias} días calendario, hasta el ${fechaLimite}, para presentar el plan de mejoramiento.`
+        : 'Informe final guardado, pero el área auditada no fue notificada.',
     };
   }
 
   /**
+   * POST /auditorias/:id/informe-ejecutivo/borrador
+   * Deja en el historial que se generó el borrador del Informe Ejecutivo en Word. No aprueba,
+   * no notifica ni cambia estados (EFDS-2521).
+   */
+  @Post(':id/informe-ejecutivo/borrador')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @Permissions(CIP.AUDITORIA_EDIT)
+  async registrarBorradorInformeEjecutivo(@Param('id') id: string, @Req() req: any) {
+    await this.auditoriasService.registrarEventoInforme(id, {
+      ...this.extractUserContext(req),
+      tipoEvento: TipoEvento.DOCUMENTO,
+      accion: 'Informe ejecutivo generado',
+      descripcion: 'Se generó el borrador del Informe Ejecutivo en Word (EM-FO-003) para completarlo. Aún no está aprobado.',
+    });
+    return { registrado: true };
+  }
+
+  /**
    * POST /auditorias/:id/informe-ejecutivo/generar
-   * Marca informe ejecutivo como generado (persiste en checklist)
+   * Recibe el Informe Ejecutivo terminado (Word o PDF), lo guarda en los documentos, registra la
+   * aprobación del Jefe OCI y avisa con el archivo adjunto a los destinatarios del evento
+   * EVT-AUD-INF-EJECUTIVO. Solo lo hace quien tiene el permiso de aprobar auditorías (EFDS-2521).
    */
   @Post(':id/informe-ejecutivo/generar')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
-  @Permissions(CIP.AUDITORIA_EDIT)
-  async generarInformeEjecutivo(@Param('id') id: string) {
+  @Permissions(CIP.AUDITORIA_APPROVE)
+  @UseInterceptors(subidaDeInforme('ejecutivo'))
+  async generarInformeEjecutivo(
+    @Param('id') id: string,
+    @Req() req: any,
+    @UploadedFile() informe?: any,
+  ) {
+    // La aprobación solo se registra con el documento final cargado
+    if (!informe?.buffer?.length) {
+      throw new BadRequestException('Adjunte el Informe Ejecutivo en Word (.docx) o PDF para aprobarlo.');
+    }
+    if (!contenidoCorrespondeAExtension(informe)) {
+      throw new BadRequestException('El archivo no es un Word (.docx) o PDF válido.');
+    }
+    const user = req.user || this.extractUserFromToken(req);
+    const contexto = this.extractUserContext(req);
+    const adjuntos = await this.guardarInforme(id, informe, user, 'ejecutivo');
+    const nombreArchivo = adjuntos[0]?.filename || nombreArchivoSubido(informe) || 'Informe ejecutivo';
     await this.auditoriasService.update(id, {
-      checklistCompletados: { informeEjecutivoGenerado: true },
+      checklistCompletados: {
+        informeEjecutivoGenerado: true,
+        informeEjecutivoAprobadoEn: new Date().toISOString(),
+      },
+    } as any);
+    await this.auditoriasService.registrarEventoInforme(id, {
+      ...contexto,
+      tipoEvento: TipoEvento.DOCUMENTO,
+      accion: 'Informe ejecutivo cargado',
+      descripcion: `Se cargó el Informe Ejecutivo "${nombreArchivo}".`,
+      documentoAdjunto: nombreArchivo,
     });
-    return { generado: true, mensaje: 'Informe Ejecutivo generado' };
+    let notificados = 0;
+    try {
+      const envio = await this.auditoriasService.notificarInformeEjecutivoAprobado(id, adjuntos);
+      notificados = envio.exitosos;
+    } catch (err: any) {
+      console.error('[AuditoriasController] Error notificando el informe ejecutivo:', err?.message);
+    }
+    await this.auditoriasService.registrarEventoInforme(id, {
+      ...contexto,
+      tipoEvento: TipoEvento.APROBACION,
+      accion: 'Informe ejecutivo aprobado por el Jefe OCI',
+      descripcion: notificados
+        ? `El Jefe de la Oficina de Control Interno aprobó el Informe Ejecutivo. Se notificó a ${notificados} destinatario(s) con el archivo adjunto.`
+        : 'El Jefe de la Oficina de Control Interno aprobó el Informe Ejecutivo. No había destinatarios configurados para el aviso.',
+      documentoAdjunto: nombreArchivo,
+    });
+    return {
+      generado: true,
+      aprobado: true,
+      notificados,
+      mensaje: notificados
+        ? `Informe Ejecutivo aprobado. Se notificó a ${notificados} destinatario(s) con el archivo adjunto.`
+        : 'Informe Ejecutivo aprobado, pero no había destinatarios configurados para el aviso.',
+    };
   }
 
   /**
@@ -881,18 +1008,7 @@ export class AuditoriasController {
   @Permissions(CIP.AUDITORIA_EDIT)
   // El archivo llega en la misma petición: quien puede generar el informe no necesita además
   // el permiso de subir documentos para que quede guardado y adjunto (EFDS-2350)
-  @UseInterceptors(
-    FileInterceptor('informe', {
-      storage: memoryStorage(),
-      limits: { fileSize: 50 * 1024 * 1024 },
-      fileFilter: (_req, file, cb) => {
-        if (!TIPOS_INFORME_PRELIMINAR[extname(file.originalname || '').toLowerCase()]) {
-          return cb(new BadRequestException('El informe preliminar debe ser un archivo Word (.docx) o PDF.'), false);
-        }
-        cb(null, true);
-      },
-    }),
-  )
+  @UseInterceptors(subidaDeInforme('preliminar'))
   async generarInformePreliminar(
     @Param('id') id: string,
     @Req() req: any,
@@ -906,7 +1022,7 @@ export class AuditoriasController {
       throw new BadRequestException('El archivo no es un Word (.docx) o PDF válido.');
     }
     const user = req.user || this.extractUserFromToken(req);
-    const adjuntos = await this.guardarInformePreliminar(id, informe, user);
+    const adjuntos = await this.guardarInforme(id, informe, user, 'preliminar');
     const { count, total, areaNotificada, motivoNoNotificada } = await this.hallazgosService.notificarHallazgosAuditoria(id, user?.userId, {
       adjuntos,
       urlPlataforma: this.origenPeticion(req),
@@ -946,31 +1062,42 @@ export class AuditoriasController {
   }
 
   /**
-   * Guarda el informe preliminar entre los documentos de la auditoría (etapa Comunicación)
-   * y lo deja listo para adjuntarlo al correo del área auditada (EFDS-2350). Si no se pudo
-   * guardar, igual se adjunta.
+   * Guarda el informe (preliminar o final) entre los documentos de la auditoría (etapa
+   * Comunicación) y lo deja listo para adjuntarlo al correo del área auditada (EFDS-2350).
+   * Si no se pudo guardar, igual se adjunta.
    */
-  private async guardarInformePreliminar(auditoriaId: string, informe: any, user: any): Promise<AdjuntoCorreo[]> {
+  private async guardarInforme(
+    auditoriaId: string,
+    informe: any,
+    user: any,
+    clase: ClaseInforme,
+  ): Promise<AdjuntoCorreo[]> {
     if (!informe?.buffer?.length) return [];
     // Word o PDF: se conservan el nombre y la extensión con que lo subió el auditor (EFDS-2455)
     const extension = extname(informe.originalname || '').toLowerCase();
     const tipo = TIPOS_INFORME_PRELIMINAR[extension] ?? TIPOS_INFORME_PRELIMINAR['.pdf'];
-    const nombre = nombreArchivoSubido(informe) || `Informe_Preliminar_${auditoriaId}${extension || '.pdf'}`;
+    const config = {
+      preliminar: { rotulo: 'Preliminar', tipo: TipoDocumento.INFORME_PRELIMINAR, etapa: EtapaDocumento.COMUNICACION, descripcion: 'Informe preliminar enviado al área auditada' },
+      final: { rotulo: 'Final', tipo: TipoDocumento.INFORME_FINAL, etapa: EtapaDocumento.COMUNICACION, descripcion: 'Informe final enviado al área auditada' },
+      // El ejecutivo se aprueba en Seguimiento (EFDS-2521)
+      ejecutivo: { rotulo: 'Ejecutivo', tipo: TipoDocumento.INFORME_EJECUTIVO, etapa: EtapaDocumento.SEGUIMIENTO, descripcion: 'Informe ejecutivo aprobado por el Jefe OCI' },
+    }[clase];
+    const nombre = nombreArchivoSubido(informe) || `Informe_${config.rotulo}_${auditoriaId}${extension || '.pdf'}`;
     const adjunto: AdjuntoCorreo = {
       filename: nombre,
       contentBase64: Buffer.from(informe.buffer).toString('base64'),
       contentType: tipo,
     };
     try {
-      const ruta = this.documentosService.generarRutaArchivo(nombre, auditoriaId, EtapaDocumento.COMUNICACION);
+      const ruta = this.documentosService.generarRutaArchivo(nombre, auditoriaId, config.etapa);
       await mkdir(dirname(ruta), { recursive: true });
       await writeFile(ruta, informe.buffer);
       await this.documentosService.create(
         {
           nombre,
-          descripcion: 'Informe preliminar enviado al área auditada',
-          tipoDocumento: TipoDocumento.INFORME_PRELIMINAR,
-          etapa: EtapaDocumento.COMUNICACION,
+          descripcion: config.descripcion,
+          tipoDocumento: config.tipo,
+          etapa: config.etapa,
           auditoriaId,
           nombreArchivo: nombre,
           tipoMime: adjunto.contentType,
@@ -980,7 +1107,7 @@ export class AuditoriasController {
         ruta,
       );
     } catch (err: any) {
-      console.error('[AuditoriasController] No se pudo guardar el informe preliminar en los documentos:', err.message);
+      console.error(`[AuditoriasController] No se pudo guardar el informe ${clase} en los documentos:`, err.message);
     }
     return [adjunto];
   }

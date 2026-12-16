@@ -120,7 +120,7 @@ test('la búsqueda parametriza valores, limita columnas/filas y devuelve fuentes
 
 test('no consulta por saludos genéricos, elimina protocolos peligrosos y acota extractos', async () => {
   const { service, calls } = fixture({}, { rows: [
-    { id: '1', titulo: 'Título', extracto: 'x'.repeat(6000), url: 'javascript:alert(1)' },
+    { id: '1', titulo: 'Título', extracto: 'x'.repeat(1999) + '. ' + 'y'.repeat(4000), url: 'javascript:alert(1)' },
     { id: '', titulo: 'Sin identificador', extracto: 'texto' },
   ] });
   assert.deepEqual(searchTerms('Hola, gracias, por favor'), []);
@@ -181,6 +181,10 @@ test('conserva fichas sin texto y resuelve rutas documentales contra el origen c
   assert.equal(sources.length, 1); assert.equal(sources[0].extracto, '');
   assert.equal(sources[0].url, 'https://docs.example.invalid/BancoConocimientoIsolucionEsap/test.asp');
   assert.equal(safeDocumentUrl('/BancoConocimientoIsolucionEsap/test.asp', 'https://docs.example.invalid', '/IsolucionEsap'), 'https://docs.example.invalid/IsolucionEsap/BancoConocimientoIsolucionEsap/test.asp');
+  for (const path of [' BancoConocimientoIsolucionEsap/test.asp ', 'IsolucionEsap/BancoConocimientoIsolucionEsap/test.asp']) {
+    assert.equal(safeDocumentUrl(path, 'https://docs.example.invalid', '/IsolucionEsap'), 'https://docs.example.invalid/IsolucionEsap/BancoConocimientoIsolucionEsap/test.asp');
+  }
+  assert.equal(safeDocumentUrl(' //otro.example.invalid/test.asp', 'https://docs.example.invalid', '/IsolucionEsap'), undefined);
   await f.service.onModuleDestroy();
 });
 

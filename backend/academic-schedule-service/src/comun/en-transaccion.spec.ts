@@ -110,18 +110,32 @@ describe('EFDS-2515: una operación, una conexión', () => {
     expect(f.fuera).toEqual([]);
   });
 
-  it('el lote de sesiones se valida antes de abrir la transacción', async () => {
+  it('EFDS-2520: el lote toma el turno de grupo y aulas, y valida y escribe por la misma conexión', async () => {
     const f = fuenteVigilada();
     const s = new HorariosService({ manager: f.ds } as any, {} as any) as any;
-    jest.spyOn(s, 'validarLote').mockResolvedValue({ valido: true });
-    jest.spyOn(s, 'diasDelLote').mockReturnValue(['LUNES', 'MARTES']);
-    const validar = jest.spyOn(s, 'validarSesion').mockImplementation(async (d) => { await f.ds.query('VALIDACIÓN'); return d; });
+    jest.spyOn(s, 'validarLoteCon').mockImplementation(async (_d: any, m: any) => { await m.query('VALIDACIÓN DEL LOTE'); return { valido: true }; });
+    const validar = jest.spyOn(s, 'validarSesion').mockImplementation(async (d: any, _x: any, m: any) => { await m.query('VALIDACIÓN'); return d; });
     jest.spyOn(s, 'auditar').mockResolvedValue(undefined);
     jest.spyOn(s, 'horasGrupo').mockResolvedValue(null);
-    await s.crearLote({ idGrupo: ID, horaInicio: '08:00', horaFin: '10:00' });
+    await s.crearLote({ idGrupo: ID, dias: ['MARTES', 'LUNES'], horaInicio: '08:00', horaFin: '10:00', aulaCodigo: 'A-101' });
     expect(validar).toHaveBeenCalledTimes(2);
     expect(f.fuera).toEqual([]);
+    const turno = f.interno.query.mock.calls.find(([q]) => q.includes('pg_advisory_xact_lock'));
+    expect(turno?.[1]?.[0]).toEqual(expect.arrayContaining([`franjas-grupo:${ID}`, 'aula:A-101:LUNES', 'aula:A-101:MARTES']));
+    expect(f.dentro.findIndex((q) => q.includes('pg_advisory_xact_lock'))).toBeLessThan(f.dentro.indexOf('VALIDACIÓN DEL LOTE'));
     expect(f.dentro.filter((q) => q.includes('INSERT'))).toHaveLength(2);
+  });
+
+  it('EFDS-2520: crear una sesión toma el turno antes de validar, por la conexión de la transacción', async () => {
+    const f = fuenteVigilada();
+    const repo = { create: (d: any) => d, save: jest.fn(async (d: any) => { await f.interno.query('INSERT franja'); return d; }) };
+    (f.interno as any).getRepository = () => repo;
+    const s = new HorariosService({ manager: f.ds } as any, {} as any) as any;
+    jest.spyOn(s, 'validarSesion').mockImplementation(async (d: any, _x: any, m: any) => { await m.query('VALIDACIÓN'); return d; });
+    await s.crearSesion({ idGrupo: ID, diaSemana: 'JUEVES', horaInicio: '08:00', horaFin: '10:00', aulaCodigo: 'A-101' });
+    expect(f.fuera).toEqual([]);
+    expect(f.dentro.findIndex((q) => q.includes('pg_advisory_xact_lock'))).toBeLessThan(f.dentro.indexOf('VALIDACIÓN'));
+    expect(f.dentro.indexOf('VALIDACIÓN')).toBeLessThan(f.dentro.indexOf('INSERT franja'));
   });
 
   it.each(['55P03', '40P01'])('si no consigue el turno (%s) responde 409 y no reintenta', async (code) => {

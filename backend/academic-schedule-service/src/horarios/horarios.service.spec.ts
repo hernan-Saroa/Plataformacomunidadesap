@@ -1,6 +1,7 @@
 import { HorariosService } from './horarios.service.js';
 import { buscarSolapeIntraGrupo, seSolapan, jornadaSugerida } from './solapamiento.js';
 import { TIPOS_SESION } from './franja-horaria.entity.js';
+import { GrupoEntity } from '../grupos/grupo.entity.js';
 
 /**
  * EFDS-1371 — Horario y calendario del grupo.
@@ -12,8 +13,16 @@ describe('EFDS-1371 :: horario del grupo', () => {
   const montar = (franjasIniciales: any[] = [], grupo: any = GRUPO) => {
     const franjas = [...franjasIniciales];
     const grupos = grupo ? [{ ...grupo }] : [];
+    // EFDS-2520: crear y editar van en una transacción con turno; el doble la sirve con los mismos repositorios.
+    const repos: any[] = [];
+    const manager: any = {
+      query: jest.fn(async () => []),
+      transaction: (cb: (m: any) => Promise<any>) => cb(manager),
+      getRepository: (e: any) => (e === GrupoEntity ? repos[1] : repos[0]),
+    };
     const service = new HorariosService(
-      {
+      repos[0] = {
+        manager,
         find: jest.fn(({ where }: any) =>
           Promise.resolve(franjas.filter((f) => f.idGrupo === where.idGrupo))),
         findOne: jest.fn(({ where }: any) =>
@@ -30,7 +39,7 @@ describe('EFDS-1371 :: horario del grupo', () => {
           return Promise.resolve(d);
         }),
       } as any,
-      {
+      repos[1] = {
         findOne: jest.fn(({ where }: any) =>
           Promise.resolve(grupos.find((g) => g.idGrupo === where.idGrupo) || null)),
         save: jest.fn((g: any) => Promise.resolve(g)),
