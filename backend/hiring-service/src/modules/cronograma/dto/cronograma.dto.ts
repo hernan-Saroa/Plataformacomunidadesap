@@ -145,6 +145,23 @@ export class ActividadCronogramaDto {
   @IsString()
   @MaxLength(500)
   nota?: string | null;
+
+  /** BUG-012 de QA (173): la actividad puede tener hora. */
+  @ApiPropertyOptional({ description: 'Hora de inicio (HH:MM)' })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'La hora de inicio debe tener el formato HH:MM' })
+  horaInicio?: string | null;
+
+  @ApiPropertyOptional({ description: 'Hora de fin (HH:MM)' })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'La hora de fin debe tener el formato HH:MM' })
+  horaFin?: string | null;
+
+  @ApiPropertyOptional({ description: 'Quién responde por la actividad' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  responsable?: string | null;
 }
 
 export class GuardarActividadesCronogramaDto {

@@ -4,7 +4,9 @@ import type { ChatbotProcessId } from '../components/chatbotProcesses';
 type Exchange = {
   question: string;
   answer: string;
-  detailsUnavailable?: boolean;
+  followup?: boolean;
+  rephrased?: boolean;
+  suggestions?: string[];
   plainText?: boolean;
   ratingToken?: string;
   traceReference?: string;
@@ -15,6 +17,8 @@ export type ChatView = 'menu' | 'conversation' | ChatbotProcessId;
 type Snapshot = {
   messages: Exchange[];
   draft: string;
+  draftFromOption?: boolean;
+  previousDraft?: string;
   busy: boolean;
   error: string;
   view: ChatView;
@@ -22,9 +26,7 @@ type Snapshot = {
   traceConsent?: boolean;
 };
 const initialState: Snapshot = { messages: [], draft: '', busy: false, error: '', view: 'menu', processFilter: '' };
-const followupAspects = ['Requisitos', 'Soportes', 'Plazos'];
-// El endpoint devuelve este texto cuando no puede resolver el contexto.
-const clarificationAnswer = 'Puedo orientarte sobre la plataforma y los documentos de ESAP. Indícame el módulo, el trámite o el código del documento que necesitas consultar.';
+const followupAspects = ['Requisitos', 'Soportes', 'Plazos', 'Fuente'];
 const isGuidedFollowup = (question: string) => followupAspects.some(aspect => aspect.toLowerCase() === question.toLowerCase());
 const isPhaseFollowup = (question: string) => /^[¿¡]?(?:y )?(?:en|para) (?:la )?(?:fase|etapa) (?:(?:de|del|la|el) ){0,3}[a-z]{4,40}[?.!\s]*$/
   .test(question.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim());
@@ -42,26 +44,35 @@ class TransientChat {
     this.state = { ...this.state, ...change };
     this.listeners.forEach(listener => listener());
   }
-  setDraft = (draft: string) => { if (!this.state.busy) this.update({ draft: draft.slice(0, 2000) }); };
+  setDraft = (draft: string) => {
+    if (!this.state.busy) this.update({ draft: draft.slice(0, 2000), draftFromOption: false, previousDraft: undefined });
+  };
+  chooseQuestion = (question: string) => {
+    const { busy, draft, draftFromOption, previousDraft } = this.state;
+    if (busy) return;
+    this.update({ draft: question, draftFromOption: true, error: '',
+      previousDraft: draftFromOption ? previousDraft : draft.trim() ? draft : undefined });
+  };
   setProcessFilter = (processFilter: string) => this.update({ processFilter });
   setTraceConsent = (traceConsent: boolean) => { if (!this.state.busy) this.update({ traceConsent }); };
-  prepareFollowup = () => {
-    const last = this.state.messages.at(-1);
-    if (!last || this.state.draft.trim()) return;
-    const previousAspect = followupAspects.findIndex(aspect => new RegExp(`\\b${aspect}\\b`, 'i').test(last.question));
-    this.setDraft(followupAspects[(previousAspect + 1) % followupAspects.length]);
-  };
   navigate = (view: ChatView) => { if (!this.state.busy) this.update({ view }); };
   reset = () => { ++this.revision; this.update(initialState); };
 
   private historyFor(question: string): Exchange[] {
-    const { messages } = this.state;
-    if (!isGuidedFollowup(question) && !isPhaseFollowup(question)) return messages.slice(-2);
+    // «No entendí» sigue visible, pero no sustituye el detalle si se vuelve a pedir una aclaración.
+    const messages = this.state.messages.filter(message => !message.rephrased);
+    if (!messages.at(-1)?.followup && !isGuidedFollowup(question) && !isPhaseFollowup(question)) return messages.slice(-2);
     let phase: Exchange | undefined;
+    // Una petición de aclaración puede referirse al último detalle y no al trámite entero.
+    const last = messages.at(-1);
+    const detail = last?.followup && !isGuidedFollowup(question) && !isPhaseFollowup(question) ? last : undefined;
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index];
       if (isPhaseFollowup(message.question)) phase ??= message;
-      else if (!isGuidedFollowup(message.question)) return phase ? [message, phase] : [message];
+      else if (!message.followup && !isGuidedFollowup(message.question)) {
+        const context = phase ?? detail;
+        return context ? [message, context] : [message];
+      }
     }
     return messages.slice(-2);
   }
@@ -96,14 +107,12 @@ class TransientChat {
       if (revision !== this.revision) return;
       const answer = result.respuesta;
       const messages = this.state.messages;
-      const detailsUnavailable = isGuidedFollowup(question) && history.length > 0
-        && (answer.trim() === clarificationAnswer
-          || messages.slice(messages.lastIndexOf(history[0])).some(message => message.answer.trim() === answer.trim()));
       this.update({
-        messages: [...messages, { question, answer, detailsUnavailable, plainText: result.tipo === 'despedida',
-          ratingToken: detailsUnavailable ? undefined : result.tokenValoracion,
+        messages: [...messages, { question, answer, followup: result.seguimiento, rephrased: result.reformulacion,
+          suggestions: [...new Set(result.sugerencias?.filter(label => followupAspects.includes(label)))],
+          plainText: result.tipo === 'despedida', ratingToken: result.tokenValoracion,
           traceReference: result.referenciaTrazabilidad, traceTextUnavailable: consent && !result.referenciaTrazabilidad }],
-        draft: '', view: 'conversation', traceConsent: false,
+        draft: '', draftFromOption: false, previousDraft: undefined, view: 'conversation', traceConsent: false,
       });
     } catch (failure) {
       if (revision !== this.revision) return;

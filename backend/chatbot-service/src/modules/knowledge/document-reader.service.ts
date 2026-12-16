@@ -7,6 +7,7 @@ import { DocumentSource } from '../isolucion/isolucion.service';
 import { readBounded } from './bounded-http';
 import { IsolucionWebSessionService } from './isolucion-web-session.service';
 import { loadHtml } from './html-content';
+import { boundedPassage } from './evidence-policy';
 import { documentCode, normalizePolicyText } from '../chat/query-language';
 
 const documentError = /Microsoft[^\n]{0,160}(?:error|Native Client)|Incorrect syntax near|IIS[^\n]{0,80}Detailed Error|\b(?:HTTP Error [45]\d\d|Active Server Pages error|ADODB\.\w+ error)\b/i;
@@ -23,13 +24,13 @@ export function plainText(value: string): string {
 
 @Injectable()
 export class DocumentReaderService {
-  private readonly cache = new Map<string, { text: string; verifiedUrl?: string; expires: number }>();
+  private readonly cache = new Map<string, { text: string; verifiedUrl?: string; sessionUrl?: string; expires: number }>();
   private readonly pending = new Map<string, Promise<void>>();
   constructor(private readonly config: ConfigService,
     @Optional() private readonly session?: IsolucionWebSessionService) {}
 
   cached(source: DocumentSource): DocumentSource {
-    const { verifiedUrl: _verifiedUrl, ...candidate } = source;
+    const { verifiedUrl: _verifiedUrl, sessionUrl: _sessionUrl, ...candidate } = source;
     const inline = plainText(source.extracto);
     const existing = this.fresh(source.url);
     const textFromLink = existing?.text || '';
@@ -37,7 +38,8 @@ export class DocumentReaderService {
     const inlineUsable = inline.length > 30 && !documentError.test(inline) && !unavailablePage.test(inline)
       && !this.identifiesAnotherDocument(source, inline);
     const text = inlineUsable ? inline : mismatch ? '' : textFromLink;
-    return { ...candidate, verifiedUrl: mismatch ? undefined : existing?.verifiedUrl, extracto: text, contenidoDisponible: Boolean(text) };
+    return { ...candidate, verifiedUrl: mismatch ? undefined : existing?.verifiedUrl,
+      sessionUrl: mismatch ? undefined : existing?.sessionUrl, extracto: text, contenidoDisponible: Boolean(text) };
   }
 
   private fresh(url?: string) {
@@ -88,9 +90,11 @@ export class DocumentReaderService {
   private async verify(candidate: string, hasInlineText: boolean): Promise<void> {
     let text = '';
     let verifiedUrl: string | undefined;
+    let sessionUrl: string | undefined;
     try {
       const url = this.allowed(candidate);
-      const shareable = ![...url.searchParams.keys()].some((key) => /token|password|credential|session|authorization|^auth$|^sig(nature)?$/i.test(key));
+      const shareable = ![...url.searchParams.keys()].some((key) => /token|password|credential|session|authorization|^auth$|^sig(nature)?$|api[_-]?key|secret|clave|cookie|ticket/i.test(key))
+        && !/\(S\(|;jsessionid=/i.test(decodeURIComponent(url.pathname));
       const session = this.config.get('CHATBOT_ISOLUCION_WEB_AUTH_ENABLED') === 'true' ? this.session : undefined;
       if (shareable || (!hasInlineText && !session)) {
         try {
@@ -98,13 +102,15 @@ export class DocumentReaderService {
           if (shareable) verifiedUrl = url.href;
         } catch { /* La sesión de consulta puede recuperar el contenido para la respuesta. */ }
       }
-      if (!hasInlineText && !text && !verifiedUrl && session) {
+      if (!text && !verifiedUrl && session && (!hasInlineText || shareable)) {
         await session.ensureSession();
         text = await this.fetchText(url, 0, AbortSignal.timeout(8000), session.fetchDocument.bind(session));
+        // Solo la URL original de la vista, sin redirecciones ni credenciales de la cuenta técnica.
+        if (shareable) sessionUrl = url.href;
       }
     } catch { /* El fallo no se usa como evidencia ni habilita un enlace. */ }
     if (this.cache.size >= 32) this.cache.delete(this.cache.keys().next().value);
-    this.cache.set(candidate, { text, verifiedUrl, expires: Date.now() + (verifiedUrl || text ? 300000 : 30000) });
+    this.cache.set(candidate, { text, verifiedUrl, sessionUrl, expires: Date.now() + (verifiedUrl || sessionUrl || text ? 300000 : 30000) });
   }
 
   private browserRequest(): DocumentRequest {
@@ -154,7 +160,7 @@ export class DocumentReaderService {
   }
 
   private checkedText(value: string, allowShort = false): string {
-    const text = value.replace(/[\t ]+/g, ' ').replace(/\n\s*\n/g, '\n').trim().slice(0, 16000);
+    const text = boundedPassage(value.replace(/[\t ]+/g, ' ').replace(/\n\s*\n/g, '\n').trim(), 16000);
     if ((!allowShort && text.length < 30) || documentError.test(text) || unavailablePage.test(text)) {
       throw new Error('DOCUMENT_WITHOUT_TEXT');
     }
@@ -197,7 +203,7 @@ export class DocumentReaderService {
             try { text = (await parser.getText({ first: 15 })).text; }
             finally { await parser.destroy(); }
           }
-          process.send({ text: text.slice(0, 16000) }, () => process.exit(0));
+          process.send({ text: text.slice(0, 16001) }, () => process.exit(0));
           } catch { process.send({ error: true }, () => process.exit(1)); }
         });
       `], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
@@ -205,7 +211,7 @@ export class DocumentReaderService {
       const timer = setTimeout(() => { child.kill(); reject(new Error('DOCUMENT_PARSE_TIMEOUT')); }, 5000);
       child.once('message', (message: { text?: string; error?: boolean }) => {
         clearTimeout(timer);
-        if (typeof message.text === 'string' && !message.error) resolve(message.text.slice(0, 16000));
+        if (typeof message.text === 'string' && !message.error) resolve(boundedPassage(message.text, 16000));
         else reject(new Error('DOCUMENT_PARSE_FAILED'));
       });
       child.once('error', () => { clearTimeout(timer); reject(new Error('DOCUMENT_PARSE_FAILED')); });

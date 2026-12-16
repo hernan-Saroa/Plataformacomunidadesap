@@ -7,7 +7,7 @@ import { avisoQueToca } from './aviso-al-supervisor';
 import { claseDelContrato, finDelPlazo } from './reglas';
 
 /** Lo que rige si la 158 no está aplicada. */
-const POR_DEFECTO = { meses_aviso_liquidacion: 6, meses_fin_aviso_liquidacion: 30, hora_aviso: 7 };
+const POR_DEFECTO = { meses_aviso_liquidacion: 1, meses_fin_aviso_liquidacion: 30, hora_aviso: 7 };
 
 export interface ContratoPorLiquidar {
   contratoId: string;
@@ -27,7 +27,8 @@ export interface ContratoPorLiquidar {
 
 /**
  * El recordatorio al supervisor para que inicie la liquidación (158, Nota 2
- * del documento de flujos): cada seis meses desde la terminación, mientras la
+ * del documento de flujos): el día de la terminación y luego cada mes
+ * (AJUSTE-007 de QA, 172), mientras la
  * liquidación proceda y nadie la haya radicado.
  *
  * El supervisor no tiene cuenta en la plataforma (136): le llega por correo,
@@ -154,9 +155,19 @@ export class AvisoAlSupervisorService {
 /** El correo, en palabras del área. */
 export function mensajeDelAviso(c: Pick<ContratoPorLiquidar, 'numero' | 'radicado' | 'contratistaNombre' | 'supervisor'>, termino: string, meses: number, hasta: number) {
   const [a, m, d] = termino.split('-');
+  // El del día de la terminación (AJUSTE-007): todavía no hay demora que contar.
+  if (meses === 0) {
+    return (
+      `${c.supervisor ? `${c.supervisor}: ` : ''}el plazo de ejecución del contrato ${c.numero} (proceso ${c.radicado})` +
+      `${c.contratistaNombre ? ` con ${c.contratistaNombre}` : ''} terminó el ${d}/${m}/${a}. Como supervisor, radique ` +
+      'los soportes para iniciar el trámite de liquidación: de común acuerdo se liquida dentro de los cuatro meses ' +
+      `siguientes a la terminación, y la entidad conserva la facultad de hacerlo hasta ${hasta} meses después. ` +
+      'Se le seguirá recordando mientras no se radique.'
+    );
+  }
   return (
     `${c.supervisor ? `${c.supervisor}: ` : ''}el contrato ${c.numero} (proceso ${c.radicado})` +
-    `${c.contratistaNombre ? ` con ${c.contratistaNombre}` : ''} terminó el ${d}/${m}/${a} y lleva ${meses} meses sin que se haya ` +
+    `${c.contratistaNombre ? ` con ${c.contratistaNombre}` : ''} terminó el ${d}/${m}/${a} y lleva ${meses} ${meses === 1 ? 'mes' : 'meses'} sin que se haya ` +
     'radicado su liquidación. Como supervisor, inicie el trámite de liquidación con el área técnica: de común acuerdo ' +
     'se liquida dentro de los cuatro meses siguientes a la terminación, y la entidad conserva la facultad de hacerlo ' +
     `hasta ${hasta} meses después. Si la liquidación ya se adelanta por fuera de la plataforma, ignore este mensaje.`

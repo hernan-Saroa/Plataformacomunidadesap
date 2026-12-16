@@ -1,8 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsDateString,
   IsEmail,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -12,6 +15,10 @@ import {
 } from 'class-validator';
 
 import { FirmaDelMultipart, FirmaOtpDto } from '../../cierre-actividad/dto/firma-otp.dto';
+import {
+  TIPOS_APOYO_SUPERVISION,
+  TipoApoyoSupervision,
+} from '../../../entities/supervision-contrato.entity';
 
 /**
  * Designacion del supervisor por acto administrativo (EFDS-1165).
@@ -95,6 +102,46 @@ export class ReasignarSupervisorDto extends DesignarSupervisorDto {
   @MinLength(10, { message: 'El motivo debe explicar el cambio, no una palabra suelta' })
   @MaxLength(1000)
   motivo: string;
+}
+
+/** Una persona que apoya la supervisión (171). */
+export class ApoyoSupervisionDto {
+  @ApiProperty({ enum: TIPOS_APOYO_SUPERVISION, description: 'Jurídico, técnico o financiero' })
+  @IsIn(TIPOS_APOYO_SUPERVISION as unknown as string[], {
+    message: 'El apoyo es jurídico, técnico o financiero',
+  })
+  tipo: TipoApoyoSupervision;
+
+  @ApiProperty({ description: 'Nombre de quien presta el apoyo' })
+  @IsString()
+  @IsNotEmpty({ message: 'Escribe el nombre de quien presta el apoyo' })
+  @MaxLength(200)
+  nombre: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  cargo?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsEmail({}, { message: 'El correo de un apoyo no es válido' })
+  @MaxLength(200)
+  email?: string;
+}
+
+/**
+ * Los apoyos a la supervisión vigente (171). Se mandan todos: los que no
+ * vienen se quitan. Vacío deja el contrato sin apoyos, que es válido.
+ */
+export class ApoyosSupervisionDto {
+  @ApiProperty({ type: [ApoyoSupervisionDto] })
+  @IsArray()
+  @ArrayMaxSize(15)
+  @ValidateNested({ each: true })
+  @Type(() => ApoyoSupervisionDto)
+  apoyos: ApoyoSupervisionDto[];
 }
 
 /**

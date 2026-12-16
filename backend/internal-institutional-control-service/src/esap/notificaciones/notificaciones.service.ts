@@ -401,6 +401,8 @@ export class NotificacionesService implements OnModuleInit {
     mensajeCustom?: string;
     metadata?: any;
     url_accion?: string;
+    /** Archivos que van adjuntos al correo de cada destinatario (p. ej. el informe ejecutivo) */
+    adjuntos?: AdjuntoCorreo[];
   }): Promise<{ total: number; exitosos: number }> {
     console.log(`[Notificaciones] 🚀 Disparando evento: ${eventoCode}`);
     
@@ -484,7 +486,7 @@ export class NotificacionesService implements OnModuleInit {
             prioridad: (configEvento as any)?.prioridad || PrioridadNotificacion.NORMAL,
             metadata: { ...context.metadata, eventoCode, auditoriaId: context.auditoriaId },
             accionUrl: context.url_accion || (configEvento as any)?.url_accion || '',
-          });
+          }, context.adjuntos?.length ? { adjuntos: context.adjuntos } : undefined);
           exitosos++;
           console.log(`[Notificaciones] ✅ Éxito enviando evento ${eventoCode} a usuario ${idUsuario}`);
         } catch (err: any) {

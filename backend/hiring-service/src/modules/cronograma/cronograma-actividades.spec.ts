@@ -31,6 +31,50 @@ describe('cronograma por actividad', () => {
     ).not.toThrow();
   });
 
+  it('acepta hora de inicio, hora de fin y responsable (BUG-012, 173)', () => {
+    expect(() =>
+      validarActividades(
+        [
+          {
+            nombre: 'Visita técnica',
+            etapa: 5,
+            fechaInicio: '2026-12-01',
+            fechaFin: '2026-12-01',
+            horaInicio: '09:00',
+            horaFin: '11:30',
+            responsable: 'Abogado estructurador',
+            avisarA: ['QUIEN_LA_HACE'],
+          },
+        ],
+        validos,
+      ),
+    ).not.toThrow();
+  });
+
+  it('no deja en el mismo día una hora de inicio posterior a la de fin', () => {
+    expect(() =>
+      validarActividades(
+        [{ numeral: '6.1', fechaFin: '2026-12-01', horaInicio: '15:00', horaFin: '10:00', avisarA: ['QUIEN_LA_HACE'] }],
+        validos,
+      ),
+    ).toThrow(/hora de inicio/);
+    expect(() =>
+      validarActividades(
+        [
+          {
+            numeral: '6.1',
+            fechaInicio: '2026-11-30',
+            fechaFin: '2026-12-01',
+            horaInicio: '15:00',
+            horaFin: '10:00',
+            avisarA: ['QUIEN_LA_HACE'],
+          },
+        ],
+        validos,
+      ),
+    ).not.toThrow();
+  });
+
   it('no deja una fecha de inicio posterior a la de fin', () => {
     expect(() =>
       validarActividades(

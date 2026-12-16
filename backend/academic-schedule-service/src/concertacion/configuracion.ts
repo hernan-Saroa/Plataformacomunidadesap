@@ -53,12 +53,30 @@ export async function corteVigente(q: Consultable): Promise<string> {
   return (await leerInteroperabilidadPta(q))?.desdePeriodo ?? desdePeriodo();
 }
 
-/** ¿El periodo (código de plataforma) cae en el corte? Legado o sin código: no. */
+/**
+ * ¿El periodo (código de plataforma) cae en el corte? Legado, sin código o fuera del catálogo: no.
+ *
+ * EFDS-2519 — Misma regla de orden que la activación de periodos (EFDS-2346, `periodo-activacion.ts` del
+ * PTA): dos semestrales se ordenan por año y semestre; un periodo PERSONALIZADO (p. ej. un interperiodo)
+ * por su fecha de inicio frente a la del periodo de corte, ambas del catálogo. Nunca por su nombre: el
+ * código de un personalizado no dice cuándo ocurre. Es la MISMA regla del PTA
+ * (`academic-work-plan-service/src/pta/interoperabilidad.ts`): si cambia aquí, cambia allá.
+ */
 export async function periodoEnCorte(q: Consultable, codigo: string | null | undefined): Promise<boolean> {
   const desde = await corteVigente(q);
   const c = String(codigo ?? '').trim();
-  return /^\d{4}-[12]$/.test(c) && c >= desde;
+  if (!c) return false;
+  if (/^\d{4}-[12]$/.test(c)) return c >= desde;
+  const f: any[] = await q.query(SQL_PERSONALIZADO_EN_CORTE, [c, desde]);
+  return f[0]?.enCorte === true;
 }
+
+/** $1 = código del periodo personalizado, $2 = código del periodo de corte. Sin fila o sin fechas: no. */
+export const SQL_PERSONALIZADO_EN_CORTE = `
+  SELECT p.fecha_inicio >= c.fecha_inicio AS "enCorte"
+    FROM academic_work_plan.periodo_academico p
+    JOIN academic_work_plan.periodo_academico c ON c.codigo = $2
+   WHERE p.codigo = $1 AND p.tipo = 'personalizado'`;
 
 export function firmaSimulada(): boolean {
   return String(process.env.PROG_MOCK_FIRMA_OTP ?? '').trim().toLowerCase() !== 'false';

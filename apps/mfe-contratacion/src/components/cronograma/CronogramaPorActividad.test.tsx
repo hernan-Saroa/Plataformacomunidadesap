@@ -187,6 +187,42 @@ describe('CronogramaPorActividad', () => {
     expect(enviadas[0]).not.toHaveProperty('numeral');
   });
 
+  it('la personalizada lleva hora de inicio y de fin, responsable y observación (173)', async () => {
+    const usuario = userEvent.setup();
+    vi.spyOn(contratacionService, 'cronograma').mockResolvedValue(cronograma([actividad()]) as never);
+    const guardar = vi
+      .spyOn(contratacionService, 'guardarCronogramaActividades')
+      .mockResolvedValue(cronograma([actividad()]) as never);
+    render(<CronogramaPorActividad procesoId="p-1" />);
+
+    await usuario.click(await screen.findByRole('button', { name: /Programar actividades/ }));
+    await usuario.click(screen.getByRole('button', { name: 'Añadir actividad personalizada' }));
+    const anadir = screen.getByRole('button', { name: /Añadir al cronograma/ });
+
+    await usuario.type(screen.getByLabelText('Nombre de la actividad personalizada'), 'Visita técnica');
+    await usuario.type(screen.getByLabelText('Fin de la actividad personalizada'), '2026-12-03');
+    await usuario.type(screen.getByLabelText('Hora de inicio de la actividad personalizada'), '15:00');
+    await usuario.type(screen.getByLabelText('Hora de fin de la actividad personalizada'), '10:00');
+    // En el mismo día, la hora de inicio no puede pasar la de fin.
+    expect(anadir).toBeDisabled();
+    await usuario.clear(screen.getByLabelText('Hora de inicio de la actividad personalizada'));
+    await usuario.type(screen.getByLabelText('Hora de inicio de la actividad personalizada'), '08:30');
+    await usuario.type(screen.getByLabelText('Responsable de la actividad personalizada'), 'Abogado estructurador');
+    await usuario.type(screen.getByLabelText('Observación de la actividad personalizada'), 'En la sede central');
+    await usuario.click(anadir);
+    await usuario.click(screen.getByRole('button', { name: /Guardar el cronograma por actividad/ }));
+
+    await waitFor(() => expect(guardar).toHaveBeenCalled());
+    expect(guardar.mock.calls[0][1][0]).toMatchObject({
+      nombre: 'Visita técnica',
+      fechaFin: '2026-12-03',
+      horaInicio: '08:30',
+      horaFin: '10:00',
+      responsable: 'Abogado estructurador',
+      nota: 'En la sede central',
+    });
+  });
+
   it('las propias del predeterminado entran sin fecha y no se guardan si no se les pone', async () => {
     const usuario = userEvent.setup();
     vi.spyOn(contratacionService, 'predeterminadoDelProceso').mockResolvedValue(
