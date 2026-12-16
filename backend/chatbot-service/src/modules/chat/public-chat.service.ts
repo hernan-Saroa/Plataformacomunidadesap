@@ -3,16 +3,17 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { institutionalGuidance } from './institutional-guidance';
 import { ChatTurn, KnowledgeAnswer, KnowledgeAnswerService } from '../knowledge/knowledge-answer.service';
-import { contentPolicy, contextQuestion, isScopeClarification, normalizePolicyText, safeHistory } from './content-policy';
+import { contentPolicy, contextQuestion, isScopeClarification, normalizePolicyText, questionForReply, safeHistory } from './content-policy';
 import { ChatbotMessagesService, DEFAULT_FAREWELL } from './chatbot-messages.service';
 import { ChatbotMetricsService } from './chatbot-metrics.service';
-import { contractingManualNavigation, platformGuidance } from './platform-guidance';
+import { contractingManualNavigation, laborIntent, laborSuggestions, platformGuidance } from './platform-guidance';
 import { ChatbotTraceService } from './chatbot-trace.service';
 import { TRACE_CONSENT_VERSION } from './trace-evidence';
 
 const farewell = /^(?:(?:muchas )?gracias[,!. ]+)?(?:adios|hasta luego|hasta pronto|hasta la proxima)$/;
 
-type PublicAnswer = { respuesta: string; tipo?: 'despedida'; tokenValoracion?: string; referenciaTrazabilidad?: string };
+type PublicAnswer = { respuesta: string; tipo?: 'despedida'; tokenValoracion?: string; referenciaTrazabilidad?: string;
+  seguimiento?: boolean; reformulacion?: boolean; sugerencias?: string[] };
 type GeneratedReply = KnowledgeAnswer & { tipo?: 'despedida'; metricsQuestion?: string };
 
 @Injectable()
@@ -37,11 +38,18 @@ export class PublicChatService {
     if (!(await this.configuracion()).activo) throw new NotFoundException('El asistente no está habilitado.');
     await this.trace?.ensureReady();
     const reply = await this.respond(contenido, historial);
+    const history = safeHistory(historial, !!reply.metricsQuestion);
+    const question = reply.metricsQuestion ?? contextQuestion(contenido, history);
+    const aspect = questionForReply(contenido, history);
+    const suggestions = reply.metadatos.motor === 'plataforma-verificada' ? laborSuggestions(aspect, question) : [];
     const reference = await this.trace?.record(contenido, reply, actorId ? 'autenticado' : 'publico',
       consent === TRACE_CONSENT_VERSION, actorId);
-    const token = reply.tipo ? undefined : this.metrics?.record(reply.metricsQuestion ?? contenido, reply.metadatos,
+    const token = reply.tipo ? undefined : this.metrics?.record(question, reply.metadatos,
       reply.metadatos.motor !== 'politica-institucional');
     return { respuesta: reply.contenido, ...(reply.tipo ? { tipo: reply.tipo } : {}),
+      ...(question !== contenido ? { seguimiento: true } : {}),
+      ...(aspect !== contenido ? { reformulacion: true } : {}),
+      ...(suggestions.length ? { sugerencias: suggestions } : {}),
       ...(token ? { tokenValoracion: token } : {}), ...(reference ? { referenciaTrazabilidad: reference } : {}) };
   }
 
@@ -50,7 +58,8 @@ export class PublicChatService {
     if (policy && !isScopeClarification(policy)) return policy;
     if (farewell.test(normalizePolicyText(contenido).replace(/^[¡¿ ]+|[!.?, ]+$/g, ''))) {
       const published = await this.messages.obtenerPublicos();
-      return { contenido: published?.mensajes.despedida ?? DEFAULT_FAREWELL, tipo: 'despedida', metadatos: { motor: 'orientacion' } };
+      return { contenido: published?.mensajes.despedida || DEFAULT_FAREWELL,
+        tipo: 'despedida', metadatos: { motor: 'orientacion' } };
     }
     if (this.knowledge?.isEnabled()) {
       const result = await this.knowledge.answer(contenido, 'public', historial);
@@ -61,14 +70,18 @@ export class PublicChatService {
     const manual = contractingManualNavigation(contenido);
     if (manual) return { contenido: manual, metadatos: { motor: 'plataforma-verificada' } };
     const pregunta = contenido.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    if (/contrasena|clave|sesion|ingresar|acceso|login/.test(pregunta)) {
+    const history = safeHistory(historial);
+    const aspect = questionForReply(contenido, history);
+    const query = contextQuestion(contenido, history);
+    if (/contrasena|clave|sesion|login/.test(pregunta)
+      || (/\b(?:ingresar|acceso)\b/.test(pregunta) && !laborIntent(aspect, query))) {
       return { contenido: 'Para acceder a tus gestiones personales, utiliza Iniciar sesión. Si olvidaste tu contraseña, usa la opción de recuperación de acceso de esa pantalla. No compartas tu contraseña en el chat.', metadatos: {} };
     }
     if (/\brund\b|autogestion|vincula/.test(pregunta)) {
       return { contenido: 'La autogestión docente y los formularios de vinculación tienen sus propias instrucciones y validación de identidad. Completa el formulario correspondiente. El asistente ofrece orientación general y no consulta expedientes personales.', metadatos: {} };
     }
-    const guide = platformGuidance(contenido);
+    const guide = platformGuidance(aspect, query);
     return guide ? { contenido: guide, metadatos: { motor: 'plataforma-verificada' } }
-      : { contenido: institutionalGuidance(contenido, 'general'), metadatos: {} };
+      : { contenido: institutionalGuidance(aspect, 'general', query), metadatos: {} };
   }
 }

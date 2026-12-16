@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { unsafeAssistantText } from './content-policy';
 
 export const DEFAULT_FAREWELL = 'Gracias por consultar el asistente virtual de la ESAP. ¡Hasta pronto!';
 
@@ -31,7 +32,9 @@ export class ChatbotMessagesService {
 
   async obtenerPublicos(): Promise<MessageSettings | undefined> {
     try {
-      return await this.obtener();
+      const { version, mensajes } = await this.obtener();
+      const safe = Object.entries(mensajes).filter(([, text]) => typeof text === 'string' && !unsafeAssistantText(text));
+      return { version, mensajes: Object.fromEntries(safe) };
     } catch (error) {
       if (error?.code !== '42P01') this.logger.warn('No se pudo cargar la configuración de mensajes del chatbot.');
       return undefined;
@@ -49,6 +52,9 @@ export class ChatbotMessagesService {
       const controls = allowLineBreaks ? text.replace(/\n/g, '') : text;
       if (!/[^\s\p{Cf}]/u.test(visibleText) || visibleText.length > limit || /[\p{Cc}\p{Cs}]/u.test(controls)) {
         throw new BadRequestException(`El campo ${key} debe tener entre 1 y ${limit} caracteres válidos.`);
+      }
+      if (unsafeAssistantText(visibleText)) {
+        throw new BadRequestException(`Revisa el campo ${key}. El texto no cumple las reglas de contenido del asistente.`);
       }
       textos[key] = visibleText;
     }

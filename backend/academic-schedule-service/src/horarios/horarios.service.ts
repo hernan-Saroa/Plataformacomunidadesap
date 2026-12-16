@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, type EntityManager } from 'typeorm';
 
 import {
   DIAS_SEMANA, FranjaHorariaEntity, JORNADAS, TIPOS_SESION,
@@ -14,6 +14,7 @@ import { esSinAula, GrupoEntity } from '../grupos/grupo.entity.js';
 import { exigirAulaDeLaOferta } from '../grupos/oferta-cetap.js';
 import { condicionNivelSql, type NivelAcademico } from '../catalogo/nivel-academico.js';
 import { condicionPeriodoGrupo, parsearPeriodo } from '../periodos/periodo-ref.js';
+import { tomarTurnoDeFranjas } from '../comun/en-transaccion.js';
 
 /**
  * Margen del tope de horas del grupo (§1.3). Se publica solo si las horas
@@ -182,10 +183,14 @@ export class HorariosService {
    * El cruce entre grupos distintos se permite a propósito — es competencia del
    * bloqueo transversal de franjas (RN-07, EFDS-1374, fase 3).
    */
-  private async validarSesion(dto: CrearSesionDto, idFranjaExcluir?: string): Promise<CrearSesionDto> {
+  /**
+   * EFDS-2520: `m` es la conexión de la transacción que escribe. Validar por otra conexión (o antes
+   * de tener el turno de la franja) dejaba pasar dos reservas simultáneas de la misma aula.
+   */
+  private async validarSesion(dto: CrearSesionDto, idFranjaExcluir?: string, m: EntityManager = this.franjaRepo.manager): Promise<CrearSesionDto> {
     this.validarForma(dto);
 
-    const grupo = await this.grupoRepo.findOne({ where: { idGrupo: dto.idGrupo } });
+    const grupo = await m.getRepository(GrupoEntity).findOne({ where: { idGrupo: dto.idGrupo } });
     if (!grupo) throw new NotFoundException('El grupo no existe.');
     // Grupo virtual (063): sus sesiones son mediadas por tecnología y no llevan aula.
     if (esSinAula(grupo.modalidad)) {
@@ -195,7 +200,8 @@ export class HorariosService {
       dto = { ...dto, tipoSesion: 'mediada_tecnologia', aulaCodigo: null, sedeCodigo: null };
     }
 
-    const existentes = (await this.listarPorGrupo(dto.idGrupo)).filter((f) => f.idFranja !== idFranjaExcluir);
+    const existentes = (await m.getRepository(FranjaHorariaEntity).find({ where: { idGrupo: dto.idGrupo }, order: { diaSemana: 'ASC', horaInicio: 'ASC' } }))
+      .filter((f) => f.idFranja !== idFranjaExcluir);
     const choque = buscarSolapeIntraGrupo(dto, existentes);
     if (choque) {
       throw new BadRequestException(
@@ -209,10 +215,10 @@ export class HorariosService {
     // decanatura puede tener ahí una asignatura de posgrado que este programador
     // no debe ver. Solo se dice el aula, el día y la hora.
     // EFDS-2315: una sesión presencial con aula se dicta en el CETAP de la oferta del grupo.
-    await exigirAulaDeLaOferta(this.franjaRepo.manager, dto.idGrupo, dto.aulaCodigo, dto.tipoSesion);
+    await exigirAulaDeLaOferta(m, dto.idGrupo, dto.aulaCodigo, dto.tipoSesion);
     if (dto.aulaCodigo) {
       const choqueAula = await this.buscarChoqueAula(
-        dto.idGrupo, dto.aulaCodigo, dto.diaSemana, dto.horaInicio, dto.horaFin, idFranjaExcluir,
+        m, dto.idGrupo, dto.aulaCodigo, dto.diaSemana, dto.horaInicio, dto.horaFin, idFranjaExcluir,
       );
       if (choqueAula) {
         throw new BadRequestException(
@@ -225,22 +231,36 @@ export class HorariosService {
     return dto;
   }
 
-  async crearSesion(dto: CrearSesionDto): Promise<FranjaHorariaEntity> {
-    dto = await this.validarSesion(dto);
+  /**
+   * Transacción de la escritura. La carga desde Excel y «reutilizar periodo» construyen este servicio
+   * con repositorios de SU transacción: ahí se usa esa misma (sin abrir otra ni pedir otra conexión).
+   */
+  private enTransaccion<T>(fn: (m: EntityManager) => Promise<T>): Promise<T> {
+    const m = this.franjaRepo.manager;
+    return m.queryRunner?.isTransactionActive ? fn(m) : m.transaction(fn);
+  }
 
-    return this.franjaRepo.save(this.franjaRepo.create({
-      idGrupo: dto.idGrupo,
-      diaSemana: dto.diaSemana,
-      horaInicio: dto.horaInicio,
-      horaFin: dto.horaFin,
-      // El tipo de sesión es del programador; jamás se deriva de la modalidad
-      // de la asignatura, que es otro dato y de otra fuente.
-      tipoSesion: dto.tipoSesion ?? 'presencial',
-      jornada: dto.jornada ?? jornadaSugerida(dto.diaSemana, dto.horaInicio),
-      sedeCodigo: dto.sedeCodigo ?? null,
-      aulaCodigo: dto.aulaCodigo ?? null,
-      estado: 'PROGRAMADO',
-    }));
+  /** EFDS-2520 — Valida y escribe con el turno del grupo y del aula en ese día: sin dobles reservas. */
+  async crearSesion(entrada: CrearSesionDto): Promise<FranjaHorariaEntity> {
+    this.validarForma(entrada);
+    return this.enTransaccion(async (m) => {
+      await tomarTurnoDeFranjas(m, entrada.idGrupo, entrada.aulaCodigo, [entrada.diaSemana]);
+      const dto = await this.validarSesion(entrada, undefined, m);
+      const franjas = m.getRepository(FranjaHorariaEntity);
+      return franjas.save(franjas.create({
+        idGrupo: dto.idGrupo,
+        diaSemana: dto.diaSemana,
+        horaInicio: dto.horaInicio,
+        horaFin: dto.horaFin,
+        // El tipo de sesión es del programador; jamás se deriva de la modalidad
+        // de la asignatura, que es otro dato y de otra fuente.
+        tipoSesion: dto.tipoSesion ?? 'presencial',
+        jornada: dto.jornada ?? jornadaSugerida(dto.diaSemana, dto.horaInicio),
+        sedeCodigo: dto.sedeCodigo ?? null,
+        aulaCodigo: dto.aulaCodigo ?? null,
+        estado: 'PROGRAMADO',
+      }));
+    });
   }
 
   /**
@@ -252,10 +272,9 @@ export class HorariosService {
    * el día y la hora, nunca su grupo ni su asignatura.
    */
   private async buscarChoqueAula(
-    idGrupo: string, aulaCodigo: string, diaSemana: string, horaInicio: string, horaFin: string,
+    manager: EntityManager, idGrupo: string, aulaCodigo: string, diaSemana: string, horaInicio: string, horaFin: string,
     idFranjaExcluir?: string,
   ): Promise<{ horaInicio: string; horaFin: string } | null> {
-    const manager = this.franjaRepo.manager;
     const ciclo = await cicloDelGrupo(manager, idGrupo);
     const mismas = await cargarFranjasCruceables(
       manager, 'f.aula_codigo = $1 AND f.dia_semana = $2', [aulaCodigo, diaSemana],
@@ -339,18 +358,13 @@ export class HorariosService {
 
   private async horasDe(idGrupo: string | null) { return idGrupo ? this.horasGrupo(idGrupo) : null; }
 
-  /** PATCH — cambia día, horas, tipo o aula de UNA sesión, con las mismas validaciones que crear. */
-  async actualizarSesion(
-    idFranja: string,
-    cambios: Partial<Pick<CrearSesionDto, 'diaSemana' | 'horaInicio' | 'horaFin' | 'tipoSesion' | 'aulaCodigo'>> & { confirmarDevolucion?: boolean },
-    actor: { idUser: string | null } = { idUser: null },
-  ) {
-    const franja = await this.franjaRepo.findOne({ where: { idFranja } });
-    if (!franja) throw new NotFoundException('Sesión no encontrada.');
-    if (!franja.idGrupo) throw new BadRequestException('La sesión no pertenece a un grupo.');
-    const anterior = { diaSemana: franja.diaSemana, horaInicio: String(franja.horaInicio).slice(0, 5), horaFin: String(franja.horaFin).slice(0, 5), tipoSesion: franja.tipoSesion, aulaCodigo: franja.aulaCodigo };
+  /** Lo que pide el PATCH sobre la franja tal como está. */
+  private pedidoDeCambio(
+    franja: FranjaHorariaEntity,
+    cambios: Partial<Pick<CrearSesionDto, 'diaSemana' | 'horaInicio' | 'horaFin' | 'tipoSesion' | 'aulaCodigo'>>,
+  ): CrearSesionDto {
     const pedido: CrearSesionDto = {
-      idGrupo: franja.idGrupo,
+      idGrupo: franja.idGrupo!,
       diaSemana: (cambios.diaSemana ?? franja.diaSemana) as DiaSemana,
       horaInicio: String(cambios.horaInicio ?? franja.horaInicio).slice(0, 5),
       horaFin: String(cambios.horaFin ?? franja.horaFin).slice(0, 5),
@@ -360,14 +374,40 @@ export class HorariosService {
     };
     // Pasar a mediada por tecnología quita el aula (el aula solo aplica a presencial).
     if (pedido.tipoSesion === 'mediada_tecnologia') pedido.aulaCodigo = null;
-    const dto = await this.validarSesion(pedido, idFranja);
+    return pedido;
+  }
 
-    const ev = await this.evaluarEstadoFranja(this.franjaRepo.manager, franja);
-    if (ev.bloqueo && (!ev.bloqueo.confirmable || cambios.confirmarDevolucion !== true)) {
-      throw new ConflictException({ statusCode: 409, code: ev.bloqueo.code, message: ev.bloqueo.message, concertacion: ev.concertacion });
-    }
-    let concertacionDevuelta: string | null = null;
-    const guardada = await this.franjaRepo.manager.transaction(async (m) => {
+  /**
+   * PATCH — cambia día, horas, tipo o aula de UNA sesión, con las mismas validaciones que crear.
+   * EFDS-2520: con el turno del grupo y del aula de DESTINO, la franja se vuelve a leer, se valida y se
+   * escribe en la misma transacción; dos cambios simultáneos hacia el mismo tramo no entran los dos.
+   */
+  async actualizarSesion(
+    idFranja: string,
+    cambios: Partial<Pick<CrearSesionDto, 'diaSemana' | 'horaInicio' | 'horaFin' | 'tipoSesion' | 'aulaCodigo'>> & { confirmarDevolucion?: boolean },
+    actor: { idUser: string | null } = { idUser: null },
+  ) {
+    const previa = await this.franjaRepo.findOne({ where: { idFranja } });
+    if (!previa) throw new NotFoundException('Sesión no encontrada.');
+    if (!previa.idGrupo) throw new BadRequestException('La sesión no pertenece a un grupo.');
+    const r = await this.enTransaccion(async (m) => {
+      const turno = this.pedidoDeCambio(previa, cambios);
+      await tomarTurnoDeFranjas(m, previa.idGrupo!, turno.aulaCodigo, [turno.diaSemana]);
+      // Con el turno: la franja como quedó si otra operación la cambió mientras se esperaba.
+      const franja = await m.getRepository(FranjaHorariaEntity).findOne({ where: { idFranja } });
+      if (!franja) throw new NotFoundException('Sesión no encontrada.');
+      const pedido = this.pedidoDeCambio(franja, cambios);
+      if (pedido.aulaCodigo !== turno.aulaCodigo || pedido.diaSemana !== turno.diaSemana) {
+        await tomarTurnoDeFranjas(m, franja.idGrupo!, pedido.aulaCodigo, [pedido.diaSemana]);
+      }
+      const anterior = { diaSemana: franja.diaSemana, horaInicio: String(franja.horaInicio).slice(0, 5), horaFin: String(franja.horaFin).slice(0, 5), tipoSesion: franja.tipoSesion, aulaCodigo: franja.aulaCodigo };
+      const dto = await this.validarSesion(pedido, idFranja, m);
+
+      const ev = await this.evaluarEstadoFranja(m, franja);
+      if (ev.bloqueo && (!ev.bloqueo.confirmable || cambios.confirmarDevolucion !== true)) {
+        throw new ConflictException({ statusCode: 409, code: ev.bloqueo.code, message: ev.bloqueo.message, concertacion: ev.concertacion });
+      }
+      let concertacionDevuelta: string | null = null;
       if (ev.bloqueo) {
         concertacionDevuelta = await this.aplicarDevolucion(m, franja, ev,
           `La programación cambió: se modificó una sesión (${anterior.diaSemana.toLowerCase()} ${anterior.horaInicio}-${anterior.horaFin}). Revise y reenvíe.`, actor.idUser);
@@ -378,11 +418,12 @@ export class HorariosService {
           WHERE id_franja = $1`,
         [idFranja, dto.diaSemana, dto.horaInicio, dto.horaFin, dto.tipoSesion ?? 'presencial', dto.aulaCodigo ?? null,
           jornadaSugerida(dto.diaSemana, dto.horaInicio)]);
-      return (await m.query(`SELECT * FROM "academic-schedule".franja_horaria WHERE id_franja = $1`, [idFranja]))[0];
+      const guardada = (await m.query(`SELECT * FROM "academic-schedule".franja_horaria WHERE id_franja = $1`, [idFranja]))[0];
+      return { guardada, anterior, dto, concertacionDevuelta, confirmo: !!ev.bloqueo };
     });
-    await this.auditar('actualizar_sesion', idFranja, actor.idUser, anterior,
-      { diaSemana: dto.diaSemana, horaInicio: dto.horaInicio, horaFin: dto.horaFin, tipoSesion: dto.tipoSesion, aulaCodigo: dto.aulaCodigo ?? null, concertacionDevuelta, confirmoDevolucion: !!ev.bloqueo });
-    return { franja: guardada, horas: await this.horasDe(franja.idGrupo), concertacionDevuelta };
+    await this.auditar('actualizar_sesion', idFranja, actor.idUser, r.anterior,
+      { diaSemana: r.dto.diaSemana, horaInicio: r.dto.horaInicio, horaFin: r.dto.horaFin, tipoSesion: r.dto.tipoSesion, aulaCodigo: r.dto.aulaCodigo ?? null, concertacionDevuelta: r.concertacionDevuelta, confirmoDevolucion: r.confirmo });
+    return { franja: r.guardada, horas: await this.horasDe(previa.idGrupo), concertacionDevuelta: r.concertacionDevuelta };
   }
 
   /** DELETE — elimina UNA sesión con las mismas reglas por estado que editar. */
@@ -409,12 +450,16 @@ export class HorariosService {
   // ── EFDS-2430 · varios días en una sola operación ──────────────────────────────────────────────
 
   /** Valida cada día por separado y dice cuáles chocan. No escribe nada. */
-  async validarLote(dto: { idGrupo: string; dias: DiaSemana[]; horaInicio: string; horaFin: string; tipoSesion?: TipoSesion; aulaCodigo?: string | null; sedeCodigo?: string | null }) {
+  validarLote(dto: { idGrupo: string; dias: DiaSemana[]; horaInicio: string; horaFin: string; tipoSesion?: TipoSesion; aulaCodigo?: string | null; sedeCodigo?: string | null }) {
+    return this.validarLoteCon(dto, this.franjaRepo.manager);
+  }
+
+  private async validarLoteCon(dto: Parameters<HorariosService['validarLote']>[0], m: EntityManager) {
     const dias = this.diasDelLote(dto);
     const resultado: Array<{ diaSemana: string; ok: boolean; conflictos: Array<{ tipo: 'INTRA_GRUPO' | 'AULA' | 'FORMA'; mensaje: string }> }> = [];
     for (const dia of dias) {
       try {
-        await this.validarSesion({ ...dto, diaSemana: dia });
+        await this.validarSesion({ ...dto, diaSemana: dia }, undefined, m);
         resultado.push({ diaSemana: dia, ok: true, conflictos: [] });
       } catch (e: any) {
         // Un grupo que no existe o una regla del grupo (virtual con aula) no es «conflicto de un día»: aplica a todos.
@@ -425,21 +470,27 @@ export class HorariosService {
       }
     }
     const nuevas = resultado.filter((r) => r.ok).length;
-    const horas = await this.horasProgramadasDespues(dto.idGrupo, nuevas ? dias.filter((d) => resultado.find((r) => r.diaSemana === d)?.ok) : [], dto.horaInicio, dto.horaFin);
+    const horas = await this.horasProgramadasDespues(m, dto.idGrupo, nuevas ? dias.filter((d) => resultado.find((r) => r.diaSemana === d)?.ok) : [], dto.horaInicio, dto.horaFin);
     return { valido: resultado.every((r) => r.ok), dias: resultado, horas };
   }
 
   /** Crea una sesión por cada día. TODO O NADA: si algún día tiene conflicto, no se crea ninguna (409 con el detalle). */
+  /**
+   * EFDS-2520: con el turno del grupo y de cada (aula, día) del lote —tomados en orden determinista—,
+   * la validación y la escritura van en la misma transacción y por su conexión (EFDS-2515).
+   */
   async crearLote(dto: Parameters<HorariosService['validarLote']>[0], actor: { idUser: string | null } = { idUser: null }) {
-    const previa = await this.validarLote(dto);
-    if (!previa.valido) {
-      throw new ConflictException({ statusCode: 409, code: 'LOTE_CON_CONFLICTOS', message: 'Algún día tiene conflicto: no se creó ninguna sesión.', ...previa });
-    }
     const dias = this.diasDelLote(dto);
-    const creadas = await this.franjaRepo.manager.transaction(async (m) => {
+    const creadas = await this.enTransaccion(async (m) => {
+      await tomarTurnoDeFranjas(m, dto.idGrupo, dto.aulaCodigo, dias);
+      const previa = await this.validarLoteCon(dto, m);
+      if (!previa.valido) {
+        throw new ConflictException({ statusCode: 409, code: 'LOTE_CON_CONFLICTOS', message: 'Algún día tiene conflicto: no se creó ninguna sesión.', ...previa });
+      }
+      const validadas: CrearSesionDto[] = [];
+      for (const dia of dias) validadas.push(await this.validarSesion({ ...dto, diaSemana: dia }, undefined, m));
       const filas: FranjaHorariaEntity[] = [];
-      for (const dia of dias) {
-        const v = await this.validarSesion({ ...dto, diaSemana: dia });
+      for (const v of validadas) {
         filas.push((await m.query(
           `INSERT INTO "academic-schedule".franja_horaria (id_grupo, dia_semana, hora_inicio, hora_fin, tipo_sesion, jornada, sede_codigo, aula_codigo, estado)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PROGRAMADO') RETURNING *`,
@@ -462,12 +513,12 @@ export class HorariosService {
   }
 
   /** Horas del grupo si se agregaran sesiones en esos días (programadas hoy + las nuevas). */
-  private async horasProgramadasDespues(idGrupo: string, dias: string[], horaInicio: string, horaFin: string) {
-    const grupo = await this.grupoRepo.findOne({ where: { idGrupo } });
+  private async horasProgramadasDespues(m: EntityManager, idGrupo: string, dias: string[], horaInicio: string, horaFin: string) {
+    const grupo = await m.getRepository(GrupoEntity).findOne({ where: { idGrupo } });
     if (!grupo) throw new NotFoundException('El grupo no existe.');
-    const req = await this.franjaRepo.query(`SELECT horas_clase FROM academic_work_plan.asignatura WHERE id = $1`, [(grupo as any).idAsignatura]);
+    const req = await m.query(`SELECT horas_clase FROM academic_work_plan.asignatura WHERE id = $1`, [(grupo as any).idAsignatura]);
     const requeridas = req.length && req[0].horas_clase != null ? Number(req[0].horas_clase) : null;
-    const franjas = await this.franjaRepo.find({ where: { idGrupo } });
+    const franjas = await m.getRepository(FranjaHorariaEntity).find({ where: { idGrupo } });
     const lista = [...franjas.map((f) => ({ horaInicio: String(f.horaInicio), horaFin: String(f.horaFin) })),
       ...dias.map(() => ({ horaInicio, horaFin }))];
     const h = horasDelGrupo((grupo as any).fechaInicio, (grupo as any).fechaFin, lista, requeridas);

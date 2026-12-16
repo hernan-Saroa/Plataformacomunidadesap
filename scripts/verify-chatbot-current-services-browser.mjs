@@ -16,7 +16,7 @@ try {
   assert.equal(serviceName, 'Verificación de títulos');
   await page.waitForSelector('.esap-chatbot-widget__launcher');
   await page.click('.esap-chatbot-widget__launcher');
-  const input = 'input[aria-label="Mensaje para el asistente"]';
+  const input = '[aria-label="Mensaje para el asistente"]';
   await page.waitForSelector(input);
   await page.type(input, question);
   const started = performance.now();

@@ -1,5 +1,5 @@
 # Docker Compose para entorno PRE (Pre-producción)
-# Servidor: http://172.16.202.222
+# Servidor: https://comunidadesappreprod.esap.edu.co
 # Uso: docker-compose -f docker-compose.pre.yml up -d --build
 
 services:
@@ -16,15 +16,13 @@ services:
       args:
         # Nueva estructura de URLs: /{service}/api/v{version}/{path}
         # Ejemplo: /auth/api/v1/users
-        VITE_API_URL: "/services"
-        VITE_ONLYOFFICE_URL: "/onlyoffice"
+        VITE_API_URL: ${FRONTEND_VITE_API_URL:-https://comunidadesappreprod.esap.edu.co/services}
+        VITE_ONLYOFFICE_URL: ${FRONTEND_VITE_ONLYOFFICE_URL:-/onlyoffice}
         VITE_MICROSOFT_TENANT_ID: ${VITE_MICROSOFT_TENANT_ID}
         VITE_MICROSOFT_CLIENT_ID: ${VITE_MICROSOFT_CLIENT_ID}
         VITE_LOGIN_OPTIONS: ${VITE_LOGIN_OPTIONS:-both}
         ESAP_BUILD_DATE: ${ESAP_BUILD_DATE:-}
     container_name: superapp-frontend-pre
-    ports:
-      - "80:80"
     depends_on:
       - api-gateway
       - onlyoffice
@@ -39,7 +37,7 @@ services:
     image: onlyoffice/documentserver:latest
     container_name: onlyoffice-server-pre
     ports:
-      - "9000:80"
+      - "127.0.0.1:9000:80"
     environment:
       - JWT_ENABLED=false
       - ALLOW_PRIVATE_IP_ADDRESS=true
@@ -243,8 +241,8 @@ services:
       REDIS_URL: redis://redis:6379
       API_GATEWAY_URL: http://api-gateway-pre:3000
       NOTIFICATION_SERVICE_URL: http://notifications-service-pre:3009
-      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-${FRONTEND_URL:-http://172.16.202.222}}
-      FRONTEND_URL: ${FRONTEND_URL:-http://172.16.202.222}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-${FRONTEND_URL:-https://comunidadesappreprod.esap.edu.co}}
+      FRONTEND_URL: ${FRONTEND_URL:-https://comunidadesappreprod.esap.edu.co}
     ports:
       - "3003:3003"
     depends_on:
@@ -332,8 +330,8 @@ services:
       NOTIFICATIONS_SERVICE_URL: http://notifications-service-pre:3009
       # Traslado directo (Enviar a Jurídica) al Centro de Comunicaciones; sin esto cae a localhost:3008 y falla en silencio
       LEGAL_MANAGEMENT_SERVICE_URL: http://legal-management-service-pre:3008
-      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-${FRONTEND_URL:-http://172.16.202.222}}
-      FRONTEND_URL: ${FRONTEND_URL:-http://172.16.202.222}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-${FRONTEND_URL:-https://comunidadesappreprod.esap.edu.co}}
+      FRONTEND_URL: ${FRONTEND_URL:-https://comunidadesappreprod.esap.edu.co}
       DISCIPLINARY_STORAGE_PATH: ${DISCIPLINARY_STORAGE_PATH:-/app/uploads}
     ports:
       - "3005:3005"

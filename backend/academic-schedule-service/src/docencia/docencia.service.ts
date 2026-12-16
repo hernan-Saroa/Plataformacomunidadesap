@@ -6,6 +6,8 @@ import { ContratoClient, type CalculoHoras } from '../asignaciones/contrato-clie
 import { repartoPorDias, type FranjaReparto, type ReglaReparto } from './reparto.js';
 import { condicionPeriodoGrupo, parsearPeriodo, sqlPeriodoNoCerrado } from '../periodos/periodo-ref.js';
 import { SQL_MODALIDADES_SIN_AULA } from '../grupos/grupo.entity.js';
+import { dataSourceDe } from '../comun/en-transaccion.js';
+import type { EjecutorSql } from '../horarios/choque.js';
 
 /** Docencia de un docente en un grupo, derivada de las franjas. */
 export interface DocenciaGrupo {
@@ -54,6 +56,16 @@ export interface HorasEnGrupo {
   avisos: string[];
 }
 
+/** Grupo `g` virtual o a distancia que todavía no tiene horario: el docente lo define (063). */
+export const SQL_GRUPO_SIN_HORARIO =
+  `g.modalidad IN (${SQL_MODALIDADES_SIN_AULA})
+          AND NOT EXISTS (SELECT 1 FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo)`;
+
+/** Horas que un grupo sin horario le reserva al docente: las del plan. La MISMA regla del tope y de las vistas (EFDS-2517). */
+export function horasPorDefinir(calculo: CalculoHoras): number {
+  return redondear(Number(calculo.horasImpacto ?? 0));
+}
+
 /**
  * Docencia del profesor — EFDS-2306, con las sesiones reales de EFDS-2347.
  *
@@ -77,6 +89,32 @@ export class DocenciaService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly contrato: ContratoClient,
   ) {}
+
+  /** El mismo servicio, por la conexión de una transacción abierta (EFDS-2515). */
+  en(q: EjecutorSql): DocenciaService {
+    return new DocenciaService(dataSourceDe(q), this.contrato);
+  }
+
+  /**
+   * Pide al contrato, ANTES de reservar una conexión, las horas que hará falta calcular para asignar
+   * el grupo: las de su asignatura y las de lo que el docente ya dicta en ese periodo. Quedan en la
+   * caché del contrato, así que la transacción no espera al PTA con la conexión tomada; si el PTA no
+   * responde, se falla aquí (503), sin bloquear a nadie.
+   */
+  async precalentar(idDocente: string, vinculacion: string | null, token: string | null, idGrupo: string): Promise<void> {
+    const filas: Array<{ codigo: string }> = await this.dataSource.query(
+      `SELECT DISTINCT a.codigo
+         FROM "academic-schedule".grupo objetivo
+         JOIN "academic-schedule".grupo g
+           ON COALESCE(g.id_periodo_academico::text, g.id_periodo::text) = COALESCE(objetivo.id_periodo_academico::text, objetivo.id_periodo::text)
+         JOIN academic_work_plan.asignatura a ON a.id = g.id_asignatura
+        WHERE objetivo.id_grupo = $1::uuid
+          AND (g.id_grupo = objetivo.id_grupo
+            OR EXISTS (SELECT 1 FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo AND f.id_docente = $2::uuid)
+            OR EXISTS (SELECT 1 FROM "academic-schedule".asignacion_docente ad WHERE ad.id_grupo = g.id_grupo AND ad.id_docente = $2::uuid))`,
+      [idGrupo, idDocente]);
+    for (const { codigo } of filas) await this.contrato.calcularImpacto(codigo, vinculacion, token);
+  }
 
   /**
    * Docencia del docente por grupo. `excluirGrupo` deja fuera un grupo (para
@@ -126,8 +164,7 @@ export class DocenciaService {
          JOIN academic_work_plan.asignatura a      ON a.id = g.id_asignatura
          LEFT JOIN academic_work_plan.periodo_academico pa ON pa.id = g.id_periodo_academico
          LEFT JOIN "academic-schedule".periodo_programacion pp ON pp.id_periodo = g.id_periodo
-        WHERE ad.id_docente = $1 AND g.modalidad IN (${SQL_MODALIDADES_SIN_AULA})
-          AND NOT EXISTS (SELECT 1 FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo)
+        WHERE ad.id_docente = $1 AND ${SQL_GRUPO_SIN_HORARIO}
           AND ($2::uuid IS NULL OR g.id_grupo <> $2::uuid)
           AND ${sqlPeriodoNoCerrado()}
           ${periodo ? `AND ${condicionPeriodoGrupo('g', periodo, 3)}` : ''}`,
@@ -152,7 +189,7 @@ export class DocenciaService {
       if (!calculos.has(g.codigoAsignatura)) {
         calculos.set(g.codigoAsignatura, await this.contrato.calcularImpacto(g.codigoAsignatura, vinculacion, token));
       }
-      const horasPlan = redondear(Number(calculos.get(g.codigoAsignatura)!.horasImpacto ?? 0));
+      const horasPlan = horasPorDefinir(calculos.get(g.codigoAsignatura)!);
       resultado.push({
         ...g, horas: horasPlan, horasGrupo: horasPlan, fraccion: 1, horasPlan, base: 'plan',
         descontadas: { festivos: 0, recesos: 0 },

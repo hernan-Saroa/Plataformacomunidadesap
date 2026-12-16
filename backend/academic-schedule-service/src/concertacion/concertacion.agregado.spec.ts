@@ -398,6 +398,45 @@ describe('EFDS-2374 :: concertación en el orden nuevo (agregado real, en transa
     await expect(servicio().enviar(f.programador, f.docente.documento, f.periodo, null)).rejects.toThrow(/aplica desde el periodo 2049-2/);
   });
 
+  /**
+   * EFDS-2519: el periodo del fixture pasa a ser PERSONALIZADO (mismas fechas, 2049-02-01 a 2049-06-15). El corte
+   * decide por la fecha de inicio frente a la del periodo de corte; el código no dice nada del orden.
+   */
+  const personalizar = async (f: Fixture, codigo: string) => client!.query(
+    `UPDATE academic_work_plan.periodo_academico SET codigo = $2, tipo = 'personalizado', semestre = NULL, nombre = 'Interperiodo QA'
+      WHERE id = $1::bigint`, [f.periodo, codigo]);
+  const corteSemestral = async (codigo: string, inicio: string, fin: string) => client!.query(
+    `INSERT INTO academic_work_plan.periodo_academico (codigo, anio, semestre, fecha_inicio, fecha_fin, estado)
+     VALUES ($1, $2, $3, $4::date, $5::date, 'planeacion')`, [codigo, Number(codigo.slice(0, 4)), Number(codigo.slice(5)), inicio, fin]);
+
+  caso('EFDS-2519: un interperiodo POSTERIOR al corte se concierta completo y llega al PTA con su código', async (f) => {
+    await personalizar(f, '2049-INT');
+    await corteSemestral('2048-2', '2048-08-01', '2048-12-15');
+    await configurar(true, '2048-2');
+    const svc = servicio();
+    const id = await hastaPorAceptar(svc, f);
+    const final = await svc.aceptar(id, { idPerson: f.docente.idPerson, idUser: f.docente.idUser }, OTP, null);
+    expect(final.estado).toBe('ACEPTADA');
+    expect(entregas).toHaveLength(1);
+    expect(entregas[0]).toMatchObject({ periodo: '2049-INT', documentoDocente: f.docente.documento, horas: 66 });
+  });
+
+  caso('EFDS-2519: un interperiodo ANTERIOR al corte no se concierta, aunque su nombre sea «posterior»', async (f) => {
+    await personalizar(f, '2099-ZZ'); // el código dice 2099; las fechas, 2049-02
+    await corteSemestral('2049-2', '2049-08-01', '2049-12-15');
+    await configurar(true, '2049-2');
+    await expect(servicio().enviar(f.programador, f.docente.documento, f.periodo, null)).rejects.toThrow(/aplica desde el periodo 2049-2\. En 2099-ZZ/);
+    expect(entregas).toHaveLength(0);
+  });
+
+  caso('EFDS-2519: un personalizado de nombre «anterior» pero con fechas posteriores al corte sí se concierta', async (f) => {
+    await personalizar(f, '2001-NV');
+    await corteSemestral('2048-2', '2048-08-01', '2048-12-15');
+    await configurar(true, '2048-2');
+    const [c] = await servicio().enviar(f.programador, f.docente.documento, f.periodo, null);
+    expect(c).toMatchObject({ estado: 'ENVIADA' });
+  });
+
   it('EFDS-2435: la concertación no tiene interruptor en Programación Académica; sin fila el corte es el de la variable o 2026-1', () => {
     process.env.PROG_CONCERTACION_HABILITADA = 'false'; // aunque alguien la deje puesta: ya no se usa
     expect(concertacionHabilitada()).toBe(true);

@@ -11,6 +11,7 @@ import { superaElTope, topeDeDocencia } from '../asignaciones/tope.js';
 import { DocenciaService } from '../docencia/docencia.service.js';
 import { ESTADOS_EN_CURSO } from '../concertacion/concertacion.service.js';
 import { esSinAula, SQL_MODALIDADES_SIN_AULA } from '../grupos/grupo.entity.js';
+import { tomarTurnoDeDocentes } from '../comun/en-transaccion.js';
 
 /**
  * Horario de los grupos VIRTUALES que define el docente — migración 063.
@@ -114,8 +115,9 @@ export class HorarioDocenteService {
    */
   async crearFranja(idPerson: string, idGrupo: string, dto: FranjaDefinible, token: string | null): Promise<{ idFranja: string }> {
     validarForma(dto);
+    await this.precalentarHoras(idPerson, idGrupo, token);
     return this.dataSource.transaction(async (m) => {
-      await m.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`tope-docente:${idPerson}`]);
+      await tomarTurnoDeDocentes(m, [idPerson]);
       const grupo = await this.grupoDelDocente(m, idPerson, idGrupo);
       const existentes = await this.franjasDelGrupo(m, idGrupo);
       const bloqueo = await this.motivoNoEditable(m, idGrupo, existentes.map((f) => f.idFranja));
@@ -180,6 +182,16 @@ export class HorarioDocenteService {
       await m.query(`DELETE FROM "academic-schedule".franja_horaria WHERE id_franja = $1`, [idFranja]);
       return { eliminada: true as const };
     });
+  }
+
+  /** Horas del contrato que hará falta, pedidas antes de reservar la conexión (EFDS-2515). */
+  private async precalentarHoras(idPerson: string, idGrupo: string, token: string | null): Promise<void> {
+    const [d]: Array<{ vinculacion: string | null }> = await this.dataSource.query(
+      `SELECT d."tipoVinculacion" AS vinculacion
+         FROM academic_work_plan."Docente" d
+        WHERE d."personaId" = $1
+        ORDER BY d."updatedAt" DESC NULLS LAST LIMIT 1`, [idPerson]);
+    if (d) await this.docencia.precalentar(idPerson, d.vinculacion, token, idGrupo);
   }
 
   /** El grupo, si es virtual y está asignado a este docente; si no, 404/403. */
@@ -250,7 +262,7 @@ export class HorarioDocenteService {
          CROSS JOIN LATERAL "academic-schedule".sesiones_de_franja(f.id_franja) s
         WHERE f.id_grupo = $1 AND f.id_docente = $2`, [idGrupo, idPerson]);
     const delGrupo = Math.round(Number(s?.horas ?? 0) * Number(calculo.factorVinculacion ?? 1) * 10) / 10;
-    const otros = await this.docencia.total(idPerson, filas[0].vinculacion, token, idGrupo);
+    const otros = await this.docencia.en(m).total(idPerson, filas[0].vinculacion, token, idGrupo);
     const total = Math.round((otros + delGrupo) * 10) / 10;
     if (superaElTope(total, tope)) {
       throw new ConflictException(`Con esta sesión tendría ${total} h de docencia y su tope es de ${tope} h.`);
