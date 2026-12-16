@@ -21,6 +21,7 @@ import { Aprobacion } from '../aprobaciones/entities/aprobacion.entity';
 import { NotificacionesService } from '../notificaciones/notificaciones.service';
 import { DataSource } from 'typeorm';
 import { PlanMejoramientoRol4TareaSyncService } from './plan-mejoramiento-rol4-tarea-sync.service';
+import { FirmaOtpClient } from './firma-otp.client';
 
 // ─── Helper: repositorio mock mínimo ────────────────────────────────────────
 const mockRepository = () => ({
@@ -121,6 +122,7 @@ describe('PlanesMejoramientoService — lógica de negocio pura', () => {
         { provide: NotificacionesService, useValue: mockNotificacionesService },
         { provide: DataSource, useValue: mockDataSource },
         { provide: PlanMejoramientoRol4TareaSyncService, useValue: mockRol4TareaSync },
+        { provide: FirmaOtpClient, useValue: { solicitar: jest.fn(), verificar: jest.fn() } },
       ],
     }).compile();
 

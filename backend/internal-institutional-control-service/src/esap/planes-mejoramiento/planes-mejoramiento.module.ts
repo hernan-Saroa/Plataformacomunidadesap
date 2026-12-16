@@ -16,6 +16,7 @@ import { AlertaPlan } from './entities/alerta-plan.entity';
 import { CierrePlan } from './entities/cierre-plan.entity';
 import { SeguimientoPlan } from './entities/seguimiento-plan.entity';
 import { SeguimientoCron } from './seguimiento.cron';
+import { FirmaOtpClient } from './firma-otp.client';
 import { Hallazgo } from '../hallazgos/entities/hallazgo.entity';
 import { Auditoria } from '../auditorias/entities/auditoria.entity';
 import { Aprobacion } from '../aprobaciones/entities/aprobacion.entity';
@@ -48,6 +49,7 @@ import { AuthModule } from '../../auth/auth.module';
     DocumentosPlanService,
     PlanMejoramientoRol4TareaSyncService,
     SeguimientoCron,
+    FirmaOtpClient,
   ],
   exports: [
     PlanesMejoramientoService,
