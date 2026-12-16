@@ -32,6 +32,8 @@ import { ModalSIGL } from '../gestion-legal/design-system/ModalSIGL';
 import { InputSIGL, TextareaSIGL } from '../gestion-legal/design-system/InputSIGL';
 import { toast } from 'sonner';
 import controlInternoService from '../../../services/api/controlInternoService';
+import { authService } from '../../../services/api/authService';
+import { Permissions } from '@esap-mfe/shared-types/permissions';
 import { useIntegracionAuditoriaPlanes, type AuditoriaParaPlan, type HallazgoAuditoria } from './IntegracionAuditoriasPlanesContext';
 import { exportarPDFInformeCierre } from './services/exportarPDFInformeCierreEjecutivo';
 import { configuracionesProfesionalesOCIApi } from './services/api';
@@ -41,6 +43,8 @@ import { onlyOfficePuedeAbrir } from './services/onlyofficeVisor';
 import { esAuditoriaTerritorial, nombreDireccionTerritorial, nombreUnidadAuditada } from './services/unidadAuditada';
 import { agruparNormasPorTipo, textoNorma } from './services/normatividad';
 import { ModalVistaInformeWord, ModalConfirmarNotificacionInforme, descargarArchivo } from './InformePreliminarWord';
+import { plazoPlanValido, PLAZO_PLAN_MINIMO, PLAZO_PLAN_MAXIMO } from './services/informeWordEM-FO-003';
+import { nombreSoporteLegible } from './utils/nombreSoporte';
 
 
 // ====================================
@@ -56,13 +60,32 @@ function urlDocumento(idOrUrl: string, accion: 'preview' | 'download'): string {
   return `${base}/${encodeURIComponent(idOrUrl)}/${accion}`;
 }
 
-/** Nombre del soporte del auditado legible en los informes (corrige tildes mal codificadas). */
-function nombreSoporteLegible(nombre?: string): string | undefined {
-  if (!nombre) return undefined;
+/** El informe que sube el auditor (preliminar o final) debe ser Word o PDF de hasta 50 MB. */
+function informeSubidoValido(archivo: File | undefined): archivo is File {
+  if (!archivo) return false;
+  if (!/\.(docx|pdf)$/i.test(archivo.name)) {
+    toast.error('El informe debe ser un archivo Word (.docx) o PDF.');
+    return false;
+  }
+  if (archivo.size > 50 * 1024 * 1024) {
+    toast.error('El informe supera el tamaño máximo de 50 MB.');
+    return false;
+  }
+  return true;
+}
+
+/** Descarga el informe que se notificó al área auditada, guardado en los documentos. */
+async function descargarInformeGuardado(doc: { id: string; nombre?: string } | null, tipo: 'preliminar' | 'final' | 'ejecutivo') {
+  if (!doc) {
+    toast.info(`No se encontró el informe ${tipo} entre los documentos de la auditoría.`);
+    return;
+  }
   try {
-    return decodeURIComponent(escape(nombre));
-  } catch {
-    return nombre;
+    const res = await fetch(urlDocumento(doc.id, 'download'), { headers: getDefaultHeaders() });
+    if (!res.ok) throw new Error(`Error ${res.status} al descargar el informe`);
+    descargarArchivo(await res.blob(), doc.nombre || `Informe_${{ preliminar: 'Preliminar', final: 'Final', ejecutivo: 'Ejecutivo' }[tipo]}`);
+  } catch (err: any) {
+    toast.error(err?.message || `No se pudo descargar el informe ${tipo}`);
   }
 }
 
@@ -394,6 +417,22 @@ export const ComunicacionAuditoriaModule: React.FC<{
   const [archivoPorNotificar, setArchivoPorNotificar] = useState<File | null>(null);
   const [notificandoInforme, setNotificandoInforme] = useState(false);
   const [informeNotificado, setInformeNotificado] = useState<{ id: string; nombre?: string } | null>(null);
+  // Informe final: el mismo formato EM-FO-003 y el mismo flujo que el preliminar
+  const [borradorWordFinal, setBorradorWordFinal] = useState<{ blob: Blob; nombreArchivo: string } | null>(null);
+  const [vistaWordFinalAbierta, setVistaWordFinalAbierta] = useState(false);
+  const [generandoWordFinal, setGenerandoWordFinal] = useState(false);
+  const [archivoFinalPorNotificar, setArchivoFinalPorNotificar] = useState<File | null>(null);
+  const [notificandoFinal, setNotificandoFinal] = useState(false);
+  const [informeFinalNotificado, setInformeFinalNotificado] = useState<{ id: string; nombre?: string } | null>(null);
+  // Informe ejecutivo (EFDS-2521): el mismo formato y flujo; al subirlo lo aprueba el Jefe OCI
+  const [borradorWordEjecutivo, setBorradorWordEjecutivo] = useState<{ blob: Blob; nombreArchivo: string } | null>(null);
+  const [vistaWordEjecutivoAbierta, setVistaWordEjecutivoAbierta] = useState(false);
+  const [generandoWordEjecutivo, setGenerandoWordEjecutivo] = useState(false);
+  const [archivoEjecutivoPorAprobar, setArchivoEjecutivoPorAprobar] = useState<File | null>(null);
+  const [aprobandoEjecutivo, setAprobandoEjecutivo] = useState(false);
+  const [informeEjecutivoAprobado, setInformeEjecutivoAprobado] = useState<{ id: string; nombre?: string } | null>(null);
+  // Aprobar el informe ejecutivo es del Jefe OCI: se decide por el permiso, no por el rol
+  const puedeAprobarEjecutivo = authService.hasPermission(Permissions.CONTROL_INTERNO_AUDITORIA_APPROVE);
   /** Tras "Finalizar y Pasar a Seguimiento" se mantiene el mismo modal y se muestran secciones 5 y 6 */
   const [pasamosASeguimiento, setPasamosASeguimiento] = useState(false);
   /** Planes/acciones para verificación OCI (Sección 5). Se recargan al registrar verificación. */
@@ -617,11 +656,16 @@ export const ComunicacionAuditoriaModule: React.FC<{
         const docs = await controlInternoService.getDocumentosByAuditoria(id);
         if (Array.isArray(docs)) {
           setAuditoria(prev => prev ? { ...prev, totalDocumentos: docs.length, documentosCargados: docs.length } : null);
-          // El último informe preliminar subido es el que se notificó al área (EFDS-2455)
-          const informes = docs
-            .filter((d: any) => String(d.tipoDocumento || d.tipo || '').toLowerCase() === 'informe_preliminar')
-            .sort((a: any, b: any) => String(b.createdAt || b.fechaSubida || '').localeCompare(String(a.createdAt || a.fechaSubida || '')));
-          setInformeNotificado(informes[0] ? { id: informes[0].id, nombre: informes[0].nombre || informes[0].nombreArchivo } : null);
+          // El último informe subido de cada tipo es el que se notificó al área (EFDS-2455)
+          const ultimoInforme = (tipo: string) => {
+            const informes = docs
+              .filter((d: any) => String(d.tipoDocumento || d.tipo || '').toLowerCase() === tipo)
+              .sort((a: any, b: any) => String(b.createdAt || b.fechaSubida || '').localeCompare(String(a.createdAt || a.fechaSubida || '')));
+            return informes[0] ? { id: informes[0].id, nombre: informes[0].nombre || informes[0].nombreArchivo } : null;
+          };
+          setInformeNotificado(ultimoInforme('informe_preliminar'));
+          setInformeFinalNotificado(ultimoInforme('informe_final'));
+          setInformeEjecutivoAprobado(ultimoInforme('informe_ejecutivo'));
         }
       } catch (err) {
         console.warn('Error al cargar documentos para conteo:', err);
@@ -816,16 +860,7 @@ export const ComunicacionAuditoriaModule: React.FC<{
 
   /** Revisa el archivo elegido y pide confirmación antes de notificar. */
   const handleElegirInformeFinal = useCallback((archivo: File | undefined) => {
-    if (!archivo) return;
-    if (!/\.(docx|pdf)$/i.test(archivo.name)) {
-      toast.error('El informe debe ser un archivo Word (.docx) o PDF.');
-      return;
-    }
-    if (archivo.size > 50 * 1024 * 1024) {
-      toast.error('El informe supera el tamaño máximo de 50 MB.');
-      return;
-    }
-    setArchivoPorNotificar(archivo);
+    if (informeSubidoValido(archivo)) setArchivoPorNotificar(archivo);
   }, []);
 
   // Solo al subir el informe que terminó el auditor se notifica al área auditada y empieza el plazo
@@ -850,19 +885,77 @@ export const ComunicacionAuditoriaModule: React.FC<{
     }
   }, [archivoPorNotificar, id, cargarDatos]);
 
-  const handleDescargarInformeNotificado = useCallback(async () => {
-    if (!informeNotificado) {
-      toast.info('No se encontró el informe preliminar entre los documentos de la auditoría.');
+  const handleDescargarInformeNotificado = useCallback(
+    () => descargarInformeGuardado(informeNotificado, 'preliminar'),
+    [informeNotificado],
+  );
+
+  // Informe final: igual que el preliminar. "Generar" llena el EM-FO-003 en Word con el resultado
+  // de la controversia; solo al subir el que terminó el auditor se notifica al área auditada.
+  const handleGenerarInformeFinalWord = useCallback(async () => {
+    if (estadoComunicacion?.hayControversiasPendientes) {
+      toast.error('No se puede generar el Informe Final mientras existan controversias pendientes de decisión');
       return;
     }
-    try {
-      const res = await fetch(urlDocumento(informeNotificado.id, 'download'), { headers: getDefaultHeaders() });
-      if (!res.ok) throw new Error(`Error ${res.status} al descargar el informe`);
-      descargarArchivo(await res.blob(), informeNotificado.nombre || 'Informe_Preliminar');
-    } catch (err: any) {
-      toast.error(err?.message || 'No se pudo descargar el informe preliminar');
+    if (!useAPI) {
+      toast.info('El informe en Word se genera con los datos de una auditoría registrada.');
+      return;
     }
-  }, [informeNotificado]);
+    setGenerandoWordFinal(true);
+    toast.loading('Generando el informe final en Word...', { id: 'informe-final-word' });
+    try {
+      const { generarInformeFinalWord } = await import('./services/informeWordEM-FO-003');
+      const generado = await generarInformeFinalWord(id, plazoPlanValido(informeFinal.plazosPlanMejora));
+      setBorradorWordFinal(generado);
+      setVistaWordFinalAbierta(true);
+      toast.success('Informe final generado. Revíselo, descárguelo y complételo en Word; el área auditada aún no ha sido notificada.', { id: 'informe-final-word', duration: 7000 });
+    } catch (err: any) {
+      console.error('[Comunicación] Error generando el informe final en Word:', err);
+      toast.error(err?.message || 'No se pudo generar el informe final', { id: 'informe-final-word' });
+    } finally {
+      setGenerandoWordFinal(false);
+    }
+  }, [estadoComunicacion, useAPI, id, informeFinal.plazosPlanMejora]);
+
+  const handleDescargarWordFinal = useCallback(() => {
+    if (borradorWordFinal) descargarArchivo(borradorWordFinal.blob, borradorWordFinal.nombreArchivo);
+  }, [borradorWordFinal]);
+
+  const handleElegirInformeFinalDefinitivo = useCallback((archivo: File | undefined) => {
+    if (informeSubidoValido(archivo)) setArchivoFinalPorNotificar(archivo);
+  }, []);
+
+  // Al subir el informe final terminado se guarda en el expediente y se avisa al área auditada
+  // que tiene el plazo fijado (30 días calendario por defecto) para presentar el plan de mejoramiento
+  const handleNotificarInformeFinal = useCallback(async () => {
+    if (!archivoFinalPorNotificar) return;
+    setNotificandoFinal(true);
+    try {
+      const res = await controlInternoService.generarInformeFinal(
+        id,
+        archivoFinalPorNotificar,
+        plazoPlanValido(informeFinal.plazosPlanMejora),
+      );
+      toast.success(res?.mensaje || 'Informe final notificado');
+      if (res?.areaNotificada === false) {
+        toast.error('No se notificó al área auditada: revise el responsable del área registrado en la auditoría.', { duration: 12000 });
+      }
+      setArchivoFinalPorNotificar(null);
+      setBorradorWordFinal(null);
+      setInformeFinal(prev => ({ ...prev, fecha: new Date().toISOString(), generado: true }));
+      await cargarDatos();
+      setSeccionActual(4); // Pasar a Plan de Mejoramiento
+    } catch (err: any) {
+      toast.error(err?.message || 'No se pudo subir el informe final');
+    } finally {
+      setNotificandoFinal(false);
+    }
+  }, [archivoFinalPorNotificar, id, cargarDatos, informeFinal.plazosPlanMejora]);
+
+  const handleDescargarInformeFinalNotificado = useCallback(
+    () => descargarInformeGuardado(informeFinalNotificado, 'final'),
+    [informeFinalNotificado],
+  );
 
   const handleDescargarPDFFinal = useCallback(async () => {
     if (!informeFinal.generado) return;
@@ -912,35 +1005,6 @@ export const ComunicacionAuditoriaModule: React.FC<{
     }
   }, [auditoria, hallazgos, informeFinal]);
 
-  const handleGenerarInformeFinal = useCallback(async () => {
-    if (estadoComunicacion?.hayControversiasPendientes) {
-      toast.error('No se puede generar el Informe Final mientras existan controversias pendientes de decisión');
-      return;
-    }
-    
-    if (useAPI) {
-      try {
-        await controlInternoService.generarInformeFinal(id);
-        setInformeFinal(prev => ({ ...prev, fecha: new Date().toISOString(), generado: true }));
-        await cargarDatos();
-        toast.success('Informe Final generado exitosamente');
-        setSeccionActual(4); // Pasar a Plan de Mejoramiento
-      } catch (err: any) {
-        toast.error(err?.message || 'Error al generar');
-      }
-    } else {
-      setInformeFinal(prev => ({
-        ...prev,
-        fecha: new Date().toISOString(),
-        controversiasResueltas: hallazgos.filter(h => ['ratificado', 'modificado', 'retirado'].includes(h.estado || '')).length,
-        hallazgosAjustados: hallazgos.filter(h => h.estado === 'retirado').length,
-        generado: true
-      }));
-      toast.success('Informe Final generado (demo)');
-      setSeccionActual(4);
-    }
-  }, [estadoComunicacion, useAPI, id, cargarDatos, hallazgos]);
-
   useEffect(() => {
     if (onRegisterActions) {
       onRegisterActions({
@@ -954,8 +1018,12 @@ export const ComunicacionAuditoriaModule: React.FC<{
             }
             return true;
           } else if (seccionActual === 3) {
+            // Igual que el preliminar: antes de notificar se genera el Word; después se descarga
+            // el que se notificó (o el PDF de las auditorías cerradas antes de este cambio)
             if (!informeFinal.generado) {
-              await handleGenerarInformeFinal();
+              await handleGenerarInformeFinalWord();
+            } else if (informeFinalNotificado) {
+              await handleDescargarInformeFinalNotificado();
             } else {
               await handleDescargarPDFFinal();
             }
@@ -969,9 +1037,11 @@ export const ComunicacionAuditoriaModule: React.FC<{
     seccionActual,
     informePreliminar.generado,
     informeFinal.generado,
+    informeFinalNotificado,
     handleGenerarInformeWord,
     handleDescargarInformeNotificado,
-    handleGenerarInformeFinal,
+    handleGenerarInformeFinalWord,
+    handleDescargarInformeFinalNotificado,
     handleDescargarPDFFinal,
     onRegisterActions
   ]);
@@ -1147,35 +1217,76 @@ export const ComunicacionAuditoriaModule: React.FC<{
 
 
 
-  const handleGenerarInformeEjecutivo = async () => {
-    if (!informeEjecutivo.observacionesFinales?.trim()) {
-      toast.error('Debe agregar observaciones finales para el Informe Ejecutivo');
+  // Informe ejecutivo (EFDS-2521): "Generar" llena el EM-FO-003 sin nombres de personas, con las
+  // observaciones finales y el plazo del plan. No aprueba, no notifica ni cambia estados.
+  const handleGenerarInformeEjecutivoWord = useCallback(async () => {
+    const observaciones = informeEjecutivo.observacionesFinales?.trim();
+    if (!observaciones) {
+      toast.error('Escriba las Observaciones Finales / Conclusiones: van en el informe ejecutivo.');
       return;
     }
-    if (useAPI) {
-      try {
-        // Enviar observaciones finales antes de generar si el API lo requiere o vía update
-        await controlInternoService.updateInformeCierre(id, { 
-          leccionesAprendidas: informeEjecutivo.observacionesFinales 
-        });
-        await controlInternoService.generarInformeEjecutivo(id);
-        setInformeEjecutivo(prev => ({ ...prev, fecha: new Date().toISOString(), generado: true }));
-        await cargarDatos();
-        toast.success('Informe Ejecutivo generado exitosamente');
-        setSeccionActual(6); // Pasar a Verificación
-      } catch (err: any) {
-        toast.error(err?.message || 'Error al generar');
-      }
-    } else {
-      setInformeEjecutivo(prev => ({
-        ...prev,
-        fecha: new Date().toISOString(),
-        generado: true
-      }));
-      toast.success('Informe Ejecutivo generado (demo)');
-      setSeccionActual(6);
+    if (!useAPI) {
+      toast.info('El informe en Word se genera con los datos de una auditoría registrada.');
+      return;
     }
-  };
+    setGenerandoWordEjecutivo(true);
+    toast.loading('Generando el informe ejecutivo en Word...', { id: 'informe-ejecutivo-word' });
+    try {
+      // Las observaciones quedan guardadas para el informe de cierre
+      await controlInternoService.updateInformeCierre(id, { leccionesAprendidas: observaciones }).catch(() => null);
+      const { generarInformeEjecutivoWord } = await import('./services/informeWordEM-FO-003');
+      const generado = await generarInformeEjecutivoWord(id, {
+        plazoDias: plazoPlanValido(informeEjecutivo.plazosPlanMejora),
+        observacionesFinales: observaciones,
+      });
+      setBorradorWordEjecutivo(generado);
+      setVistaWordEjecutivoAbierta(true);
+      controlInternoService.registrarBorradorInformeEjecutivo(id).catch(() => null);
+      toast.success('Informe ejecutivo generado. Revíselo, descárguelo y complételo en Word; todavía no está aprobado.', { id: 'informe-ejecutivo-word', duration: 7000 });
+    } catch (err: any) {
+      console.error('[Seguimiento] Error generando el informe ejecutivo en Word:', err);
+      toast.error(err?.message || 'No se pudo generar el informe ejecutivo', { id: 'informe-ejecutivo-word' });
+    } finally {
+      setGenerandoWordEjecutivo(false);
+    }
+  }, [informeEjecutivo.observacionesFinales, informeEjecutivo.plazosPlanMejora, useAPI, id]);
+
+  const handleDescargarWordEjecutivo = useCallback(() => {
+    if (borradorWordEjecutivo) descargarArchivo(borradorWordEjecutivo.blob, borradorWordEjecutivo.nombreArchivo);
+  }, [borradorWordEjecutivo]);
+
+  const handleElegirInformeEjecutivo = useCallback((archivo: File | undefined) => {
+    if (!puedeAprobarEjecutivo) {
+      toast.error('Solo quien tiene el permiso de aprobar auditorías (Jefe OCI) puede subir y aprobar el informe ejecutivo.');
+      return;
+    }
+    if (informeSubidoValido(archivo)) setArchivoEjecutivoPorAprobar(archivo);
+  }, [puedeAprobarEjecutivo]);
+
+  // Al subir el informe ejecutivo terminado queda la aprobación del Jefe OCI y se notifica con el archivo
+  const handleAprobarInformeEjecutivo = useCallback(async () => {
+    if (!archivoEjecutivoPorAprobar) return;
+    setAprobandoEjecutivo(true);
+    try {
+      const res = await controlInternoService.generarInformeEjecutivo(id, archivoEjecutivoPorAprobar);
+      if (res?.notificados) toast.success(res.mensaje || 'Informe ejecutivo aprobado');
+      else toast.warning(res?.mensaje || 'Informe ejecutivo aprobado, sin destinatarios para el aviso.', { duration: 10000 });
+      setArchivoEjecutivoPorAprobar(null);
+      setBorradorWordEjecutivo(null);
+      setInformeEjecutivo(prev => ({ ...prev, fecha: new Date().toISOString(), generado: true }));
+      await cargarDatos();
+      setSeccionActual(6); // Pasar a Verificación
+    } catch (err: any) {
+      toast.error(err?.message || 'No se pudo aprobar el informe ejecutivo');
+    } finally {
+      setAprobandoEjecutivo(false);
+    }
+  }, [archivoEjecutivoPorAprobar, id, cargarDatos]);
+
+  const handleDescargarInformeEjecutivoAprobado = useCallback(
+    () => descargarInformeGuardado(informeEjecutivoAprobado, 'ejecutivo'),
+    [informeEjecutivoAprobado],
+  );
 
   const handleFinalizarComunicacion = useCallback(async () => {
     if (auditoriaFinalizada) {
@@ -1420,9 +1531,18 @@ export const ComunicacionAuditoriaModule: React.FC<{
                 estadoComunicacion={estadoComunicacion}
                 informe={informeFinal}
                 setInforme={setInformeFinal}
-                onGenerar={handleGenerarInformeFinal}
                 onPreview={() => setModalPreview({ tipo: 'final', abierto: true })}
                 onDescargarPDF={handleDescargarPDFFinal}
+                onGenerarWord={handleGenerarInformeFinalWord}
+                generandoWord={generandoWordFinal}
+                hayBorradorWord={!!borradorWordFinal}
+                onVerWord={() => setVistaWordFinalAbierta(true)}
+                onDescargarWord={handleDescargarWordFinal}
+                onElegirInformeFinal={handleElegirInformeFinalDefinitivo}
+                notificando={notificandoFinal}
+                informeNotificado={informeFinalNotificado}
+                onDescargarInformeNotificado={handleDescargarInformeFinalNotificado}
+                loading={!!loading}
               />
             )}
 
@@ -1446,8 +1566,17 @@ export const ComunicacionAuditoriaModule: React.FC<{
                 hallazgos={hallazgos}
                 informe={informeEjecutivo}
                 setInforme={setInformeEjecutivo}
-                onGenerar={handleGenerarInformeEjecutivo}
                 onPreview={() => setModalPreview({ tipo: 'ejecutivo', abierto: true })}
+                onGenerarWord={handleGenerarInformeEjecutivoWord}
+                generandoWord={generandoWordEjecutivo}
+                hayBorradorWord={!!borradorWordEjecutivo}
+                onVerWord={() => setVistaWordEjecutivoAbierta(true)}
+                onDescargarWord={handleDescargarWordEjecutivo}
+                onElegirInforme={handleElegirInformeEjecutivo}
+                aprobando={aprobandoEjecutivo}
+                puedeAprobar={puedeAprobarEjecutivo}
+                informeAprobado={informeEjecutivoAprobado}
+                onDescargarInformeAprobado={handleDescargarInformeEjecutivoAprobado}
               />
             )}
 
@@ -1678,6 +1807,48 @@ export const ComunicacionAuditoriaModule: React.FC<{
             enviando={notificandoInforme}
             onConfirmar={handleNotificarInformePreliminar}
             onClose={() => setArchivoPorNotificar(null)}
+          />
+        )}
+
+        {/* INFORME FINAL EN WORD: mismo formato y mismo flujo que el preliminar */}
+        {vistaWordFinalAbierta && borradorWordFinal && (
+          <ModalVistaInformeWord
+            tipo="final"
+            blob={borradorWordFinal.blob}
+            nombreArchivo={borradorWordFinal.nombreArchivo}
+            onDescargar={handleDescargarWordFinal}
+            onClose={() => setVistaWordFinalAbierta(false)}
+          />
+        )}
+        {archivoFinalPorNotificar && (
+          <ModalConfirmarNotificacionInforme
+            tipo="final"
+            plazoDias={plazoPlanValido(informeFinal.plazosPlanMejora)}
+            archivo={archivoFinalPorNotificar}
+            responsable={(auditoria as any).responsableUnidad || (auditoria as any).responsableUnidadAuditada}
+            enviando={notificandoFinal}
+            onConfirmar={handleNotificarInformeFinal}
+            onClose={() => setArchivoFinalPorNotificar(null)}
+          />
+        )}
+
+        {/* INFORME EJECUTIVO EN WORD (EFDS-2521): mismo formato y mismo flujo; lo aprueba el Jefe OCI */}
+        {vistaWordEjecutivoAbierta && borradorWordEjecutivo && (
+          <ModalVistaInformeWord
+            tipo="ejecutivo"
+            blob={borradorWordEjecutivo.blob}
+            nombreArchivo={borradorWordEjecutivo.nombreArchivo}
+            onDescargar={handleDescargarWordEjecutivo}
+            onClose={() => setVistaWordEjecutivoAbierta(false)}
+          />
+        )}
+        {archivoEjecutivoPorAprobar && (
+          <ModalConfirmarNotificacionInforme
+            tipo="ejecutivo"
+            archivo={archivoEjecutivoPorAprobar}
+            enviando={aprobandoEjecutivo}
+            onConfirmar={handleAprobarInformeEjecutivo}
+            onClose={() => setArchivoEjecutivoPorAprobar(null)}
           />
         )}
 
@@ -2382,10 +2553,23 @@ const SeccionInformeFinal: React.FC<{
   estadoComunicacion?: { hayControversiasPendientes?: boolean; puedeGenerarInformeFinal?: boolean } | null;
   informe: InformeFinal;
   setInforme: React.Dispatch<React.SetStateAction<InformeFinal>>;
-  onGenerar: () => void;
+  /** Vista previa y PDF de las auditorías que cerraron el informe final antes del formato en Word */
   onPreview: () => void;
   onDescargarPDF?: () => void;
-}> = ({ auditoria, hallazgos = [], estadoComunicacion, informe, setInforme, onGenerar, onPreview, onDescargarPDF }) => {
+  /** Llena el formato EM-FO-003 en Word con el resultado de la controversia; no notifica */
+  onGenerarWord: () => void;
+  generandoWord?: boolean;
+  hayBorradorWord?: boolean;
+  onVerWord: () => void;
+  onDescargarWord: () => void;
+  /** Archivo que terminó el auditor: al confirmarlo se notifica al área auditada */
+  onElegirInformeFinal: (archivo: File | undefined) => void;
+  notificando?: boolean;
+  informeNotificado?: { id: string; nombre?: string } | null;
+  onDescargarInformeNotificado: () => void;
+  loading?: boolean;
+}> = ({ hallazgos = [], estadoComunicacion, informe, setInforme, onPreview, onDescargarPDF, onGenerarWord, generandoWord, hayBorradorWord, onVerWord, onDescargarWord, onElegirInformeFinal, notificando, informeNotificado, onDescargarInformeNotificado, loading }) => {
+  const inputInformeRef = useRef<HTMLInputElement>(null);
   const hayBloqueo = estadoComunicacion?.hayControversiasPendientes ?? (hallazgos.filter(h => h.estado === 'en-controversia').length > 0);
   const enControversia = hallazgos.filter(h => h.estado === 'en-controversia').length;
   const calcularFechaLimiteEstimada = () => {
@@ -2557,7 +2741,7 @@ const SeccionInformeFinal: React.FC<{
                 disabled={informe.generado}
               />
               <p className="text-xs text-gray-500 mt-1">
-                Plazo normativo: 30 días calendario tras la entrega de este informe.
+                Plazo normativo: 30 días calendario desde la notificación del informe final (entre {PLAZO_PLAN_MINIMO} y {PLAZO_PLAN_MAXIMO}). Si el valor no es válido se usan 30.
               </p>
             </div>
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-center gap-3">
@@ -2573,34 +2757,101 @@ const SeccionInformeFinal: React.FC<{
         </div>
       </CardSIGL>
 
-      {/* Acciones */}
-      <div className="flex flex-wrap gap-3 justify-end">
-        <Button variant="outline" size="sm" onClick={onPreview} disabled={!informe.generado} className="font-medium">
-          <Eye className="w-4 h-4 mr-2" />
-          Vista Previa
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={!informe.generado}
-          className="font-medium"
-          onClick={onDescargarPDF}
-        >
-          <Download className="w-4 h-4 mr-2" />
-          Descargar Informe Final
-        </Button>
-        {!informe.generado && (
-          <Button
-            size="sm"
-            onClick={onGenerar}
-            disabled={hayBloqueo}
-            className="font-medium bg-green-600 hover:bg-green-700 text-white"
-          >
-            <FileCheck className="w-4 h-4 mr-2" />
-            Generar Informe Final de Auditoría
+      {/* Informe final en el formato EM-FO-003, como el preliminar: se genera en Word, el auditor
+          lo termina fuera del sistema y solo al subir el definitivo se notifica al área auditada */}
+      {!informe.generado ? (
+        <CardSIGL>
+          <div className="p-6" data-testid="pasos-informe-final">
+            <h3 className="text-base font-semibold text-gray-900 mb-4 flex items-center gap-2">
+              <FileCheck className="w-5 h-5 text-blue-700" />
+              Informe final — formato EM-FO-003 v03
+            </h3>
+            <div className="space-y-3">
+              <div className="flex items-start gap-3 border border-gray-200 rounded-lg p-4">
+                <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center text-sm font-semibold text-gray-700 flex-shrink-0">1</div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="font-semibold text-gray-900">Generar el informe</h4>
+                  <p className="text-sm text-gray-600 mt-1">
+                    Llena el formato con lo registrado en la auditoría y el resultado de la controversia: la respuesta del área auditada y la decisión del auditor en cada hallazgo, y si se ratifica o se levanta. No notifica a nadie; puede volver a generarlo las veces que necesite.
+                  </p>
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    <Button size="sm" onClick={onGenerarWord} disabled={hayBloqueo || loading || generandoWord || notificando} className="font-medium bg-[#003DA5] hover:bg-[#002D7A] text-white" data-testid="btn-generar-informe-final-word">
+                      <FileText className="w-4 h-4 mr-2" />
+                      {generandoWord ? 'Generando...' : hayBorradorWord ? 'Volver a generar' : 'Generar informe'}
+                    </Button>
+                    {hayBorradorWord && (
+                      <>
+                        <Button variant="outline" size="sm" onClick={onVerWord} className="font-medium">
+                          <Eye className="w-4 h-4 mr-2" />
+                          Vista previa
+                        </Button>
+                        <Button variant="outline" size="sm" onClick={onDescargarWord} className="font-medium" data-testid="btn-descargar-informe-final-word">
+                          <Download className="w-4 h-4 mr-2" />
+                          Descargar Word (.docx)
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-start gap-3 border border-gray-200 rounded-lg p-4">
+                <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center text-sm font-semibold text-gray-700 flex-shrink-0">2</div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="font-semibold text-gray-900">Completarlo en Word</h4>
+                  <p className="text-sm text-gray-600 mt-1">
+                    Diligencie lo resaltado en amarillo (objetivo y riesgo del proceso, lo evidenciado, la evaluación del control interno y la fecha de la carta de representación), revise la respuesta y la decisión de cada hallazgo y ajuste lo que haga falta.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3 border border-gray-200 rounded-lg p-4">
+                <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center text-sm font-semibold text-gray-700 flex-shrink-0">3</div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="font-semibold text-gray-900">Subir el informe final y notificar</h4>
+                  <p className="text-sm text-gray-600 mt-1">
+                    Suba el informe terminado en Word (.docx) o PDF. Al confirmarlo queda en los documentos de la auditoría, se notifica al área auditada con el archivo adjunto y empiezan a correr los {plazoPlanValido(informe.plazosPlanMejora)} días calendario para presentar el plan de mejoramiento.
+                  </p>
+                  <input
+                    ref={inputInformeRef}
+                    type="file"
+                    accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    className="hidden"
+                    data-testid="input-informe-final-definitivo"
+                    onChange={(e) => {
+                      onElegirInformeFinal(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    <Button size="sm" onClick={() => inputInformeRef.current?.click()} disabled={hayBloqueo || loading || notificando} className="font-medium bg-green-600 hover:bg-green-700 text-white" data-testid="btn-subir-informe-final">
+                      <Upload className="w-4 h-4 mr-2" />
+                      {notificando ? 'Notificando...' : 'Subir informe final y notificar al área'}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </CardSIGL>
+      ) : informeNotificado ? (
+        <div className="flex flex-wrap gap-3 justify-end">
+          <Button variant="outline" size="sm" onClick={onDescargarInformeNotificado} className="font-medium" title={informeNotificado.nombre}>
+            <Download className="w-4 h-4 mr-2" />
+            Descargar informe notificado
           </Button>
-        )}
-      </div>
+        </div>
+      ) : (
+        // Auditorías que cerraron el informe final antes del formato en Word: se conserva su PDF
+        <div className="flex flex-wrap gap-3 justify-end">
+          <Button variant="outline" size="sm" onClick={onPreview} className="font-medium">
+            <Eye className="w-4 h-4 mr-2" />
+            Vista Previa
+          </Button>
+          <Button variant="outline" size="sm" className="font-medium" onClick={onDescargarPDF}>
+            <Download className="w-4 h-4 mr-2" />
+            Descargar Informe Final
+          </Button>
+        </div>
+      )}
     </div>
   );
 };
@@ -2751,13 +3002,41 @@ const SeccionInformeEjecutivo: React.FC<{
   hallazgos?: Hallazgo[];
   informe: InformeFinal;
   setInforme: React.Dispatch<React.SetStateAction<InformeFinal>>;
-  onGenerar: () => void;
+  /** Vista previa y PDF de las auditorías que aprobaron el ejecutivo antes del formato en Word */
   onPreview: () => void;
-}> = ({ auditoria, hallazgos = [], informe, setInforme, onGenerar, onPreview }) => {
+  onGenerarWord: () => void;
+  generandoWord: boolean;
+  hayBorradorWord: boolean;
+  onVerWord: () => void;
+  onDescargarWord: () => void;
+  onElegirInforme: (archivo: File | undefined) => void;
+  aprobando: boolean;
+  /** Tiene el permiso de aprobar auditorías (Jefe OCI) */
+  puedeAprobar: boolean;
+  informeAprobado: { id: string; nombre?: string } | null;
+  onDescargarInformeAprobado: () => void;
+}> = ({
+  auditoria,
+  hallazgos = [],
+  informe,
+  setInforme,
+  onPreview,
+  onGenerarWord,
+  generandoWord,
+  hayBorradorWord,
+  onVerWord,
+  onDescargarWord,
+  onElegirInforme,
+  aprobando,
+  puedeAprobar,
+  informeAprobado,
+  onDescargarInformeAprobado,
+}) => {
+  const inputInformeRef = useRef<HTMLInputElement>(null);
+  const sinObservaciones = !informe.observacionesFinales?.trim();
   const calcularFechaLimiteEstimada = () => {
-    const dias = parseInt(informe.plazosPlanMejora || '30', 10) || 30;
-    const fechaBase = new Date();
-    const fechaLimite = new Date(fechaBase);
+    const dias = plazoPlanValido(informe.plazosPlanMejora);
+    const fechaLimite = new Date();
     fechaLimite.setDate(fechaLimite.getDate() + dias);
     return fechaLimite.toLocaleDateString('es-CO');
   };
@@ -2770,7 +3049,7 @@ const SeccionInformeEjecutivo: React.FC<{
           <CheckCircle2 className="w-8 h-8 text-green-600 flex-shrink-0" />
           <div>
             <p className="font-bold text-green-900 text-lg">Informe Ejecutivo ya terminado</p>
-            <p className="text-sm text-green-700">Aprobado como Jefe OCI. Notificado al Director Nacional.</p>
+            <p className="text-sm text-green-700">Aprobado por el Jefe de la Oficina de Control Interno y notificado con el archivo adjunto.</p>
           </div>
         </div>
       )}
@@ -2788,11 +3067,11 @@ const SeccionInformeEjecutivo: React.FC<{
                 type="number"
                 value={informe.plazosPlanMejora}
                 onChange={(e) => setInforme(prev => ({ ...prev, plazosPlanMejora: e.target.value }))}
-                min="15"
-                max="60"
+                min={String(PLAZO_PLAN_MINIMO)}
+                max={String(PLAZO_PLAN_MAXIMO)}
                 disabled={informe.generado}
               />
-              <p className="text-xs text-gray-500 mt-1">Recomendado: 30 días calendario</p>
+              <p className="text-xs text-gray-500 mt-1">Recomendado: 30 días calendario (entre {PLAZO_PLAN_MINIMO} y {PLAZO_PLAN_MAXIMO}).</p>
             </div>
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 flex items-center gap-3">
               <Calendar className="w-8 h-8 text-blue-600 flex-shrink-0" />
@@ -2814,29 +3093,125 @@ const SeccionInformeEjecutivo: React.FC<{
           <TextareaSIGL
             value={informe.observacionesFinales}
             onChange={(val) => setInforme(prev => ({ ...prev, observacionesFinales: val }))}
-            placeholder="Ingrese las observaciones finales que se incluirán en el informe ejecutivo..."
+            placeholder="Ingrese las observaciones finales que se incluirán en el informe ejecutivo (sin nombres de personas)..."
             rows={6}
             disabled={informe.generado}
           />
+          {!informe.generado && (
+            <p className="text-xs text-gray-500 mt-2">
+              Este texto va en la sección de conclusiones del informe ejecutivo.
+            </p>
+          )}
 
           {informe.generado && (
             <div className="mt-4 bg-green-50 border border-green-200 rounded-lg p-4 flex items-center gap-3">
               <CheckCircle2 className="w-5 h-5 text-green-600 flex-shrink-0" />
               <div>
-                <p className="font-medium text-green-900">Informe Ejecutivo Generado</p>
-                <p className="text-sm text-green-700">Fecha: {new Date(informe.fecha).toLocaleDateString()}</p>
+                <p className="font-medium text-green-900">Informe Ejecutivo aprobado</p>
+                {informe.fecha && <p className="text-sm text-green-700">Fecha: {new Date(informe.fecha).toLocaleDateString('es-CO')}</p>}
               </div>
             </div>
           )}
         </div>
       </CardSIGL>
 
-      {/* Acciones */}
-      <div className="flex flex-wrap gap-3 justify-end">
-        <Button variant="outline" size="sm" onClick={onPreview} disabled={!informe.generado} className="font-medium">
-          <Eye className="w-4 h-4 mr-2" />
-          Vista Previa
-        </Button>
+      {/* Informe ejecutivo en el formato EM-FO-003, como el preliminar y el final (EFDS-2521) */}
+      {!informe.generado ? (
+        <CardSIGL>
+          <div className="p-6" data-testid="pasos-informe-ejecutivo">
+            <h3 className="text-base font-semibold text-gray-900 mb-4 flex items-center gap-2">
+              <FileCheck className="w-5 h-5 text-blue-700" />
+              Informe ejecutivo — formato EM-FO-003 v03
+            </h3>
+            <div className="space-y-3">
+              <div className="flex items-start gap-3 border border-gray-200 rounded-lg p-4">
+                <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center text-sm font-semibold text-gray-700 flex-shrink-0">1</div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="font-semibold text-gray-900">Generar el informe ejecutivo</h4>
+                  <p className="text-sm text-gray-600 mt-1">
+                    Llena el mismo formato del Informe Preliminar y el Informe Final con lo registrado en la auditoría: los hallazgos definitivos, la decisión del auditor, el plazo del plan de mejoramiento y las observaciones finales. Los responsables aparecen solo por su cargo o dependencia. No aprueba ni notifica; puede volver a generarlo las veces que necesite.
+                  </p>
+                  {sinObservaciones && (
+                    <p className="text-xs text-amber-700 mt-2">Escriba primero las Observaciones Finales / Conclusiones.</p>
+                  )}
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    <Button size="sm" onClick={onGenerarWord} disabled={sinObservaciones || generandoWord || aprobando} className="font-medium bg-[#003DA5] hover:bg-[#002D7A] text-white" data-testid="btn-generar-informe-ejecutivo-word">
+                      <FileText className="w-4 h-4 mr-2" />
+                      {generandoWord ? 'Generando...' : hayBorradorWord ? 'Volver a generar' : 'Generar informe ejecutivo'}
+                    </Button>
+                    {hayBorradorWord && (
+                      <>
+                        <Button variant="outline" size="sm" onClick={onVerWord} className="font-medium">
+                          <Eye className="w-4 h-4 mr-2" />
+                          Vista previa
+                        </Button>
+                        <Button variant="outline" size="sm" onClick={onDescargarWord} className="font-medium" data-testid="btn-descargar-informe-ejecutivo-word">
+                          <Download className="w-4 h-4 mr-2" />
+                          Descargar Word (.docx)
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-start gap-3 border border-gray-200 rounded-lg p-4">
+                <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center text-sm font-semibold text-gray-700 flex-shrink-0">2</div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="font-semibold text-gray-900">Completarlo en Word</h4>
+                  <p className="text-sm text-gray-600 mt-1">
+                    Diligencie lo resaltado en amarillo y ajuste lo que haga falta.
+                  </p>
+                  <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2 mt-2" data-testid="aviso-sin-nombres">
+                    No escriba nombres de personas. Identifique a responsables, auditores, líderes de proceso y aprobadores solo por su cargo o dependencia (por ejemplo, «Jefe de la Oficina de Control Interno» o «Líder del proceso auditado»).
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3 border border-gray-200 rounded-lg p-4">
+                <div className="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center text-sm font-semibold text-gray-700 flex-shrink-0">3</div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="font-semibold text-gray-900">Subir el informe ejecutivo, aprobar como Jefe OCI y notificar</h4>
+                  <p className="text-sm text-gray-600 mt-1">
+                    Suba el informe terminado en Word (.docx) o PDF. Al confirmarlo queda registrada la aprobación del Jefe OCI, el informe queda en los documentos de la auditoría y se notifica con el archivo adjunto a los destinatarios configurados.
+                  </p>
+                  {!puedeAprobar && (
+                    <p className="text-xs text-gray-500 mt-2">Solo quien tiene el permiso de aprobar auditorías (Jefe OCI) puede subir y aprobar el informe ejecutivo.</p>
+                  )}
+                  <input
+                    ref={inputInformeRef}
+                    type="file"
+                    accept=".docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    className="hidden"
+                    data-testid="input-informe-ejecutivo-definitivo"
+                    onChange={(e) => {
+                      onElegirInforme(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                  />
+                  <div className="flex flex-wrap gap-2 mt-3">
+                    <Button size="sm" onClick={() => inputInformeRef.current?.click()} disabled={!puedeAprobar || aprobando} className="font-medium bg-green-600 hover:bg-green-700 text-white" data-testid="btn-subir-informe-ejecutivo">
+                      <Upload className="w-4 h-4 mr-2" />
+                      {aprobando ? 'Aprobando...' : 'Subir informe ejecutivo y aprobar como Jefe OCI'}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </CardSIGL>
+      ) : informeAprobado ? (
+        <div className="flex flex-wrap gap-3 justify-end">
+          <Button variant="outline" size="sm" onClick={onDescargarInformeAprobado} className="font-medium" title={informeAprobado.nombre}>
+            <Download className="w-4 h-4 mr-2" />
+            Descargar informe ejecutivo aprobado
+          </Button>
+        </div>
+      ) : (
+        // Auditorías que aprobaron el ejecutivo antes del formato en Word: se conserva su PDF
+        <div className="flex flex-wrap gap-3 justify-end">
+          <Button variant="outline" size="sm" onClick={onPreview} className="font-medium">
+            <Eye className="w-4 h-4 mr-2" />
+            Vista Previa
+          </Button>
         <Button
           variant="outline"
           size="sm"
@@ -2895,18 +3270,8 @@ const SeccionInformeEjecutivo: React.FC<{
           <FileText className="w-4 h-4 mr-2" />
           Descargar Informe Ejecutivo OCI
         </Button>
-        {!informe.generado && (
-          <Button
-            size="sm"
-            onClick={onGenerar}
-            disabled={!informe.observacionesFinales?.trim()}
-            className="font-medium bg-green-600 hover:bg-green-700 text-white"
-          >
-            <FileCheck className="w-4 h-4 mr-2" />
-            Generar Informe Ejecutivo — Aprobar como Jefe OCI
-          </Button>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 };

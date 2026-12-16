@@ -102,6 +102,41 @@ sin reemplazar el servicio; requiere que la imagen ya esté construida.
 Una GPU compartida sigue siendo hardware compartido: el monitor da prioridad al
 OCR, pero no constituye aislamiento físico ni garantiza capacidad simultánea.
 
+## Comprobar el contenedor que está en servicio
+
+Desde la raíz del repositorio en el servidor de cada ambiente, usar solo la línea
+correspondiente. El script se envía por entrada estándar y funciona aunque la
+imagen instalada sea anterior al propio script.
+
+```bash
+docker exec -i chatbot-service-pre node - < scripts/chatbot/verify-runtime.cjs
+docker exec -i chatbot-service-prod node - < scripts/chatbot/verify-runtime.cjs
+```
+
+La consulta usa PostgreSQL en modo de solo lectura. No recupera textos, usuarios
+ni credenciales en su salida. Consulta la disponibilidad de Ollama sin generar
+respuestas ni cargar modelos. No ejecuta migraciones ni reemplaza contenedores.
+
+- `active` indica que el módulo está activo. Revisar `missingTables` y
+  `traceWritable` antes de sustituir el backend. Con solo las migraciones
+  001 a 003 la nueva versión devuelve HTTP 503 por falta de trazabilidad.
+  Verificar en el ambiente las migraciones del chatbot 004 a 007, incluidos los
+  permisos. La presencia de las tablas no comprueba todas las asignaciones.
+- `aiEnabled` y `publicSearch` son opciones de configuración. Usar también el
+  diagnóstico documental de la sección anterior para comprobar el acceso real.
+- `qwenAvailable` indica si Ollama reporta el modelo instalado y si responde
+  el monitor cuando se comparte GPU. Si la IA está desactivada se devuelve
+  `null`. `ocrBusy` señala actividad del OCR cuando se usa ese monitor.
+- `publicGenerated24h` indica si existe alguna traza pública vigente del motor
+  `ollama-isolucion` en las últimas 24 horas, incluidas respuestas reutilizadas.
+  El valor `false` no prueba una caída. Puede haber solo consultas de navegación
+  o lectura directa. El valor `null` indica que falta la tabla de trazas.
+
+El diagnóstico devuelve código 1 si faltan las tablas revisadas, el permiso de
+inserción de trazas, la activación del módulo, la búsqueda pública o la disponibilidad
+de Qwen, o si falla la comprobación. La orientación básica puede seguir funcionando
+con la IA deshabilitada. El diagnóstico es independiente del despliegue.
+
 ## Qué debe entrar al commit
 
 Revisar y añadir los cambios del chatbot en:

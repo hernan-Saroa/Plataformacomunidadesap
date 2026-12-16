@@ -10,6 +10,13 @@ import { Destino, DestinoDeDevolucion, destinoInicial } from './DestinoDeDevoluc
 import { ConFaltantes, faltantes } from './InfoAyuda';
 import { useDialogo } from './useDialogo';
 import { SIN_CORRECCIONES, pasaConCorrecciones } from './pasoConCorrecciones';
+import {
+  confirmarAprobacion,
+  confirmarDevolucion,
+  confirmarNegativa,
+  confirmarPaso,
+  confirmarRetiro,
+} from './confirmacionesDeDecision';
 
 interface Props {
   procesoId: string;
@@ -160,6 +167,37 @@ export function AprobacionDeLaActividad({
   const empezarAAprobar = async () => {
     if (conCorrecciones && soportes.length === 0 && !(await dialogo.confirmar(SIN_CORRECCIONES))) return;
     setAprobando(true);
+  };
+
+  /*
+   * Cada decisión pregunta antes qué va a pasar (AJU-009 de QA, 01/12):
+   * aprobar, devolver y negar cambian el estado del proceso y bloquean o
+   * mueven la actividad. Cancelar no toca nada.
+   */
+  const aprobar = async () => {
+    const pregunta = siguiente ? confirmarPaso(numeral, siguiente) : confirmarAprobacion(numeral, pasaA);
+    if (!(await dialogo.confirmar(pregunta))) return;
+    const adjuntos = conCorrecciones ? soportes : [];
+    // La firma es de la aprobación definitiva: en un escalón intermedio no se pide.
+    return siguiente
+      ? a.aprobar(undefined, comentario, adjuntos)
+      : firma.conFirma((f) => a.aprobar(f, comentario, adjuntos));
+  };
+
+  const devolver = async () => {
+    const aEscalon = destino === null ? null : (a.ronda?.destinos?.find((d) => d.escalon === destino)?.nombre ?? `el escalón ${destino}`);
+    if (!(await dialogo.confirmar(confirmarDevolucion(numeral, aEscalon)))) return;
+    return a.devolver(motivo, soportes, destino);
+  };
+
+  const negar = async () => {
+    if (!(await dialogo.confirmar(confirmarNegativa(numeral)))) return;
+    return a.negar(motivo, soportes);
+  };
+
+  const retirar = async () => {
+    if (!(await dialogo.confirmar(confirmarRetiro(numeral)))) return;
+    return a.retirar();
   };
 
   /**
@@ -348,14 +386,7 @@ export function AprobacionDeLaActividad({
                   <button
                     type="button"
                     className={`${primario} justify-center w-full`}
-                    // La firma es de la aprobación definitiva: en un escalón
-                    // intermedio no se pide.
-                    onClick={() => {
-                      const adjuntos = conCorrecciones ? soportes : [];
-                      return siguiente
-                        ? a.aprobar(undefined, comentario, adjuntos)
-                        : firma.conFirma((f) => a.aprobar(f, comentario, adjuntos));
-                    }}
+                    onClick={aprobar}
                     disabled={a.guardando}
                   >
                     <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
@@ -394,7 +425,7 @@ export function AprobacionDeLaActividad({
                     <button
                       type="button"
                       className={`${secundario} justify-center w-full !border-red-300 !text-red-700 hover:!bg-red-50`}
-                      onClick={() => a.negar(motivo, soportes)}
+                      onClick={negar}
                       disabled={a.guardando || !motivo.trim()}
                     >
                       <Ban className="w-3.5 h-3.5" aria-hidden="true" />
@@ -427,7 +458,7 @@ export function AprobacionDeLaActividad({
                     <button
                       type="button"
                       className={`${secundario} justify-center w-full`}
-                      onClick={() => a.devolver(motivo, soportes, destino)}
+                      onClick={devolver}
                       disabled={a.guardando || !motivo.trim()}
                     >
                       <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -543,11 +574,12 @@ export function AprobacionDeLaActividad({
             esto tendría que pedirle al aprobador que se la devuelva para
             corregir un error que él mismo ya vio. */}
         {a.esMia ? (
-          <button type="button" className={secundario} onClick={a.retirar} disabled={a.guardando}>
+          <button type="button" className={secundario} onClick={retirar} disabled={a.guardando}>
             <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
             Retirar de aprobación
           </button>
         ) : null}
+        {dialogo.elemento}
       </>,
     );
   }

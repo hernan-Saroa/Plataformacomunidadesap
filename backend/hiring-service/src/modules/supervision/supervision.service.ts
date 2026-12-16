@@ -10,7 +10,7 @@ import { basename, join } from 'path';
 import { DataSource, EntityManager, In } from 'typeorm';
 
 import { alMenos, Contrato, EstadoContrato } from '../../entities/contrato.entity';
-import { SupervisionContrato } from '../../entities/supervision-contrato.entity';
+import { ApoyoSupervision, SupervisionContrato } from '../../entities/supervision-contrato.entity';
 import { Proceso } from '../../entities/proceso.entity';
 import { ProcesoActividad } from '../../entities/proceso-actividad.entity';
 import { AccionTraza, Trazabilidad } from '../../entities/trazabilidad.entity';
@@ -18,6 +18,7 @@ import { Documento } from '../../entities/documento.entity';
 import { Expediente } from '../../entities/expediente.entity';
 import { HiringAccess } from '../../auth/hiring-access';
 import {
+  ApoyosSupervisionDto,
   DesignarSupervisorDto,
   ReasignarSupervisorDto,
   RelevarSupervisorDto,
@@ -185,6 +186,18 @@ export class SupervisionService {
           .getRepository(Documento)
           .findOne({ where: { id: vigente.evidenciaAvisoDocumentoId } })
       : null;
+    // El soporte de cada supervisor anterior, para abrirlo desde el historial
+    // (validación de QA del 14/12).
+    const relevadas = todas.filter((s) => s.estado === 'RELEVADO');
+    const actosAnteriores = relevadas.length
+      ? await this.dataSource
+          .getRepository(Documento)
+          .find({ where: { id: In(relevadas.map((s) => s.actoDocumentoId)) } })
+      : [];
+    const actoDe = (id: string) => {
+      const d = actosAnteriores.find((a) => a.id === id);
+      return d ? { nombre: d.archivoNombreOriginal ?? d.nombre, url: d.archivoUrl } : null;
+    };
     const anexos = vigente?.anexosCorreo?.length
       ? await this.dataSource
           .getRepository(Documento)
@@ -216,6 +229,8 @@ export class SupervisionService {
               url: d.archivoUrl,
             })),
             mensajeCorreo: vigente.mensajeCorreo,
+            /** Apoyos jurídico, técnico y financiero (171). */
+            apoyos: vigente.apoyos ?? [],
             /** El soporte de que se le notificó por fuera, si el correo no salió (138). */
             evidenciaAviso: evidenciaAviso
               ? {
@@ -231,15 +246,15 @@ export class SupervisionService {
        * y se dice, en vez de callarlo: quien designa tiene que comunicarlo.
        */
       avisoPendiente: !!vigente && !vigente.alertaEnviadaAt,
-      historial: todas
-        .filter((s) => s.estado === 'RELEVADO')
-        .map((s) => ({
-          nombre: s.nombre,
-          cargo: s.cargo,
-          fechaDesignacion: s.fechaDesignacion,
-          relevadoAt: s.relevadoAt,
-          motivoRelevo: s.motivoRelevo,
-        })),
+      historial: relevadas.map((s) => ({
+        nombre: s.nombre,
+        cargo: s.cargo,
+        fechaDesignacion: s.fechaDesignacion,
+        relevadoAt: s.relevadoAt,
+        motivoRelevo: s.motivoRelevo,
+        acto: actoDe(s.actoDocumentoId),
+        apoyos: s.apoyos ?? [],
+      })),
     };
   }
 
@@ -424,6 +439,8 @@ export class SupervisionService {
           estado: 'VIGENTE' as const,
           anexosCorreo,
           mensajeCorreo: dto.mensaje?.trim() || null,
+          // Los apoyos acompañan al contrato, no al relevado (171).
+          apoyos: vigente.apoyos ?? [],
         } as Partial<SupervisionContrato>),
       );
 
@@ -532,6 +549,35 @@ export class SupervisionService {
         supervisor: vigente.nombre,
         aviso: 'comunicado',
         evidencia: doc.id,
+      });
+    });
+
+    return this.estado(procesoId, acceso);
+  }
+
+  /**
+   * Registra los apoyos a la supervisión vigente (171): jurídico, técnico y
+   * financiero, cada uno con su persona. Opcionales y editables en cualquier
+   * momento, porque el ordenador del gasto puede asignarlos después de la
+   * designación. Llegan todos: los que no vienen se quitan.
+   */
+  async actualizarApoyos(procesoId: string, dto: ApoyosSupervisionDto, acceso: HiringAccess) {
+    const apoyos = normalizarApoyos(dto.apoyos ?? []);
+
+    await this.dataSource.transaction(async (em) => {
+      const contrato = await this.exigirContratoSuscrito(em, procesoId);
+      const vigente = await this.supervisorVigente(contrato.id, em);
+      if (!vigente) {
+        throw new NotFoundException('Primero se designa al supervisor; los apoyos lo acompañan');
+      }
+
+      vigente.apoyos = apoyos;
+      await em.save(vigente);
+
+      await this.traza(em, procesoId, vigente.id, 'GUARDAR', acceso, {
+        actividad: NUMERAL_SUPERVISOR,
+        supervisor: vigente.nombre,
+        apoyos: apoyos.map((a) => `${a.tipo}: ${a.nombre}`),
       });
     });
 
@@ -887,6 +933,33 @@ export class SupervisionService {
       } as Partial<Trazabilidad>),
     );
   }
+}
+
+/**
+ * Los apoyos como se guardan (171): sin espacios de más, correo en minúscula,
+ * en orden jurídico, técnico, financiero y sin la misma persona dos veces en el
+ * mismo frente. Función pura para probarla.
+ */
+export function normalizarApoyos(
+  apoyos: { tipo: ApoyoSupervision['tipo']; nombre: string; cargo?: string | null; email?: string | null }[],
+): ApoyoSupervision[] {
+  const orden: ApoyoSupervision['tipo'][] = ['JURIDICO', 'TECNICO', 'FINANCIERO'];
+  const vistos = new Set<string>();
+  const limpios: ApoyoSupervision[] = [];
+  for (const a of apoyos) {
+    const nombre = (a.nombre ?? '').trim().replace(/\s+/g, ' ');
+    if (!nombre) continue;
+    const clave = `${a.tipo}|${nombre.toLowerCase()}`;
+    if (vistos.has(clave)) continue;
+    vistos.add(clave);
+    limpios.push({
+      tipo: a.tipo,
+      nombre,
+      cargo: a.cargo?.trim() || null,
+      email: a.email?.trim().toLowerCase() || null,
+    });
+  }
+  return limpios.sort((x, y) => orden.indexOf(x.tipo) - orden.indexOf(y.tipo));
 }
 
 /**

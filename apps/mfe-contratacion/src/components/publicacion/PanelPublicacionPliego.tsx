@@ -26,6 +26,8 @@ import {
 import { TerminarPlazo } from '../shared/TerminarPlazo';
 import { fechaLarga, hoyEnBogota } from '../shared/fechas';
 import { faltantes } from '../shared/InfoAyuda';
+import { useDialogo } from '../shared/useDialogo';
+import { confirmarAnulacion } from '../shared/confirmacionesDeDecision';
 
 interface Props {
   procesoId: string;
@@ -84,6 +86,7 @@ export function PanelPublicacionPliego({ procesoId, onCambio }: Props) {
   const [enlace, setEnlace] = useState('');
   const [motivo, setMotivo] = useState('');
   const [anulando, setAnulando] = useState(false);
+  const dialogo = useDialogo();
   const [evidencia, setEvidencia] = useState<File | null>(null);
   const inputArchivo = useRef<HTMLInputElement>(null);
 
@@ -307,6 +310,11 @@ export function PanelPublicacionPliego({ procesoId, onCambio }: Props) {
                 disabled={trabajando || !motivo.trim()}
                 falta={faltantes([!!motivo.trim(), 'Escribir el motivo de la anulación'])}
                 onClick={async () => {
+                  const pregunta = confirmarAnulacion(
+                    'la publicación del proyecto de pliego',
+                    'La 5.3 vuelve a quedar por registrar y el plazo de publicidad deja de correr hasta que se registre la correcta.',
+                  );
+                  if (!(await dialogo.confirmar(pregunta))) return;
                   // Solo se cierra el formulario si la anulación pasó: si falló,
                   // el motivo escrito debe seguir ahí para reintentar.
                   const ok = await ejecutar(
@@ -326,6 +334,7 @@ export function PanelPublicacionPliego({ procesoId, onCambio }: Props) {
           )}
         </div>
       )}
+      {dialogo.elemento}
     </Marco>
   );
 }

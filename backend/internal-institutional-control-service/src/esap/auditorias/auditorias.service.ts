@@ -19,10 +19,11 @@ import { AuditoriaEspecialInfo } from './entities/auditoria-especial-info.entity
 import { CriterioAuditoria } from './entities/criterio-auditoria.entity';
 import { Documento } from '../documentos/entities/documento.entity';
 import { AuditoriaKanbanDto, PersonaDto, ObjetivoDto } from './dto/auditoria-kanban.dto';
-import { NotificacionesService } from '../notificaciones/notificaciones.service';
+import { NotificacionesService, AdjuntoCorreo } from '../notificaciones/notificaciones.service';
 import { TipoNotificacion, PrioridadNotificacion, CanalNotificacion } from '../notificaciones/entities/notificacion.entity';
 import { ConfiguracionesProfesionalesOCIGService } from '../configuraciones/configuraciones-profesionales-ocig.service';
 import { ROL_OCIG_JEFE, variantesRolOcigOperativo } from '../configuraciones/roles-ocig-operativos.constants';
+import { PLAZO_PLAN_POR_DEFECTO, fechaLimitePlanMejoramiento } from './plazo-plan-mejoramiento';
 
 const COLOMBIA_TIME_ZONE = 'America/Bogota';
 
@@ -45,6 +46,7 @@ function getFechaHoraColombia(): { fecha: Date; hora: string } {
 
   return { fecha: new Date(year, month - 1, day, 12), hora };
 }
+
 
 export interface ConflictoDisponibilidadEquipoAuditor {
   personaId: string;
@@ -4662,18 +4664,27 @@ export class AuditoriasService {
    * Los duplicados se eliminan automáticamente usando Set.
    */
   /**
-   * Notifica al auditado que puede formular el plan de mejoramiento (30 días hábiles).
+   * Notifica al auditado que debe presentar el plan de mejoramiento en el plazo fijado (días
+   * calendario desde hoy), con el informe final que subió el auditor adjunto al correo.
+   * Devuelve si se pudo notificar.
    */
-  async notificarInformeFinalGenerado(auditoriaId: string): Promise<void> {
+  async notificarInformeFinalGenerado(
+    auditoriaId: string,
+    adjuntos?: AdjuntoCorreo[],
+    plazo: { dias: number; fechaLimite: string } = {
+      dias: PLAZO_PLAN_POR_DEFECTO,
+      fechaLimite: fechaLimitePlanMejoramiento(PLAZO_PLAN_POR_DEFECTO),
+    },
+  ): Promise<boolean> {
     const auditoria = await this.auditoriaRepository.findOne({ where: { id: auditoriaId } });
     if (!auditoria?.responsableAreaEmail) {
       console.warn(
         `[AuditoriasService] Informe final: sin responsable del área en auditoría ${auditoriaId}`,
       );
-      return;
+      return false;
     }
     try {
-      await this.notificacionesService.notificarAuditadoPortal({
+      return await this.notificacionesService.notificarAuditadoPortal({
         responsableAreaEmail: auditoria.responsableAreaEmail,
         responsableAreaNombre: auditoria.responsableAreaNombre,
         auditoriaId: auditoria.id,
@@ -4683,13 +4694,111 @@ export class AuditoriasService {
         titulo: `Informe final — formule su plan de mejoramiento (${auditoria.codigo})`,
         mensaje:
           `La OCI cerró la etapa de comunicación de la auditoría "${auditoria.nombre}" (${auditoria.codigo}). ` +
-          `Tiene 30 días hábiles para formular y enviar el plan de mejoramiento en el portal transaccional.`,
+          `Tiene ${plazo.dias} días calendario, hasta el ${plazo.fechaLimite}, para formular y enviar el plan de mejoramiento en el portal transaccional.`,
         prioridad: PrioridadNotificacion.CRITICA,
-        metadata: { plazoDiasHabiles: 30, informeFinal: true },
+        metadata: {
+          dias: plazo.dias,
+          plazoDiasCalendario: plazo.dias,
+          fechaLimitePlan: plazo.fechaLimite,
+          informeFinal: adjuntos?.length ? adjuntos.map((a) => a.filename) : true,
+        },
+        // El informe final que subió el auditor va adjunto al correo, como el preliminar
+        adjuntos,
       });
     } catch (err) {
       console.error('[AuditoriasService] Error notificando informe final al auditado:', err.message);
+      return false;
     }
+  }
+
+  /**
+   * Deja un evento de los informes de la auditoría en el historial (EFDS-2518, EFDS-2521).
+   * Si no se puede guardar no detiene la operación.
+   */
+  async registrarEventoInforme(
+    auditoriaId: string,
+    datos: {
+      tipoEvento: TipoEvento;
+      accion: string;
+      descripcion: string;
+      usuarioId?: string | null;
+      nombreUsuario?: string | null;
+      userEmail?: string | null;
+      documentoAdjunto?: string;
+    },
+  ): Promise<void> {
+    try {
+      const { fecha, hora } = getFechaHoraColombia();
+      const historial = new HistorialAuditoria();
+      historial.auditoriaId = auditoriaId;
+      historial.tipoEvento = datos.tipoEvento;
+      historial.fecha = fecha;
+      historial.hora = hora;
+      historial.usuarioId = datos.usuarioId && this.isValidUUID(String(datos.usuarioId)) ? String(datos.usuarioId) : null;
+      historial.nombreUsuario = datos.nombreUsuario ?? null;
+      historial.userEmail = datos.userEmail ?? null;
+      historial.accion = datos.accion;
+      historial.descripcion = datos.descripcion;
+      if (datos.documentoAdjunto) historial.documentoAdjunto = datos.documentoAdjunto.slice(0, 500);
+      historial.cambios = [];
+      await this.historialRepository.save(historial);
+    } catch (err: any) {
+      console.error(`[AuditoriasService] No se pudo registrar "${datos.accion}" en el historial:`, err?.message);
+    }
+  }
+
+  /**
+   * Avisa que el Jefe OCI aprobó el Informe Ejecutivo, con el archivo adjunto, a los Jefes OCIG
+   * y a los roles configurados en el evento EVT-AUD-INF-EJECUTIVO (EFDS-2521). El aviso no
+   * lleva nombres de personas. Devuelve cuántos destinatarios se notificaron.
+   */
+  async notificarInformeEjecutivoAprobado(
+    auditoriaId: string,
+    adjuntos: AdjuntoCorreo[],
+  ): Promise<{ total: number; exitosos: number }> {
+    const auditoria = await this.auditoriaRepository.findOne({ where: { id: auditoriaId } });
+    if (!auditoria) return { total: 0, exitosos: 0 };
+    const jefes = await this.notificacionesService.obtenerJefesOcig();
+    return this.notificacionesService.dispararEvento('EVT-AUD-INF-EJECUTIVO', {
+      auditoriaId: auditoria.id,
+      auditoriaCodigo: auditoria.codigo,
+      auditoriaNombre: auditoria.nombre,
+      usuariosIds: jefes,
+      tituloCustom: `Informe ejecutivo aprobado — ${auditoria.codigo}`,
+      mensajeCustom:
+        `El Jefe de la Oficina de Control Interno aprobó el Informe Ejecutivo de la auditoría ` +
+        `"${auditoria.nombre}" (${auditoria.codigo}). El informe va adjunto y quedó en los documentos de la auditoría.`,
+      metadata: { auditoriaCodigo: auditoria.codigo, informeEjecutivo: adjuntos.map((a) => a.filename) },
+      url_accion: `/control-interno/auditorias/${auditoria.id}`,
+      adjuntos,
+    });
+  }
+
+  /** Deja en el historial de la auditoría la carga del informe final y su notificación (EFDS-2518). */
+  async registrarInformeFinalEnHistorial(
+    auditoriaId: string,
+    datos: {
+      usuarioId?: string | null;
+      nombreUsuario?: string | null;
+      userEmail?: string | null;
+      nombreArchivo: string;
+      dias: number;
+      fechaLimite: string;
+      areaNotificada: boolean;
+    },
+  ): Promise<void> {
+    await this.registrarEventoInforme(auditoriaId, {
+      tipoEvento: TipoEvento.DOCUMENTO,
+      accion: 'Informe final cargado',
+      descripcion: datos.areaNotificada
+        ? `Se cargó el informe final "${datos.nombreArchivo}" y se notificó al área auditada. ` +
+          `Plazo para presentar el plan de mejoramiento: ${datos.dias} días calendario, hasta el ${datos.fechaLimite}.`
+        : `Se cargó el informe final "${datos.nombreArchivo}", pero el área auditada no fue notificada (sin responsable del área registrado).`,
+      usuarioId: datos.usuarioId,
+      nombreUsuario: datos.nombreUsuario,
+      userEmail: datos.userEmail,
+      documentoAdjunto: datos.nombreArchivo,
+    });
   }
 
   private async crearNotificacionesAuditoriaCreada(auditoria: Auditoria): Promise<void> {

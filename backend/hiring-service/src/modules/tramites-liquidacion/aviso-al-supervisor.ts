@@ -16,10 +16,11 @@ export function sumarMeses(fecha: string, meses: number): string {
 /**
  * Qué aviso al supervisor le toca hoy a un contrato terminado, o `null`.
  *
- * El primero a los `cadaMeses` de la terminación, el segundo al doble, y así
- * mientras no pase de `hastaMeses`. Devuelve el último que ya se cumplió: si
- * el cron no corrió unos días, el aviso sale igual —una sola vez, porque se
- * anota—.
+ * El 0 sale el mismo día de la terminación (AJUSTE-007 de QA, 30/11): que
+ * radique los soportes para iniciar la liquidación. Después, uno cada
+ * `cadaMeses` —mensual por defecto desde la 172— mientras no pase de
+ * `hastaMeses`. Devuelve el último que ya se cumplió: si el cron no corrió
+ * unos días, el aviso sale igual —una sola vez, porque se anota—.
  */
 export function avisoQueToca(
   termino: string,
@@ -30,5 +31,5 @@ export function avisoQueToca(
   if (cadaMeses < 1 || hoy < termino) return null;
   let numero = 0;
   while ((numero + 1) * cadaMeses <= hastaMeses && sumarMeses(termino, (numero + 1) * cadaMeses) <= hoy) numero++;
-  return numero ? { numero, desde: sumarMeses(termino, numero * cadaMeses) } : null;
+  return { numero, desde: numero ? sumarMeses(termino, numero * cadaMeses) : termino };
 }

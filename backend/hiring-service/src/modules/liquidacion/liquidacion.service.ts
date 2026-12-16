@@ -241,10 +241,7 @@ export class LiquidacionService {
   ): Promise<ActaLiquidacion> {
     const contrato = await this.exigirContratoLiquidable(em, procesoId);
 
-    if (
-      (await this.exigeInformeFinal(em, procesoId)) &&
-      !(await this.informeFinalVigente(contrato.id, em))
-    ) {
+    if (await this.faltaInformeFinal(em, procesoId, contrato.id)) {
       throw new ConflictException(
         'El contrato no tiene informe final de supervisión: la liquidación va sobre el informe que dice cómo se ejecutó (10.1). Si en esta modalidad basta el acta de recibo, la 10.1 se configura como opcional',
       );
@@ -600,6 +597,21 @@ export class LiquidacionService {
       } as Partial<Trazabilidad>),
     );
   }
+
+  /**
+   * Si el flujo exige el informe final (10.1) y el contrato no lo tiene.
+   *
+   * Lo pregunta también el trámite de cierre de los PSPAG, que cierra sin acta
+   * de liquidación: sin esta regla el contrato quedaba CERRADO con la 10.1
+   * pendiente.
+   */
+  async faltaInformeFinal(em: EntityManager, procesoId: string, contratoId: string): Promise<boolean> {
+    return (
+      (await this.exigeInformeFinal(em, procesoId)) &&
+      !(await this.informeFinalVigente(contratoId, em))
+    );
+  }
+
   /**
    * Si el flujo exige el informe final de supervisión (10.1) para liquidar.
    *

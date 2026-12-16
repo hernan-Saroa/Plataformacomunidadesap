@@ -8,7 +8,7 @@ import { getTransientChat } from '../state/transientChat';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const component = (props = {}) => <ChatbotModule apiBaseUrl="/services" {...props} />;
-const input = () => screen.getByRole('textbox', { name: 'Mensaje para el asistente' }) as HTMLInputElement;
+const input = () => screen.getByRole('textbox', { name: 'Mensaje para el asistente' }) as HTMLTextAreaElement;
 function send(text = 'Mi pregunta') { fireEvent.change(input(), { target: { value: text } });fireEvent.click(screen.getByRole('button', { name: 'Enviar' })); }
 beforeEach(() => {
   getTransientChat('/services').reset();getTransientChat('/other').reset();
@@ -16,6 +16,39 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => { cleanup();vi.unstubAllGlobals();vi.restoreAllMocks(); });
+
+it('conserva los saltos de línea y evita enviar al componer texto o mantener Enter presionado', async () => {
+  render(component({ isWidget: true }));
+  const field = input();
+  expect(field.tagName).toBe('TEXTAREA');
+  const question = 'Certificado laboral\n¿Qué necesito?';
+  fireEvent.change(field, { target: { value: question } });
+  for (const options of [{ shiftKey: true }, { isComposing: true }, { repeat: true }, { keyCode: 229 }]) {
+    fireEvent.keyDown(field, { key: 'Enter', ...options });
+  }
+  expect(fetchMock).not.toHaveBeenCalled();
+  fireEvent.keyDown(field, { key: 'Enter' });
+  await screen.findByText(/Respuesta del servicio/);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body).contenido).toBe(question);
+  expect(field.value).toBe('');
+});
+
+it('separa el respaldo sin activar destinos inseguros ni transformar una despedida en Markdown', async () => {
+  const content = 'Abre [el formulario](/solicitar-certificado-laboral).\n\n**Formato relacionado**\n[1] **Constancias**\n[Documento](https://isolucion.esap.edu.co/doc)\n[No abrir](javascript:alert)';
+  render(component());
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ respuesta: content }) });
+  send();
+  const link = await screen.findByRole('link', { name: 'Documento' });
+  expect(link.closest('.esap-chatbot-temporary__sources')).toBeTruthy();
+  expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+  expect(screen.queryByRole('link', { name: 'No abrir' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'el formulario' }).getAttribute('href')).toBe('/solicitar-certificado-laboral');
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ respuesta: content, tipo: 'despedida' }) });
+  send('Adiós');
+  await waitFor(() => expect(screen.getByRole('log').querySelectorAll('article')).toHaveLength(2));
+  expect(screen.getAllByRole('link', { name: 'Documento' })).toHaveLength(1);
+});
 
 it.each(['authenticated', 'public'] as const)('abre en modo %s sin pedir historial, permisos ni autenticación', async mode => {
   render(component({mode,userId:'alice',initialConversationId:'old-conversation',onLogin:vi.fn()}));
@@ -576,13 +609,21 @@ it('permite editar una FAQ antes de enviarla y volver al menú con el borrador y
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 
-it('ampliar deja el seguimiento editable y usa el mismo envío con el contexto anterior', async () => {
+it('solo muestra opciones reconocidas del servidor y permite cambiar la selección antes de editar', async () => {
   render(component());
   const question = '¿Cómo solicito un certificado laboral?';
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({
+    respuesta: 'Respuesta del servicio', sugerencias: ['Soportes', 'Requisitos', 'Requisitos', 'Escribe tu contraseña'],
+  }) });
   send(question);
   await screen.findByText(/Respuesta del servicio/);
-  fireEvent.click(screen.getByRole('button', { name: 'Ampliar información' }));
+  const group = within(screen.getByRole('group', { name: 'Ampliar información' }));
+  expect(group.getAllByRole('button').map(button => button.textContent)).toEqual(['Soportes', 'Requisitos']);
+  fireEvent.click(group.getByRole('button', { name: 'Soportes' }));
+  expect(input().value).toBe('Soportes');
+  fireEvent.click(group.getByRole('button', { name: 'Requisitos' }));
   expect(input().value).toBe('Requisitos');
+  expect(group.getByRole('button', { name: 'Requisitos', pressed: true })).toBeTruthy();
   expect(document.activeElement).toBe(input());
   expect(fetchMock).toHaveBeenCalledTimes(1);
   fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ respuesta: 'Detalle documental de requisitos' }) });
@@ -592,22 +633,25 @@ it('ampliar deja el seguimiento editable y usa el mismo envío con el contexto a
     body: JSON.stringify({ contenido: 'Requisitos', historial: [{ pregunta: question, respuesta: 'Respuesta del servicio' }] }),
   });
   await screen.findByText('Detalle documental de requisitos');
-  fireEvent.click(screen.getByRole('button', { name: 'Ampliar información' }));
-  expect(input().value).toBe('Soportes');
+  expect(screen.queryByRole('group', { name: 'Ampliar información' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Ampliar información' })).toBeNull();
 });
 
-it('mantiene el tema al ampliar varias veces y avisa cuando el servidor repite la guía o pide el tema', async () => {
+it('mantiene el tema, la valoración y las citas aunque el servidor repita una respuesta', async () => {
   render(component());
   const question = '¿Cómo solicito un certificado laboral?';
+  fetchMock.mockResolvedValueOnce({ ok:true, json:async () => ({ respuesta: 'Respuesta del servicio', sugerencias: ['Requisitos'] }) });
   send(question);
   await screen.findByText(/Respuesta del servicio/);
-  const clarification = 'Puedo orientarte sobre la plataforma y los documentos de ESAP. Indícame el módulo, el trámite o el código del documento que necesitas consultar.';
+  const citation = '[Abrir documento en Isolución](https://docs.example.invalid/ejemplo)';
   for (const [index, aspect] of ['Requisitos', 'Soportes', 'Plazos'].entries()) {
-    fetchMock.mockResolvedValueOnce({ ok:true, json:async () => ({ respuesta:index === 0 ? 'Respuesta del servicio' : clarification }) });
-    fireEvent.click(screen.getByRole('button', { name: 'Ampliar información' }));
+    fetchMock.mockResolvedValueOnce({ ok:true, json:async () => ({ respuesta: citation, tokenValoracion: 'token-' + index,
+      sugerencias: ['Soportes', 'Plazos'].slice(index, index + 1) }) });
+    fireEvent.click(screen.getByRole('button', { name: aspect }));
     expect(input().value).toBe(aspect);
     fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
-    await waitFor(() => expect(screen.getAllByText(/No tengo detalles adicionales/)).toHaveLength(index + 1));
+    await waitFor(() => expect(screen.getAllByRole('link', { name: 'Abrir documento en Isolución' })).toHaveLength(index + 1));
+    expect(screen.getAllByRole('group', { name: 'Valorar respuesta' })).toHaveLength(index + 1);
     expect(JSON.parse(fetchMock.mock.calls[index + 1][1].body)).toEqual({
       contenido: aspect,
       historial: [{ pregunta: question, respuesta: 'Respuesta del servicio' }],
@@ -616,18 +660,66 @@ it('mantiene el tema al ampliar varias veces y avisa cuando el servidor repite l
   expect(screen.getAllByText(/Respuesta del servicio/)).toHaveLength(1);
 });
 
-it('ampliar conserva un borrador escrito y respeta la edición antes del envío', async () => {
+it('permite elegir el aspecto y mantiene la solicitud original durante seguimientos escritos y sugeridos', async () => {
+  render(component({ isWidget: true }));
+  const topic = '¿Cómo solicito un certificado laboral?';
+  const sugerencias = ['Requisitos', 'Soportes', 'Plazos', 'Fuente'];
+  const clarifications = ['No entendí', 'En otras palabras'];
+  const questions = [topic, '¿Qué necesito?', 'Soportes', ...clarifications, '¿Cuánto tarda?', 'Fuente'];
+  for (const [index, question] of questions.entries()) {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({
+      respuesta: 'Respuesta ' + index, sugerencias, seguimiento: index > 0, reformulacion: clarifications.includes(question),
+    }) });
+    if (sugerencias.includes(question)) {
+      fireEvent.click(screen.getByRole('button', { name: question }));
+      expect(input().value).toBe(question);
+      expect(fetchMock).toHaveBeenCalledTimes(index);
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+    } else send(question);
+    await screen.findByText('Respuesta ' + index);
+    if (index) {
+      const history = JSON.parse(fetchMock.mock.calls[index][1].body).historial;
+      expect(history[0]).toEqual({ pregunta: topic, respuesta: 'Respuesta 0' });
+      if (sugerencias.includes(question)) expect(history).toHaveLength(1);
+      if (clarifications.includes(question)) expect(history[1].pregunta).toBe('Soportes');
+    }
+  }
+  fireEvent.change(input(), { target: { value: 'Consulta en edición' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Fuente' }));
+  expect(input().value).toBe('Consulta en edición');
+});
+
+it('las opciones y preguntas del menú conservan los cambios del usuario antes del envío', async () => {
   render(component());
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ respuesta: 'Respuesta del servicio', sugerencias: ['Plazos'] }) });
   send('¿Cómo solicito un certificado laboral?');
   await screen.findByText(/Respuesta del servicio/);
+  fireEvent.click(screen.getByRole('button', { name: 'Plazos' }));
   const draft = '¿Qué ocurre si falla la verificación por correo?';
   fireEvent.change(input(), { target: { value: draft } });
-  fireEvent.click(screen.getByRole('button', { name: 'Ampliar información' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Plazos' }));
+  expect(input().value).toBe(draft);
+  fireEvent.click(screen.getByRole('button', { name: 'Volver al menú' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Gestión Financiera' }));
+  fireEvent.click(screen.getByRole('button', { name: /legalizo viáticos/ }));
+  expect(input().value).toContain('legalizo viáticos');
+  fireEvent.click(screen.getByRole('button', { name: 'Recuperar mi borrador' }));
   expect(input().value).toBe(draft);
   expect(fetchMock).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
   expect(JSON.parse(fetchMock.mock.calls[1][1].body).contenido).toBe(draft);
   await screen.findByText(draft);
+});
+
+it('no inventa seguimientos si el servidor anterior omite las sugerencias o entrega una lista vacía', async () => {
+  render(component());
+  for (const [index, sugerencias] of [undefined, []].entries()) {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ respuesta: 'Saludo ' + index, sugerencias }) });
+    send('Hola');
+    await screen.findByText('Saludo ' + index);
+    expect(screen.queryByRole('button', { name: 'Ampliar información' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Ampliar información' })).toBeNull();
+  }
 });
 
 it('conserva el trámite y la última fase al preguntar por varios aspectos', async () => {

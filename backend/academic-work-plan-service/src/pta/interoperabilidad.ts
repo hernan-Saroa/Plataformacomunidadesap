@@ -37,6 +37,28 @@ export function registrarFuenteInteroperabilidad(q: Queryable | null): void { fu
 
 export const CORTE_VALIDO = /^\d{4}-[12]$/;
 
+/**
+ * ¿El periodo de un PTA (su código) cae en el corte? Sin corte, sin código o fuera del catálogo: no.
+ *
+ * EFDS-2519 — La regla de orden de la activación de periodos (EFDS-2346, `periodo-activacion.ts`): dos
+ * semestrales se ordenan por año y semestre; un periodo PERSONALIZADO (p. ej. un interperiodo) por su
+ * fecha de inicio frente a la del periodo de corte, ambas de `periodo_academico`. Nunca por su nombre:
+ * antes solo se aceptaba AAAA-1/AAAA-2 y un interperiodo quedaba siempre fuera del corte. Es la MISMA
+ * regla de Programación Académica (`academic-schedule-service/src/concertacion/configuracion.ts`).
+ */
+export async function periodoEnCorte(periodo: unknown, desde: string | null, q: Queryable | null = fuente): Promise<boolean> {
+  const p = String(periodo ?? '').trim();
+  if (!desde || !p) return false;
+  if (CORTE_VALIDO.test(p)) return p >= desde;
+  if (!q) return false;
+  const filas: any[] = await q.query(
+    `SELECT p.fecha_inicio >= c.fecha_inicio AS "enCorte"
+       FROM academic_work_plan.periodo_academico p
+       JOIN academic_work_plan.periodo_academico c ON c.codigo = $2
+      WHERE p.codigo = $1 AND p.tipo = 'personalizado'`, [p, desde]);
+  return filas[0]?.enCorte === true;
+}
+
 function booleanoDeVariable(): { valor: boolean; definida: boolean } {
   const v = String(process.env.PROG_CONCERTACION_HABILITADA ?? '').trim().toLowerCase();
   return { valor: v === 'true', definida: v !== '' };

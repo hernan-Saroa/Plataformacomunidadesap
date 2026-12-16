@@ -6,6 +6,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
   Req,
   UploadedFile,
   UploadedFiles,
@@ -18,6 +19,7 @@ import { unlink } from 'fs/promises';
 
 import { AnexoCargado, SupervisionService } from './supervision.service';
 import {
+  ApoyosSupervisionDto,
   DesignarSupervisorDto,
   ReasignarSupervisorDto,
   ReenviarCorreoSupervisorDto,
@@ -128,6 +130,26 @@ export class SupervisionController {
       await Promise.all(rutasDe(todos).map((r) => unlink(r).catch(() => undefined)));
       throw error;
     }
+  }
+
+  /**
+   * Los apoyos a la supervisión (171): jurídico, técnico y financiero, cada uno
+   * con su persona. Opcionales, y se pueden registrar o cambiar en cualquier
+   * momento mientras haya supervisor vigente.
+   */
+  @Put('apoyos')
+  @Puede('decidir', '8.2')
+  @ApiOperation({
+    summary: 'Registrar los apoyos a la supervisión',
+    description:
+      'Reemplaza la lista de apoyos del supervisor vigente. Vacía deja el contrato sin apoyos. Al reasignar, pasan al nuevo supervisor.',
+  })
+  actualizarApoyos(
+    @Param('id', ParseUUIDPipe) procesoId: string,
+    @Body() dto: ApoyosSupervisionDto,
+    @Req() req: any,
+  ) {
+    return this.service.actualizarApoyos(procesoId, dto, getHiringAccess(req));
   }
 
   @Post('relevar')
