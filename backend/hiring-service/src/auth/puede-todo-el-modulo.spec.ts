@@ -100,6 +100,7 @@ const SIN_DECORADOR: Record<string, string> = {
   'TramitesLiquidacionController.recibirPasado': 'decidir en la clase del trámite',
   'TramitesLiquidacionController.rechazarPasado': 'decidir en la clase del trámite',
   'TramitesLiquidacionController.asignar': 'decidir en la clase del trámite (el asignador líder)',
+  'TramitesLiquidacionController.reasignar': 'decidir en la clase del trámite (el asignador líder)',
   'TramitesLiquidacionController.devolver': 'el asignador antes de asignar, o el abogado en el cierre',
   'TramitesLiquidacionController.decidir': 'el responsable del escalón pendiente',
   'TramitesLiquidacionController.corregir': 'el responsable del escalón pendiente, si su escalón corrige',

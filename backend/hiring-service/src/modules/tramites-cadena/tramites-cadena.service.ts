@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource, EntityManager, In } from 'typeorm';
 
 import { HiringAccess } from '../../auth/hiring-access';
@@ -18,6 +18,8 @@ import {
   TRAMITES_CONFIGURABLES,
   TramiteConfigurable,
 } from './motor';
+import { ESTADOS_FINALES as FINALES_MODIFICACION } from '../tramites-modificacion/reglas';
+import { ESTADOS_FINALES as FINALES_LIQUIDACION } from '../tramites-liquidacion/reglas';
 
 /** De qué trámite son los puestos: una modificación o una liquidación (o cierre). */
 export type RefTramite = { modificacionId: string } | { liquidacionId: string };
@@ -326,6 +328,67 @@ export class TramitesCadenaService {
         });
       }),
     );
+  }
+
+  /**
+   * Cuántos puestos ocupa cada cuenta en trámites que siguen en curso —sus
+   * modificaciones, liquidaciones y cierres vivos—: la carga que se muestra
+   * al reasignar (BUG-017 de QA, lote 7), para repartir con el dato.
+   */
+  async cargaEnCurso(): Promise<Map<string, number>> {
+    const filas: { usuario: string; n: number }[] = await this.dataSource.query(
+      `SELECT p.usuario_id AS usuario, count(*)::int AS n
+         FROM hiring.puestos_tramite p
+         LEFT JOIN hiring.tramites_modificacion m ON m.id = p.tramite_modificacion_id
+         LEFT JOIN hiring.tramites_liquidacion l ON l.id = p.tramite_liquidacion_id
+        WHERE (m.id IS NOT NULL AND m.estado <> ALL($1::text[]))
+           OR (l.id IS NOT NULL AND l.estado <> ALL($2::text[]))
+        GROUP BY p.usuario_id`,
+      [FINALES_MODIFICACION, FINALES_LIQUIDACION],
+    );
+    return new Map(filas.map((f) => [f.usuario, f.n]));
+  }
+
+  /**
+   * Quiénes pueden ocupar un puesto, con su carga en curso (BUG-017).
+   */
+  async candidatosConCarga(codigoTramite: string) {
+    const [candidatos, carga] = await Promise.all([this.candidatos(codigoTramite), this.cargaEnCurso()]);
+    return candidatos.map((c) => ({ ...c, carga: carga.get(c.id) ?? 0 }));
+  }
+
+  /**
+   * Cambiar a quien ocupa un puesto del trámite ya asignado (BUG-017 de QA,
+   * lote 7): vacaciones, incapacidad o reparto de cargas, como en el flujo
+   * principal. Los escalones se resuelven por puesto, así que el que estaba
+   * deja de poder decidir y el nuevo pasa a hacerlo desde ya; lo ya decidido
+   * queda con quien lo decidió.
+   */
+  async reasignarPuesto(
+    em: EntityManager,
+    ref: RefTramite,
+    tramite: TramiteConfigurable,
+    puestoId: string,
+    usuarioId: string,
+    acceso: HiringAccess,
+  ): Promise<{ puesto: PuestoDeTramite; antes: { id: string; nombre: string } }> {
+    const ocupantes = await this.ocupantes(em, ref);
+    const puesto = ocupantes.find((o) => o.puestoId === puestoId);
+    if (!puesto) throw new NotFoundException('Ese puesto no está asignado en este trámite');
+    if (puesto.usuarioId === usuarioId) throw new ConflictException(`${puesto.usuarioNombre} ya ocupa ${puesto.puestoNombre}`);
+    const otro = ocupantes.find((o) => o.puestoId !== puestoId && o.usuarioId === usuarioId);
+    if (otro) {
+      throw new BadRequestException(`${otro.usuarioNombre} ya ocupa ${otro.puestoNombre}: cada puesto lo ocupa una persona distinta`);
+    }
+    const candidato = (await this.candidatos(tramite)).find((c) => c.id === usuarioId);
+    if (!candidato) throw new BadRequestException(`Quien elegiste para ${puesto.puestoNombre} no puede revisar ni asignar este trámite`);
+
+    const antes = { id: puesto.usuarioId, nombre: puesto.usuarioNombre };
+    puesto.usuarioId = candidato.id;
+    puesto.usuarioNombre = candidato.nombre;
+    puesto.asignadoPor = acceso.userName;
+    puesto.asignadoAt = new Date();
+    return { puesto: await em.getRepository(PuestoDeTramite).save(puesto), antes };
   }
 
   /** Quién ocupa cada puesto del trámite. */

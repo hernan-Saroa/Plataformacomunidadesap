@@ -4985,7 +4985,15 @@ export interface PuestoOcupado {
 export interface ParaAsignarTramite {
   elaboraId: string;
   puestos: { id: string; nombre: string }[];
-  candidatos: { id: string; nombre: string }[];
+  /** `carga`: cuántos puestos ocupa en trámites en curso (BUG-017). */
+  candidatos: { id: string; nombre: string; carga?: number }[];
+}
+
+/** Cambiar a quien ocupa un puesto del trámite (BUG-017). */
+export interface ReasignacionDePuesto {
+  puestoId: string;
+  usuarioId: string;
+  motivo: string;
 }
 
 /** Lo que el escalón que espera puede hacer, además de sus acciones. */
@@ -5235,6 +5243,8 @@ export interface TramiteModificacionDetalle extends TramiteModificacionResumen {
     /** Rechazar la de un contrato pasado: proceso no válido (156). */
     rechazar?: boolean;
     asignar: boolean;
+    /** Cambiar a quien ocupa un puesto, con el trámite asignado y en curso (BUG-017). */
+    reasignar?: boolean;
     decidir: AccionModificacion[];
     escalonPendiente: { nombre: string; fase: FaseCadenaModificacion } | null;
     corregirDocumentos: boolean;
@@ -5389,6 +5399,8 @@ export interface TramiteLiquidacionDetalle extends TramiteLiquidacionResumen {
     recibir?: boolean;
     rechazar?: boolean;
     asignar: boolean;
+    /** Cambiar a quien ocupa un puesto, con el trámite asignado y en curso (BUG-017). */
+    reasignar?: boolean;
     devolverAlArea: boolean;
     decidir: AccionModificacion[];
     escalonPendiente: { nombre: string; fase: 'REVISION' | 'VISTO_BUENO' } | null;

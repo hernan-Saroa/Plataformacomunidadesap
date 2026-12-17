@@ -38,7 +38,7 @@ import { ESTADOS_QUE_ADMITEN_MODIFICACION } from '../modificaciones/reglas-por-t
 import { Campana } from '../notificaciones/campana';
 import { camposPara, validarDatosPasado } from './contrato-pasado';
 import { PuestoDeTramite } from '../../entities/tramite-cadena.entity';
-import { AsignarPuestosDto, CorregirEnRevisionDto, DecidirEnTramiteDto } from '../tramites-cadena/dto';
+import { AsignarPuestosDto, CorregirEnRevisionDto, DecidirEnTramiteDto, ReasignarPuestoDto } from '../tramites-cadena/dto';
 import {
   accionesQuePuede,
   anularPendientes,
@@ -239,7 +239,7 @@ export class TramitesModificacionService {
    */
   async candidatos() {
     const { elaboraId, puestos } = await this.cadenas.puestosQuePide(this.dataSource.manager, 'MOD');
-    return { elaboraId, puestos, candidatos: await this.cadenas.candidatos('MOD') };
+    return { elaboraId, puestos, candidatos: await this.cadenas.candidatosConCarga('MOD') };
   }
 
   // ----------------------------------------------------------- consulta --
@@ -853,6 +853,54 @@ export class TramitesModificacionService {
   }
 
   /**
+   * Cambiar a quien ocupa un puesto de la modificación ya asignada (BUG-017
+   * de QA, lote 7). Lo hace quien asigna, en cualquier momento mientras el
+   * trámite siga; exige motivo y queda en el historial. Si el puesto es el
+   * que elabora la minuta, el trámite pasa a ese abogado.
+   */
+  async reasignar(id: string, dto: ReasignarPuestoDto, acceso: HiringAccess) {
+    let nuevo: { id: string; nombre: string } | null = null;
+    let tramiteRadicado = '';
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirTramite(em, id, true);
+      await this.exigirAccion(acceso, 'decidir', 'Reasigna las modificaciones quien tenga «decidir» en Modificaciones');
+      if (ESTADOS_FINALES.includes(tramite.estado)) throw new ConflictException('La modificación ya terminó: no se reasigna');
+      if (tramite.estado === 'RADICADA') throw new ConflictException('La modificación todavía no está asignada: asígnala');
+
+      const { puesto, antes } = await this.cadenas.reasignarPuesto(
+        em,
+        { modificacionId: id },
+        'MOD',
+        dto.puestoId,
+        dto.usuarioId,
+        acceso,
+      );
+      const { elaboraId } = await this.cadenas.puestosQuePide(em, 'MOD');
+      if (puesto.puestoId === elaboraId) {
+        tramite.abogadoId = puesto.usuarioId;
+        tramite.abogadoNombre = puesto.usuarioNombre;
+        await em.save(tramite);
+      }
+      await this.evento(em, tramite.id, 'REASIGNAR', acceso, dto.motivo.trim(), {
+        puesto: puesto.puestoNombre,
+        antes: antes.nombre,
+        ahora: puesto.usuarioNombre,
+      });
+      nuevo = { id: puesto.usuarioId, nombre: puesto.puestoNombre };
+      tramiteRadicado = tramite.radicado;
+    });
+
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    await this.avisarA(
+      [nuevo!.id],
+      'Te reasignaron una modificación',
+      `${tramiteRadicado}: ${acceso.userName} te asignó como ${nuevo!.nombre}. Motivo: ${dto.motivo.trim()}`,
+      tramite,
+    );
+    return this.detalle(id, acceso);
+  }
+
+  /**
    * Aprobar, devolver o negar el escalón pendiente de la ronda en curso.
    *
    * La cadena es la plantilla configurada (157): aprobar pasa al siguiente o
@@ -1345,6 +1393,8 @@ export class TramitesModificacionService {
       recibir: asigna && !tramite.contratoId && tramite.estado === 'RADICADA',
       rechazar: asigna && !tramite.contratoId && tramite.estado === 'RADICADA',
       asignar: asigna && !!tramite.contratoId && tramite.estado === 'RADICADA',
+      // Reasignar un puesto (BUG-017): quien asigna, con el trámite asignado y en curso.
+      reasignar: asigna && ocupantes.length > 0 && tramite.estado !== 'RADICADA' && !ESTADOS_FINALES.includes(tramite.estado),
       decidir: decide ? accionesQuePuede(viva!.escalones, viva!.permiteMismoAprobador, quien) : [],
       ...aQuienDevuelve(decide ? escalon : undefined, viva?.escalones ?? []),
       corregirEnRevision: decide && motivoParaNoCorregirEnTramite(viva!.escalones, quien) === null,

@@ -193,6 +193,7 @@ import {
   ContratoBuscado,
   ContratoModificable,
   ParaAsignarTramite,
+  ReasignacionDePuesto,
   GuardarTipoModificacion,
   ParaRadicarModificacion,
   RadicarModificacion,
@@ -2673,6 +2674,10 @@ export const contratacionService = {
       body: JSON.stringify({ asignaciones }),
     }),
 
+  /** Cambiar a quien ocupa un puesto de la modificación ya asignada (BUG-017). */
+  reasignarModificacion: (id: string, datos: ReasignacionDePuesto) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/reasignar`, { method: 'POST', body: JSON.stringify(datos) }),
+
   /** Sin `devolverA`, devolver va a quien envió; con él, a ese escalón anterior (157). */
   decidirModificacion: (
     id: string,
@@ -2833,6 +2838,10 @@ export const contratacionService = {
       method: 'POST',
       body: JSON.stringify({ asignaciones }),
     }),
+
+  /** Cambiar a quien ocupa un puesto de la liquidación o del cierre (BUG-017). */
+  reasignarLiquidacion: (id: string, datos: ReasignacionDePuesto) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/reasignar`, { method: 'POST', body: JSON.stringify(datos) }),
 
   devolverLiquidacionAlArea: (id: string, observaciones: string) =>
     pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/devolver`, {

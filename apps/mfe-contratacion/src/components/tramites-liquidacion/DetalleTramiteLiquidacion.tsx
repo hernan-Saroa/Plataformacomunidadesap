@@ -10,7 +10,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
 import { DatosContratoPasado } from '../tramites-modificacion/ContratoPasado';
 import { faltantes } from '../shared/InfoAyuda';
-import { AsignarPuestos, AvisoDeDevolucion, CorregirEnRevision, DarPorRecibida, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { AsignarPuestos, AvisoDeDevolucion, CorregirEnRevision, DarPorRecibida, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, ReasignarPuesto, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
 import { DocumentosDelTramite } from '../tramites-cadena/DocumentosDelTramite';
 
@@ -47,6 +47,7 @@ const NOMBRE_ACCION: Record<string, string> = {
   CORREO_SUPERVISOR: 'Correo al supervisor',
   DESISTIR: 'Desistió',
   ADJUNTAR: 'Adjuntó documentos adicionales',
+  REASIGNAR: 'Reasignó un puesto',
   RETIRAR_ADICIONAL: 'Retiró un documento adicional',
 };
 
@@ -253,6 +254,14 @@ export function DetalleTramiteLiquidacion({
           {!t.puestos?.length && t.abogadoNombre ? ` · abogado ${t.abogadoNombre}` : ''}
         </p>
         <PuestosDelTramite puestos={t.puestos} />
+        {a.reasignar && !!t.puestos?.length && (
+          <ReasignarPuesto
+            puestos={t.puestos}
+            cargar={() => contratacionService.candidatosLiquidacion(t.clase)}
+            ocupado={ocupado}
+            onReasignar={(datos) => hacer(() => contratacionService.reasignarLiquidacion(t.id, datos), 'Puesto reasignado')}
+          />
+        )}
         {t.observaciones && <p className="text-[12px] text-slate-700 m-0 whitespace-pre-line">{t.observaciones}</p>}
         {t.motivoCierre && <Aviso tono="error" titulo={t.estadoNombre}>{t.motivoCierre}</Aviso>}
         {t.estado === 'RECIBIDA' && (

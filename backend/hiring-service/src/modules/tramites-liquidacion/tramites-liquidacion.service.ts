@@ -36,7 +36,7 @@ import { Campana } from '../notificaciones/campana';
 import { CampoContratoPasado } from '../../entities/tramite-modificacion.entity';
 import { camposPara, validarDatosPasado } from '../tramites-modificacion/contrato-pasado';
 import { PuestoDeTramite } from '../../entities/tramite-cadena.entity';
-import { AsignarPuestosDto, CorregirEnRevisionDto, DecidirEnTramiteDto } from '../tramites-cadena/dto';
+import { AsignarPuestosDto, CorregirEnRevisionDto, DecidirEnTramiteDto, ReasignarPuestoDto } from '../tramites-cadena/dto';
 import {
   accionesQuePuede,
   anularPendientes,
@@ -413,7 +413,7 @@ export class TramitesLiquidacionService {
   async candidatos(clase: ClaseTramiteLiquidacion) {
     const codigo = TRAMITE_DE_LA_CLASE[clase];
     const { elaboraId, puestos } = await this.cadenas.puestosQuePide(this.dataSource.manager, codigo);
-    return { elaboraId, puestos, candidatos: await this.cadenas.candidatos(codigo) };
+    return { elaboraId, puestos, candidatos: await this.cadenas.candidatosConCarga(codigo) };
   }
 
   // ------------------------------------------------------------ radicar --
@@ -831,6 +831,47 @@ export class TramitesLiquidacionService {
     });
 
     await this.trasAbrir(id, estado);
+    return this.detalle(id, acceso);
+  }
+
+  /**
+   * Cambiar a quien ocupa un puesto de la liquidación o del cierre ya
+   * asignado (BUG-017 de QA, lote 7): vacaciones, incapacidad o reparto de
+   * cargas. Lo hace el asignador líder mientras el trámite siga; exige motivo
+   * y queda en el historial. Si el puesto es el que elabora el acta (o revisa
+   * el cierre), el trámite pasa a ese abogado.
+   */
+  async reasignar(id: string, dto: ReasignarPuestoDto, acceso: HiringAccess) {
+    let nuevo: { id: string; puesto: string } | null = null;
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirTramite(em, id, true);
+      await this.exigirAccion(acceso, 'decidir', tramite.clase, `Reasigna la ${NOMBRE_CLASE[tramite.clase].toLowerCase()} el asignador líder`);
+      if (ESTADOS_FINALES.includes(tramite.estado)) throw new ConflictException('El trámite ya terminó: no se reasigna');
+      if (tramite.estado === 'RADICADA') throw new ConflictException('El trámite todavía no está asignado: asígnalo');
+
+      const codigo = TRAMITE_DE_LA_CLASE[tramite.clase];
+      const { puesto, antes } = await this.cadenas.reasignarPuesto(em, { liquidacionId: id }, codigo, dto.puestoId, dto.usuarioId, acceso);
+      const { elaboraId } = await this.cadenas.puestosQuePide(em, codigo);
+      if (puesto.puestoId === elaboraId) {
+        tramite.abogadoId = puesto.usuarioId;
+        tramite.abogadoNombre = puesto.usuarioNombre;
+        await this.guardar(em, tramite);
+      }
+      await this.evento(em, tramite.id, 'REASIGNAR', acceso, dto.motivo.trim(), {
+        puesto: puesto.puestoNombre,
+        antes: antes.nombre,
+        ahora: puesto.usuarioNombre,
+      });
+      nuevo = { id: puesto.usuarioId, puesto: puesto.puestoNombre };
+    });
+
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    await this.avisarA(
+      [nuevo!.id],
+      `Te reasignaron ${tramite.clase === 'CIERRE' ? 'un cierre' : 'una liquidación'}`,
+      `${tramite.radicado}: ${acceso.userName} te asignó como ${nuevo!.puesto}. Motivo: ${dto.motivo.trim()}`,
+      tramite,
+    );
     return this.detalle(id, acceso);
   }
 
@@ -1419,6 +1460,7 @@ export class TramitesLiquidacionService {
         recibir: asigna && pendiente,
         rechazar: asigna && pendiente,
         asignar: false,
+        reasignar: false,
         devolverAlArea: false,
         ...sinCadena,
         escalonPendiente: null,
@@ -1438,6 +1480,8 @@ export class TramitesLiquidacionService {
       // El cierre de un contrato pasado también se rechaza antes de asignarlo.
       rechazar: !tramite.contratoId && asigna && tramite.estado === 'RADICADA',
       asignar: asigna && tramite.estado === 'RADICADA',
+      // Reasignar un puesto (BUG-017): quien asigna, con el trámite asignado y en curso.
+      reasignar: asigna && ocupantes.length > 0 && tramite.estado !== 'RADICADA' && !ESTADOS_FINALES.includes(tramite.estado),
       devolverAlArea:
         (cierre && asigna && tramite.estado === 'RADICADA') || (cierre && esAbogado && tramite.estado === 'EN_REVISION'),
       decidir: decide ? accionesQuePuede(viva!.escalones, viva!.permiteMismoAprobador, quien) : [],

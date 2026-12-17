@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import { AsignarPuestos, DarPorRecibida, DecidirEscalon, devolucionPendiente, EventoDeTramite, HistorialDelTramite } from './PiezasDeCadena';
+import { AsignarPuestos, DarPorRecibida, DecidirEscalon, devolucionPendiente, EventoDeTramite, HistorialDelTramite, ReasignarPuesto } from './PiezasDeCadena';
 
 /**
  * Las piezas de las cadenas en los trámites (157): los puestos y los destinos
@@ -170,5 +170,54 @@ describe('DarPorRecibida', () => {
     await userEvent.upload(screen.getByLabelText('Evidencias de lo tramitado por fuera'), otrosi);
     await userEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
     expect(onRecibir).toHaveBeenCalledWith('Tramitada por fuera', [otrosi]);
+  });
+});
+
+describe('ReasignarPuesto (BUG-017)', () => {
+  const puestos = [
+    { puestoId: 'p-abogado', puesto: 'Abogado estructurador', usuarioId: 'u-ana', nombre: 'Ana' },
+    { puestoId: 'p-revisor', puesto: 'Abogado revisor', usuarioId: 'u-beto', nombre: 'Beto' },
+  ];
+  const cargar = vi.fn().mockResolvedValue({
+    elaboraId: 'p-abogado',
+    puestos: [],
+    candidatos: [
+      { id: 'u-ana', nombre: 'Ana', carga: 2 },
+      { id: 'u-beto', nombre: 'Beto', carga: 1 },
+      { id: 'u-carla', nombre: 'Carla', carga: 0 },
+      { id: 'u-dario', nombre: 'Darío', carga: 3 },
+    ],
+  });
+
+  it('ofrece a quien no ocupa ya un puesto, con su carga, y exige motivo', async () => {
+    const onReasignar = vi.fn().mockResolvedValue(true);
+    render(<ReasignarPuesto puestos={puestos} cargar={cargar} onReasignar={onReasignar} ocupado={false} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Reasignar' }));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Carla · sin trámites en curso' })).toBeInTheDocument());
+    expect(screen.getByRole('option', { name: 'Darío · 3 en curso' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /^Ana/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /^Beto/ })).not.toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByLabelText(/Pasa a/), 'u-dario');
+    expect(screen.getByRole('button', { name: 'Reasignar' })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/Motivo/), 'Vacaciones de Ana');
+    await userEvent.click(screen.getByRole('button', { name: 'Reasignar' }));
+    expect(onReasignar).toHaveBeenCalledWith({ puestoId: 'p-abogado', usuarioId: 'u-dario', motivo: 'Vacaciones de Ana' });
+  });
+
+  it('el historial dice quién tenía el puesto y quién lo tiene ahora', () => {
+    const eventos: EventoDeTramite[] = [
+      {
+        id: 'e1',
+        accion: 'REASIGNAR',
+        observaciones: 'Vacaciones de Ana',
+        detalle: { puesto: 'Abogado estructurador', antes: 'Ana', ahora: 'Darío' },
+        por: 'lider',
+        at: '2026-12-17T10:00:00Z',
+      },
+    ];
+    render(<HistorialDelTramite eventos={eventos} nombres={{ REASIGNAR: 'Reasignó un puesto' }} documentos={[]} onVer={() => undefined} />);
+    expect(screen.getByText(/Abogado estructurador: Ana →/)).toBeInTheDocument();
+    expect(screen.getByText('Vacaciones de Ana')).toBeInTheDocument();
   });
 });

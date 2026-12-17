@@ -31,7 +31,7 @@ import {
   RecibirLiquidacionPasadoDto,
   ReenviarLiquidacionDto,
 } from './dto/tramites-liquidacion.dto';
-import { AsignarPuestosDto, DecidirEnTramiteDto } from '../tramites-cadena/dto';
+import { AsignarPuestosDto, DecidirEnTramiteDto, ReasignarPuestoDto } from '../tramites-cadena/dto';
 import { ArchivoSubido, TramitesLiquidacionService } from './tramites-liquidacion.service';
 
 const CARGA = opcionesDeCarga(MIME_DOCUMENTOS, 'Los documentos se cargan en PDF, Word o Excel');
@@ -254,6 +254,15 @@ export class TramitesLiquidacionController {
   @ApiOperation({ summary: 'El asignador líder ocupa los puestos del trámite; en la liquidación abre la revisión' })
   asignar(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AsignarPuestosDto, @Req() req: any) {
     return this.service.asignar(id, dto, getHiringAccess(req));
+  }
+
+  @Post('tramites-liquidacion/:id/reasignar')
+  @ApiOperation({
+    summary: 'Cambiar a quien ocupa un puesto de la liquidación o del cierre (BUG-017)',
+    description: 'Con el trámite asignado y en curso; exige motivo y queda en el historial.',
+  })
+  reasignar(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ReasignarPuestoDto, @Req() req: any) {
+    return this.service.reasignar(id, dto, getHiringAccess(req));
   }
 
   @Post('tramites-liquidacion/:id/devolver')
