@@ -95,6 +95,12 @@ export interface ArchivoSubido {
  *
  * Los dos pueden terminar DESISTIDA, antes de la firma.
  */
+/**
+ * El campo del multipart de radicar que lleva los documentos adicionales
+ * (BUG-018 de QA, lote 7): el mismo que en la modificación.
+ */
+export const CAMPO_ADICIONAL_LIQUIDACION = 'adicional';
+
 @Injectable()
 export class TramitesLiquidacionService {
   private readonly logger = new Logger(TramitesLiquidacionService.name);
@@ -366,7 +372,11 @@ export class TramitesLiquidacionService {
           documento: cargado ? this.verDocumento(cargado) : null,
         };
       }),
-      documentos: documentos.map((d) => this.verDocumento(d)),
+      // Un adicional (BUG-018) lo retira quien lo cargó: se dice aquí para no ofrecérselo a otros.
+      documentos: documentos.map((d) => ({
+        ...this.verDocumento(d),
+        ...(d.clase === 'OTRO' ? { retirable: d.subidoPor === acceso.userName || esSuperAdmin(acceso) } : {}),
+      })),
       rondas: rondas.map((r) => ({
         id: r.id,
         fase: r.fase,
@@ -408,7 +418,16 @@ export class TramitesLiquidacionService {
 
   // ------------------------------------------------------------ radicar --
 
-  async radicar(procesoId: string, observaciones: string | null, archivos: ArchivoSubido[], acceso: HiringAccess) {
+  async radicar(
+    procesoId: string,
+    observaciones: string | null,
+    todos: ArchivoSubido[],
+    acceso: HiringAccess,
+    descripcionAdicionales: string | null = null,
+  ) {
+    // Los adicionales (BUG-018) no responden a ningún requisito ni cuentan para radicar.
+    const adicionales = todos.filter((a) => a.fieldname === CAMPO_ADICIONAL_LIQUIDACION);
+    const archivos = todos.filter((a) => a.fieldname !== CAMPO_ADICIONAL_LIQUIDACION);
     const id = await this.dataSource.transaction(async (em) => {
       const proceso = await em.getRepository(Proceso).findOne({ where: { id: procesoId } });
       if (!proceso) throw new NotFoundException('El proceso no existe o fue eliminado');
@@ -454,6 +473,7 @@ export class TramitesLiquidacionService {
         const requisito = requisitos.find((r) => r.id === archivo.fieldname)!;
         await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
       }
+      await this.guardarAdicionales(em, tramite.id, adicionales, acceso, descripcionAdicionales);
 
       // Un PSPAG no se liquida: la 10.2 queda dicha como «no aplica» para que
       // la etapa siga sin esperarla.
@@ -542,7 +562,9 @@ export class TramitesLiquidacionService {
    * completo —asignar, devolver, cerrar en SECOP II—, porque no toca nada del
    * contrato en la plataforma; también se puede rechazar antes de asignarlo.
    */
-  async radicarPasado(dto: RadicarLiquidacionPasadoDto, archivos: ArchivoSubido[], acceso: HiringAccess) {
+  async radicarPasado(dto: RadicarLiquidacionPasadoDto, todos: ArchivoSubido[], acceso: HiringAccess) {
+    const adicionales = todos.filter((a) => a.fieldname === CAMPO_ADICIONAL_LIQUIDACION);
+    const archivos = todos.filter((a) => a.fieldname !== CAMPO_ADICIONAL_LIQUIDACION);
     const clase = dto.clase;
     if (!esSuperAdmin(acceso) && !(await this.puede(acceso, 'editar', clase))) {
       throw new ForbiddenException(`Radica la ${NOMBRE_CLASE[clase].toLowerCase()} de un contrato pasado el área radicadora`);
@@ -607,6 +629,7 @@ export class TramitesLiquidacionService {
         const requisito = requisitos.find((r) => r.id === archivo.fieldname)!;
         await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
       }
+      await this.guardarAdicionales(em, tramite.id, adicionales, acceso, dto.descripcionAdicionales ?? null);
       await this.evento(em, tramite.id, 'RADICAR', acceso, tramite.observaciones, { clase, contratoPasado: true });
       return tramite.id;
     });
@@ -709,6 +732,61 @@ export class TramitesLiquidacionService {
       await this.evento(em, tramite.id, 'CORREGIR_DOCUMENTO', acceso, null, { documento: requisito.nombre });
     });
     return this.detalle(id, acceso);
+  }
+
+  // ---------------------------------------------- documentos adicionales --
+
+  /**
+   * Documentos adicionales (BUG-018 de QA, lote 7): lo que ninguna fila pide
+   * —un concepto, un soporte de pago—, como en la modificación (MEJ-006). No
+   * cuentan para radicar ni para reenviar. Los adjunta quien participa en el
+   * trámite mientras no haya terminado.
+   */
+  async adjuntar(id: string, archivos: ArchivoSubido[], acceso: HiringAccess, descripcion: string | null = null) {
+    if (!archivos.length) throw new BadRequestException('Elige al menos un documento');
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirTramite(em, id, true);
+      await this.exigirParticipa(em, tramite, acceso);
+      const guardados = await this.guardarAdicionales(em, tramite.id, archivos, acceso, descripcion);
+      await this.evento(em, tramite.id, 'ADJUNTAR', acceso, null, { documentos: guardados.map((d) => d.nombre) });
+    });
+    return this.detalle(id, acceso);
+  }
+
+  /** Retirar un adicional: solo quien lo cargó, mientras el trámite siga. Se conserva, no vigente. */
+  async retirarAdicional(id: string, documentoId: string, acceso: HiringAccess) {
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirTramite(em, id, true);
+      await this.exigirParticipa(em, tramite, acceso);
+      const repo = em.getRepository(DocumentoTramiteLiquidacion);
+      const documento = await repo.findOne({ where: { id: documentoId, tramiteId: id, clase: 'OTRO', vigente: true } });
+      if (!documento) throw new NotFoundException('Ese documento adicional no está en el trámite');
+      if (documento.subidoPor !== acceso.userName && !esSuperAdmin(acceso)) {
+        throw new ForbiddenException('Un documento adicional lo retira quien lo cargó');
+      }
+      documento.vigente = false;
+      await repo.save(documento);
+      await this.evento(em, tramite.id, 'RETIRAR_ADICIONAL', acceso, null, { documento: documento.nombre });
+    });
+    return this.detalle(id, acceso);
+  }
+
+  /** Quien participa: el área, el líder, quien elabora o un ocupante de los puestos, con el trámite en curso. */
+  private async participa(em: EntityManager, tramite: TramiteLiquidacion, acceso: HiringAccess) {
+    if (ESTADOS_FINALES.includes(tramite.estado)) return false;
+    if (esSuperAdmin(acceso) || [tramite.abogadoId, tramite.liderId].includes(acceso.userId)) return true;
+    if (await this.esArea(tramite, acceso)) return true;
+    const ocupantes = await this.cadenas.ocupantes(em, { liquidacionId: tramite.id });
+    return ocupantes.some((o) => o.usuarioId === acceso.userId);
+  }
+
+  private async exigirParticipa(em: EntityManager, tramite: TramiteLiquidacion, acceso: HiringAccess) {
+    if (ESTADOS_FINALES.includes(tramite.estado)) {
+      throw new ConflictException('El trámite ya terminó: no se le adjuntan documentos');
+    }
+    if (!(await this.participa(em, tramite, acceso))) {
+      throw new ForbiddenException('Adjuntan documentos quienes participan en el trámite');
+    }
   }
 
   // ------------------------------------------------------- la asignación --
@@ -1351,6 +1429,7 @@ export class TramitesLiquidacionService {
         publicar: false,
         cerrarEnSecop: false,
         desistir: esArea && pendiente,
+        adjuntar: await this.participa(this.dataSource.manager, tramite, acceso),
       };
     }
 
@@ -1372,6 +1451,7 @@ export class TramitesLiquidacionService {
       publicar: esAbogado && tramite.estado === 'PERFECCIONADA',
       cerrarEnSecop: cierre && esAbogado && tramite.estado === 'EN_REVISION',
       desistir: esArea && SE_PUEDE_DESISTIR.includes(tramite.estado),
+      adjuntar: await this.participa(this.dataSource.manager, tramite, acceso),
     };
   }
 
@@ -1698,6 +1778,39 @@ export class TramitesLiquidacionService {
             clase: 'SOPORTE',
             requisitoId: null,
             nombre: archivo.originalname,
+            archivoUrl: `hiring/files/${archivo.filename}`,
+            archivoNombreOriginal: archivo.originalname,
+            archivoMimeType: archivo.mimetype,
+            archivoTamano: archivo.size,
+            hashSha256: archivo.hash,
+            version: 1,
+            vigente: true,
+            subidoPor: acceso.userName,
+          }),
+        ),
+      );
+    }
+    return guardados;
+  }
+
+  /** Los adicionales (BUG-018): la descripción es su nombre en el trámite; sin ella, el del archivo. */
+  private async guardarAdicionales(
+    em: EntityManager,
+    tramiteId: string,
+    archivos: ArchivoSubido[],
+    acceso: HiringAccess,
+    descripcion: string | null = null,
+  ) {
+    const repo = em.getRepository(DocumentoTramiteLiquidacion);
+    const guardados: DocumentoTramiteLiquidacion[] = [];
+    for (const archivo of archivos) {
+      guardados.push(
+        await repo.save(
+          repo.create({
+            tramiteId,
+            clase: 'OTRO',
+            requisitoId: null,
+            nombre: descripcion?.trim() || archivo.originalname,
             archivoUrl: `hiring/files/${archivo.filename}`,
             archivoNombreOriginal: archivo.originalname,
             archivoMimeType: archivo.mimetype,

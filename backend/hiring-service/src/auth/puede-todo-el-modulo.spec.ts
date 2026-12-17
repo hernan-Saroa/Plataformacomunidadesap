@@ -95,6 +95,8 @@ const SIN_DECORADOR: Record<string, string> = {
   'TramitesLiquidacionController.candidatos': 'catálogo de quiénes pueden ocupar los puestos del trámite',
   'TramitesLiquidacionController.detalle': 'ver LIQ/CIE o una persona del trámite',
   'TramitesLiquidacionController.subirDocumento': 'el área que radicó',
+  'TramitesLiquidacionController.adjuntar': 'quien participa en el trámite: el área, el líder o un ocupante de sus puestos',
+  'TramitesLiquidacionController.retirarAdicional': 'solo quien lo cargó',
   'TramitesLiquidacionController.recibirPasado': 'decidir en la clase del trámite',
   'TramitesLiquidacionController.rechazarPasado': 'decidir en la clase del trámite',
   'TramitesLiquidacionController.asignar': 'decidir en la clase del trámite (el asignador líder)',

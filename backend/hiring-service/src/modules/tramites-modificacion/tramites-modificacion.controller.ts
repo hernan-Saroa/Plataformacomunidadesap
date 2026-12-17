@@ -182,8 +182,15 @@ export class TramitesModificacionController {
   @UseInterceptors(AnyFilesInterceptor(CARGA))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Adjuntar documentos adicionales, los que ninguna fila pide (MEJ-006)' })
-  adjuntar(@Param('id', ParseUUIDPipe) id: string, @UploadedFiles() files: any[] = [], @Req() req: any) {
-    return conArchivos(files ?? [], (archivos) => this.service.adjuntar(id, archivos, getHiringAccess(req)));
+  adjuntar(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body('descripcion') descripcion: string | undefined,
+    @UploadedFiles() files: any[] = [],
+    @Req() req: any,
+  ) {
+    return conArchivos(files ?? [], (archivos) =>
+      this.service.adjuntar(id, archivos, getHiringAccess(req), descripcion?.trim().slice(0, 200) || null),
+    );
   }
 
   @Delete(':id/adicionales/:documentoId')

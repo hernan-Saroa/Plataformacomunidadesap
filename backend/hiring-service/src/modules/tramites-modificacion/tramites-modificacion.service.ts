@@ -526,7 +526,7 @@ export class TramitesModificacionService {
         const requisito = requisitos.find((r) => r.id === archivo.fieldname)!;
         await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
       }
-      await this.guardarAdicionales(em, tramite.id, adicionales, acceso);
+      await this.guardarAdicionales(em, tramite.id, adicionales, acceso, dto.descripcionAdicionales ?? null);
 
       await this.evento(em, tramite.id, 'RADICAR', acceso, null, {
         vinculada: !!contrato,
@@ -666,12 +666,12 @@ export class TramitesModificacionService {
    * documentos» en las actividades. No cuentan para radicar ni para reenviar.
    * Los adjunta quien participa en el trámite mientras no haya terminado.
    */
-  async adjuntar(id: string, archivos: ArchivoSubido[], acceso: HiringAccess) {
+  async adjuntar(id: string, archivos: ArchivoSubido[], acceso: HiringAccess, descripcion: string | null = null) {
     if (!archivos.length) throw new BadRequestException('Elige al menos un documento');
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       await this.exigirParticipa(em, tramite, acceso);
-      const guardados = await this.guardarAdicionales(em, tramite.id, archivos, acceso);
+      const guardados = await this.guardarAdicionales(em, tramite.id, archivos, acceso, descripcion);
       await this.evento(em, tramite.id, 'ADJUNTAR', acceso, null, { documentos: guardados.map((d) => d.nombre) });
     });
     return this.detalle(id, acceso);
@@ -713,7 +713,18 @@ export class TramitesModificacionService {
     }
   }
 
-  private async guardarAdicionales(em: EntityManager, tramiteId: string, archivos: ArchivoSubido[], acceso: HiringAccess) {
+  /**
+   * La descripción (BUG-018 de QA, lote 7) es el nombre del adicional en el
+   * trámite —«Concepto financiero»—; sin ella, el del archivo. El archivo
+   * conserva su nombre original para descargarlo.
+   */
+  private async guardarAdicionales(
+    em: EntityManager,
+    tramiteId: string,
+    archivos: ArchivoSubido[],
+    acceso: HiringAccess,
+    descripcion: string | null = null,
+  ) {
     const repo = em.getRepository(DocumentoTramiteModificacion);
     const guardados: DocumentoTramiteModificacion[] = [];
     for (const archivo of archivos) {
@@ -723,7 +734,7 @@ export class TramitesModificacionService {
             tramiteId,
             clase: 'OTRO',
             requisitoId: null,
-            nombre: archivo.originalname,
+            nombre: descripcion?.trim() || archivo.originalname,
             archivoUrl: `hiring/files/${archivo.filename}`,
             archivoNombreOriginal: archivo.originalname,
             archivoMimeType: archivo.mimetype,

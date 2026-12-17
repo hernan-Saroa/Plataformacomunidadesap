@@ -46,6 +46,8 @@ const NOMBRE_ACCION: Record<string, string> = {
   CERRAR_EN_SECOP: 'Cerró el contrato en SECOP',
   CORREO_SUPERVISOR: 'Correo al supervisor',
   DESISTIR: 'Desistió',
+  ADJUNTAR: 'Adjuntó documentos adicionales',
+  RETIRAR_ADICIONAL: 'Retiró un documento adicional',
 };
 
 /** Lo que produce el trámite, con el nombre que se lee en Documentos. */
@@ -112,8 +114,10 @@ export function DetalleTramiteLiquidacion({
       setPazYSalvoArchivo(null);
       onCambio?.(nuevo);
       toast.success(exito);
+      return true;
     } catch (err: any) {
       toast.error(err.message);
+      return false;
     } finally {
       setOcupado(false);
     }
@@ -458,6 +462,16 @@ export function DetalleTramiteLiquidacion({
           puedeCargar={!!a.corregirDocumentos && !ocupado}
           onSubir={(requisitoId, f) => hacer(() => contratacionService.subirDocumentoLiquidacion(t.id, requisitoId, f), 'Documento cargado')}
           onVer={(d) => verODescargar(d, setVisto)}
+          adicionales={{
+            puede: !!a.adjuntar,
+            onAdjuntar: (archivos, descripcion) =>
+              hacer(
+                () => contratacionService.adjuntarAdicionalesLiquidacion(t.id, archivos, descripcion),
+                archivos.length === 1 ? 'Documento adjuntado' : `${archivos.length} documentos adjuntados`,
+              ),
+            onRetirar: (documentoId) =>
+              hacer(() => contratacionService.retirarAdicionalLiquidacion(t.id, documentoId), 'Documento retirado'),
+          }}
         />
       </Tarjeta>
 

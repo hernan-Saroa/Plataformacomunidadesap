@@ -28,7 +28,14 @@ import { DocumentoProceso } from '../../entities/documento-proceso.entity';
 import { DocumentoRequerido } from '../../entities/documento-requerido.entity';
 import { CategoriaDocumento, carpetaDeCategoria } from '../../entities/categoria-documento.entity';
 import { Cdp } from '../../entities/cdp.entity';
-import { CargaDelDocumento, CdpsDelPaquete, carpetaDelDocumento, entradasDelPaquete, nombreSeguro } from './paquete-expediente';
+import {
+  CargaDelDocumento,
+  CdpsDelPaquete,
+  carpetaDelDocumento,
+  DocumentoDeTramiteParaPaquete,
+  entradasDelPaquete,
+  nombreSeguro,
+} from './paquete-expediente';
 import { Trazabilidad, AccionTraza } from '../../entities/trazabilidad.entity';
 import { DecisionRevision, Revision } from '../../entities/revision.entity';
 import { Modalidad } from '../../entities/modalidad.entity';
@@ -1683,6 +1690,7 @@ export class EstudioPrevioService implements OnModuleInit {
       new Map(actividades.map((a) => [a.numeral, a.nombre])),
       numeral,
       await this.cdpsDelPaquete(procesoId, [...categorias.values()]),
+      numeral ? [] : await this.documentosDeTramitesDelPaquete(procesoId),
     );
     if (!entradas.length) {
       throw new NotFoundException(
@@ -1694,6 +1702,29 @@ export class EstudioPrevioService implements OnModuleInit {
       `Expediente ${expediente.numeroExpediente ?? proceso.radicado ?? procesoId}${numeral ? ` - ${numeral}` : ''}.zip`,
     );
     return { nombre, entradas };
+  }
+
+  /**
+   * Los documentos vigentes de las modificaciones, la liquidación o el cierre
+   * del proceso (BUG-018): el expediente del proceso no los guarda —cada
+   * trámite tiene los suyos—, pero la descarga completa sí los lleva.
+   */
+  private async documentosDeTramitesDelPaquete(procesoId: string): Promise<DocumentoDeTramiteParaPaquete[]> {
+    return this.dataSource.query(
+      `SELECT t.radicado, 'Modificación' AS tramite, d.nombre,
+              d.archivo_nombre_original AS "archivoNombreOriginal", d.archivo_url AS "archivoUrl"
+         FROM hiring.documentos_tramite_modificacion d
+         JOIN hiring.tramites_modificacion t ON t.id = d.tramite_id
+        WHERE t.proceso_id = $1 AND d.vigente AND d.archivo_url IS NOT NULL
+       UNION ALL
+       SELECT t.radicado, CASE t.clase WHEN 'CIERRE' THEN 'Cierre' ELSE 'Liquidación' END, d.nombre,
+              d.archivo_nombre_original, d.archivo_url
+         FROM hiring.documentos_tramite_liquidacion d
+         JOIN hiring.tramites_liquidacion t ON t.id = d.tramite_id
+        WHERE t.proceso_id = $1 AND d.vigente AND d.archivo_url IS NOT NULL
+        ORDER BY 1, 3`,
+      [procesoId],
+    );
   }
 
   /**

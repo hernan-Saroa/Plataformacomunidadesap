@@ -116,8 +116,10 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
       setT(await accion());
       setArchivo(null);
       toast.success(exito);
+      return true;
     } catch (err: any) {
       toast.error(err.message);
+      return false;
     } finally {
       setOcupado(false);
     }
@@ -420,9 +422,9 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
           onVer={(d) => verODescargar(d, setVisto)}
           adicionales={{
             puede: !!a.adjuntar,
-            onAdjuntar: (archivos) =>
+            onAdjuntar: (archivos, descripcion) =>
               hacer(
-                () => contratacionService.adjuntarAdicionalesModificacion(t.id, archivos),
+                () => contratacionService.adjuntarAdicionalesModificacion(t.id, archivos, descripcion),
                 archivos.length === 1 ? 'Documento adjuntado' : `${archivos.length} documentos adjuntados`,
               ),
             onRetirar: (documentoId) => hacer(() => contratacionService.retirarAdicionalModificacion(t.id, documentoId), 'Documento retirado'),

@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -94,16 +95,24 @@ export class TramitesLiquidacionController {
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
     summary: 'Radicar la liquidación o el cierre',
-    description: 'Cada documento va en un campo cuyo nombre es el id del requisito; `observaciones` es opcional. Abre la etapa 10.',
+    description:
+      'Cada documento va en un campo cuyo nombre es el id del requisito; los adicionales en `adicional`, con `descripcionAdicionales` opcional; `observaciones` es opcional. Abre la etapa 10.',
   })
   radicar(
     @Param('procesoId', ParseUUIDPipe) procesoId: string,
     @Body('observaciones') observaciones: string | undefined,
+    @Body('descripcionAdicionales') descripcionAdicionales: string | undefined,
     @UploadedFiles() files: any[] = [],
     @Req() req: any,
   ) {
     return conArchivos(files, (archivos) =>
-      this.service.radicar(procesoId, observaciones?.trim() || null, archivos, getHiringAccess(req)),
+      this.service.radicar(
+        procesoId,
+        observaciones?.trim() || null,
+        archivos,
+        getHiringAccess(req),
+        descripcionAdicionales?.trim().slice(0, 200) || null,
+      ),
     );
   }
 
@@ -189,6 +198,34 @@ export class TramitesLiquidacionController {
   ) {
     exigirArchivo(file, 'el documento');
     return conArchivos([file], ([archivo]) => this.service.subirDocumento(id, requisitoId, archivo, getHiringAccess(req)));
+  }
+
+  @Post('tramites-liquidacion/:id/adicionales')
+  @UseInterceptors(AnyFilesInterceptor(CARGA))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Adjuntar documentos adicionales, los que ninguna fila pide (BUG-018)',
+    description: 'Los archivos en cualquier campo; `descripcion`, opcional, es su nombre en el trámite.',
+  })
+  adjuntar(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body('descripcion') descripcion: string | undefined,
+    @UploadedFiles() files: any[] = [],
+    @Req() req: any,
+  ) {
+    return conArchivos(files ?? [], (archivos) =>
+      this.service.adjuntar(id, archivos, getHiringAccess(req), descripcion?.trim().slice(0, 200) || null),
+    );
+  }
+
+  @Delete('tramites-liquidacion/:id/adicionales/:documentoId')
+  @ApiOperation({ summary: 'Retirar un documento adicional; solo quien lo cargó' })
+  retirarAdicional(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('documentoId', ParseUUIDPipe) documentoId: string,
+    @Req() req: any,
+  ) {
+    return this.service.retirarAdicional(id, documentoId, getHiringAccess(req));
   }
 
   @Post('tramites-liquidacion/:id/recibir')

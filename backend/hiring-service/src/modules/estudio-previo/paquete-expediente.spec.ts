@@ -107,6 +107,27 @@ describe('entradasDelPaquete', () => {
     });
   });
 
+  describe('los trámites del proceso (BUG-018)', () => {
+    const adicional = {
+      radicado: 'LIQ-2026-0003',
+      tramite: 'Liquidación',
+      nombre: 'Concepto financiero',
+      archivoNombreOriginal: 'concepto.pdf',
+      archivoUrl: 'hiring/files/t1.pdf',
+    };
+
+    it('cada trámite va en su carpeta, con la descripción delante del nombre del archivo', () => {
+      const entradas = entradasDelPaquete([], new Map(), new Map(), actividades, null, undefined, [adicional]);
+      expect(entradas).toEqual([
+        { ruta: 'Trámites/LIQ-2026-0003 - Liquidación/Concepto financiero - concepto.pdf', enDisco: 't1.pdf' },
+      ]);
+    });
+
+    it('la descarga de una actividad no los lleva', () => {
+      expect(entradasDelPaquete([], new Map(), new Map(), actividades, '3.1', undefined, [adicional])).toEqual([]);
+    });
+  });
+
   it('el nombre no lleva caracteres que rompan la descompresión', () => {
     expect(nombreSeguro('a/b:c*?"<>|.pdf')).toBe('a_b_c______.pdf');
   });

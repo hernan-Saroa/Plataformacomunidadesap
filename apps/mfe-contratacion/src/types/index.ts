@@ -5272,6 +5272,8 @@ export interface RadicarModificacion {
   /** Contrato anterior a la plataforma (156). */
   contratoPasado?: boolean;
   datosContrato?: Record<string, string | number>;
+  /** Qué son los documentos adicionales (BUG-018): su nombre en el trámite. */
+  descripcionAdicionales?: string;
 }
 
 // ------------------------------------- trámite de liquidación y cierre (151) --
@@ -5397,6 +5399,8 @@ export interface TramiteLiquidacionDetalle extends TramiteLiquidacionResumen {
     publicar: boolean;
     cerrarEnSecop: boolean;
     desistir: boolean;
+    /** Adjuntar documentos adicionales (BUG-018): quien participa, con el trámite en curso. */
+    adjuntar?: boolean;
   };
 }
 

@@ -34,6 +34,19 @@ export interface EntradaDelPaquete {
 }
 
 export const SIN_CATEGORIA = 'Sin categoría';
+export const CARPETA_TRAMITES = 'Trámites';
+
+/** Un documento vigente de una modificación, liquidación o cierre del proceso (BUG-018). */
+export interface DocumentoDeTramiteParaPaquete {
+  /** «MOD-2026-0004». */
+  radicado: string;
+  /** «Modificación», «Liquidación», «Cierre». */
+  tramite: string;
+  /** El requisito que cubre o la descripción del adicional. */
+  nombre: string;
+  archivoNombreOriginal: string | null;
+  archivoUrl: string;
+}
 
 /** Lo que Windows y los descompresores no aceptan en un nombre. */
 export function nombreSeguro(nombre: string): string {
@@ -107,6 +120,10 @@ export function carpetaDelDocumento(
  * - Carpeta: la de `carpetaDelDocumento`.
  * - Nombre: el original, precedido del numeral para que se sepa de qué
  *   actividad es; si se repite en la carpeta, «(2)», «(3)»…
+ * - `tramites`: lo que no es del expediente del proceso pero se descarga
+ *   con él —los documentos vigentes de sus modificaciones, liquidación o
+ *   cierre (BUG-018)—, cada trámite en su carpeta. Solo en la descarga
+ *   completa: la de una actividad no los lleva.
  */
 export function entradasDelPaquete(
   documentos: DocumentoParaPaquete[],
@@ -115,6 +132,7 @@ export function entradasDelPaquete(
   nombreActividad: Map<string, string>,
   numeral?: string | null,
   cdps: CdpsDelPaquete = SIN_CDPS,
+  tramites: DocumentoDeTramiteParaPaquete[] = [],
 ): EntradaDelPaquete[] {
   const entradas: EntradaDelPaquete[] = [];
   const usadas = new Set<string>();
@@ -139,6 +157,20 @@ export function entradasDelPaquete(
     const original = d.archivoNombreOriginal || d.nombre;
     const extension = extname(original) ? '' : extname(enDisco);
     agregar(destino.carpeta, nombreSeguro(`${d.numeral ? `${d.numeral} - ` : ''}${original}${extension}`), enDisco);
+  }
+
+  if (!numeral) {
+    for (const t of tramites) {
+      const enDisco = t.archivoUrl.split('/').pop()!;
+      const original = t.archivoNombreOriginal || t.nombre;
+      const extension = extname(original) ? '' : extname(enDisco);
+      const nombre = t.nombre && t.nombre !== original ? `${t.nombre} - ${original}` : original;
+      agregar(
+        `${CARPETA_TRAMITES}/${nombreSeguro(`${t.radicado} - ${t.tramite}`)}`,
+        nombreSeguro(`${nombre}${extension}`),
+        enDisco,
+      );
+    }
   }
 
   return entradas.sort((a, b) => a.ruta.localeCompare(b.ruta, 'es', { numeric: true }));
