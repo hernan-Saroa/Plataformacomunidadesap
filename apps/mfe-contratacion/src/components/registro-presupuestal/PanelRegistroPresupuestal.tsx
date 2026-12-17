@@ -17,6 +17,8 @@ import {
 import { fechaLarga, hoyEnBogota } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { faltantes } from '../shared/InfoAyuda';
+import { ListaDeDocumentos } from '../shared/ListaDeDocumentos';
+import { CorreosDelRp } from './CorreosDelRp';
 
 interface Props {
   procesoId: string;
@@ -62,6 +64,8 @@ export function PanelRegistroPresupuestal({ procesoId, onCambio }: Props) {
     fechaExpedicion: hoyEnBogota(),
   });
   const [soporte, setSoporte] = useState<File | null>(null);
+  /** Los adjuntos nuevos de la solicitud quedan en la lista de la 8.3: se relee tras enviar. */
+  const [tokenLista, setTokenLista] = useState(0);
 
   const leer = () =>
     contratacionService
@@ -188,6 +192,20 @@ export function PanelRegistroPresupuestal({ procesoId, onCambio }: Props) {
         </Aviso>
       ) : null}
 
+      {/* Antes de cargarlo, se pide: el correo a Presupuesto y, en la Directa
+          de persona natural, el aviso de inicio al publicador (lote QA #8). */}
+      {estado.correos ? (
+        <CorreosDelRp
+          procesoId={procesoId}
+          correos={estado.correos}
+          onEnviado={(nuevo) => {
+            setEstado(nuevo);
+            setTokenLista((t) => t + 1);
+            onCambio?.();
+          }}
+        />
+      ) : null}
+
       {estado.puedeCargar ? (
         <div className="rounded-lg border border-gray-200 bg-white px-3.5 py-3 space-y-3">
           <p className="text-[12.5px] font-bold text-slate-800 m-0">Cargar el RP expedido</p>
@@ -264,6 +282,17 @@ export function PanelRegistroPresupuestal({ procesoId, onCambio }: Props) {
           </Boton>
         </div>
       ) : null}
+
+      {/* Los soportes complementarios del RP, en su propia sección (lote QA #8,
+          MEJ-021): quedan en el expediente con la 8.3. */}
+      <ListaDeDocumentos
+        procesoId={procesoId}
+        numeral={NUMERAL}
+        recargarToken={tokenLista}
+        onCambio={onCambio}
+        titulo="Documentos adicionales del RP"
+        ayuda="Soportes complementarios del registro presupuestal. Quedan en el expediente con la 8.3; los que se adjuntan al correo a Presupuesto también aparecen aquí."
+      />
       {firma.modal}
     </Marco>
   );

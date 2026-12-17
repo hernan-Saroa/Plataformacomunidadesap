@@ -2688,6 +2688,58 @@ export interface EstadoRegistroPresupuestal {
   expedido: boolean;
   /** Avisa si el RP no alcanza a cubrir el valor del contrato. */
   advertencia: string | null;
+  /** Los correos de la 8.3 (lote QA #8): solicitud a Presupuesto y aviso de inicio. */
+  correos?: CorreosDelRp;
+  /** Lo que acaba de salir, tras enviar uno. */
+  envio?: ResultadoEnvioRp;
+}
+
+/** Lo que la 8.3 propone en cada correo y lo que ya se envió (lote QA #8, EFDS-1163). */
+export interface CorreosDelRp {
+  puedeSolicitar: boolean;
+  /** El buzón de Presupuesto de Configuración, si está. */
+  presupuesto: string | null;
+  mensajeSugerido: string;
+  /** Solo en Contratación Directa – Persona Natural. */
+  avisoInicio: boolean;
+  puedeAvisar: boolean;
+  publicador: string | null;
+  /** El del acto de la 7.3, si lo trae. */
+  contratista: string | null;
+  envios: EnvioDelRp[];
+}
+
+export interface EnvioDelRp {
+  tipo: 'PRESUPUESTO' | 'PUBLICADOR';
+  fecha: string;
+  usuario: string | null;
+  para: string[];
+  noSalio: string[];
+  documentos: string[];
+  quedanFuera: string[];
+  fechaInicio: string | null;
+}
+
+export interface ResultadoEnvioRp {
+  enviado: boolean;
+  para: string[];
+  noSalio: string[];
+  adjuntos: string[];
+  quedanFuera: string[];
+}
+
+export interface SolicitudRpPorCorreo {
+  para: string;
+  mensaje: string;
+  documentoIds: string[];
+}
+
+export interface AvisoInicioContrato {
+  publicador: string;
+  contratista?: string;
+  otros?: string;
+  fechaInicio: string;
+  mensaje?: string;
 }
 
 export interface DatosSolicitudRp {

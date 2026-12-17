@@ -125,6 +125,8 @@ import {
   UmbralesComite,
   EstudioPrevio,
   TipoPersonaDirecta,
+  SolicitudRpPorCorreo,
+  AvisoInicioContrato,
   Expediente,
   SimulacionFormulario,
   Cobertura,
@@ -1055,6 +1057,29 @@ export const contratacionService = {
       { method: 'POST', body: cuerpo },
     );
   },
+
+  /**
+   * Envía la solicitud del RP a Presupuesto por correo (lote QA #8, MEJ-021).
+   * Los `adjuntos` nuevos quedan en el expediente como documentos de la 8.3.
+   */
+  solicitarRpPorCorreo: (procesoId: string, datos: SolicitudRpPorCorreo, adjuntos: File[]) => {
+    const cuerpo = new FormData();
+    cuerpo.append('para', datos.para);
+    cuerpo.append('mensaje', datos.mensaje);
+    cuerpo.append('documentoIds', JSON.stringify(datos.documentoIds));
+    adjuntos.forEach((a) => cuerpo.append('adjuntos', a));
+    return pedir<EstadoRegistroPresupuestal>(
+      `/procesos/${procesoId}/registro-presupuestal/solicitud-por-correo`,
+      { method: 'POST', body: cuerpo },
+    );
+  },
+
+  /** Avisa al publicador y al contratista la fecha de inicio (lote QA #8, MEJ-022). */
+  avisarInicioContrato: (procesoId: string, datos: AvisoInicioContrato) =>
+    pedir<EstadoRegistroPresupuestal>(`/procesos/${procesoId}/registro-presupuestal/aviso-de-inicio`, {
+      method: 'POST',
+      body: JSON.stringify(datos),
+    }),
 
   // ---------------- causal de contratación · 3.6 (3.5.1 de la matriz) -------
 

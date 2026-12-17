@@ -2,9 +2,12 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, EntityManager, IsNull } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull } from 'typeorm';
+import { readFile } from 'fs/promises';
+import { basename, join } from 'path';
 
 import { alMenos, Contrato, EstadoContrato } from '../../entities/contrato.entity';
 import { Cdp, respaldoDeLosCdp } from '../../entities/cdp.entity';
@@ -17,13 +20,34 @@ import { Expediente } from '../../entities/expediente.entity';
 import { HiringAccess } from '../../auth/hiring-access';
 import { AlcanceService } from '../../auth/alcance.service';
 import {
+  AvisarInicioDto,
   CargarRpDto,
   ExpedirRpDto,
   RechazarRpDto,
   SolicitarRpDto,
+  SolicitarRpPorCorreoDto,
 } from './dto/registro-presupuestal.dto';
 import { CierreActividadService } from '../cierre-actividad/cierre-actividad.service';
 import { FirmaOtpDto } from '../cierre-actividad/dto/firma-otp.dto';
+import { ActoAdjudicacion } from '../../entities/acto-adjudicacion.entity';
+import { AdjuntoCorreo, Campana } from '../notificaciones/campana';
+import { repartirEnElCorreo } from '../supervision/supervision.service';
+import { DocumentosActividadService } from '../documentos-actividad/documentos-actividad.service';
+import { STORAGE_PATH } from '../archivos';
+import { MODALIDAD_DIRECTA_POR_TIPO } from '../estudio-previo/tipo-persona';
+import {
+  CLAVE_CORREO_PRESUPUESTO,
+  CLAVE_CORREO_PUBLICADOR,
+  DatosDelContrato,
+  ENTIDAD_CORREO_PRESUPUESTO,
+  ENTIDAD_CORREO_PUBLICADOR,
+  EVENTO_AVISO_INICIO,
+  EVENTO_SOLICITUD_RP,
+  mensajeSugeridoSolicitudRp,
+  separarCorreos,
+  textoAvisoInicio,
+  textoSolicitudRp,
+} from './correos-rp';
 
 /** Actividad 8.3 de la matriz: la expedición del registro presupuestal. */
 export const NUMERAL_RP = '8.3';
@@ -111,6 +135,34 @@ interface ArchivoCargado {
   size: number;
 }
 
+/** Un archivo que llegó en el multipart, con su huella. */
+export interface AdjuntoNuevo {
+  archivo: ArchivoCargado;
+  hash: string;
+}
+
+/** Un envío de la 8.3, como lo enseña su historial (lote QA #8). */
+export interface EnvioDeLaActividad {
+  tipo: 'PRESUPUESTO' | 'PUBLICADOR';
+  fecha: Date;
+  usuario: string | null;
+  para: string[];
+  /** A quién no le salió: el servicio de correo no lo aceptó. */
+  noSalio: string[];
+  documentos: string[];
+  quedanFuera: string[];
+  fechaInicio: string | null;
+}
+
+/** Lo que devuelve un envío: a quién salió y qué viajó. */
+export interface ResultadoEnvio {
+  enviado: boolean;
+  para: string[];
+  noSalio: string[];
+  adjuntos: string[];
+  quedanFuera: string[];
+}
+
 /**
  * Registro presupuestal del contrato — actividad 8.3 (EFDS-1163).
  *
@@ -122,11 +174,17 @@ interface ArchivoCargado {
  */
 @Injectable()
 export class RegistroPresupuestalService {
+  private readonly logger = new Logger(RegistroPresupuestalService.name);
+  private readonly campana: Campana;
+
   constructor(
     private readonly dataSource: DataSource,
     private readonly cierre: CierreActividadService,
     private readonly alcance: AlcanceService,
-  ) {}
+    private readonly documentos: DocumentosActividadService,
+  ) {
+    this.campana = new Campana(dataSource, this.logger);
+  }
 
   // ------------------------------------------------------------- consulta --
 
@@ -145,6 +203,8 @@ export class RegistroPresupuestalService {
 
     const suscrito = admiteRp(contrato.estado);
     const rp = await this.rpVigente(contrato.id);
+    const puedeEditar = await this.alcance.puedeEn(acceso, 'editar', '8.3');
+    const proceso = await this.dataSource.getRepository(Proceso).findOne({ where: { id: procesoId } });
 
     return {
       suscrito,
@@ -158,10 +218,13 @@ export class RegistroPresupuestalService {
       /** Lo que queda en la pantalla: cargar el RP ya expedido (o completar uno viejo). */
       // Sin el permiso de editar la 8.3 el cargue respondería 403: el
       // formulario no se ofrece, como en las garantías (8.4).
-      puedeCargar:
-        suscrito &&
-        rp?.estado !== 'EXPEDIDO' &&
-        (await this.alcance.puedeEn(acceso, 'editar', '8.3')),
+      puedeCargar: suscrito && rp?.estado !== 'EXPEDIDO' && puedeEditar,
+      /**
+       * Los dos correos de la 8.3 (lote QA #8): la solicitud a Presupuesto y,
+       * solo en la Directa de persona natural, el aviso de inicio al
+       * publicador y al contratista. Con lo que se propone para cada campo.
+       */
+      correos: await this.correosDeLaActividad(procesoId, contrato, proceso, suscrito && puedeEditar, rp?.estado === 'EXPEDIDO'),
       rp: rp
         ? {
             id: rp.id,
@@ -254,6 +317,254 @@ export class RegistroPresupuestalService {
     });
 
     return this.estado(procesoId, acceso);
+  }
+
+  // ------------------------------------------------- los correos (lote 8) --
+
+  /** Lo que la 8.3 propone en cada correo y el historial de lo enviado. */
+  private async correosDeLaActividad(
+    procesoId: string,
+    contrato: Contrato,
+    proceso: Proceso | null,
+    puedeEnviar: boolean,
+    rpCargado: boolean,
+  ) {
+    const buzones = await this.buzones();
+    const acto = await this.actoVigente(procesoId);
+    const datos = this.datosDelContrato(contrato, proceso);
+    return {
+      puedeSolicitar: puedeEnviar && !rpCargado,
+      presupuesto: buzones.get(CLAVE_CORREO_PRESUPUESTO) ?? null,
+      mensajeSugerido: mensajeSugeridoSolicitudRp(datos),
+      // El aviso de inicio solo existe en la Directa de persona natural.
+      avisoInicio: proceso?.modalidad === MODALIDAD_DIRECTA_POR_TIPO.NATURAL,
+      puedeAvisar: puedeEnviar && proceso?.modalidad === MODALIDAD_DIRECTA_POR_TIPO.NATURAL,
+      publicador: buzones.get(CLAVE_CORREO_PUBLICADOR) ?? null,
+      contratista: acto?.correoContratista ?? null,
+      envios: await this.envios(procesoId),
+    };
+  }
+
+  /**
+   * Envía la solicitud del RP al grupo de Presupuesto (lote QA #8, MEJ-021).
+   *
+   * Los adjuntos nuevos quedan en el expediente como documentos adicionales
+   * de la 8.3 antes de salir: lo que se le mandó a Presupuesto tiene que poder
+   * encontrarse después. Se puede enviar más de una vez —un soporte que
+   * faltaba, otro destinatario— hasta que el RP se cargue.
+   */
+  async solicitarPorCorreo(
+    procesoId: string,
+    dto: SolicitarRpPorCorreoDto,
+    nuevos: AdjuntoNuevo[],
+    acceso: HiringAccess,
+  ) {
+    const para = separarCorreos(dto.para, 'Para');
+    if (!para.length) throw new BadRequestException('Escribe a qué correo de Presupuesto va la solicitud');
+
+    const { contrato, proceso, documentos } = await this.dataSource.transaction(async (em) => {
+      const contrato = await this.exigirContratoSuscrito(em, procesoId);
+      const rp = await this.rpVigente(contrato.id, em);
+      if (rp?.estado === 'EXPEDIDO') {
+        throw new ConflictException('El RP ya está cargado: no hay nada que solicitar');
+      }
+      const expediente = await em.findOne(Expediente, { where: { procesoId } });
+      if (!expediente) throw new NotFoundException('El proceso no tiene expediente, y debería tenerlo desde que se creó: avisa a quien administra la plataforma');
+
+      const ids = [...new Set(dto.documentoIds ?? [])];
+      const elegidos = ids.length
+        ? await em.find(Documento, { where: { id: In(ids), expedienteId: expediente.id } })
+        : [];
+      if (elegidos.length !== ids.length) {
+        throw new BadRequestException('Alguno de los documentos elegidos no es del expediente de este proceso');
+      }
+
+      const cargados: Documento[] = [];
+      for (const { archivo, hash } of nuevos) {
+        cargados.push(await this.documentos.cargar(procesoId, NUMERAL_RP, undefined, archivo, hash, acceso, em));
+      }
+
+      const proceso = await em.findOne(Proceso, { where: { id: procesoId } });
+      // En el orden en que se eligieron, y los nuevos al final.
+      const ordenados = ids.map((id) => elegidos.find((d) => d.id === id)!);
+      return { contrato, proceso, documentos: [...ordenados, ...cargados] };
+    });
+
+    const { adjuntos, fuera } = await this.adjuntosDelCorreo(documentos);
+    const aviso = textoSolicitudRp({
+      contrato: contrato.numero,
+      mensaje: dto.mensaje,
+      adjuntos: adjuntos.map((a) => a.filename),
+      fuera,
+    });
+    const resultado = await this.enviarA(para, aviso, adjuntos, EVENTO_SOLICITUD_RP);
+    const envio = { ...resultado, adjuntos: adjuntos.map((a) => a.filename), quedanFuera: fuera };
+
+    await this.trazaDeEnvio(procesoId, ENTIDAD_CORREO_PRESUPUESTO, 'SOLICITAR', acceso, {
+      actividad: NUMERAL_RP,
+      contrato: contrato.numero,
+      para,
+      noSalio: resultado.noSalio,
+      documentos: documentos.map((d) => d.archivoNombreOriginal ?? d.nombre),
+      documentoIds: documentos.map((d) => d.id),
+      quedanFuera: fuera,
+      mensaje: dto.mensaje,
+      proceso: proceso?.radicado ?? null,
+    });
+
+    return { ...(await this.estado(procesoId, acceso)), envio };
+  }
+
+  /**
+   * Avisa al publicador y al contratista la fecha de inicio (lote QA #8,
+   * MEJ-022).
+   *
+   * Solo en la Directa de persona natural, y es otro correo: el de
+   * Presupuesto no le va en copia. La fecha de inicio es la prevista; la del
+   * contrato la fija después el acta de inicio (9.1).
+   */
+  async avisarInicio(procesoId: string, dto: AvisarInicioDto, acceso: HiringAccess) {
+    const publicador = separarCorreos(dto.publicador, 'Publicador');
+    if (!publicador.length) throw new BadRequestException('Escribe el correo del publicador');
+    const contratista = separarCorreos(dto.contratista, 'Contratista');
+    const otros = separarCorreos(dto.otros, 'Otros correos');
+    const para = [...new Set([...publicador, ...contratista, ...otros])];
+
+    const contrato = await this.exigirContratoSuscrito(this.dataSource.manager, procesoId);
+    const proceso = await this.dataSource.getRepository(Proceso).findOne({ where: { id: procesoId } });
+    if (proceso?.modalidad !== MODALIDAD_DIRECTA_POR_TIPO.NATURAL) {
+      throw new ConflictException('El aviso al publicador solo se envía en Contratación Directa – Persona Natural');
+    }
+
+    const aviso = textoAvisoInicio({
+      ...this.datosDelContrato(contrato, proceso),
+      fechaInicio: dto.fechaInicio,
+      mensaje: dto.mensaje ?? null,
+    });
+    const resultado = await this.enviarA(para, aviso, [], EVENTO_AVISO_INICIO);
+
+    await this.trazaDeEnvio(procesoId, ENTIDAD_CORREO_PUBLICADOR, 'NOTIFICAR', acceso, {
+      actividad: NUMERAL_RP,
+      contrato: contrato.numero,
+      para,
+      publicador,
+      contratista,
+      otros,
+      noSalio: resultado.noSalio,
+      fechaInicio: dto.fechaInicio,
+      mensaje: dto.mensaje?.trim() || null,
+    });
+
+    return { ...(await this.estado(procesoId, acceso)), envio: { ...resultado, adjuntos: [], quedanFuera: [] } };
+  }
+
+  /** Cada destinatario por separado: notifications-service no maneja copia. */
+  private async enviarA(
+    para: string[],
+    aviso: { titulo: string; mensaje: string },
+    adjuntos: AdjuntoCorreo[],
+    evento: string,
+  ): Promise<Omit<ResultadoEnvio, 'adjuntos' | 'quedanFuera'>> {
+    const noSalio: string[] = [];
+    for (const correo of para) {
+      if (!(await this.campana.correoConAdjuntos(correo, aviso, adjuntos, evento))) noSalio.push(correo);
+    }
+    return { enviado: noSalio.length < para.length, para, noSalio };
+  }
+
+  /** Lo que cabe en el correo, leído del disco; lo demás se nombra en el texto. */
+  private async adjuntosDelCorreo(documentos: Documento[]) {
+    const conArchivo = documentos
+      .filter((d) => !!d.archivoUrl)
+      .map((d) => ({ doc: d, nombre: d.archivoNombreOriginal ?? d.nombre, tamano: Number(d.archivoTamano ?? 0) }));
+    const { caben, quedanFuera } = repartirEnElCorreo(conArchivo);
+    const adjuntos: AdjuntoCorreo[] = [];
+    const noLeidos: string[] = [];
+    for (const { doc, nombre } of caben) {
+      try {
+        const contenido = await readFile(join(STORAGE_PATH, basename(doc.archivoUrl!)));
+        adjuntos.push({
+          filename: nombre,
+          contentBase64: contenido.toString('base64'),
+          ...(doc.archivoMimeType ? { contentType: doc.archivoMimeType } : {}),
+        });
+      } catch (error: any) {
+        this.logger.warn(`No se pudo leer ${nombre} para el correo: ${error.message}`);
+        noLeidos.push(nombre);
+      }
+    }
+    return { adjuntos, fuera: [...quedanFuera.map((d) => d.nombre), ...noLeidos] };
+  }
+
+  private datosDelContrato(contrato: Contrato, proceso: Proceso | null): DatosDelContrato {
+    return {
+      contrato: contrato.numero ?? null,
+      objeto: contrato.objeto ?? proceso?.objeto ?? null,
+      radicado: proceso?.radicado ?? null,
+      contratista: contrato.contratistaNombre ?? null,
+      valor: contrato.valor != null ? Number(contrato.valor) : null,
+    };
+  }
+
+  /** Los buzones de Configuración (migración 176); sin la tabla, ninguno. */
+  private async buzones(): Promise<Map<string, string>> {
+    try {
+      const filas: { clave: string; correo: string | null }[] = await this.dataSource.query(
+        `SELECT clave, correo FROM hiring.correos_institucionales WHERE clave = ANY($1)`,
+        [[CLAVE_CORREO_PRESUPUESTO, CLAVE_CORREO_PUBLICADOR]],
+      );
+      return new Map(filas.filter((f) => f.correo).map((f) => [f.clave, f.correo!]));
+    } catch (error: any) {
+      this.logger.warn(`No se pudieron leer los correos institucionales: ${error.message}`);
+      return new Map();
+    }
+  }
+
+  /** El acto de adjudicación sin revocar: en la Directa trae el correo del contratista (7.3). */
+  private actoVigente(procesoId: string) {
+    return this.dataSource
+      .getRepository(ActoAdjudicacion)
+      .findOne({ where: { procesoId, revocadoAt: IsNull() }, order: { fechaActo: 'DESC' } });
+  }
+
+  /** El historial de correos de la 8.3, el más reciente primero. */
+  private async envios(procesoId: string): Promise<EnvioDeLaActividad[]> {
+    const filas = await this.dataSource.getRepository(Trazabilidad).find({
+      where: { procesoId, entidad: In([ENTIDAD_CORREO_PRESUPUESTO, ENTIDAD_CORREO_PUBLICADOR]) },
+      order: { createdAt: 'DESC' },
+    });
+    return filas.map((f) => {
+      const d = (f.detalle ?? {}) as Record<string, any>;
+      return {
+        tipo: f.entidad === ENTIDAD_CORREO_PUBLICADOR ? 'PUBLICADOR' : 'PRESUPUESTO',
+        fecha: f.createdAt,
+        usuario: f.usuarioNombre ?? null,
+        para: d.para ?? [],
+        noSalio: d.noSalio ?? [],
+        documentos: d.documentos ?? [],
+        quedanFuera: d.quedanFuera ?? [],
+        fechaInicio: d.fechaInicio ?? null,
+      };
+    });
+  }
+
+  private trazaDeEnvio(
+    procesoId: string,
+    entidad: string,
+    accion: AccionTraza,
+    acceso: HiringAccess,
+    detalle: Record<string, unknown>,
+  ) {
+    return this.dataSource.getRepository(Trazabilidad).save(
+      this.dataSource.getRepository(Trazabilidad).create({
+        procesoId,
+        entidad,
+        accion,
+        detalle,
+        usuarioNombre: acceso.userName,
+        usuarioId: acceso.userId,
+      } as Partial<Trazabilidad>),
+    );
   }
 
   // ------------------------------------- el ciclo de antes (trámites viejos) --
