@@ -3078,7 +3078,10 @@ export const contratacionService = {
     }),
 
   /** Renombra, reordena o retira una categoría. */
-  actualizarCategoriaDocumento: (id: string, datos: { nombre?: string; orden?: number; activa?: boolean }) =>
+  actualizarCategoriaDocumento: (
+    id: string,
+    datos: { nombre?: string; orden?: number; activa?: boolean; guardaCdp?: boolean },
+  ) =>
     pedir<CategoriaDocumento>(`/configuracion/categorias-documento/${id}`, {
       method: 'PUT',
       body: JSON.stringify(datos),

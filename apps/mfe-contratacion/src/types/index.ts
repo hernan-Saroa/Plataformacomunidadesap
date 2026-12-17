@@ -1524,6 +1524,8 @@ export interface CategoriaDocumento {
   nombre: string;
   orden: number;
   activa: boolean;
+  /** La carpeta del soporte de cada CDP en el .ZIP (174, MEJ-017). A lo sumo una. */
+  guardaCdp?: boolean;
 }
 
 /** Lo que se envía al crear o corregir un documento requerido. */

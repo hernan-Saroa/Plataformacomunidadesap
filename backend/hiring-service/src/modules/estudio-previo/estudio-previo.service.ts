@@ -27,7 +27,8 @@ import { Documento } from '../../entities/documento.entity';
 import { DocumentoProceso } from '../../entities/documento-proceso.entity';
 import { DocumentoRequerido } from '../../entities/documento-requerido.entity';
 import { CategoriaDocumento } from '../../entities/categoria-documento.entity';
-import { CargaDelDocumento, entradasDelPaquete, nombreSeguro } from './paquete-expediente';
+import { Cdp } from '../../entities/cdp.entity';
+import { CargaDelDocumento, CdpsDelPaquete, entradasDelPaquete, nombreSeguro } from './paquete-expediente';
 import { Trazabilidad, AccionTraza } from '../../entities/trazabilidad.entity';
 import { DecisionRevision, Revision } from '../../entities/revision.entity';
 import { Modalidad } from '../../entities/modalidad.entity';
@@ -1656,6 +1657,7 @@ export class EstudioPrevioService implements OnModuleInit {
       categoriaDeRequisito,
       new Map(actividades.map((a) => [a.numeral, a.nombre])),
       numeral,
+      await this.cdpsDelPaquete(procesoId, [...categorias.values()]),
     );
     if (!entradas.length) {
       throw new NotFoundException(
@@ -1667,6 +1669,33 @@ export class EstudioPrevioService implements OnModuleInit {
       `Expediente ${expediente.numeroExpediente ?? proceso.radicado ?? procesoId}${numeral ? ` - ${numeral}` : ''}.zip`,
     );
     return { nombre, entradas };
+  }
+
+  /**
+   * Los soportes de los CDP del proceso y su carpeta (174, MEJ-017).
+   *
+   * Vigente es el que señala un CDP expedido. Fuera quedan el de un CDP
+   * anulado y el que una corrección reemplazó —la traza RECTIFICAR guarda cuál
+   * había antes—: siguen en el expediente como historia, pero no son la
+   * versión vigente y en el .ZIP saldrían duplicados.
+   */
+  private async cdpsDelPaquete(procesoId: string, categorias: CategoriaDocumento[]): Promise<CdpsDelPaquete> {
+    const cdps = await this.dataSource.getRepository(Cdp).find({ where: { procesoId } });
+    const vigentes = new Set(
+      cdps.filter((c) => c.estado === 'EXPEDIDO' && c.documentoId).map((c) => c.documentoId as string),
+    );
+    const descartados = new Set(
+      cdps.filter((c) => c.estado !== 'EXPEDIDO' && c.documentoId).map((c) => c.documentoId as string),
+    );
+    const correcciones: { documento: string | null }[] = await this.dataSource.query(
+      `SELECT detalle->'antes'->>'documento' AS documento
+         FROM hiring.trazabilidad
+        WHERE proceso_id = $1 AND entidad = 'cdp' AND accion = 'RECTIFICAR'`,
+      [procesoId],
+    );
+    correcciones.forEach((c) => c.documento && descartados.add(c.documento));
+    const categoria = categorias.find((c) => c.guardaCdp && c.activa) ?? null;
+    return { vigentes, descartados, categoria };
   }
 
   async registrarAdjunto(

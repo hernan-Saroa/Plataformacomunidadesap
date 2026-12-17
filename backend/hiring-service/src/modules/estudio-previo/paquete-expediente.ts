@@ -46,14 +46,65 @@ export function nombreSeguro(nombre: string): string {
 }
 
 /**
+ * Los soportes de los CDP del proceso (174, MEJ-017). El CDP no es un
+ * requisito de la lista de chequeo: su archivo es un adjunto de la 4.2 que el
+ * CDP señala, así que sin esto caía en «Sin categoría».
+ */
+export interface CdpsDelPaquete {
+  /** El archivo que hoy respalda cada CDP expedido. */
+  vigentes: Set<string>;
+  /**
+   * Los que ya no respaldan nada: el de un CDP anulado y el que una
+   * corrección reemplazó. No son la versión vigente, así que no van.
+   */
+  descartados: Set<string>;
+  /** La categoría marcada «guarda el CDP»; null, el CDP sigue en «Sin categoría». */
+  categoria: { nombre: string; orden: number } | null;
+}
+
+export const SIN_CDPS: CdpsDelPaquete = { vigentes: new Set(), descartados: new Set(), categoria: null };
+
+/**
+ * La carpeta de un documento: la categoría del requisito que cubre, la del
+ * CDP si es el soporte de uno, o «Sin categoría/<numeral> <actividad>».
+ * `null` si no va: lo sustituido y los soportes de CDP que ya no respaldan.
+ *
+ * Es la misma regla para el .ZIP y para la vista por categorías del
+ * expediente (MEJ-018): lo que se ve agrupado es lo que se descarga.
+ */
+export function carpetaDelDocumento(
+  d: Pick<DocumentoParaPaquete, 'id' | 'numeral'>,
+  cargas: Map<string, CargaDelDocumento>,
+  categoriaDeRequisito: Map<string, { nombre: string; orden: number } | null>,
+  nombreActividad: Map<string, string>,
+  cdps: CdpsDelPaquete = SIN_CDPS,
+): { carpeta: string; categoria: { nombre: string; orden: number } | null } | null {
+  const carga = cargas.get(d.id);
+  if (carga?.sustituido) return null;
+  if (cdps.descartados.has(d.id) && !cdps.vigentes.has(d.id)) return null;
+
+  const categoria = carga
+    ? (categoriaDeRequisito.get(`${carga.numeral}|${carga.codigo}`) ?? null)
+    : cdps.vigentes.has(d.id)
+      ? cdps.categoria
+      : null;
+  if (categoria) return { carpeta: nombreSeguro(carpetaDeCategoria(categoria)), categoria };
+  return {
+    carpeta: `${SIN_CATEGORIA}/${nombreSeguro(
+      d.numeral ? `${d.numeral} ${nombreActividad.get(d.numeral) ?? ''}` : 'Otros documentos',
+    )}`,
+    categoria: null,
+  };
+}
+
+/**
  * Las entradas del .ZIP.
  *
  * - Solo documentos con archivo: el formulario registrado (snapshot) no es un
  *   archivo que se pueda empacar.
  * - Solo la versión vigente: el que otro archivo sustituyó como soporte de su
- *   requisito queda fuera.
- * - Carpeta: la categoría del requisito que cubre («1. ANTECEDENTES»); sin
- *   categoría, «Sin categoría/<numeral> <actividad>».
+ *   requisito queda fuera, y también el soporte de un CDP anulado o corregido.
+ * - Carpeta: la de `carpetaDelDocumento`.
  * - Nombre: el original, precedido del numeral para que se sepa de qué
  *   actividad es; si se repite en la carpeta, «(2)», «(3)»…
  */
@@ -63,28 +114,12 @@ export function entradasDelPaquete(
   categoriaDeRequisito: Map<string, { nombre: string; orden: number } | null>,
   nombreActividad: Map<string, string>,
   numeral?: string | null,
+  cdps: CdpsDelPaquete = SIN_CDPS,
 ): EntradaDelPaquete[] {
   const entradas: EntradaDelPaquete[] = [];
   const usadas = new Set<string>();
 
-  for (const d of documentos) {
-    if (!d.archivoUrl) continue;
-    if (numeral && d.numeral !== numeral) continue;
-    const carga = cargas.get(d.id);
-    if (carga?.sustituido) continue;
-
-    const categoria = carga ? (categoriaDeRequisito.get(`${carga.numeral}|${carga.codigo}`) ?? null) : null;
-    const carpeta = categoria
-      ? nombreSeguro(carpetaDeCategoria(categoria))
-      : `${SIN_CATEGORIA}/${nombreSeguro(
-          d.numeral ? `${d.numeral} ${nombreActividad.get(d.numeral) ?? ''}` : 'Otros documentos',
-        )}`;
-
-    const enDisco = d.archivoUrl.split('/').pop()!;
-    const original = d.archivoNombreOriginal || d.nombre;
-    const extension = extname(original) ? '' : extname(enDisco);
-    const base = nombreSeguro(`${d.numeral ? `${d.numeral} - ` : ''}${original}${extension}`);
-
+  const agregar = (carpeta: string, base: string, enDisco: string) => {
     let ruta = `${carpeta}/${base}`;
     for (let n = 2; usadas.has(ruta.toLowerCase()); n++) {
       const ext = extname(base);
@@ -92,6 +127,18 @@ export function entradasDelPaquete(
     }
     usadas.add(ruta.toLowerCase());
     entradas.push({ ruta, enDisco });
+  };
+
+  for (const d of documentos) {
+    if (!d.archivoUrl) continue;
+    if (numeral && d.numeral !== numeral) continue;
+    const destino = carpetaDelDocumento(d, cargas, categoriaDeRequisito, nombreActividad, cdps);
+    if (!destino) continue;
+
+    const enDisco = d.archivoUrl.split('/').pop()!;
+    const original = d.archivoNombreOriginal || d.nombre;
+    const extension = extname(original) ? '' : extname(enDisco);
+    agregar(destino.carpeta, nombreSeguro(`${d.numeral ? `${d.numeral} - ` : ''}${original}${extension}`), enDisco);
   }
 
   return entradas.sort((a, b) => a.ruta.localeCompare(b.ruta, 'es', { numeric: true }));

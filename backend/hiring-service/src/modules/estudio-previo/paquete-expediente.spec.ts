@@ -66,6 +66,47 @@ describe('entradasDelPaquete', () => {
     expect(entradas.map((e) => e.enDisco)).toEqual(['b.pdf']);
   });
 
+  describe('el CDP (174, MEJ-017)', () => {
+    const deLaEntidad = { nombre: 'DE LA ENTIDAD', orden: 4 };
+    const cdps = (vigentes: string[], descartados: string[] = [], categoria: typeof deLaEntidad | null = deLaEntidad) => ({
+      vigentes: new Set(vigentes),
+      descartados: new Set(descartados),
+      categoria,
+    });
+
+    it('el soporte vigente va en la categoría que guarda el CDP', () => {
+      const entradas = entradasDelPaquete([doc('c', '4.2', 'CDP 2027-0451.pdf')], new Map(), new Map(), actividades, null, cdps(['c']));
+      expect(entradas).toEqual([{ ruta: '4. DE LA ENTIDAD/4.2 - CDP 2027-0451.pdf', enDisco: 'c.pdf' }]);
+    });
+
+    it('el reemplazado por una corrección y el de un CDP anulado no van: sin duplicados', () => {
+      const entradas = entradasDelPaquete(
+        [doc('viejo', '4.2', 'CDP.pdf'), doc('nuevo', '4.2', 'CDP.pdf'), doc('anulado', '4.2', 'otro CDP.pdf')],
+        new Map(),
+        new Map(),
+        actividades,
+        null,
+        cdps(['nuevo'], ['viejo', 'anulado']),
+      );
+      expect(entradas.map((e) => e.ruta)).toEqual(['4. DE LA ENTIDAD/4.2 - CDP.pdf']);
+    });
+
+    it('una corrección sin archivo nuevo deja el mismo soporte: sigue vigente', () => {
+      const entradas = entradasDelPaquete([doc('c', '4.2', 'CDP.pdf')], new Map(), new Map(), actividades, null, cdps(['c'], ['c']));
+      expect(entradas).toHaveLength(1);
+    });
+
+    it('sin categoría marcada, el CDP sigue en «Sin categoría»', () => {
+      const entradas = entradasDelPaquete([doc('c', '4.2', 'CDP.pdf')], new Map(), new Map(), actividades, null, cdps(['c'], [], null));
+      expect(entradas[0].ruta.startsWith('Sin categoría/4.2')).toBe(true);
+    });
+
+    it('los demás adjuntos de la 4.2 no se mueven', () => {
+      const entradas = entradasDelPaquete([doc('x', '4.2', 'memorando.pdf')], new Map(), new Map(), actividades, null, cdps(['c']));
+      expect(entradas[0].ruta.startsWith('Sin categoría/4.2')).toBe(true);
+    });
+  });
+
   it('el nombre no lleva caracteres que rompan la descompresión', () => {
     expect(nombreSeguro('a/b:c*?"<>|.pdf')).toBe('a_b_c______.pdf');
   });
