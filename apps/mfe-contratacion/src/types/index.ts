@@ -869,6 +869,12 @@ export interface DocumentoExpediente {
   requisitoNombre?: string | null;
   /** Si otro archivo lo sustituyó como soporte del requisito. */
   sustituido?: boolean;
+  /**
+   * Dónde va en el .ZIP (MEJ-018): su categoría («1. ANTECEDENTES»), o null
+   * si va a «Sin categoría». `null` entero si no va —no es la versión
+   * vigente—; ausente si no es un archivo.
+   */
+  enElZip?: { categoria: string | null; orden: number | null } | null;
   mimeType?: string;
   tamano?: number | null;
   hashSha256: string;
@@ -1375,6 +1381,8 @@ export interface DocumentoDeLaActividad {
   estado: 'PENDIENTE' | 'CARGADO' | 'NO_APLICA';
   /** Si controla vigencia (169): cuántos días vale y cómo se cuentan. */
   vigencia?: { dias: number; tipo: 'HABILES' | 'CALENDARIO' } | null;
+  /** Su categoría (168): la lista los agrupa bajo ella (MEJ-018). */
+  categoria?: { nombre: string; orden: number } | null;
   /** El «No aplica» de un opcional (169), con su justificación. */
   noAplica?: { justificacion: string; marcadoPor: string | null; marcadoAt: string } | null;
   /** Si traba la actividad y por qué (169); null si está resuelto. */
