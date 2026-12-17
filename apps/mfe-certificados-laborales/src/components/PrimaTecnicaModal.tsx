@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
+  ArrowLeft,
   Building2,
   CheckCircle2,
   Download,
@@ -25,8 +26,16 @@ import { toast } from 'sonner';
 import {
   certificadosService,
   type PrimaTecnicaCategoriaConfig,
+  type PrimaTecnicaRegistroApi as PrimaTecnicaRegistro,
 } from '../../services/api/certificados.service';
 import { PaginationPremium } from '../shared/PaginationPremium';
+import {
+  columnasPrima, crearPlantillaPrima, entradaInicial, leerPlantillaPrima, leerPrima, pesosCOP, validarFilasPrima,
+  MAX_PESO_PRIMAS_MB, type EntradaPrima, type FilaPrima,
+} from './primaTecnicaEntrada';
+import { detallePrimas, enviarPrimas, type ResultadoCarga } from './primaTecnicaCarga';
+import { PrimaTecnicaReporte } from './PrimaTecnicaReporte';
+import './PrimaTecnicaModal.css';
 
 type PrimaTecnicaCategoria = string;
 
@@ -37,75 +46,11 @@ type PrimaTecnicaCandidato = {
   status?: string;
 };
 
-type PrimaTecnicaRegistro = {
-  id: string;
-  category: PrimaTecnicaCategoria;
-  request_id: string | null;
-  full_name: string;
-  id_number: string;
-  percentage: number;
-  created_by?: string | null;
-  updated_by?: string | null;
-  created_at: string;
-  updated_at: string;
-};
-
-type PrimaTecnicaBulkRow = {
-  rowNumber: number;
-  fullName?: string;
-  idNumber?: string;
-  percentage?: number | string;
-  percentageHasSymbol?: boolean;
-};
-
-type PrimaTecnicaBulkValidatedRow = {
-  rowNumber: number;
-  fullName: string;
-  idNumber: string;
-  percentage: string;
-  normalizedPercentage: number | null;
-  errors: string[];
-  isValid: boolean;
-};
-
-type PrimaTecnicaBulkResult = {
-  category: PrimaTecnicaCategoria;
-  summary: {
-    total: number;
-    success: number;
-    failed: number;
-    created: number;
-    updated: number;
-  };
-  results: Array<{
-    rowNumber: number;
-    status: 'success' | 'error';
-    id_number?: string;
-    full_name?: string;
-    percentage?: number;
-    action?: 'created' | 'updated';
-    message: string;
-    record?: {
-      id: string;
-      category: PrimaTecnicaCategoria;
-      request_id: string | null;
-      full_name: string;
-      id_number: string;
-      percentage: number;
-      created_by?: string | null;
-      updated_by?: string | null;
-      created_at: string;
-      updated_at: string;
-      action: 'created' | 'updated';
-    };
-  }>;
-};
-
 type EstadoCategoria = Record<
   PrimaTecnicaCategoria,
   {
     selected: PrimaTecnicaCandidato | null;
-    percentage: string;
+    input: EntradaPrima;
   }
 >;
 
@@ -178,7 +123,7 @@ const buildCategoryState = (
   previous: EstadoCategoria = {},
 ): EstadoCategoria =>
   categories.reduce<EstadoCategoria>((acc, item) => {
-    acc[item.category] = previous[item.category] || { selected: null, percentage: '' };
+    acc[item.category] = previous[item.category] || { selected: null, input: entradaInicial };
     return acc;
   }, {});
 
@@ -227,33 +172,118 @@ const formatPercentage = (value: number) =>
     maximumFractionDigits: 2,
   })}%`;
 
-const sanitizePercentageInput = (rawValue: string) => {
-  const normalized = String(rawValue || '').replace(',', '.').replace(/[^0-9.]/g, '');
-  const dots = normalized.match(/\./g) || [];
-  if (dots.length > 1) return null;
-  return normalized;
-};
+function EncabezadoPrima({
+  icon: Icon, title, description, closeLabel, onClose, closeDisabled, children,
+}: React.PropsWithChildren<{
+  icon: typeof Search;
+  title: string;
+  description: string;
+  closeLabel: string;
+  closeDisabled?: boolean;
+  onClose: () => void;
+}>) {
+  return (
+    <div className="prima-dialog__heading">
+      <span className="prima-dialog__symbol" aria-hidden="true"><Icon size={22} /></span>
+      <div className="min-w-0 flex-1">
+        <h2 className="text-white font-bold tracking-tight">{title}</h2>
+        <p className="mt-1 text-sm text-blue-100">{description}</p>
+        {children && <div className="prima-dialog__summary">{children}</div>}
+      </div>
+      <motion.button
+        type="button"
+        onClick={onClose}
+        aria-label={closeLabel}
+        disabled={closeDisabled}
+        className="prima-dialog__close"
+        whileHover={{ scale: 1.05 }}
+        whileTap={{ scale: 0.95 }}
+      >
+        <X size={20} />
+      </motion.button>
+    </div>
+  );
+}
 
-const formatEditablePercentage = (value: number) => {
-  const normalized = Number(value || 0);
-  if (!Number.isFinite(normalized)) return '';
-  return normalized
-    .toFixed(2)
-    .replace(/\.00$/, '')
-    .replace(/(\.\d*[1-9])0+$/, '$1');
-};
+function mostrarPrima(item: Pick<PrimaTecnicaRegistro, 'percentage' | 'amount'>) {
+  if (item.amount != null) return 'Valor fijo · ' + pesosCOP(item.amount);
+  return item.percentage == null ? 'Revisar porcentaje' : formatPercentage(item.percentage);
+}
 
-const normalizeHeaderText = (value?: string | null) =>
-  String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '');
+function ValorPrimaAsignada({ item }: { item: PrimaTecnicaRegistro }) {
+  return (
+    <div>
+      <span className="inline-flex w-fit rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-sm font-semibold text-blue-700">
+        {mostrarPrima(item)}
+      </span>
+      {item.amount != null && item.percentage == null && (
+        <p className="mt-1 text-xs text-amber-800">Revisa el salario antes de emitir el certificado.</p>
+      )}
+    </div>
+  );
+}
 
-const getHeaderIndex = (headers: string[], aliases: string[]) => {
-  const normalizedAliases = aliases.map((alias) => normalizeHeaderText(alias));
-  return headers.findIndex((header) => normalizedAliases.includes(normalizeHeaderText(header)));
-};
+function CampoPrima({ value, onChange, disabled }: {
+  value: EntradaPrima;
+  onChange: (next: EntradaPrima) => void;
+  disabled: boolean;
+}) {
+  const id = React.useId();
+  const pesos = value.mode === 'amount';
+  const input = leerPrima(value);
+  const invalid = value.text !== '' && !input;
+  return (
+    <fieldset disabled={disabled} className="min-w-0 space-y-2">
+      <legend className="sr-only">Forma de asignar la prima</legend>
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
+        {(['percentage', 'amount'] as const).map(mode => (
+          <label key={mode} className="min-w-0 cursor-pointer rounded-lg">
+            <input
+              className="sr-only"
+              type="radio"
+              aria-label={mode === 'percentage' ? 'Porcentaje' : 'Valor en pesos'}
+              name={id}
+              checked={value.mode === mode}
+              onChange={() => onChange({ mode, text: '' })}
+            />
+            <span
+              className={`flex items-center justify-center gap-1 rounded-lg px-1 text-center text-xs font-semibold transition-colors sm:text-sm ${
+                value.mode === mode ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-600 hover:bg-white'
+              }`}
+              style={{ minHeight: 40 }}
+            >
+              {mode === 'percentage' ? <Percent aria-hidden className="h-4 w-4" /> : <span aria-hidden>$</span>}
+              {mode === 'percentage' ? 'Porcentaje' : 'Valor en pesos'}
+            </span>
+          </label>
+        ))}
+      </div>
+      <div className="relative">
+        <span aria-hidden className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-500">
+          {pesos ? '$' : '%'}
+        </span>
+        <input
+          type="text"
+          inputMode={pesos ? 'numeric' : 'decimal'}
+          aria-label={pesos ? 'Valor de la prima en pesos' : 'Porcentaje de la prima'}
+          aria-describedby={id}
+          aria-invalid={invalid}
+          placeholder={pesos ? '200.000' : '20'}
+          value={value.text}
+          onChange={event => onChange({ ...value, text: event.target.value })}
+          className={`min-h-11 w-full rounded-lg border-2 py-2 pl-9 pr-12 text-base outline-none transition-colors focus:ring-4 focus:ring-blue-100 ${invalid ? 'border-red-400' : 'border-slate-200 focus:border-blue-500'}`}
+        />
+        {pesos && <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-500">COP</span>}
+      </div>
+      <p id={id} className={invalid ? 'text-xs text-red-700' : 'text-xs text-slate-600'}>
+        {pesos
+          ? invalid ? 'Escribe un monto positivo en pesos enteros.'
+            : (input?.amount ? pesosCOP(input.amount) + ' · ' : '') + 'El monto queda fijo. Al emitir el certificado, el sistema calcula el porcentaje sobre el salario mensual que se certifica.'
+          : 'Mayor que 0 y hasta 100, con máximo dos decimales.'}
+      </p>
+    </fieldset>
+  );
+}
 
 const TEMPLATE_PLACEHOLDER_REGEX = /(\{porcentaje\}|\{valor_letras\}|\{valor_numerico\})/g;
 
@@ -290,10 +320,6 @@ const DEFAULT_BONUS_TEMPLATES: Record<PrimaTecnicaCategoria, string> = {
 };
 const DEFAULT_DYNAMIC_BONUS_TEMPLATE =
   'Percibe una prima en un porcentaje igual al ({porcentaje}%) sobre la asignación básica mensual de (${valor_numerico}) {valor_letras} pesos m/cte.';
-const BULK_PREVIEW_ITEMS_LIMIT = 20;
-const BULK_NAME_ALLOWED_REGEX = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ\s'.-]+$/;
-const BULK_ID_NUMBER_REGEX = /^\d+$/;
-const BULK_PERCENTAGE_REGEX = /^\d+(?:[.,]\d{1,2})?$/;
 
 const categoryContentMotion = {
   initial: { opacity: 0, y: 14 },
@@ -307,16 +333,6 @@ const categoryContentMotion = {
     y: -10,
     transition: { duration: 0.16, ease: 'easeIn' as const },
   },
-};
-
-const formatBulkServerMessage = (message?: string) => {
-  const rawMessage = String(message || '').trim();
-  if (!rawMessage) return 'No se pudo procesar la fila.';
-  const normalized = rawMessage.toLowerCase();
-  if (normalized.includes('certificate_requests')) {
-    return 'No se encontró la persona en la base de datos de solicitudes laborales (usuarios con contrato laboral).';
-  }
-  return rawMessage;
 };
 
 export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
@@ -346,21 +362,33 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
   const [isRecentSavePulse, setIsRecentSavePulse] = React.useState(false);
   const [editingRecordState, setEditingRecordState] = React.useState<{
     id: string;
-    percentage: string;
+    input: EntradaPrima;
   } | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
   const [updatingRecordId, setUpdatingRecordId] = React.useState<string | null>(null);
   const [deletingRecordId, setDeletingRecordId] = React.useState<string | null>(null);
-  const [isBulkModalOpen, setIsBulkModalOpen] = React.useState(false);
-  const [isConsultModalOpen, setIsConsultModalOpen] = React.useState(false);
+  const [secondaryView, setSecondaryView] = React.useState<'bulk' | 'consult' | null>(null);
+  const returnFocus = React.useRef<HTMLButtonElement | null>(null);
+
+  React.useLayoutEffect(() => {
+    if (secondaryView) return;
+    if (isOpen) returnFocus.current?.focus({ preventScroll: true });
+    returnFocus.current = null;
+  }, [secondaryView, isOpen]);
   const [consultQuery, setConsultQuery] = React.useState('');
   const [selectedConsultId, setSelectedConsultId] = React.useState<string | null>(null);
   const [isBulkTemplateLoading, setIsBulkTemplateLoading] = React.useState(false);
   const [isBulkUploading, setIsBulkUploading] = React.useState(false);
   const [bulkFileName, setBulkFileName] = React.useState('');
-  const [bulkRows, setBulkRows] = React.useState<PrimaTecnicaBulkRow[]>([]);
+  const [bulkRows, setBulkRows] = React.useState<FilaPrima[]>([]);
   const [bulkParseError, setBulkParseError] = React.useState<string | null>(null);
-  const [bulkResult, setBulkResult] = React.useState<PrimaTecnicaBulkResult | null>(null);
+  const [bulkResult, setBulkResult] = React.useState<ResultadoCarga | null>(null);
+  const [isBulkReading, setIsBulkReading] = React.useState(false);
+  const [processed, setProcessed] = React.useState(0);
+  const bulkBodyRef = React.useRef<HTMLDivElement>(null);
+  const bulkDetailRef = React.useRef<HTMLElement>(null);
+  const bulkSequence = React.useRef(0);
+  const uploadLock = React.useRef(false);
   const [isCreateCategoryOpen, setIsCreateCategoryOpen] = React.useState(false);
   const [isCreatingCategory, setIsCreatingCategory] = React.useState(false);
   const [newCategoryDraft, setNewCategoryDraft] = React.useState({
@@ -532,12 +560,12 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
       setPendingDeleteId(null);
       setUpdatingRecordId(null);
       setDeletingRecordId(null);
-      setIsBulkModalOpen(false);
-      setIsConsultModalOpen(false);
+      setSecondaryView(null);
       setConsultQuery('');
       setSelectedConsultId(null);
       setIsBulkTemplateLoading(false);
       setIsBulkUploading(false);
+      setIsBulkReading(false);
       setBulkFileName('');
       setBulkRows([]);
       setBulkParseError(null);
@@ -620,12 +648,10 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
   }, [searchQuery, isOpen]);
 
   const activeCategoryState =
-    categoryState[activeCategory] || { selected: null, percentage: '' };
+    categoryState[activeCategory] || { selected: null, input: entradaInicial };
   const selectedCandidate = activeCategoryState.selected;
-  const percentageInput = activeCategoryState.percentage;
-  const parsedPercentage = Number(String(percentageInput || '').replace(',', '.'));
-  const isValidPercentage =
-    Number.isFinite(parsedPercentage) && parsedPercentage > 0 && parsedPercentage <= 100;
+  const newBonus = leerPrima(activeCategoryState.input);
+  const disableSave = isSaving || !newBonus || (!!selectedCandidate?.status && selectedCandidate.status !== 'A');
 
   const categoryMeta =
     categories.find((item) => item.category === activeCategory) ||
@@ -756,6 +782,8 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
     if (!selectedConsultId) return null;
     return consultationPeople.find((person) => person.idNumber === selectedConsultId) || null;
   }, [selectedConsultId, consultationPeople]);
+  const fixedBonuses = selectedConsultPerson?.records.filter(record => record.amount != null) ?? [];
+  const percentageBonuses = selectedConsultPerson?.records.filter(record => record.amount == null) ?? [];
 
   const totalSearchPages = Math.max(
     1,
@@ -775,88 +803,26 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
     return activeRecords.slice(start, start + MODAL_ITEMS_PER_PAGE);
   }, [activeRecords, currentRecordsPage]);
 
-  const validatedBulkRows = React.useMemo<PrimaTecnicaBulkValidatedRow[]>(() => {
-    const seenDocumentRows = new Map<string, number>();
-
-    return bulkRows.map((row) => {
-      const errors: string[] = [];
-      const fullName = String(row.fullName || '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      const idNumber = String(row.idNumber || '').trim();
-      const percentage = String(row.percentage ?? '').trim();
-      const percentageHasSymbol = Boolean(row.percentageHasSymbol);
-
-      if (!fullName) {
-        errors.push('El nombre es obligatorio.');
-      } else {
-        if (/\d/.test(fullName)) {
-          errors.push('El nombre no puede contener números.');
-        }
-        if (!BULK_NAME_ALLOWED_REGEX.test(fullName)) {
-          errors.push('El nombre contiene caracteres no permitidos.');
-        }
-      }
-
-      if (!idNumber) {
-        errors.push('El número de documento es obligatorio.');
-      } else if (!BULK_ID_NUMBER_REGEX.test(idNumber)) {
-        errors.push('El documento solo permite números (sin puntos, guiones ni espacios).');
-      }
-
-      let normalizedPercentage: number | null = null;
-      if (!percentage) {
-        errors.push('El porcentaje es obligatorio.');
-      } else if (percentageHasSymbol) {
-        errors.push('El porcentaje no debe incluir símbolos como %. Escribe solo el número.');
-      } else if (!BULK_PERCENTAGE_REGEX.test(percentage)) {
-        errors.push('El porcentaje solo permite números (hasta 2 decimales).');
-      } else {
-        const parsed = Number(percentage.replace(',', '.'));
-        if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100) {
-          errors.push('El porcentaje debe ser mayor a 0 y menor o igual a 100.');
-        } else {
-          normalizedPercentage = Number(parsed.toFixed(2));
-        }
-      }
-
-      if (idNumber && BULK_ID_NUMBER_REGEX.test(idNumber)) {
-        const duplicatedInRow = seenDocumentRows.get(idNumber);
-        if (duplicatedInRow) {
-          errors.push(
-            `Documento repetido en el archivo. Ya aparece en la fila ${duplicatedInRow}.`,
-          );
-        } else {
-          seenDocumentRows.set(idNumber, row.rowNumber);
-        }
-      }
-
-      return {
-        rowNumber: row.rowNumber,
-        fullName,
-        idNumber,
-        percentage,
-        normalizedPercentage,
-        errors,
-        isValid: errors.length === 0,
-      };
-    });
-  }, [bulkRows]);
+  const validatedBulkRows = React.useMemo(() => validarFilasPrima(bulkRows), [bulkRows]);
 
   const validBulkRows = React.useMemo(
     () => validatedBulkRows.filter((row) => row.isValid),
     [validatedBulkRows],
   );
 
-  const invalidBulkRows = React.useMemo(
-    () => validatedBulkRows.filter((row) => !row.isValid),
-    [validatedBulkRows],
-  );
+  const bulkDetail = React.useMemo(() => detallePrimas(validatedBulkRows, bulkResult), [validatedBulkRows, bulkResult]);
+  const disableUpload = isBulkReading || isBulkUploading || !!bulkResult || validBulkRows.length === 0;
+  const sending = isBulkUploading && !bulkResult;
 
-  const previewBulkRows = React.useMemo(
-    () => validatedBulkRows.slice(0, BULK_PREVIEW_ITEMS_LIMIT),
-    [validatedBulkRows],
-  );
+  React.useLayoutEffect(() => {
+    if (secondaryView !== 'bulk') return;
+    if (bulkBodyRef.current) bulkBodyRef.current.scrollTop = 0;
+    if (bulkRows.length && !bulkParseError) {
+      bulkDetailRef.current?.focus({ preventScroll: true });
+    }
+  }, [secondaryView, bulkRows, bulkResult, bulkParseError, sending]);
+
+  React.useEffect(() => () => { bulkSequence.current++; }, [isOpen]);
 
   React.useEffect(() => {
     if (searchPage > totalSearchPages) {
@@ -936,7 +902,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
     setCategoryState((prev) => ({
       ...prev,
       [activeCategory]: {
-        ...(prev[activeCategory] || { selected: null, percentage: '' }),
+        input: entradaInicial,
         selected: {
           ...candidate,
           idNumber: normalizedCandidateId,
@@ -950,16 +916,11 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
     setSaveError(null);
   };
 
-  const handlePercentageChange = (rawValue: string) => {
-    const normalized = sanitizePercentageInput(rawValue);
-    if (normalized === null) return;
-
-    setCategoryState((prev) => ({
+  const handleInputChange = (input: EntradaPrima) => {
+    setSaveError(null);
+    setCategoryState(prev => ({
       ...prev,
-      [activeCategory]: {
-        ...(prev[activeCategory] || { selected: null, percentage: '' }),
-        percentage: normalized,
-      },
+      [activeCategory]: { ...prev[activeCategory], input },
     }));
   };
 
@@ -985,19 +946,9 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
     setSaveError(null);
     setEditingRecordState({
       id: record.id,
-      percentage: formatEditablePercentage(Number(record.percentage || 0)),
-    });
-  };
-
-  const handleEditPercentageChange = (rawValue: string) => {
-    const normalized = sanitizePercentageInput(rawValue);
-    if (normalized === null) return;
-    setEditingRecordState((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        percentage: normalized,
-      };
+      input: record.amount != null
+        ? { mode: 'amount', text: record.amount.toLocaleString('es-CO') }
+        : { mode: 'percentage', text: String(record.percentage ?? '').replace('.', ',') },
     });
   };
 
@@ -1016,16 +967,9 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
       return;
     }
 
-    const parsed = Number(String(editingRecordState.percentage || '').replace(',', '.'));
-    const isValid = Number.isFinite(parsed) && parsed > 0 && parsed <= 100;
-    if (!isValid) {
-      toast.error('Ingresa un porcentaje válido entre 0 y 100.');
-      return;
-    }
-
-    const nextPercentage = Number(parsed.toFixed(2));
-    const currentPercentage = Number(Number(record.percentage || 0).toFixed(2));
-    if (nextPercentage === currentPercentage) {
+    const input = leerPrima(editingRecordState.input);
+    if (!input) return;
+    if (record.amount != null ? input.amount === record.amount : input.percentage === record.percentage) {
       setEditingRecordState(null);
       return;
     }
@@ -1033,17 +977,15 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
     setUpdatingRecordId(record.id);
     setSaveError(null);
     try {
-      const response = await certificadosService.laborales.actualizarPrimaTecnica(record.id, {
-        percentage: nextPercentage,
-      });
-      toast.success('Porcentaje actualizado correctamente.');
+      const response = await certificadosService.laborales.actualizarPrimaTecnica(record.id, input);
+      toast.success('Prima actualizada · ' + mostrarPrima(response));
       triggerSaveFeedback(response?.id ? String(response.id) : record.id);
       setEditingRecordState(null);
       setPendingDeleteId(null);
       await fetchRecords(activeCategory);
     } catch (error: any) {
       const message = String(
-        error?.message || 'No se pudo actualizar el porcentaje de prima técnica y/o coordinación.',
+        error?.message || 'No se pudo actualizar la prima técnica y/o coordinación.',
       );
       setSaveError(message);
       toast.error(message);
@@ -1116,9 +1058,10 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
     }
   };
 
-  const openBulkModal = (event?: React.MouseEvent<HTMLButtonElement>) => {
-    event?.preventDefault();
-    event?.stopPropagation();
+  const openBulkModal = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    returnFocus.current = event.currentTarget;
     setBulkParseError(null);
     setBulkResult(null);
     setBulkRows([]);
@@ -1126,22 +1069,14 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
     if (bulkFileInputRef.current) {
       bulkFileInputRef.current.value = '';
     }
-    window.requestAnimationFrame(() => {
-      setIsBulkModalOpen(true);
-    });
+    setSecondaryView('bulk');
   };
 
   const handleDownloadBulkTemplate = async () => {
     setIsBulkTemplateLoading(true);
     try {
       const XLSX = await import('xlsx');
-      const workbook = XLSX.utils.book_new();
-      const worksheet = XLSX.utils.aoa_to_sheet([
-        ['nombre_completo', 'numero_documento', 'numero_primaTecnica'],
-        ['Julian Rojas', '1111111111', 50],
-      ]);
-      worksheet['!cols'] = [{ wch: 32 }, { wch: 24 }, { wch: 24 }];
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'prima_tecnica');
+      const workbook = crearPlantillaPrima(XLSX);
       XLSX.writeFile(workbook, 'Plantilla_Carga_Masiva_Prima_Tecnica.xlsx');
       toast.success('Plantilla descargada correctamente.');
     } catch (error: any) {
@@ -1158,177 +1093,68 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
   };
 
   const handleBulkFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
+    const file = event.currentTarget.files?.[0];
+    if (!file || uploadLock.current) return;
+    event.currentTarget.value = '';
+    const sequence = ++bulkSequence.current;
     setBulkParseError(null);
     setBulkResult(null);
     setBulkRows([]);
     setBulkFileName(file.name);
+    setIsBulkReading(true);
 
     try {
-      const isExcelFile = /\.xlsx?$/.test(file.name.toLowerCase());
-      if (!isExcelFile) {
+      if (!/\.xlsx?$/i.test(file.name)) {
         throw new Error('Selecciona un archivo Excel válido (.xlsx o .xls).');
       }
-
+      if (file.size > MAX_PESO_PRIMAS_MB * 1024 * 1024) {
+        throw new Error(`El archivo supera el límite de ${MAX_PESO_PRIMAS_MB} MB. Reduce su tamaño o divide los registros en varios archivos y vuelve a intentarlo.`);
+      }
       const XLSX = await import('xlsx');
       const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: 'array' });
-      const sheetName = workbook.SheetNames?.[0];
-      if (!sheetName) {
-        throw new Error('El archivo no contiene hojas para procesar.');
-      }
-
-      const sheet = workbook.Sheets[sheetName];
-      const matrix = XLSX.utils.sheet_to_json<Array<string | number>>(sheet, {
-        header: 1,
-        defval: '',
-      });
-
-      if (!Array.isArray(matrix) || matrix.length < 2) {
-        throw new Error('La plantilla no contiene filas de datos.');
-      }
-
-      const headers = (matrix[0] || []).map((value) => String(value || '').trim());
-      const nameIndex = getHeaderIndex(headers, ['nombre_completo', 'nombre']);
-      const idIndex = getHeaderIndex(headers, [
-        'numero_documento',
-        'cedula',
-        'identificacion',
-        'id_number',
-      ]);
-      const percentageIndex = getHeaderIndex(headers, [
-        'numero_primaTecnica',
-        'numero_primatecnica',
-        'numero_prima_tecnica',
-        'prima_tecnica',
-        'porcentaje',
-      ]);
-
-      if (idIndex < 0 || percentageIndex < 0) {
-        throw new Error(
-          'La plantilla debe incluir las columnas numero_documento y numero_primaTecnica.',
-        );
-      }
-
-      const rows: PrimaTecnicaBulkRow[] = [];
-      for (let index = 1; index < matrix.length; index += 1) {
-        const row = matrix[index] || [];
-        const hasAnyValue = row.some((value) => String(value ?? '').trim() !== '');
-        if (!hasAnyValue) continue;
-
-        const rawPercentageValue = String(row[percentageIndex] ?? '').trim();
-        const percentageCellAddress = XLSX.utils.encode_cell({ c: percentageIndex, r: index });
-        const percentageCell = sheet[percentageCellAddress] as
-          | { w?: string | number; z?: string }
-          | undefined;
-        const percentageCellDisplay = String(percentageCell?.w ?? rawPercentageValue).trim();
-        const percentageCellFormat = String(percentageCell?.z ?? '').trim();
-        const percentageHasSymbol =
-          percentageCellDisplay.includes('%') ||
-          percentageCellFormat.includes('%') ||
-          rawPercentageValue.includes('%');
-        const percentagePreviewValue =
-          percentageHasSymbol && percentageCellDisplay ? percentageCellDisplay : rawPercentageValue;
-
-        rows.push({
-          rowNumber: index + 1,
-          fullName: nameIndex >= 0 ? String(row[nameIndex] ?? '').trim() : '',
-          idNumber: String(row[idIndex] ?? '').trim(),
-          percentage: percentagePreviewValue,
-          percentageHasSymbol,
-        });
-      }
-
-      if (!rows.length) {
-        throw new Error('No se encontraron filas con datos para cargar.');
-      }
-
-      if (rows.length > 1000) {
-        throw new Error('El archivo supera el limite permitido de 1000 filas.');
-      }
-
-      setBulkRows(rows);
-      toast.success(
-        `Archivo listo: ${rows.length} fila(s) detectadas. Revisa la validación en la vista previa.`,
-      );
-    } catch (error: any) {
-      const message = String(error?.message || 'No se pudo leer el archivo de carga masiva.');
-      setBulkParseError(message);
-      setBulkRows([]);
-      toast.error(message);
+      if (sequence !== bulkSequence.current) return;
+      setBulkRows(leerPlantillaPrima(XLSX, buffer));
+    } catch (error) {
+      if (sequence !== bulkSequence.current) return;
+      setBulkParseError(error instanceof Error ? error.message : 'No se pudo leer el archivo. Vuelve a seleccionarlo.');
+    } finally {
+      if (sequence === bulkSequence.current) setIsBulkReading(false);
     }
   };
 
+  const closeBulk = () => {
+    if (uploadLock.current) return;
+    bulkSequence.current++;
+    setIsBulkReading(false);
+    setSecondaryView(null);
+  };
+
   const handleProcessBulkUpload = async () => {
-    if (!validatedBulkRows.length) {
-      setBulkParseError('Primero selecciona un archivo con filas para cargar.');
-      return;
-    }
-
-    if (!validBulkRows.length) {
-      setBulkParseError(
-        'No hay filas válidas para cargar. Corrige los errores de la vista previa.',
-      );
-      return;
-    }
-
+    if (disableUpload || uploadLock.current) return;
+    const sequence = bulkSequence.current;
+    const active = () => bulkSequence.current === sequence;
+    uploadLock.current = true;
     setIsBulkUploading(true);
+    setProcessed(0);
     setBulkParseError(null);
     setSaveError(null);
-
     try {
-      if (invalidBulkRows.length > 0) {
-        toast.warning(
-          `Se omitirán ${invalidBulkRows.length} fila(s) con errores. Solo se enviarán ${validBulkRows.length} fila(s) válidas.`,
-        );
-      }
-
-      const response = await certificadosService.laborales.cargarPrimaTecnicaMasiva({
-        category: activeCategory,
-        rows: validBulkRows.map((row) => ({
-          rowNumber: row.rowNumber,
-          fullName: row.fullName,
-          idNumber: row.idNumber,
-          percentage: row.normalizedPercentage ?? row.percentage,
-        })),
-      });
-
-      setBulkResult(response);
-
-      const firstSuccess = response.results.find(
-        (item) => item.status === 'success' && item.record?.id,
-      );
-      if (firstSuccess?.record?.id) {
-        triggerSaveFeedback(firstSuccess.record.id);
-      }
-
-      if (response.summary.success > 0) {
-        setRecordsPageByCategory((prev) => ({
-          ...prev,
-          [activeCategory]: 1,
-        }));
+      const result = await enviarPrimas(activeCategory, validBulkRows, setProcessed, active);
+      if (!active()) return;
+      const saved = [...result.values()].filter(item => item.estado === 'Creada' || item.estado === 'Actualizada');
+      const pending = validatedBulkRows.length - saved.length;
+      setBulkResult(result);
+      if (saved.length) {
+        if (saved[0].id) triggerSaveFeedback(saved[0].id);
+        setRecordsPageByCategory(prev => ({ ...prev, [activeCategory]: 1 }));
         await fetchRecords(activeCategory);
       }
-
-      if (response.summary.failed === 0) {
-        toast.success(
-          `Carga masiva completada. ${response.summary.success} fila(s) procesadas correctamente.`,
-        );
-      } else {
-        toast.warning(
-          `Carga finalizada con observaciones. Exitosas: ${response.summary.success}, Fallidas: ${response.summary.failed}.`,
-        );
-      }
-    } catch (error: any) {
-      const message = String(
-        error?.message || 'No se pudo procesar la carga masiva de prima técnica y/o coordinación.',
-      );
-      setBulkParseError(message);
-      toast.error(message);
+      if (!active()) return;
+      if (pending) toast.warning(`Primas guardadas: ${saved.length}. Filas por revisar: ${pending}.`);
+      else toast.success(`Se guardaron todas las primas del archivo (${saved.length}).`);
     } finally {
-      setIsBulkUploading(false);
+      uploadLock.current = false;
+      if (active()) setIsBulkUploading(false);
     }
   };
 
@@ -1338,10 +1164,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
       return;
     }
 
-    if (!isValidPercentage) {
-      toast.error('Ingresa un porcentaje válido entre 0 y 100.');
-      return;
-    }
+    if (!newBonus) return;
 
     if (selectedCandidate.status && selectedCandidate.status !== 'A') {
       setSaveError('Este usuario no cuenta con contratos activos. No es posible asignarle prima técnica y/o coordinación.');
@@ -1357,12 +1180,12 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
         requestId: selectedCandidate.requestId,
         idNumber: normalizeIdNumber(selectedCandidate.idNumber),
         fullName: selectedCandidate.fullName,
-        percentage: Number(parsedPercentage.toFixed(2)),
+        ...newBonus,
       });
 
       const actionLabel = response?.action === 'updated' ? 'actualizado' : 'creado';
       toast.success(
-        `Registro ${actionLabel} para ${categoryMeta.label.toLowerCase()}.`,
+        `Registro ${actionLabel} para ${categoryMeta.label.toLowerCase()} · ${mostrarPrima(response)}`,
       );
       const savedId = response?.id ? String(response.id) : null;
       triggerSaveFeedback(savedId);
@@ -1371,7 +1194,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
         ...prev,
         [activeCategory]: {
           selected: null,
-          percentage: '',
+          input: entradaInicial,
         },
       }));
       setSearchQuery('');
@@ -1598,10 +1421,11 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
     }
   };
 
-  const openConsultModal = React.useCallback(() => {
+  const openConsultModal = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    returnFocus.current = event.currentTarget;
     setConsultQuery('');
     setSelectedConsultId(null);
-    setIsConsultModalOpen(true);
+    setSecondaryView('consult');
   }, []);
 
   const handleSelectConsultPerson = React.useCallback((idNumber: string) => {
@@ -1615,7 +1439,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
   }, []);
 
   const closeConsultModal = React.useCallback(() => {
-    setIsConsultModalOpen(false);
+    setSecondaryView(null);
     setConsultQuery('');
     setSelectedConsultId(null);
   }, []);
@@ -1626,70 +1450,45 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
 
   if (!mounted) return null;
 
-  const modalContent = (
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
-        <div
-          className="fixed inset-0 z-[10000] overflow-hidden"
-          style={{ pointerEvents: isBulkModalOpen || isConsultModalOpen ? 'none' : 'auto' }}
-        >
         <motion.div
+          className="prima-overlay"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 transition-opacity"
-          style={{
-            backgroundColor: 'rgba(0, 0, 0, 0.56)',
-            backdropFilter: 'blur(4px)',
-            WebkitBackdropFilter: 'blur(4px)',
+          transition={{ duration: 0.16 }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !secondaryView) return;
+            event.stopPropagation();
+            if (secondaryView === 'bulk') closeBulk();
+            else closeConsultModal();
           }}
-          onClick={onClose}
-        />
-
-        <div className="fixed inset-0 flex items-center justify-center p-1 sm:p-2">
+        >
+        {/* Se conserva la lista y su desplazamiento al volver desde una vista secundaria. */}
         <motion.div
+          hidden={secondaryView !== null}
           initial={{ opacity: 0, y: 16, scale: 0.98 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 22, scale: 0.97 }}
           transition={{ type: 'spring', damping: 24, stiffness: 270 }}
-          className="w-full max-w-none max-h-none overflow-hidden rounded-2xl bg-white shadow-[0_30px_80px_rgba(15,23,42,0.35)] flex flex-col"
-          style={{
-            width: 'min(96vw, 1152px)',
-            height: 'min(92vh, 920px)',
-          }}
+          className="prima-dialog prima-dialog--main"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Prima técnica y/o coordinación"
         >
-          <div
-            className="px-5 sm:px-6 py-4 sm:py-5 border-b border-blue-200"
-            style={{
-              background:
-                'linear-gradient(135deg, rgba(0,61,165,0.98) 0%, rgba(30,64,175,0.98) 52%, rgba(37,99,235,0.96) 100%)',
-            }}
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-white text-xl sm:text-2xl font-bold tracking-tight">
-                  Prima técnica y/o coordinación
-                </h2>
-                <p className="text-blue-100 text-sm sm:text-[15px] mt-1">
-                  Configura porcentajes de prima técnica y/o coordinación con búsqueda por nombre o identificación.
-                </p>
-              </div>
+          <EncabezadoPrima
+            icon={Percent}
+            title="Prima técnica y/o coordinación"
+            description="Asigna a cada persona un porcentaje del salario o un valor fijo en pesos."
+            closeLabel="Cerrar modal"
+            onClose={onClose}
+          />
 
-              <motion.button
-                onClick={onClose}
-                className="text-blue-100 hover:text-white bg-white/10 hover:bg-white/20 transition-colors rounded-lg p-2"
-                aria-label="Cerrar modal"
-                whileHover={{ scale: 1.06, rotate: 2 }}
-                whileTap={{ scale: 0.95 }}
-              >
-                <X className="w-5 h-5" />
-              </motion.button>
-            </div>
-          </div>
-
-          <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50 p-4 sm:p-6">
-            <div className="flex min-h-full flex-col gap-5">
-            <section className="rounded-xl border border-slate-300 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
+          <div className="prima-dialog__body">
+            <div className="flex min-h-full flex-col gap-4">
+            <section className="prima-dialog__panel">
               <div className="flex flex-col gap-3 border-b border-slate-200 pb-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900">Primas configuradas</p>
@@ -1900,7 +1699,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                 </div>
               )}
 
-              <div className="mt-3 grid max-h-[260px] grid-cols-1 gap-3 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="prima-dialog__categories mt-3 grid gap-3 overflow-y-auto">
                 {categories.map((meta, index) => {
                   const category = meta.category;
                   const Icon = getCategoryIcon(category);
@@ -1921,7 +1720,8 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                           handleSelectCategory(category);
                         }
                       }}
-                      className={`group relative min-h-[86px] overflow-hidden rounded-xl border px-3 py-3 text-left transition-all ${
+                      aria-pressed={active}
+                      className={`prima-dialog__category group relative min-h-[86px] overflow-hidden rounded-xl border px-3 py-3 text-left transition-all ${
                         active
                           ? 'border-blue-400 bg-blue-50/60 shadow-[0_8px_22px_rgba(37,99,235,0.12)] ring-2 ring-blue-100'
                           : 'border-slate-200 bg-slate-50/70 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-blue-200 hover:bg-white hover:shadow-sm'
@@ -1965,11 +1765,11 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                           <p className="text-xs sm:text-sm text-slate-600 truncate">
                             {meta.description || 'Gestión de porcentajes para esta prima.'}
                           </p>
-                          <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                             <span className="font-medium text-slate-500">
                               Prima {index + 1}
                             </span>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               {meta.is_system && (
                                 <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 font-semibold text-slate-600">
                                   Base
@@ -2101,7 +1901,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
               >
 
             {/* ── Editor de párrafo de prima ── */}
-            <section className="overflow-hidden rounded-xl border border-blue-200 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
+            <section className="prima-dialog__panel prima-dialog__template">
               <div className="flex flex-col gap-3 border-b border-blue-100 bg-blue-50/70 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div className="flex items-center gap-2">
                   <FileText className="w-4 h-4 text-blue-700" />
@@ -2146,12 +1946,11 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
 
               <div className="space-y-3 p-4 sm:p-5">
               <p className="text-xs text-slate-500">
-                Usa <code className="bg-white border border-slate-200 rounded px-1 py-0.5 font-mono text-indigo-700">{'{porcentaje}'}</code>{' '}
-                para el porcentaje,{' '}
+                <code className="bg-white border border-slate-200 rounded px-1 py-0.5 font-mono text-indigo-700">{'{porcentaje}'}</code>{' '}
+                muestra el porcentaje asignado o, si la prima es fija, su equivalente sobre el salario mensual del certificado.{' '}
+                <code className="bg-white border border-slate-200 rounded px-1 py-0.5 font-mono text-indigo-700">{'{valor_numerico}'}</code> y{' '}
                 <code className="bg-white border border-slate-200 rounded px-1 py-0.5 font-mono text-indigo-700">{'{valor_letras}'}</code>{' '}
-                para el valor en letras y{' '}
-                <code className="bg-white border border-slate-200 rounded px-1 py-0.5 font-mono text-indigo-700">{'{valor_numerico}'}</code>{' '}
-                para el valor numérico formateado.
+                muestran el valor de la prima en pesos y en letras.
               </p>
 
               {isLoadingTemplate ? (
@@ -2235,7 +2034,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
               </div>
             </section>
 
-            <section className="rounded-xl border border-slate-300 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)] sm:p-5">
+            <section className="prima-dialog__panel">
               <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-blue-100 bg-blue-50 text-blue-700">
@@ -2252,7 +2051,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                 </div>
                 <motion.button
                   type="button"
-                  onClick={(event) => openBulkModal(event)}
+                  onClick={openBulkModal}
                   className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 transition-all hover:bg-blue-100 sm:flex-shrink-0"
                   whileHover={{ y: -1 }}
                   whileTap={{ scale: 0.98 }}
@@ -2392,37 +2191,19 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                 )}
 
                 <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] gap-3 items-end">
-                  <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-                      Porcentaje de prima técnica y/o coordinación
-                    </label>
-                    <div className="relative">
-                      <Percent className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        placeholder="Ejemplo: 20"
-                        value={percentageInput}
-                        onChange={(event) => handlePercentageChange(event.target.value)}
-                        className="min-h-11 w-full border-2 border-slate-200 rounded-lg py-2.5 pl-10 pr-4 text-sm sm:text-[15px] outline-none transition-all focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
-                      />
-                    </div>
-                    <p className="text-xs text-slate-500 mt-1">
-                      Valor permitido: mayor a 0 y menor o igual a 100.
-                    </p>
-                  </div>
+                  <CampoPrima value={activeCategoryState.input} onChange={handleInputChange} disabled={isSaving} />
 
                   <motion.button
                     onClick={handleSave}
-                    disabled={isSaving || !isValidPercentage || (!!selectedCandidate?.status && selectedCandidate.status !== 'A')}
+                    disabled={disableSave}
                     className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition-all disabled:cursor-not-allowed disabled:opacity-60"
                     style={{
                       background:
                         'linear-gradient(135deg, #1D4ED8 0%, #1E40AF 100%)',
                       boxShadow: '0 8px 18px rgba(30, 64, 175, 0.2)',
                     }}
-                    whileHover={isSaving || !isValidPercentage || (!!selectedCandidate?.status && selectedCandidate.status !== 'A') ? {} : { y: -1, scale: 1.01 }}
-                    whileTap={isSaving || !isValidPercentage || (!!selectedCandidate?.status && selectedCandidate.status !== 'A') ? {} : { scale: 0.985 }}
+                    whileHover={disableSave ? {} : { y: -1, scale: 1.01 }}
+                    whileTap={disableSave ? {} : { scale: 0.985 }}
                   >
                     {isSaving ? (
                       <>
@@ -2447,7 +2228,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
               </section>
             )}
 
-            <section className="rounded-xl border border-slate-300 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)] sm:p-5 flex min-h-[280px] flex-1 flex-col">
+            <section className="prima-dialog__panel flex min-h-[280px] flex-1 flex-col">
               <div className="mb-4 flex flex-col gap-3 border-b border-slate-200 pb-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
@@ -2595,12 +2376,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                     {paginatedRecords.map((item) => {
                       const isHighlighted = lastSavedRecordId === item.id;
                       const isEditing = editingRecordState?.id === item.id;
-                      const editPercentage = isEditing ? editingRecordState?.percentage || '' : '';
-                      const editParsedPercentage = Number(String(editPercentage).replace(',', '.'));
-                      const isValidEditPercentage =
-                        Number.isFinite(editParsedPercentage) &&
-                        editParsedPercentage > 0 &&
-                        editParsedPercentage <= 100;
+                      const validEdit = isEditing && leerPrima(editingRecordState.input);
                       const isUpdatingThisRecord = updatingRecordId === item.id;
                       const isDeletingThisRecord = deletingRecordId === item.id;
                       const isDeletePending = pendingDeleteId === item.id;
@@ -2610,7 +2386,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                       return (
                       <motion.div
                         key={item.id}
-                        className={`rounded-xl border px-3 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)] sm:px-4 ${
+                        className={`prima-dialog__record rounded-xl border shadow-[0_1px_2px_rgba(15,23,42,0.04)] ${
                           isHighlighted ? 'border-emerald-300 bg-emerald-50/70' : 'border-slate-200 bg-white hover:border-blue-200'
                         }`}
                         initial={{ opacity: 0, y: 10, scale: 0.995 }}
@@ -2639,33 +2415,25 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                             </div>
                           </div>
 
-                          <div className="w-full lg:w-auto lg:min-w-[320px]">
+                          <div className={isEditing ? 'w-full lg:max-w-md' : 'w-full lg:w-auto lg:min-w-[320px]'}>
                             {isEditing ? (
                               <div className="space-y-2">
-                                <div className="relative">
-                                  <Percent className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    value={editPercentage}
-                                    onChange={(event) =>
-                                      handleEditPercentageChange(event.target.value)
-                                    }
-                                    placeholder="Ejemplo: 20"
-                                    className="w-full border-2 border-slate-200 rounded-lg py-2 pl-10 pr-4 text-sm outline-none transition-all focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
-                                    disabled={isUpdatingThisRecord || isDeletingThisRecord}
-                                  />
-                                </div>
-                                <p className="text-[11px] text-slate-500">
-                                  Solo se puede editar el porcentaje (0 a 100).
-                                </p>
+                                <CampoPrima
+                                  value={editingRecordState.input}
+                                  disabled={disableRowActions}
+                                  onChange={input => {
+                                    setSaveError(null);
+                                    setEditingRecordState({ id: item.id, input });
+                                  }}
+                                />
+                                {saveError && <p role="alert" className="text-xs text-red-700">{saveError}</p>}
                                 <div className="flex flex-wrap gap-2 lg:justify-end">
                                   <motion.button
                                     onClick={() => handleUpdateRecord(item)}
-                                    disabled={!isValidEditPercentage || disableRowActions}
+                                    disabled={!validEdit || disableRowActions}
                                     className="inline-flex items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition-all hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed"
-                                    whileHover={!isValidEditPercentage || disableRowActions ? {} : { y: -1 }}
-                                    whileTap={!isValidEditPercentage || disableRowActions ? {} : { scale: 0.98 }}
+                                    whileHover={!validEdit || disableRowActions ? {} : { y: -1 }}
+                                    whileTap={!validEdit || disableRowActions ? {} : { scale: 0.98 }}
                                   >
                                     {isUpdatingThisRecord ? (
                                       <>
@@ -2694,9 +2462,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                             ) : (
                               <div className="space-y-2">
                                 <div className="sm:text-right">
-                                  <p className="inline-flex rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-sm font-semibold text-blue-700">
-                                    {formatPercentage(Number(item.percentage || 0))}
-                                  </p>
+                                  <ValorPrimaAsignada item={item} />
                                   <p className="mt-1 text-xs text-slate-500">
                                     Actualizado: {formatDateTime(item.updated_at)}
                                   </p>
@@ -2710,7 +2476,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                                     whileTap={disableRowActions ? {} : { scale: 0.98 }}
                                   >
                                     <PencilLine className="w-3.5 h-3.5" />
-                                    <span>Editar %</span>
+                                    <span>Editar prima</span>
                                   </motion.button>
                                   <motion.button
                                     onClick={() => handleToggleDeleteRecord(item.id)}
@@ -2799,7 +2565,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
             </div>
           </div>
 
-          <div className="border-t border-slate-200 px-4 sm:px-6 py-3 sm:py-4 bg-slate-50 flex items-center justify-between gap-3">
+          <div className="prima-dialog__footer">
             <p className="text-xs sm:text-sm text-slate-600 inline-flex items-center gap-2">
               <motion.span
                 animate={isRecentSavePulse ? { scale: [1, 1.35, 1], rotate: [0, -12, 0] } : { scale: 1, rotate: 0 }}
@@ -2808,7 +2574,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
               >
                 <CheckCircle2 className="w-4 h-4 text-green-600" />
               </motion.span>
-              Gestiona y actualiza los porcentajes de prima técnica y/o coordinación por categoría.
+              Gestiona y actualiza las primas por porcentaje o valor fijo por categoría.
             </p>
             <motion.button
               onClick={onClose}
@@ -2820,128 +2586,39 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
             </motion.button>
           </div>
         </motion.div>
-      </div>
-      </div>
-      )}
-    </AnimatePresence>
-  );
 
-  const consultModalContent = (
-    <AnimatePresence>
-      {isConsultModalOpen && (
-        <div
-          className="fixed inset-0 z-[12000] overflow-hidden"
-          style={{ zIndex: 2147482990 }}
-        >
-          <motion.div
-            className="fixed inset-0"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            style={{
-              backgroundColor: 'rgba(15, 23, 42, 0.36)',
-              backdropFilter: 'blur(2px)',
-              WebkitBackdropFilter: 'blur(2px)',
-            }}
-            onClick={closeConsultModal}
-          />
-
-          <div
-            className="fixed inset-0 flex items-center justify-center p-1 sm:p-2"
-            style={{ zIndex: 2147482991 }}
-          >
+          {secondaryView === 'consult' && (
             <motion.div
               initial={{ opacity: 0, y: 16, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 18, scale: 0.98 }}
               transition={{ type: 'spring', damping: 24, stiffness: 260 }}
-              className="flex w-full max-w-none flex-col overflow-hidden rounded-2xl bg-white shadow-[0_28px_72px_rgba(15,23,42,0.32)]"
-              style={{
-                width: 'min(96vw, 980px)',
-                height: 'min(88vh, 780px)',
-              }}
+              className="prima-dialog prima-dialog--consult"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Consulta de primas"
             >
-              <div
-                className="border-b px-5 py-4 sm:px-6"
-                style={{
-                  borderBottomColor: 'rgba(29, 78, 216, 0.35)',
-                  background:
-                    'linear-gradient(135deg, #0B4CB6 0%, #1E40AF 52%, #2563EB 100%)',
-                }}
+              <EncabezadoPrima
+                icon={Search}
+                title="Consulta de primas"
+                description="Consulta las primas asignadas a cada persona."
+                closeLabel="Cerrar consulta de primas"
+                onClose={closeConsultModal}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-3">
-                    <span className="mt-0.5 hidden h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/15 text-white sm:flex">
-                      <Search className="h-5 w-5" />
-                    </span>
-                    <div className="min-w-0">
-                      <h3 className="text-lg font-bold text-white sm:text-xl">
-                        Consulta de primas
-                      </h3>
-                      <p className="mt-1 text-sm text-blue-100">
-                        Busca por documento o nombre para ver las primas asignadas a una persona.
-                      </p>
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                        <span className="rounded-full border border-white/20 bg-white/15 px-2.5 py-1 font-semibold text-white">
-                          {consultationPeople.length} usuario{consultationPeople.length !== 1 ? 's' : ''}
-                        </span>
-                        <span className="rounded-full border border-white/20 bg-white/10 px-2.5 py-1 font-medium text-blue-50">
-                          {totalAssignedRecords} asignacion{totalAssignedRecords !== 1 ? 'es' : ''}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <motion.button
-                    type="button"
-                    onClick={closeConsultModal}
-                    className="rounded-lg p-2 text-blue-100 transition-colors hover:text-white"
-                    style={{ backgroundColor: 'rgba(255, 255, 255, 0.18)' }}
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                    aria-label="Cerrar consulta de primas"
-                  >
-                    <X className="h-5 w-5" />
-                  </motion.button>
-                </div>
-              </div>
+                <span>{consultationPeople.length} usuario{consultationPeople.length !== 1 ? 's' : ''}</span>
+                <span>{totalAssignedRecords} {totalAssignedRecords === 1 ? 'asignación' : 'asignaciones'}</span>
+              </EncabezadoPrima>
 
-              <div className="flex-1 min-h-0 space-y-4 overflow-y-auto bg-slate-50 p-4 sm:p-6">
-                <section className="rounded-xl border border-slate-300 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
-                  <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg border border-blue-100 bg-blue-50 text-blue-700">
-                        <UserRound className="h-5 w-5" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900">
-                          {selectedConsultPerson
-                            ? 'Consulta enfocada'
-                            : 'Personas con primas asignadas'}
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {selectedConsultPerson
-                            ? 'Revisando una persona especifica.'
-                            : 'Consulta rapida sobre todas las primas configuradas.'}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-semibold text-slate-700">
-                        {categories.length} prima{categories.length !== 1 ? 's' : ''}
-                      </span>
-                      <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 font-semibold text-blue-700">
-                        {selectedConsultPerson
-                          ? '1 seleccionado'
-                          : `${consultationResults.length} resultado${consultationResults.length !== 1 ? 's' : ''}`}
-                      </span>
-                    </div>
-                  </div>
-
+              <div className="prima-dialog__body space-y-4">
+                <section className="prima-consult__search">
+                  {!selectedConsultPerson && (
+                    <label htmlFor="prima-consult-search">Nombre, documento o prima</label>
+                  )}
                   <AnimatePresence mode="wait" initial={false}>
                     {selectedConsultPerson ? (
                       <motion.div
                         key="selected-consult-summary"
-                        className="mt-4 rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-3"
+                        className="rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-3"
                         initial={{ opacity: 0, y: -6 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: -6 }}
@@ -2976,7 +2653,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                     ) : (
                       <motion.div
                         key="consult-search-input"
-                        className="relative mt-4"
+                        className="relative"
                         initial={{ opacity: 0, y: -6 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: -6 }}
@@ -2990,7 +2667,8 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                             setConsultQuery(event.target.value);
                             setSelectedConsultId(null);
                           }}
-                          placeholder="Escribe nombre o número de documento..."
+                          id="prima-consult-search"
+                          placeholder="Escribe al menos 2 caracteres"
                           className="min-h-11 w-full rounded-lg border-2 border-slate-200 bg-slate-50 py-2.5 pl-10 pr-4 text-sm outline-none transition-all focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-100 sm:text-[15px]"
                           autoFocus
                         />
@@ -2999,45 +2677,21 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                   </AnimatePresence>
                 </section>
 
-                <div
-                  className={
-                    selectedConsultPerson
-                      ? 'min-h-[360px]'
-                      : 'grid min-h-[360px] grid-cols-1 gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]'
-                  }
-                >
-                  {!selectedConsultPerson && (
-                  <section className="flex min-h-0 flex-col rounded-xl border border-slate-300 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
-                    <div className="mb-3 flex items-center justify-between gap-3 border-b border-slate-200 pb-3">
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900">Resultados</p>
-                        <p className="text-xs text-slate-500">
-                          Selecciona una persona para ver el detalle.
-                        </p>
-                      </div>
+                {!selectedConsultPerson && consultQuery.trim() !== '' && (
+                  <section className="prima-consult__matches">
+                    <div className="mb-3 flex items-center justify-between gap-3">
+                      <p className="font-semibold text-slate-900">Resultados ({consultationResults.length})</p>
                       {isLoadingRecords && (
                         <Loader2 className="h-4 w-4 flex-shrink-0 animate-spin text-blue-600" />
                       )}
                     </div>
 
-                    {consultQuery.trim().length > 0 &&
-                    normalizeSearchText(consultQuery).length < 2 &&
-                    normalizeIdNumber(consultQuery).length < 2 ? (
+                    {normalizeSearchText(consultQuery).length < 2 && normalizeIdNumber(consultQuery).length < 2 ? (
                       <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-sm text-slate-600">
                         Ingresa al menos 2 caracteres para buscar.
                       </p>
-                    ) : consultQuery.trim().length === 0 ? (
-                      <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center">
-                        <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500">
-                          <Search className="h-5 w-5" />
-                        </span>
-                        <p className="text-sm font-semibold text-slate-800">
-                          Busca una persona
-                        </p>
-                        <p className="mt-1 max-w-xs text-xs text-slate-500 sm:text-sm">
-                          Puedes escribir el documento, nombre o el nombre de una prima.
-                        </p>
-                      </div>
+                    ) : isLoadingRecords && consultationResults.length === 0 ? (
+                      <p role="status" className="text-sm text-slate-600">Buscando personas…</p>
                     ) : consultationResults.length === 0 ? (
                       <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center">
                         <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500">
@@ -3047,7 +2701,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                           Sin coincidencias
                         </p>
                         <p className="mt-1 max-w-xs text-xs text-slate-500 sm:text-sm">
-                          No hay usuarios con primas asignadas que coincidan con la busqueda.
+                          Prueba con otro nombre, número de documento o prima.
                         </p>
                       </div>
                     ) : (
@@ -3100,18 +2754,17 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                           })}
                           {consultationResults.length > visibleConsultationResults.length && (
                             <div className="rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-xs text-blue-700">
-                              Mostrando 5 de {consultationResults.length} coincidencias. Escribe mas datos para acotar la busqueda.
+                              Mostrando 5 de {consultationResults.length} coincidencias. Escribe más datos para acotar la búsqueda.
                             </div>
                           )}
                         </div>
                       </div>
                     )}
                   </section>
-                  )}
+                )}
 
-                  <section className="flex min-h-0 flex-col rounded-xl border border-slate-300 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
-                    {selectedConsultPerson ? (
-                      <>
+                {selectedConsultPerson && (
+                  <section className="prima-consult__matches">
                         <div className="mb-4 flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-start sm:justify-between">
                           <div className="flex min-w-0 items-start gap-3">
                             <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-700">
@@ -3122,7 +2775,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                                 Primas asignadas
                               </p>
                               <p className="text-sm text-slate-600">
-                                Porcentaje por prima en el orden configurado.
+                                Cada prima se muestra en la modalidad en que se guardó.
                               </p>
                             </div>
                           </div>
@@ -3131,25 +2784,27 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
-                            <p className="text-xs font-semibold text-slate-500">Total asignado</p>
-                            <p className="mt-1 text-2xl font-bold text-slate-900">
-                              {selectedConsultPerson.records.length}
-                            </p>
+                        {selectedConsultPerson.records.length > 1 && (
+                          <div className="flex flex-wrap gap-3">
+                            {fixedBonuses.length > 0 && (
+                              <div className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+                                <p className="text-xs font-semibold text-slate-500">Total de primas fijas</p>
+                                <p className="mt-1 text-xl font-bold text-slate-900">
+                                  {pesosCOP(fixedBonuses.reduce((sum, record) => sum + Number(record.amount), 0))}
+                                </p>
+                              </div>
+                            )}
+                            {percentageBonuses.length > 0 && (
+                              <div className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+                                <p className="text-xs font-semibold text-slate-500">Suma de porcentajes asignados</p>
+                                <p className="mt-1 text-xl font-bold text-blue-700">
+                                  {percentageBonuses.some(record => record.percentage == null) ? 'Revisar porcentaje' :
+                                    formatPercentage(percentageBonuses.reduce((sum, record) => sum + Number(record.percentage), 0))}
+                                </p>
+                              </div>
+                            )}
                           </div>
-                          <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
-                            <p className="text-xs font-semibold text-slate-500">Suma porcentual</p>
-                            <p className="mt-1 text-2xl font-bold text-blue-700">
-                              {formatPercentage(
-                                selectedConsultPerson.records.reduce(
-                                  (sum, record) => sum + Number(record.percentage || 0),
-                                  0,
-                                ),
-                              )}
-                            </p>
-                          </div>
-                        </div>
+                        )}
 
                         <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
                           <div className="space-y-2">
@@ -3180,532 +2835,185 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
                                         </p>
                                       </div>
                                     </div>
-                                    <span className="inline-flex w-fit rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-sm font-semibold text-blue-700">
-                                      {formatPercentage(Number(record.percentage || 0))}
-                                    </span>
+                                    <ValorPrimaAsignada item={record} />
                                   </div>
                                 </motion.div>
                               );
                             })}
                           </div>
                         </div>
-                      </>
-                    ) : (
-                      <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center">
-                        <span className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500">
-                          <FileText className="h-5 w-5" />
-                        </span>
-                        <p className="text-sm font-semibold text-slate-800">
-                          Selecciona un resultado
-                        </p>
-                        <p className="mt-1 max-w-sm text-xs text-slate-500 sm:text-sm">
-                          Aqui veras cuantas primas tiene la persona, cuales son y el porcentaje de cada una.
-                        </p>
-                      </div>
-                    )}
                   </section>
-                </div>
+                )}
               </div>
 
-              <div className="flex flex-col gap-3 border-t border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-                <p className="inline-flex items-center gap-2 text-xs text-slate-600 sm:text-sm">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  <span>Consulta solo lectura. No modifica ninguna prima registrada.</span>
-                </p>
-                <motion.button
-                  type="button"
-                  onClick={closeConsultModal}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100"
-                  whileHover={{ y: -1 }}
-                  whileTap={{ scale: 0.98 }}
-                >
-                  Cerrar
-                </motion.button>
+              <div className="prima-dialog__footer">
+                <button type="button" className="prima-action" onClick={closeConsultModal}>
+                  <ArrowLeft size={16} /> Volver a primas
+                </button>
+                <p className="text-sm text-slate-600">Solo lectura</p>
               </div>
             </motion.div>
-          </div>
-        </div>
-      )}
-    </AnimatePresence>
-  );
+          )}
 
-  const bulkModalContent = (
-    <AnimatePresence>
-      {isBulkModalOpen && (
-        <div
-          className="fixed inset-0 z-[12000] overflow-hidden"
-          style={{ zIndex: 2147483000 }}
-        >
-          <motion.div
-            className="fixed inset-0"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            style={{
-              backgroundColor: 'rgba(15, 23, 42, 0.36)',
-              backdropFilter: 'blur(2px)',
-              WebkitBackdropFilter: 'blur(2px)',
-            }}
-            onClick={() => setIsBulkModalOpen(false)}
-          />
-
-          <div
-            className="fixed inset-0 flex items-center justify-center p-1 sm:p-2"
-            style={{ zIndex: 2147483001 }}
-          >
+          {secondaryView === 'bulk' && (
             <motion.div
               initial={{ opacity: 0, y: 16, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 18, scale: 0.98 }}
               transition={{ type: 'spring', damping: 24, stiffness: 260 }}
-              className="flex w-full max-w-none max-h-[90vh] flex-col overflow-hidden rounded-2xl bg-white shadow-[0_28px_72px_rgba(15,23,42,0.32)]"
-              style={{
-                width: 'min(96vw, 1080px)',
-              }}
+              className="prima-dialog prima-dialog--bulk"
+              data-preview={validatedBulkRows.length > 0}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Carga masiva de primas"
             >
-              <div
-                className="border-b px-5 py-4 sm:px-6"
-                style={{
-                  borderBottomColor: 'rgba(29, 78, 216, 0.35)',
-                  background: 'linear-gradient(135deg, #0B4CB6 0%, #1E40AF 52%, #2563EB 100%)',
-                }}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-3">
-                    <span className="mt-0.5 hidden h-11 w-11 flex-shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/15 text-white sm:flex">
-                      <FileSpreadsheet className="h-5 w-5" />
-                    </span>
-                    <div className="min-w-0">
-                    <h3 className="text-white text-lg sm:text-xl font-bold">
-                      Carga masiva de prima técnica y/o coordinación ({categoryMeta.label})
-                    </h3>
-                    <p className="text-blue-100 text-sm mt-1">
-                      Carga registros desde Excel. La validación se realiza por número de
-                      documento y se reporta fila por fila.
-                    </p>
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                      <span className="rounded-full border border-white/20 bg-white/15 px-2.5 py-1 font-semibold text-white">
-                        Prima: {categoryMeta.label}
-                      </span>
-                      <span className="rounded-full border border-white/20 bg-white/10 px-2.5 py-1 font-medium text-blue-50">
-                        Excel .xlsx / .xls
-                      </span>
-                    </div>
-                    </div>
-                  </div>
-                  <motion.button
-                    type="button"
-                    onClick={() => setIsBulkModalOpen(false)}
-                    className="text-blue-100 hover:text-white rounded-lg p-2 transition-colors"
-                    style={{ backgroundColor: 'rgba(255, 255, 255, 0.18)' }}
-                    whileHover={{ scale: 1.05 }}
-                    whileTap={{ scale: 0.95 }}
-                  >
-                    <X className="w-5 h-5" />
-                  </motion.button>
-                </div>
-              </div>
+              <EncabezadoPrima
+                icon={FileSpreadsheet}
+                title="Carga masiva de primas"
+                description={`Prima de destino · ${categoryMeta.label}`}
+                closeLabel="Cerrar carga masiva"
+                closeDisabled={isBulkUploading}
+                onClose={closeBulk}
+              />
 
-              <div className="flex-1 min-h-0 space-y-5 overflow-y-auto bg-slate-50 p-4 sm:p-6">
+              <div className="prima-dialog__body space-y-4" ref={bulkBodyRef}>
                 <input
                   ref={bulkFileInputRef}
                   type="file"
+                  aria-label="Archivo de primas"
+                  disabled={isBulkUploading}
                   accept=".xlsx,.xls"
                   className="hidden"
                   onChange={handleBulkFileChange}
                 />
 
-                <section className="space-y-4 rounded-xl border border-slate-300 bg-white p-4 shadow-[0_10px_28px_rgba(15,23,42,0.08)]">
-                  <div className="flex flex-col gap-3 rounded-lg border border-blue-100 bg-blue-50/70 p-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="flex items-start gap-3">
-                    <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg border border-blue-200 bg-white text-blue-700">
-                      <FileSpreadsheet className="w-5 h-5" />
-                    </span>
-                    <div className="min-w-0 text-sm text-slate-700">
-                      <p className="font-semibold text-slate-900">
-                        Plantilla esperada (.xlsx)
-                      </p>
-                      <p className="mt-1">
-                        Columnas: <code>nombre_completo</code>,{' '}
-                        <code>numero_documento</code>, <code>numero_primaTecnica</code>.
-                      </p>
-                      <p className="mt-1 text-slate-600">
-                        El nombre y el porcentaje se validan fila por fila. El número de
-                        documento se usa como identificador principal para la carga.
-                      </p>
-                    </div>
-                    </div>
-                    <span className="w-fit rounded-full border border-blue-200 bg-white px-2.5 py-1 text-xs font-semibold text-blue-700">
-                      {categoryMeta.label}
-                    </span>
-                  </div>
-
-                  <div
-                    className={`rounded-xl border px-3 py-3 ${
-                      bulkFileName
-                        ? invalidBulkRows.length > 0
-                          ? 'border-amber-200 bg-amber-50'
-                          : 'border-emerald-200 bg-emerald-50'
-                        : 'border-dashed border-slate-300 bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span
-                          className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg border bg-white ${
-                            bulkFileName
-                              ? invalidBulkRows.length > 0
-                                ? 'border-amber-200 text-amber-700'
-                                : 'border-emerald-200 text-emerald-700'
-                              : 'border-slate-200 text-slate-500'
-                          }`}
-                        >
-                          {bulkFileName ? (
-                            <FileSpreadsheet className="h-5 w-5" />
-                          ) : (
-                            <Upload className="h-5 w-5" />
-                          )}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-slate-900">
-                            {bulkFileName || 'Sin archivo seleccionado'}
-                          </p>
-                          <p className="text-xs text-slate-600 sm:text-sm">
-                            {bulkFileName
-                              ? `${validatedBulkRows.length} fila(s), ${validBulkRows.length} valida(s), ${invalidBulkRows.length} con error`
-                              : 'Selecciona un archivo Excel para ver la validación antes de cargar.'}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700">
-                          Total: {validatedBulkRows.length}
-                        </span>
-                        <span className="rounded-full border border-emerald-200 bg-white px-2.5 py-1 font-semibold text-emerald-700">
-                          Validas: {validBulkRows.length}
-                        </span>
-                        <span className="rounded-full border border-red-200 bg-white px-2.5 py-1 font-semibold text-red-700">
-                          Errores: {invalidBulkRows.length}
-                        </span>
-                      </div>
+                {isBulkReading && (
+                  <p className="prima-file__name" role="status">
+                    <Loader2 size={18} className="animate-spin" /> Leyendo {bulkFileName}…
+                  </p>
+                )}
+                {bulkParseError && (
+                  <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">
+                    <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+                    <div className="min-w-0 break-words">
+                      {bulkFileName && !validatedBulkRows.length && <strong className="block">{bulkFileName}</strong>}
+                      {bulkParseError}
                     </div>
                   </div>
+                )}
 
-                  <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-                    <motion.button
+                <div className="prima-file__row">
+                  {validatedBulkRows.length > 0 ? (
+                    <div className="prima-file__name">
+                      <FileSpreadsheet size={20} />
+                      <strong>{bulkFileName}</strong>
+                    </div>
+                  ) : (
+                    <h3>Prepara tu archivo de Excel</h3>
+                  )}
+                  <div className="prima-file__controls" hidden={sending}>
+                    <button
                       type="button"
                       onClick={handleDownloadBulkTemplate}
-                      disabled={isBulkTemplateLoading}
-                      className="inline-flex min-h-[72px] flex-col items-center justify-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-3 text-sm font-semibold text-blue-700 transition-all hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-60"
-                      whileHover={isBulkTemplateLoading ? {} : { y: -1 }}
-                      whileTap={isBulkTemplateLoading ? {} : { scale: 0.98 }}
+                      disabled={isBulkTemplateLoading || isBulkUploading}
+                      className="prima-action"
                     >
-                      {isBulkTemplateLoading ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Preparando...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Download className="w-4 h-4" />
-                          <span>Descargar plantilla</span>
-                        </>
-                      )}
-                    </motion.button>
-
-                    <motion.button
-                      type="button"
-                      onClick={handlePickBulkFile}
-                      className="inline-flex min-h-[72px] flex-col items-center justify-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm font-semibold text-slate-700 transition-all hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
-                      whileHover={{ y: -1 }}
-                      whileTap={{ scale: 0.98 }}
-                    >
-                      <Upload className="w-4 h-4" />
-                      <span>Seleccionar archivo</span>
-                    </motion.button>
-
-                    <motion.button
-                      type="button"
-                      onClick={handleProcessBulkUpload}
-                      disabled={isBulkUploading || validBulkRows.length === 0}
-                      className="inline-flex min-h-[72px] flex-col items-center justify-center gap-1 rounded-xl bg-blue-600 px-3 py-3 text-sm font-semibold text-white transition-all hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-                      whileHover={isBulkUploading || validBulkRows.length === 0 ? {} : { y: -1 }}
-                      whileTap={isBulkUploading || validBulkRows.length === 0 ? {} : { scale: 0.98 }}
-                    >
-                      {isBulkUploading ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Procesando...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Upload className="w-4 h-4" />
-                          <span>Cargar {validBulkRows.length} registro(s)</span>
-                        </>
-                      )}
-                    </motion.button>
+                      {isBulkTemplateLoading ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                      {isBulkTemplateLoading ? 'Preparando…' : 'Descargar plantilla'}
+                    </button>
+                    {validatedBulkRows.length > 0 && (
+                      <button type="button" onClick={handlePickBulkFile} disabled={isBulkUploading} className="prima-action">
+                        <Upload size={16} /> Cambiar archivo
+                      </button>
+                    )}
                   </div>
+                </div>
 
-                  {bulkParseError && (
-                    <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-700">
-                      <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                      <span>{bulkParseError}</span>
+                {validatedBulkRows.length === 0 && (
+                  <div className="prima-file__guide">
+                    <p>Usa una fila por persona. Escribe el nombre completo y el documento sin separadores.
+                      Completa <strong>solo una</strong> de estas dos columnas por fila.</p>
+                    <div className="prima-file__examples">
+                      <div>
+                        <strong>Porcentaje de la prima</strong>
+                        <code>{columnasPrima.porcentaje}</code>
+                        <p>Escribe <b>50</b> para asignar el 50 %.</p>
+                      </div>
+                      <div>
+                        <strong>Valor fijo de la prima en pesos</strong>
+                        <code>{columnasPrima.pesos}</code>
+                        <p>Escribe <b>200000</b> para asignar $200.000.</p>
+                      </div>
                     </div>
-                  )}
-                </section>
+                    <p>Usa valores sin fórmulas. También puedes usar las plantillas anteriores.</p>
+                    <p className="prima-file__hint">
+                      Excel (.xlsx o .xls) · Máximo <strong>{MAX_PESO_PRIMAS_MB} MB</strong> y 1000 personas por archivo
+                    </p>
+                  </div>
+                )}
 
                 {validatedBulkRows.length > 0 && (
-                  <section className="space-y-4 rounded-xl border border-slate-300 bg-white p-4 shadow-[0_10px_28px_rgba(15,23,42,0.08)]">
-                    <div className="flex flex-col gap-3 border-b border-slate-200 pb-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600">
-                          <FileText className="h-4 w-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <h4 className="font-semibold text-slate-900">
-                            Vista previa y validación del archivo
-                          </h4>
-                          <p className="truncate text-xs text-slate-500">
-                            {bulkFileName || 'Archivo cargado'}
-                          </p>
-                        </div>
+                  <section
+                    className="prima-dialog__panel space-y-4"
+                    ref={bulkDetailRef}
+                    tabIndex={-1}
+                    aria-labelledby="prima-report-title"
+                  >
+                    {sending ? (
+                      <div className="prima-report__progress" role="status">
+                        <h4 id="prima-report-title">Procesando las filas válidas</h4>
+                        <progress aria-label="Filas procesadas" value={processed} max={validBulkRows.length} />
+                        <p>{processed} de {validBulkRows.length} procesadas. Mantén abierta esta ventana hasta ver el resultado.</p>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700">
-                          Válidas: {validBulkRows.length}
-                        </span>
-                        <span className="rounded-full border border-red-200 bg-red-50 px-2.5 py-1 font-semibold text-red-700">
-                          Con error: {invalidBulkRows.length}
-                        </span>
-                        <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-semibold text-slate-600">
-                          Mostrando {Math.min(BULK_PREVIEW_ITEMS_LIMIT, validatedBulkRows.length)} de{' '}
-                          {validatedBulkRows.length}
-                        </span>
-                      </div>
-                    </div>
-
-                    {invalidBulkRows.length > 0 && (
-                      <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800 sm:text-sm">
-                        <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                        <span>
-                          Se detectaron {invalidBulkRows.length} fila(s) con errores. Esas filas no
-                          se enviarán al cargar.
-                        </span>
-                      </div>
+                    ) : (
+                      <PrimaTecnicaReporte
+                        key={bulkResult ? 'result' : 'preview'}
+                        rows={bulkDetail}
+                        finished={!!bulkResult}
+                      />
                     )}
-
-                    <div className="overflow-hidden rounded-xl border border-slate-200">
-                      <div className="max-h-80 overflow-auto">
-                        <table className="w-full min-w-[980px] text-xs sm:text-sm">
-                          <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-100 text-slate-600">
-                            <tr>
-                              <th className="px-3 py-2 text-left font-semibold">Fila</th>
-                              <th className="px-3 py-2 text-left font-semibold">Nombre</th>
-                              <th className="px-3 py-2 text-left font-semibold">Documento</th>
-                              <th className="px-3 py-2 text-left font-semibold">Porcentaje</th>
-                              <th className="px-3 py-2 text-left font-semibold">Validación</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {previewBulkRows.map((row) => (
-                              <tr
-                                key={`bulk-preview-${row.rowNumber}-${row.idNumber || ''}`}
-                                className={row.isValid ? 'bg-white hover:bg-slate-50' : 'bg-red-50/50'}
-                              >
-                                <td className="px-3 py-2 align-top text-slate-700 font-medium">
-                                  {row.rowNumber}
-                                </td>
-                                <td className="px-3 py-2 align-top text-slate-800">
-                                  <span className="break-words whitespace-normal">
-                                    {row.fullName || '-'}
-                                  </span>
-                                </td>
-                                <td className="px-3 py-2 align-top text-slate-800">
-                                  {row.idNumber || '-'}
-                                </td>
-                                <td className="px-3 py-2 align-top text-slate-800">
-                                  {row.percentage || '-'}
-                                </td>
-                                <td className="px-3 py-2 align-top">
-                                  {row.errors.length ? (
-                                    <p className="text-red-700 leading-5 whitespace-nowrap">
-                                      {row.errors.join(' ')}
-                                    </p>
-                                  ) : (
-                                    <p className="text-emerald-700 leading-5 whitespace-nowrap">
-                                      Fila valida para cargar.
-                                    </p>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  </section>
-                )}
-
-                {bulkResult && (
-                  <section className="space-y-4 rounded-xl border border-slate-300 bg-white p-4 shadow-[0_10px_28px_rgba(15,23,42,0.08)]">
-                    <div className="flex flex-col gap-3 border-b border-slate-200 pb-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span
-                          className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border ${
-                            bulkResult.summary.failed === 0
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                              : 'border-amber-200 bg-amber-50 text-amber-700'
-                          }`}
-                        >
-                          {bulkResult.summary.failed === 0 ? (
-                            <CheckCircle2 className="h-4 w-4" />
-                          ) : (
-                            <AlertCircle className="h-4 w-4" />
-                          )}
-                        </span>
-                        <div className="min-w-0">
-                          <h4 className="font-semibold text-slate-900">
-                            Resultado de la carga masiva
-                          </h4>
-                          <p className="truncate text-xs text-slate-500">
-                            {bulkFileName || 'Archivo procesado'}
-                          </p>
-                        </div>
-                      </div>
-                      <span
-                        className={`w-fit rounded-full border px-2.5 py-1 text-xs font-semibold ${
-                          bulkResult.summary.failed === 0
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                            : 'border-amber-200 bg-amber-50 text-amber-700'
-                        }`}
-                      >
-                        {bulkResult.summary.failed === 0 ? 'Completada' : 'Con observaciones'}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700 sm:text-sm">
-                      <span>
-                        Archivo: <strong>{validatedBulkRows.length}</strong> fila(s)
-                      </span>
-                      <span>
-                        Enviadas: <strong>{validBulkRows.length}</strong>
-                      </span>
-                      <span>
-                        Omitidas por validación: <strong>{invalidBulkRows.length}</strong>
-                      </span>
-                      <span>
-                        Procesadas por servidor: <strong>{bulkResult.summary.total}</strong>
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
-                        <p className="text-xs text-slate-500">Procesadas</p>
-                        <p className="text-sm font-semibold text-slate-800">{bulkResult.summary.total}</p>
-                      </div>
-                      <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-                        <p className="text-xs text-emerald-600">Exitosas</p>
-                        <p className="text-sm font-semibold text-emerald-700">{bulkResult.summary.success}</p>
-                      </div>
-                      <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5">
-                        <p className="text-xs text-red-600">Fallidas</p>
-                        <p className="text-sm font-semibold text-red-700">{bulkResult.summary.failed}</p>
-                      </div>
-                      <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5">
-                        <p className="text-xs text-blue-600">Creadas</p>
-                        <p className="text-sm font-semibold text-blue-700">{bulkResult.summary.created}</p>
-                      </div>
-                      <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5">
-                        <p className="text-xs text-indigo-600">Actualizadas</p>
-                        <p className="text-sm font-semibold text-indigo-700">{bulkResult.summary.updated}</p>
-                      </div>
-                    </div>
-
-                    <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200">
-                      <div className="divide-y divide-slate-100">
-                        {bulkResult.results.map((item) => (
-                          <div
-                            key={`bulk-result-${item.rowNumber}-${item.id_number || item.message}`}
-                            className={`px-3 py-3 text-xs sm:text-sm ${
-                              item.status === 'success'
-                                ? 'bg-emerald-50/45 hover:bg-emerald-50'
-                                : 'bg-red-50/45 hover:bg-red-50'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex min-w-0 items-center gap-2">
-                                <span
-                                  className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full ${
-                                    item.status === 'success'
-                                      ? 'bg-emerald-100 text-emerald-700'
-                                      : 'bg-red-100 text-red-700'
-                                  }`}
-                                >
-                                  {item.status === 'success' ? (
-                                    <CheckCircle2 className="h-3.5 w-3.5" />
-                                  ) : (
-                                    <AlertCircle className="h-3.5 w-3.5" />
-                                  )}
-                                </span>
-                                <p
-                                  className={`font-semibold ${
-                                    item.status === 'success'
-                                      ? 'text-emerald-700'
-                                      : 'text-red-700'
-                                  }`}
-                                >
-                                  Fila {item.rowNumber} -{' '}
-                                  {item.status === 'success' ? 'Procesada' : 'Error'}
-                                </p>
-                              </div>
-                              {item.id_number && (
-                                <span className="flex-shrink-0 text-slate-600">CC {item.id_number}</span>
-                              )}
-                            </div>
-                            <p className="mt-1 pl-8 text-slate-700">
-                              {formatBulkServerMessage(item.message)}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
                   </section>
                 )}
               </div>
 
-              <div className="flex flex-col gap-3 border-t border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-                <p className="inline-flex items-center gap-2 text-xs text-slate-600 sm:text-sm">
-                  {invalidBulkRows.length > 0 ? (
-                    <AlertCircle className="h-4 w-4 text-amber-600" />
-                  ) : (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  )}
-                  <span>
-                    {validatedBulkRows.length > 0
-                      ? `${validBulkRows.length} valida(s), ${invalidBulkRows.length} con error`
-                      : 'Carga registros desde una plantilla Excel valida.'}
-                  </span>
-                </p>
-                <motion.button
-                  type="button"
-                  onClick={() => setIsBulkModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-                  whileHover={{ y: -1 }}
-                  whileTap={{ scale: 0.98 }}
-                >
-                  Cerrar
-                </motion.button>
+              <div className="prima-dialog__footer">
+                <button type="button" className="prima-action" onClick={closeBulk} disabled={isBulkUploading}>
+                  <ArrowLeft size={16} /> Volver a primas
+                </button>
+                {validatedBulkRows.length === 0 ? (
+                  <button
+                    key="select"
+                    type="button"
+                    autoFocus
+                    className="prima-action prima-action--primary"
+                    onClick={handlePickBulkFile}
+                    disabled={isBulkUploading}
+                  >
+                    <Upload size={17} /> Seleccionar archivo
+                  </button>
+                ) : (
+                  <button
+                    key="send"
+                    type="button"
+                    className="prima-action prima-action--primary"
+                    onClick={handleProcessBulkUpload}
+                    disabled={disableUpload}
+                    aria-live="polite"
+                  >
+                    {bulkResult ? (bulkDetail.some(row => row.revisar) ? <AlertCircle size={17} /> : <CheckCircle2 size={17} />)
+                      : isBulkUploading ? <Loader2 size={17} className="animate-spin" /> : <Upload size={17} />}
+                    {bulkResult ? 'Envío finalizado'
+                      : isBulkUploading ? 'Procesando…'
+                      : !validBulkRows.length ? 'Sin filas válidas'
+                      : `Cargar ${validBulkRows.length} ${validBulkRows.length === 1 ? 'registro' : 'registros'}`}
+                  </button>
+                )}
               </div>
             </motion.div>
-          </div>
-        </div>
+          )}
+        </motion.div>
       )}
-    </AnimatePresence>
-  );
-
-  return (
-    <>
-      {createPortal(modalContent, document.body)}
-      {createPortal(consultModalContent, document.body)}
-      {createPortal(bulkModalContent, document.body)}
-    </>
+    </AnimatePresence>,
+    document.body,
   );
 }
