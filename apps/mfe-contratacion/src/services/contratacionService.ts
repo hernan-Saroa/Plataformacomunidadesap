@@ -124,6 +124,7 @@ import {
   CdpAntesDeRadicar,
   UmbralesComite,
   EstudioPrevio,
+  TipoPersonaDirecta,
   Expediente,
   SimulacionFormulario,
   Cobertura,
@@ -2346,10 +2347,11 @@ export const contratacionService = {
    * Objeto, modalidad y valor salen de la línea: ya no se teclean. Lo que haya
    * que corregir se corrige en la 3.1, que nace con lo que el PAA dice.
    */
-  crearProceso: (paaLineaId: string) =>
+  crearProceso: (paaLineaId: string, tipoPersona?: TipoPersonaDirecta | null) =>
     pedir<ProcesoResumen>('/procesos', {
       method: 'POST',
-      body: JSON.stringify({ paaLineaId }),
+      // En la Directa, natural o jurídica (lote QA #8).
+      body: JSON.stringify({ paaLineaId, ...(tipoPersona ? { tipoPersona } : {}) }),
     }),
 
   // -------------------------------------------- Plan Anual de Adquisiciones --
@@ -2460,12 +2462,6 @@ export const contratacionService = {
   obtenerEstudioPrevio: (procesoId: string) =>
     pedir<EstudioPrevio>(`/procesos/${procesoId}/estudio-previo`),
 
-  /**
-   * Cambia la modalidad mientras el área arma el estudio previo.
-   *
-   * Cambia con ella la lista de documentos de la 3.1 y qué actividades recorre
-   * el proceso. Aprobar la 3.1 la ratifica: no hay otra actividad para eso.
-   */
   /**
    * Borra el proceso con todo lo suyo (108). Solo el superadministrador; pide
    * el radicado escrito y el motivo, que es lo único que queda.

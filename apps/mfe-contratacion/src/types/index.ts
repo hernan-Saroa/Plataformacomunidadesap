@@ -4460,6 +4460,9 @@ export interface BusquedaLineasPaa {
   lineas: LineaEncontradaPaa[];
 }
 
+/** Natural o jurídica: decide entre la Directa de persona natural y la general (lote QA #8). */
+export type TipoPersonaDirecta = 'NATURAL' | 'JURIDICA';
+
 export interface DetalleLineaPaa {
   id: string;
   codigo: string;
@@ -4468,6 +4471,10 @@ export interface DetalleLineaPaa {
   version: { id: string; numero: number; estado: EstadoVersionPaa };
   campos: { clave: string; etiqueta: string; valor: string | number | null }[];
   enUso: { procesoId: string; radicado: string } | null;
+  /** La línea es de Contratación Directa: al crear se elige el tipo de persona. */
+  directa?: boolean;
+  /** El PAA ya dice persona natural: se ofrece marcada. */
+  tipoPersonaSugerido?: TipoPersonaDirecta | null;
 }
 
 export interface RevisionPaa {

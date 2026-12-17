@@ -48,6 +48,7 @@ import {
   GuardarBorradorDto,
 } from './dto/estudio-previo.dto';
 import { STORAGE_PATH } from '../archivos';
+import { modalidadConTipoPersona, tipoPersonaDe } from './tipo-persona';
 import { ConfiguracionService } from '../configuracion/configuracion.service';
 import {
   NUMERAL_RADICACION as NUMERAL_RADICACION_DIRECCION,
@@ -308,11 +309,15 @@ export class EstudioPrevioService implements OnModuleInit {
     try {
       return await this.dataSource.transaction(async (em) => {
         const paa = await lineaParaCrear(em, dto.paaLineaId);
+        // En la Directa, el tipo de persona decide entre la de persona natural
+        // y la general (lote QA #8). `paa_origen` sigue guardando la del PAA:
+        // así una versión nueva que no cambie la línea no deshace la elección,
+        // y una que sí la cambie la muestra como corregida a mano.
         return this.crearEn(
           em,
           {
             objeto: String(paa.origen.objeto ?? ''),
-            modalidad: String(paa.origen.modalidad ?? ''),
+            modalidad: modalidadConTipoPersona(String(paa.origen.modalidad ?? ''), dto.tipoPersona),
             valorEstimado: Number(paa.origen.valorEstimado),
           },
           acceso,
@@ -417,6 +422,7 @@ export class EstudioPrevioService implements OnModuleInit {
       expediente: expediente.numeroExpediente,
       modalidad: modalidad.codigo,
       modalidadNombre: modalidad.nombre,
+      ...(tipoPersonaDe(modalidad.codigo) && { tipoPersona: tipoPersonaDe(modalidad.codigo) }),
       ...(paa && {
         paa: {
           region: paa.region.nombre,
