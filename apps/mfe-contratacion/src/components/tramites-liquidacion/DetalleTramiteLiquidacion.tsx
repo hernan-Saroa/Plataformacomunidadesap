@@ -10,7 +10,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
 import { DatosContratoPasado } from '../tramites-modificacion/ContratoPasado';
 import { faltantes } from '../shared/InfoAyuda';
-import { AsignarPuestos, AvisoDeDevolucion, CorregirEnRevision, DarPorRecibida, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, ReasignarPuesto, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { AsignarPuestos, AvisoDeDevolucion, CorregirEnRevision, DarPorRecibida, DecidirEscalon, avisoMismoDelProceso, HistorialDelTramite, mismosDelProceso, PuestosDelTramite, ReasignarPuesto, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
 import { DocumentosDelTramite } from '../tramites-cadena/DocumentosDelTramite';
 
@@ -128,6 +128,18 @@ export function DetalleTramiteLiquidacion({
   if (!t) return <p className="text-[11.5px] text-slate-400 m-0">Cargando el trámite…</p>;
 
   const a = t.acciones;
+
+  /**
+   * MEJ-019: si se elige a quien ya ocupa ese puesto en el proceso original
+   * —el mismo abogado estructurador—, se advierte y se deja seguir.
+   */
+  const seguirConLosMismos = async (
+    asignaciones: { puestoId: string; usuarioId: string }[],
+    accion: 'asignación' | 'reasignación',
+  ) => {
+    const repetidos = mismosDelProceso(asignaciones, t.puestosDelProceso ?? []);
+    return repetidos.length === 0 || dialogo.confirmar(avisoMismoDelProceso(repetidos, accion));
+  };
   const cierre = t.clase === 'CIERRE';
 
   const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null, soportes: File[] = []) =>
@@ -259,7 +271,11 @@ export function DetalleTramiteLiquidacion({
             puestos={t.puestos}
             cargar={() => contratacionService.candidatosLiquidacion(t.clase)}
             ocupado={ocupado}
-            onReasignar={(datos) => hacer(() => contratacionService.reasignarLiquidacion(t.id, datos), 'Puesto reasignado')}
+            onReasignar={async (datos) =>
+              (await seguirConLosMismos([datos], 'reasignación'))
+                ? hacer(() => contratacionService.reasignarLiquidacion(t.id, datos), 'Puesto reasignado')
+                : false
+            }
           />
         )}
         {t.observaciones && <p className="text-[12px] text-slate-700 m-0 whitespace-pre-line">{t.observaciones}</p>}
@@ -321,7 +337,10 @@ export function DetalleTramiteLiquidacion({
             <AsignarPuestos
               cargar={() => contratacionService.candidatosLiquidacion(t.clase)}
               ocupado={ocupado}
-              onAsignar={(asignaciones) => hacer(() => contratacionService.asignarLiquidacion(t.id, asignaciones), 'Asignada')}
+              onAsignar={async (asignaciones) => {
+                if (!(await seguirConLosMismos(asignaciones, 'asignación'))) return;
+                await hacer(() => contratacionService.asignarLiquidacion(t.id, asignaciones), 'Asignada');
+              }}
             />
           )}
 

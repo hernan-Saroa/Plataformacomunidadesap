@@ -391,6 +391,26 @@ export class TramitesCadenaService {
     return { puesto: await em.getRepository(PuestoDeTramite).save(puesto), antes };
   }
 
+  /**
+   * Quién ocupa hoy cada puesto en el proceso del que sale el trámite
+   * (MEJ-019 de QA, lote 7). Los puestos son los mismos de Configuración ›
+   * Puestos, así que al asignar se puede advertir —sin impedirlo— que se
+   * elige al mismo abogado estructurador que tuvo el contrato.
+   */
+  async puestosDelProceso(
+    procesoId: string | null,
+  ): Promise<{ puestoId: string; puesto: string; usuarioId: string; nombre: string }[]> {
+    if (!procesoId) return [];
+    return this.dataSource.query(
+      `SELECT a.puesto_id::text AS "puestoId", p.nombre AS puesto,
+              a.usuario_id::text AS "usuarioId", a.usuario_nombre AS nombre
+         FROM hiring.asignaciones_puesto a
+         JOIN hiring.puestos_proceso p ON p.id = a.puesto_id
+        WHERE a.proceso_id = $1 AND a.estado = 'VIGENTE'`,
+      [procesoId],
+    );
+  }
+
   /** Quién ocupa cada puesto del trámite. */
   ocupantes(em: EntityManager, ref: RefTramite): Promise<PuestoDeTramite[]> {
     return em.getRepository(PuestoDeTramite).find({

@@ -10,7 +10,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { DatosContratoPasado } from './ContratoPasado';
 import { useDialogo } from '../shared/useDialogo';
 import { faltantes } from '../shared/InfoAyuda';
-import { AsignarPuestos, CorregirEnRevision, AvisoDeDevolucion, DarPorRecibida, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, ReasignarPuesto, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { AsignarPuestos, CorregirEnRevision, AvisoDeDevolucion, DarPorRecibida, DecidirEscalon, avisoMismoDelProceso, HistorialDelTramite, mismosDelProceso, PuestosDelTramite, ReasignarPuesto, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
 import { DocumentosDelTramite } from '../tramites-cadena/DocumentosDelTramite';
 
@@ -131,6 +131,18 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
 
   const a = t.acciones;
 
+  /**
+   * MEJ-019: si se elige a quien ya ocupa ese puesto en el proceso original
+   * —el mismo abogado estructurador—, se advierte y se deja seguir.
+   */
+  const seguirConLosMismos = async (
+    asignaciones: { puestoId: string; usuarioId: string }[],
+    accion: 'asignación' | 'reasignación',
+  ) => {
+    const repetidos = mismosDelProceso(asignaciones, t.puestosDelProceso ?? []);
+    return repetidos.length === 0 || dialogo.confirmar(avisoMismoDelProceso(repetidos, accion));
+  };
+
   const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null, soportes: File[] = []) =>
     hacer(
       () => contratacionService.decidirModificacion(t.id, accion, observaciones, devolverA, soportes),
@@ -211,7 +223,11 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
             puestos={t.puestos}
             cargar={contratacionService.candidatosModificacion}
             ocupado={ocupado}
-            onReasignar={(datos) => hacer(() => contratacionService.reasignarModificacion(t.id, datos), 'Puesto reasignado')}
+            onReasignar={async (datos) =>
+              (await seguirConLosMismos([datos], 'reasignación'))
+                ? hacer(() => contratacionService.reasignarModificacion(t.id, datos), 'Puesto reasignado')
+                : false
+            }
           />
         )}
         <p className="text-[12px] text-slate-700 m-0 whitespace-pre-line">{t.justificacion}</p>
@@ -264,7 +280,10 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
             <AsignarPuestos
               cargar={contratacionService.candidatosModificacion}
               ocupado={ocupado}
-              onAsignar={(asignaciones) => hacer(() => contratacionService.asignarModificacion(t.id, asignaciones), 'Asignada')}
+              onAsignar={async (asignaciones) => {
+                if (!(await seguirConLosMismos(asignaciones, 'asignación'))) return;
+                await hacer(() => contratacionService.asignarModificacion(t.id, asignaciones), 'Asignada');
+              }}
             />
           )}
 

@@ -4989,6 +4989,14 @@ export interface ParaAsignarTramite {
   candidatos: { id: string; nombre: string; carga?: number }[];
 }
 
+/** Quién ocupa hoy un puesto en el proceso del que sale el trámite (MEJ-019). */
+export interface PuestoDelProceso {
+  puestoId: string;
+  puesto: string;
+  usuarioId: string;
+  nombre: string;
+}
+
 /** Cambiar a quien ocupa un puesto del trámite (BUG-017). */
 export interface ReasignacionDePuesto {
   puestoId: string;
@@ -5236,6 +5244,8 @@ export interface TramiteModificacionDetalle extends TramiteModificacionResumen {
   requisitos: (Omit<RequisitoModificacion, 'tiposModificacion'> & { documento: DocumentoTramiteModificacion | null })[];
   documentos: DocumentoTramiteModificacion[];
   puestos?: PuestoOcupado[];
+  /** Quién ocupa cada puesto en el proceso original: el aviso de MEJ-019. */
+  puestosDelProceso?: PuestoDelProceso[];
   rondas: RondaDeTramite[];
   eventos: { id: string; accion: string; observaciones: string | null; detalle: Record<string, unknown>; por: string | null; at: string }[];
   acciones: AccionesDeCadena & {
@@ -5392,6 +5402,8 @@ export interface TramiteLiquidacionDetalle extends TramiteLiquidacionResumen {
   requisitos: RequisitoTramiteLiquidacion[];
   documentos: DocumentoTramiteLiquidacion[];
   puestos?: PuestoOcupado[];
+  /** Quién ocupa cada puesto en el proceso original: el aviso de MEJ-019. */
+  puestosDelProceso?: PuestoDelProceso[];
   rondas: RondaDeTramite[];
   eventos: { id: string; accion: string; observaciones: string | null; detalle: Record<string, unknown>; por: string | null; at: string }[];
   acciones: AccionesDeCadena & {

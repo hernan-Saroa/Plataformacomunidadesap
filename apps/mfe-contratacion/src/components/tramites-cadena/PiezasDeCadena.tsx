@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Ban, Check, ClipboardCheck, Inbox, Paperclip, PencilLine, RotateCcw, Undo2, Upload, UserCheck, UserCog, X } from 'lucide-react';
 
-import { AccionModificacion, ParaAsignarTramite, PuestoOcupado, ReasignacionDePuesto, RondaDeTramite } from '../../types';
+import { AccionModificacion, ParaAsignarTramite, PuestoDelProceso, PuestoOcupado, ReasignacionDePuesto, RondaDeTramite } from '../../types';
 import { Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { momento } from '../shared/fechas';
 import { useOrdenDelHistorial } from '../shared/OrdenDelHistorial';
@@ -104,6 +104,39 @@ export function AsignarPuestos({
       </Boton>
     </div>
   );
+}
+
+/**
+ * Las asignaciones que repiten a quien ya ocupa ese mismo puesto en el
+ * proceso original (MEJ-019 de QA, lote 7): el mismo abogado estructurador
+ * del contrato, por ejemplo. Puede serlo; solo se advierte.
+ */
+export function mismosDelProceso(
+  asignaciones: { puestoId: string; usuarioId: string }[],
+  delProceso: PuestoDelProceso[],
+): PuestoDelProceso[] {
+  return delProceso.filter((p) => asignaciones.some((a) => a.puestoId === p.puestoId && a.usuarioId === p.usuarioId));
+}
+
+/**
+ * La pregunta del aviso, con las palabras que pidió QA: «El profesional
+ * seleccionado es el mismo abogado estructurador del proceso original».
+ */
+export function avisoMismoDelProceso(repetidos: PuestoDelProceso[], accion: 'asignación' | 'reasignación') {
+  const cuales = repetidos.map((r) => r.puesto.toLowerCase());
+  const lista = cuales.length === 1 ? cuales[0] : `${cuales.slice(0, -1).join(', ')} y ${cuales[cuales.length - 1]}`;
+  return {
+    titulo: 'Mismo profesional del proceso original',
+    alerta: {
+      titulo: repetidos.map((r) => `${r.nombre} · ${r.puesto}`).join(' · '),
+      texto:
+        repetidos.length === 1
+          ? `El profesional seleccionado es el mismo ${lista} del proceso original. ¿Desea continuar con la ${accion}?`
+          : `Los profesionales seleccionados son los mismos del proceso original (${lista}). ¿Desea continuar con la ${accion}?`,
+    },
+    descripcion: 'Es un aviso para el control interno y el reparto de cargas: puede ser la misma persona.',
+    confirmar: `Continuar con la ${accion}`,
+  };
 }
 
 /** «Ana Pérez · 3 en curso»: la carga ayuda a repartir (BUG-017). */

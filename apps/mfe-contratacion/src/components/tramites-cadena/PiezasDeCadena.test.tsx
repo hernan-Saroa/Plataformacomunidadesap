@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import { AsignarPuestos, DarPorRecibida, DecidirEscalon, devolucionPendiente, EventoDeTramite, HistorialDelTramite, ReasignarPuesto } from './PiezasDeCadena';
+import { AsignarPuestos, DarPorRecibida, DecidirEscalon, devolucionPendiente, EventoDeTramite, HistorialDelTramite, ReasignarPuesto, avisoMismoDelProceso, mismosDelProceso } from './PiezasDeCadena';
 
 /**
  * Las piezas de las cadenas en los trámites (157): los puestos y los destinos
@@ -219,5 +219,33 @@ describe('ReasignarPuesto (BUG-017)', () => {
     render(<HistorialDelTramite eventos={eventos} nombres={{ REASIGNAR: 'Reasignó un puesto' }} documentos={[]} onVer={() => undefined} />);
     expect(screen.getByText(/Abogado estructurador: Ana →/)).toBeInTheDocument();
     expect(screen.getByText('Vacaciones de Ana')).toBeInTheDocument();
+  });
+});
+
+describe('el mismo profesional del proceso original (MEJ-019)', () => {
+  const delProceso = [
+    { puestoId: 'p-abogado', puesto: 'Abogado estructurador', usuarioId: 'u-ana', nombre: 'Ana' },
+    { puestoId: 'p-revisor', puesto: 'Abogado revisor', usuarioId: 'u-beto', nombre: 'Beto' },
+  ];
+
+  it('solo cuenta a la misma persona en el mismo puesto', () => {
+    expect(
+      mismosDelProceso(
+        [
+          { puestoId: 'p-abogado', usuarioId: 'u-ana' },
+          { puestoId: 'p-revisor', usuarioId: 'u-ana' },
+        ],
+        delProceso,
+      ).map((p) => p.puesto),
+    ).toEqual(['Abogado estructurador']);
+    expect(mismosDelProceso([{ puestoId: 'p-abogado', usuarioId: 'u-carla' }], delProceso)).toEqual([]);
+  });
+
+  it('pregunta con las palabras de QA y deja seguir', () => {
+    const aviso = avisoMismoDelProceso([delProceso[0]], 'asignación');
+    expect(aviso.alerta.texto).toBe(
+      'El profesional seleccionado es el mismo abogado estructurador del proceso original. ¿Desea continuar con la asignación?',
+    );
+    expect(aviso.confirmar).toBe('Continuar con la asignación');
   });
 });

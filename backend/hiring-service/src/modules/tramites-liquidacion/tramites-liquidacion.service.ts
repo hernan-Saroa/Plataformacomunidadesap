@@ -372,6 +372,8 @@ export class TramitesLiquidacionService {
           documento: cargado ? this.verDocumento(cargado) : null,
         };
       }),
+      // Para advertir al asignar o reasignar a quien ya ocupa ese puesto en el proceso (MEJ-019).
+      puestosDelProceso: await this.cadenas.puestosDelProceso(tramite.procesoId),
       // Un adicional (BUG-018) lo retira quien lo cargó: se dice aquí para no ofrecérselo a otros.
       documentos: documentos.map((d) => ({
         ...this.verDocumento(d),
