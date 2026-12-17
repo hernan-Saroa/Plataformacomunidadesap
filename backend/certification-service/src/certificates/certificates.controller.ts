@@ -150,7 +150,8 @@ export class CertificatesController {
       idNumber: string;
       fullName?: string;
       requestId?: string;
-      percentage: number;
+      percentage?: number | string;
+      amount?: number | string;
       updatedBy?: string;
     },
     @Req() req: any,
@@ -171,6 +172,7 @@ export class CertificatesController {
         fullName?: string;
         idNumber?: string;
         percentage?: number | string;
+        amount?: number | string;
       }>;
       updatedBy?: string;
     },
@@ -187,13 +189,15 @@ export class CertificatesController {
     @Param('id') id: string,
     @Body()
     body: {
-      percentage: number;
+      percentage?: number | string;
+      amount?: number | string;
       updatedBy?: string;
     },
     @Req() req: any,
   ) {
     return await this.certificatesService.updateTechnicalBonusAssignment(id, {
       percentage: body.percentage,
+      amount: body.amount,
       updatedBy: body.updatedBy || this.resolveRequestUsername(req),
     });
   }

@@ -135,25 +135,24 @@ type SearchTechnicalBonusCandidate = {
   status: string;
 };
 
-type UpsertTechnicalBonusPayload = {
+type TechnicalBonusInput = {
+  percentage?: number | string;
+  amount?: number | string;
+};
+
+type UpdateTechnicalBonusPayload = TechnicalBonusInput & { updatedBy?: string };
+
+type UpsertTechnicalBonusPayload = UpdateTechnicalBonusPayload & {
   category: string;
   idNumber: string;
   fullName?: string;
   requestId?: string;
-  percentage: number;
-  updatedBy?: string;
 };
 
-type UpdateTechnicalBonusPayload = {
-  percentage: number;
-  updatedBy?: string;
-};
-
-type BulkTechnicalBonusRowPayload = {
+type BulkTechnicalBonusRowPayload = TechnicalBonusInput & {
   rowNumber?: number;
   fullName?: string;
   idNumber?: string;
-  percentage?: number | string;
 };
 
 type BulkTechnicalBonusPayload = {
@@ -923,14 +922,65 @@ export class CertificatesService {
     return record;
   }
 
-  private mapTechnicalBonusAssignment(item: TechnicalBonusAssignment) {
+  private parseTechnicalBonusInput(input: TechnicalBonusInput) {
+    if ((input.amount != null) === (input.percentage != null)) {
+      throw new BadRequestException('Indica solo el porcentaje o el valor en pesos de la prima.');
+    }
+    const raw = input.amount ?? input.percentage;
+    const text = typeof raw === 'number' || typeof raw === 'string' ? String(raw).trim() : '';
+    if (input.amount != null) {
+      // La API recibe pesos enteros sin separadores. El cliente interpreta el formato colombiano.
+      const amount = Number(text);
+      if (!/^\d+$/.test(text) || amount <= 0 || amount >= 1e10) {
+        throw new BadRequestException('El valor de la prima debe ser un número entero positivo en pesos.');
+      }
+      return { amount, percentage: null };
+    }
+    const percentage = Number(text.replace(',', '.'));
+    if (!/^\d+(?:[.,]\d{1,2})?$/.test(text) || percentage <= 0 || percentage > 100) {
+      throw new BadRequestException('El porcentaje debe ser mayor que 0 y hasta 100, con máximo dos decimales.');
+    }
+    return { percentage, amount: null };
+  }
+
+  private percentageForAmount(amount: number, salary: number): number | null {
+    if (!(salary > 0 && amount > 0 && amount <= salary)) return null;
+    // Porcentaje en centésimas. Nunca reconstruir el monto a partir del porcentaje redondeado.
+    const hundredths = Math.round((amount * 1000000) / Math.round(salary * 100));
+    return hundredths > 0 ? hundredths / 100 : null;
+  }
+
+  private async requestForBonusAmount(idNumber: string, amount: number) {
+    const requests = await this.findLocalRequestsByDocument(idNumber);
+    const request = this.resolveRequestUsedForCertificate(requests);
+    if (!request || String(request.status).trim() !== 'A') {
+      throw new BadRequestException('No se encontró un contrato activo para calcular la prima.');
+    }
+    const salary = this.parseNumericValue(request.monthly_salary);
+    if (salary <= 0) {
+      throw new BadRequestException('No hay un salario mensual válido para calcular la prima.');
+    }
+    if (amount > salary) {
+      throw new BadRequestException('El valor de la prima supera el 100 % del salario mensual.');
+    }
+    if (this.percentageForAmount(amount, salary) == null) {
+      throw new BadRequestException('El valor equivale al 0 % al redondear a dos decimales.');
+    }
+    return request;
+  }
+
+  private mapTechnicalBonusAssignment(item: TechnicalBonusAssignment, salary?: number) {
+    const amount = item.amount == null ? null : Number(item.amount);
     return {
       id: item.id,
       category: item.category,
       request_id: item.request_id,
       full_name: item.full_name,
       id_number: item.id_number,
-      percentage: Number(item.percentage || 0),
+      amount,
+      percentage: amount == null
+        ? Number(item.percentage)
+        : this.percentageForAmount(amount, this.parseNumericValue(salary)),
       created_by: item.created_by,
       updated_by: item.updated_by,
       created_at: item.created_at,
@@ -1034,6 +1084,7 @@ export class CertificatesService {
       templateRecords.map((item) => [item.category, item]),
     );
 
+    const salary = this.parseNumericValue(request?.monthly_salary);
     const items = assignments
       .map((assignment): ResolvedTechnicalBonusItem | null => {
         const template = templateByCategory.get(assignment.category);
@@ -1041,14 +1092,13 @@ export class CertificatesService {
           return null;
         }
 
-        const percentage = this.roundToTwoDecimals(
-          this.parseNumericValue(assignment.percentage),
-        );
-        const value = this.resolveTechnicalBonusAmount(
-          request?.monthly_salary,
-          percentage,
-        );
-        if (percentage <= 0 || value <= 0) {
+        const fixed = assignment.amount == null ? null : Number(assignment.amount);
+        const percentage = fixed == null
+          ? this.roundToTwoDecimals(this.parseNumericValue(assignment.percentage))
+          : this.percentageForAmount(fixed, salary);
+        if (percentage == null || percentage <= 0) return null;
+        const value = fixed ?? this.resolveTechnicalBonusAmount(salary, percentage);
+        if (value <= 0) {
           return null;
         }
 
@@ -1074,7 +1124,12 @@ export class CertificatesService {
         return left.category.localeCompare(right.category, 'es');
       });
 
-    if (!items.length) {
+    // Si cambió el salario, no emitir una lista parcial que omita una prima fija activa.
+    const invalidAmount = assignments.some(item =>
+      item.amount != null && templateByCategory.get(item.category)?.is_active !== false &&
+      this.percentageForAmount(Number(item.amount), salary) == null,
+    );
+    if (!items.length || invalidAmount) {
       return {
         available: false,
         percentage: 0,
@@ -1122,29 +1177,10 @@ export class CertificatesService {
     }));
   }
 
-  private extractExceptionMessage(error: any, fallback: string): string {
-    const response =
-      error && typeof error.getResponse === 'function'
-        ? error.getResponse()
-        : undefined;
-
-    if (typeof response === 'string' && response.trim()) {
-      return response.trim();
-    }
-
-    if (response && typeof response === 'object') {
-      const message = (response as any).message;
-      if (Array.isArray(message) && message.length) {
-        const first = String(message[0] || '').trim();
-        if (first) return first;
-      }
-      if (typeof message === 'string' && message.trim()) {
-        return message.trim();
-      }
-    }
-
-    const message = String(error?.message || '').trim();
-    return message || fallback;
+  private bonusNameKey(name: string): string {
+    // La fuente laboral puede devolver los apellidos primero.
+    return name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+      .split(/[^\p{L}]+/u).filter(Boolean).sort().join(' ');
   }
 
   private resolveTemplateTypeFromText(value: string): TemplateType {
@@ -4329,16 +4365,47 @@ export class CertificatesService {
       },
     });
 
-    return assignments.map((item) => this.mapTechnicalBonusAssignment(item));
+    // Una sola consulta local para los equivalentes de las primas fijas de la categoría.
+    const documents = assignments.filter(item => item.amount != null)
+      .map(item => this.sanitizeIdNumber(item.id_number));
+    if (!documents.length) return assignments.map(item => this.mapTechnicalBonusAssignment(item));
+
+    const requests = await this.requestRepo.find({
+      where: {
+        id_number: Raw(
+          alias => `REPLACE(REPLACE(REPLACE(${alias}, '.', ''), '-', ''), ' ', '') IN (:...documents)`,
+          { documents },
+        ),
+      },
+    });
+    const byDocument = new Map<string, CertificateRequest[]>();
+    for (const request of requests) {
+      const key = this.sanitizeIdNumber(request.id_number);
+      const group = byDocument.get(key) ?? [];
+      group.push(request);
+      byDocument.set(key, group);
+    }
+    return assignments.map(item => {
+      const group = byDocument.get(this.sanitizeIdNumber(item.id_number));
+      const request = group && this.resolveRequestUsedForCertificate(group);
+      return this.mapTechnicalBonusAssignment(item, request?.monthly_salary);
+    });
   }
 
   async upsertTechnicalBonusAssignment(payload: UpsertTechnicalBonusPayload) {
     const categoryRecord = await this.getTechnicalBonusCategoryRecord(
       payload.category,
     );
-    const category = categoryRecord.category;
+    return this.saveTechnicalBonusAssignment({ ...payload, category: categoryRecord.category });
+  }
+
+  private async saveTechnicalBonusAssignment(
+    payload: UpsertTechnicalBonusPayload,
+    expectedName?: string,
+  ) {
+    const category = payload.category;
     const idNumber = this.sanitizeIdNumber(payload.idNumber);
-    const percentageRaw = Number(payload.percentage);
+    const input = this.parseTechnicalBonusInput(payload);
 
     if (!idNumber) {
       throw new BadRequestException(
@@ -4346,25 +4413,15 @@ export class CertificatesService {
       );
     }
 
-    if (
-      !Number.isFinite(percentageRaw) ||
-      percentageRaw <= 0 ||
-      percentageRaw > 100
-    ) {
-      throw new BadRequestException(
-        'El porcentaje debe ser mayor a 0 y menor o igual a 100.',
-      );
-    }
-
-    const percentage = Number(percentageRaw.toFixed(2));
-
     // Consulta la fuente dinamica (Oracle FNC) igual que la solicitud de
     // certificado laboral: si la persona solo existe en la vista en linea, la
     // trae a la base local antes de resolver la asignacion de prima tecnica.
     await this.syncTechnicalBonusPersonFromOracle(idNumber);
 
     let request: CertificateRequest | null = null;
-    if (payload.requestId) {
+    if (input.amount != null) {
+      request = await this.requestForBonusAmount(idNumber, input.amount);
+    } else if (payload.requestId) {
       request = await this.requestRepo.findOne({
         where: { id: payload.requestId },
       });
@@ -4389,7 +4446,7 @@ export class CertificatesService {
 
     if (!request) {
       throw new NotFoundException(
-        'No se encontro la persona en la base de datos de solicitudes laborales (usuarios con contrato laboral).',
+        'No se encontró una solicitud laboral para este documento. Verifica la identificación.',
       );
     }
 
@@ -4399,6 +4456,14 @@ export class CertificatesService {
       );
     }
 
+    if (expectedName !== undefined && (
+      this.sanitizeIdNumber(request.id_number) !== idNumber ||
+      this.bonusNameKey(expectedName) !== this.bonusNameKey(request.full_name || '')
+    )) {
+      throw new BadRequestException(
+        'El nombre completo no coincide con el documento. Verifica los nombres, apellidos y número de identificación.',
+      );
+    }
     const fullName = String(payload.fullName || request.full_name || '').trim();
     if (!fullName) {
       throw new BadRequestException('El nombre completo es obligatorio.');
@@ -4416,14 +4481,15 @@ export class CertificatesService {
         request_id: request.id,
         full_name: fullName,
         id_number: idNumber,
-        percentage,
+        ...input,
         created_by: updatedBy,
         updated_by: updatedBy,
       });
     } else {
       assignment.request_id = request.id;
       assignment.full_name = fullName;
-      assignment.percentage = percentage;
+      assignment.percentage = input.percentage;
+      assignment.amount = input.amount;
       assignment.updated_by = updatedBy;
       if (!assignment.created_by && updatedBy) {
         assignment.created_by = updatedBy;
@@ -4433,7 +4499,7 @@ export class CertificatesService {
     const saved = await this.technicalBonusRepo.save(assignment);
 
     return {
-      ...this.mapTechnicalBonusAssignment(saved),
+      ...this.mapTechnicalBonusAssignment(saved, request.monthly_salary),
       action: isUpdate ? 'updated' : 'created',
     };
   }
@@ -4460,13 +4526,26 @@ export class CertificatesService {
       );
     }
 
-    const seenDocumentRows = new Map<string, number>();
+    // Detectar todas las repeticiones antes de guardar, incluida la primera aparición.
+    const documentRows = new Map<string, number[]>();
+    const parsedRows = rows.map((row, index) => {
+      const rowNumber = Number.isSafeInteger(row?.rowNumber) && Number(row?.rowNumber) > 0
+        ? Number(row.rowNumber) : index + 2;
+      const idNumber = typeof row?.idNumber === 'string' ? row.idNumber.trim() : '';
+      const fullName = typeof row?.fullName === 'string' ? row.fullName.trim().replace(/\s+/g, ' ') : '';
+      const occurrences = documentRows.get(idNumber) ?? [];
+      occurrences.push(rowNumber);
+      documentRows.set(idNumber, occurrences);
+      return { row, rowNumber, idNumber, fullName };
+    });
     const results: Array<{
       rowNumber: number;
       status: 'success' | 'error';
+      unconfirmed?: boolean;
       id_number?: string;
       full_name?: string;
-      percentage?: number;
+      percentage?: number | null;
+      amount?: number | null;
       action?: 'created' | 'updated';
       message: string;
       record?: any;
@@ -4476,52 +4555,26 @@ export class CertificatesService {
     let updated = 0;
     let failed = 0;
 
-    for (let index = 0; index < rows.length; index += 1) {
-      const row = rows[index] || {};
-      const parsedRowNumber = Number(row.rowNumber);
-      const rowNumber =
-        Number.isFinite(parsedRowNumber) && parsedRowNumber > 0
-          ? Math.trunc(parsedRowNumber)
-          : index + 2;
-
-      const idNumber = this.sanitizeIdNumber(row.idNumber);
-      const fullName = String(row.fullName || '').trim() || undefined;
-      const percentageValue = String(row.percentage ?? '')
-        .replace(',', '.')
-        .trim();
-      const percentage = Number(percentageValue);
-
+    for (const { row, rowNumber, idNumber, fullName } of parsedRows) {
       try {
-        if (!idNumber) {
-          throw new BadRequestException(
-            'Numero de documento vacio o invalido.',
-          );
+        if (!/^\d{1,50}$/.test(idNumber) || /^0+$/.test(idNumber)) {
+          throw new BadRequestException('El documento debe contener solo dígitos, sin puntos ni guiones, y no puede ser cero.');
+        }
+        const occurrences = documentRows.get(idNumber)!;
+        if (occurrences.length > 1) {
+          throw new BadRequestException(`Documento repetido en las filas ${occurrences.slice(0, 5).join(', ')}${occurrences.length > 5 ? ' y otras' : ''}. Deja una sola fila por persona.`);
+        }
+        if (!/\p{L}/u.test(fullName) || !/^[\p{L}\p{M} '.’-]+$/u.test(fullName) || fullName.length > 255) {
+          throw new BadRequestException('Escribe el nombre completo sin números ni símbolos ajenos al nombre.');
         }
 
-        const duplicateRowNumber = seenDocumentRows.get(idNumber);
-        if (duplicateRowNumber) {
-          throw new BadRequestException(
-            `Documento repetido en el archivo. Ya fue incluido en la fila ${duplicateRowNumber}.`,
-          );
-        }
-        seenDocumentRows.set(idNumber, rowNumber);
-
-        if (
-          !Number.isFinite(percentage) ||
-          percentage <= 0 ||
-          percentage > 100
-        ) {
-          throw new BadRequestException(
-            'El porcentaje debe ser mayor a 0 y menor o igual a 100.',
-          );
-        }
-
-        const record = await this.upsertTechnicalBonusAssignment({
+        const record = await this.saveTechnicalBonusAssignment({
           category,
           idNumber,
-          percentage,
+          percentage: row.percentage,
+          amount: row.amount,
           updatedBy,
-        });
+        }, fullName);
 
         if (record.action === 'created') {
           created += 1;
@@ -4535,6 +4588,7 @@ export class CertificatesService {
           id_number: record.id_number,
           full_name: record.full_name,
           percentage: record.percentage,
+          amount: record.amount,
           action: record.action === 'created' ? 'created' : 'updated',
           message:
             record.action === 'created'
@@ -4544,15 +4598,16 @@ export class CertificatesService {
         });
       } catch (error: any) {
         failed += 1;
+        const knownError = error instanceof BadRequestException || error instanceof NotFoundException;
         results.push({
           rowNumber,
           status: 'error',
+          unconfirmed: !knownError,
           id_number: idNumber || undefined,
           full_name: fullName,
-          message: this.extractExceptionMessage(
-            error,
-            'Error inesperado al procesar la fila.',
-          ),
+          message: knownError
+            ? error.message
+            : 'No se pudo confirmar el registro de esta fila. Consulta la prima antes de volver a cargarla.',
         });
       }
     }
@@ -4580,17 +4635,7 @@ export class CertificatesService {
       throw new BadRequestException('El id del registro es obligatorio.');
     }
 
-    const percentageRaw = Number(payload.percentage);
-    if (
-      !Number.isFinite(percentageRaw) ||
-      percentageRaw <= 0 ||
-      percentageRaw > 100
-    ) {
-      throw new BadRequestException(
-        'El porcentaje debe ser mayor a 0 y menor o igual a 100.',
-      );
-    }
-    const percentage = Number(percentageRaw.toFixed(2));
+    const input = this.parseTechnicalBonusInput(payload);
 
     const assignment = await this.technicalBonusRepo.findOne({
       where: { id: recordId },
@@ -4603,7 +4648,16 @@ export class CertificatesService {
     }
 
     const updatedBy = String(payload.updatedBy || '').trim() || null;
-    assignment.percentage = percentage;
+    let salary: number | undefined;
+    if (input.amount != null) {
+      const idNumber = this.sanitizeIdNumber(assignment.id_number);
+      await this.syncTechnicalBonusPersonFromOracle(idNumber);
+      const request = await this.requestForBonusAmount(idNumber, input.amount);
+      assignment.request_id = request.id;
+      salary = request.monthly_salary;
+    }
+    assignment.percentage = input.percentage;
+    assignment.amount = input.amount;
     assignment.updated_by = updatedBy;
     if (!assignment.created_by && updatedBy) {
       assignment.created_by = updatedBy;
@@ -4611,7 +4665,7 @@ export class CertificatesService {
 
     const saved = await this.technicalBonusRepo.save(assignment);
     return {
-      ...this.mapTechnicalBonusAssignment(saved),
+      ...this.mapTechnicalBonusAssignment(saved, salary),
       action: 'updated' as const,
     };
   }
