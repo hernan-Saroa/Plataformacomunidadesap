@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import {
   Plus,
   Pencil,
@@ -20,6 +20,7 @@ import {
   CatalogoItem,
   CategoriaServicioPayload,
 } from '../services/infraestructuraService';
+import { mostrarUmiToast } from '../utils/umiToast';
 
 type ModalModo = 'crear' | 'editar' | null;
 
@@ -84,7 +85,12 @@ export const AdminCategoriasServicioMini: React.FC<{ readOnly?: boolean }> = ({
 }) => {
   const [items, setItems] = useState<CatalogoItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [toast, setToast] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
+  const setToast = useCallback(
+    (payload: { tipo: 'ok' | 'err'; texto: string; titulo?: string } | null) => {
+      if (payload) mostrarUmiToast(payload);
+    },
+    [],
+  );
 
   const [modo, setModo] = useState<ModalModo>(null);
   const [idEditando, setIdEditando] = useState<number | null>(null);
@@ -111,12 +117,6 @@ export const AdminCategoriasServicioMini: React.FC<{ readOnly?: boolean }> = ({
   useEffect(() => {
     cargar();
   }, []);
-
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 2800);
-    return () => clearTimeout(t);
-  }, [toast]);
 
   // Lista de categorías principales disponibles como padre
   const categoriasPrincipales = useMemo(() => {
@@ -164,18 +164,6 @@ export const AdminCategoriasServicioMini: React.FC<{ readOnly?: boolean }> = ({
     resultado.push(...huerfanas);
     return resultado;
   }, [items]);
-
-  const ToastGlobal = toast ? (
-    <div
-      className={`fixed top-4 right-4 z-[90] max-w-sm px-4 py-2.5 rounded-xl text-sm font-black border shadow-lg animate-in slide-in-from-top fade-in ${
-        toast.tipo === 'ok'
-          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-          : 'bg-pink-50 border-pink-300 text-pink-700'
-      }`}
-    >
-      {toast.texto}
-    </div>
-  ) : null;
 
   const alCambiarPadre = (nuevoPadre: string) => {
     const subsExistentes = items.filter((s) => s.metadata?.parentCodigo === nuevoPadre);
@@ -868,7 +856,7 @@ export const AdminCategoriasServicioMini: React.FC<{ readOnly?: boolean }> = ({
         </div>
       )}
 
-      {ToastGlobal}
+      {/* Notificaciones delegadas al Toaster oficial (Sonner) del Shell */}
     </div>
   );
 };

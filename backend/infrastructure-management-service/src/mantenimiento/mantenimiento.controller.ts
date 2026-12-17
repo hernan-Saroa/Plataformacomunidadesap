@@ -398,6 +398,27 @@ export class MantenimientoController {
     return this.mantenimientoService.updateConformidadConfig(body, req?.user);
   }
 
+  @Get('parametros/notificaciones-ans-config')
+  @Public()
+  @ApiOperation({
+    summary:
+      'Consultar configuración parametrizable exclusiva de Infraestructura: umbral de alerta ANS y canales de notificación.',
+  })
+  getNotificacionesYAnsConfig() {
+    return this.mantenimientoService.getNotificacionesYAnsConfig();
+  }
+
+  @Patch('parametros/notificaciones-ans-config')
+  @Public()
+  @ApiOperation({
+    summary:
+      'Actualizar configuración parametrizable exclusiva de Infraestructura: umbral de alerta ANS y canales de notificación.',
+  })
+  actualizarNotificacionesYAnsConfig(@Body() body: any, @Req() req: any) {
+    const user = obtenerUsuarioOpcionalDesdeRequest(req);
+    return this.mantenimientoService.updateNotificacionesYAnsConfig(body, user);
+  }
+
   @Get('conformidad/pendientes')
   @Public()
   @ApiOperation({

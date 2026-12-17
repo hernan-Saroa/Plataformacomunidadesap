@@ -3363,4 +3363,72 @@ describe('[EFDS-1737-ST09] Notificaciones conformidad automáticas (campanita IN
       expect(res.plan.requiereConfirmacionUmi).toBe(false);
     });
   });
+
+  describe('[FASE-1] registrarVoBo con soporte documental adjunto', () => {
+    it('persiste anexoNombre y anexoUrl en la traza de asignaciones al aprobar VoBo', async () => {
+      const sol: any = {
+        idSolicitud: '44444444-4444-4444-8444-444444444444',
+        consecutivo: 'MNT-2026-0049',
+        estado: 'EN_PROGRESO',
+        clasificacionMantenimiento: 'MENOR',
+        requiereContratacion: true,
+        requiereVoBo: true,
+        asignaciones: [],
+      };
+      const save = jest.fn().mockImplementation((d: any) => Promise.resolve(d));
+      const s = servicio({
+        mantenimientoRepo: {
+          findOne: jest.fn().mockResolvedValue(sol),
+          save,
+        } as any,
+      });
+
+      const res = await s.registrarVoBo(
+        sol.idSolicitud,
+        {
+          aprobado: true,
+          observaciones: 'Aval de contratación con cotización adjunta.',
+          anexoNombre: 'cotizacion_plomeria.pdf',
+          anexoUrl: '/uploads/mantenimiento/cotizacion_plomeria.pdf',
+        },
+        { userId: '55555555-5555-4555-8555-555555555555', email: 'ivan.cespedes@esap.edu.co', roles: ['ADMINISTRADOR_FUNCIONAL_INFRA'] } as any,
+      );
+
+      expect(res.voboAprobado).toBe(true);
+      expect(Array.isArray(res.asignaciones)).toBe(true);
+      const last = res.asignaciones![res.asignaciones!.length - 1] as any;
+      expect(last.accion).toBe('VOBO_VALORACION_APROBADO');
+      expect(last.anexo_nombre).toBe('cotizacion_plomeria.pdf');
+      expect(last.anexo_url).toBe('/uploads/mantenimiento/cotizacion_plomeria.pdf');
+    });
+
+    it('sigue funcionando sin anexo (retrocompatible)', async () => {
+      const sol: any = {
+        idSolicitud: '44444444-4444-4444-8444-444444444445',
+        consecutivo: 'MNT-2026-0050',
+        estado: 'EN_PROGRESO',
+        clasificacionMantenimiento: 'MENOR',
+        requiereContratacion: false,
+        requiereVoBo: true,
+        asignaciones: [],
+      };
+      const s = servicio({
+        mantenimientoRepo: {
+          findOne: jest.fn().mockResolvedValue(sol),
+          save: jest.fn().mockImplementation((d: any) => Promise.resolve(d)),
+        } as any,
+      });
+
+      const res = await s.registrarVoBo(
+        sol.idSolicitud,
+        { aprobado: true, observaciones: 'Aprobado sin documento.' },
+        { userId: '55555555-5555-4555-8555-555555555555', email: 'ivan.cespedes@esap.edu.co', roles: ['ADMINISTRADOR_FUNCIONAL_INFRA'] } as any,
+      );
+
+      expect(res.voboAprobado).toBe(true);
+      const last = res.asignaciones![res.asignaciones!.length - 1] as any;
+      expect(last.anexo_nombre).toBeUndefined();
+      expect(last.anexo_url).toBeUndefined();
+    });
+  });
 });
