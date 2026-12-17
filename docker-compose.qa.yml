@@ -637,6 +637,8 @@ services:
 
       JWT_SECRET: ${JWT_SECRET:-esap_jwt_secret_qa_2024}
       API_GATEWAY_URL: http://api-gateway:3000
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-${FRONTEND_URL:-http://135.237.81.133}}
+      FRONTEND_URL: ${FRONTEND_URL:-http://135.237.81.133}
     ports:
       - "3014:3014"
     depends_on:

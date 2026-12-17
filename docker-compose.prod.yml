@@ -634,6 +634,8 @@ services:
 
       JWT_SECRET: ${JWT_SECRET:-esap_jwt_secret_prod_2024}
       API_GATEWAY_URL: http://api-gateway:3000
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-${FRONTEND_URL:-https://comunidadesap.esap.edu.co}}
+      FRONTEND_URL: ${FRONTEND_URL:-https://comunidadesap.esap.edu.co}
     ports:
       - "3014:3014"
     depends_on:

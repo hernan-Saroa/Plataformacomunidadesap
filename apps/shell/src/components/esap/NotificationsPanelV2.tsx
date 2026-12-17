@@ -220,6 +220,49 @@ function tryHandleControlDisciplinarioNotificationInApp(
   }
 }
 
+/**
+ * Intenta manejar in-app las notificaciones del módulo de Gestión de Infraestructura (UMI)
+ * cuyo `url_accion` sigue `/?module=gestion-infraestructura&solicitudId=...` o `/umi/solicitudes/:id`.
+ */
+function tryHandleInfraestructuraNotificationInApp(
+  url: string,
+  notif: { datos_adicionales?: any },
+): boolean {
+  try {
+    const isInfraUrl =
+      url.includes('module=gestion-infraestructura') ||
+      url.includes('/umi/solicitudes/') ||
+      (notif.datos_adicionales?.modulo === 'UMI' && Boolean(notif.datos_adicionales?.idSolicitud));
+    if (!isInfraUrl) return false;
+
+    let solicitudId: string | null = notif.datos_adicionales?.idSolicitud || null;
+    let radicado: string | null = notif.datos_adicionales?.radicado || null;
+
+    const queryStart = url.indexOf('?');
+    if (queryStart !== -1) {
+      const params = new URLSearchParams(url.slice(queryStart + 1));
+      solicitudId = params.get('solicitudId') || solicitudId;
+      radicado = params.get('radicado') || radicado;
+    }
+
+    if (!solicitudId) {
+      const legacyMatch = url.match(/\/umi\/solicitudes\/([^/?#]+)/i);
+      if (legacyMatch) {
+        solicitudId = decodeURIComponent(legacyMatch[1]);
+      }
+    }
+
+    if (!solicitudId && !radicado) return false;
+
+    const detail = { solicitudId, radicado };
+    sessionStorage.setItem('gestion-infraestructura:pendingOpenSolicitud', JSON.stringify(detail));
+    window.dispatchEvent(new CustomEvent('gestion-infraestructura:open-solicitud', { detail }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function NotificationsPanelV2({
   isOpen,
   onClose
@@ -292,6 +335,9 @@ export function NotificationsPanelV2({
     }
     if (!handledInApp) {
       handledInApp = tryHandleControlDisciplinarioNotificationInApp(url, notif);
+    }
+    if (!handledInApp) {
+      handledInApp = tryHandleInfraestructuraNotificationInApp(url, notif);
     }
     if (!handledInApp) {
       handledInApp = tryHandlePtaNotificationInApp(url, notif);

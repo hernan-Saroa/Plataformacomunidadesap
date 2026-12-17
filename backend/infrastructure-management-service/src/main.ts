@@ -5,6 +5,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { join } from 'path';
 import * as fs from 'fs';
 import { AppModule } from './app.module.js';
+import { frontendContextMiddleware } from './common/url-resolver.util.js';
 
 async function bootstrap() {
   const logger = new Logger('InfrastructureManagementServiceBootstrap');
@@ -29,9 +30,12 @@ async function bootstrap() {
   app.enableCors({
     origin: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'Origin', 'X-Requested-With'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'Origin', 'X-Requested-With', 'X-Frontend-Base-Url', 'X-Frontend-Url'],
     credentials: true,
   });
+
+  // Captura el origen del frontend en AsyncLocalStorage para construir enlaces directos precisos en correos
+  app.use(frontendContextMiddleware);
   
   app.useGlobalPipes(
     new ValidationPipe({
