@@ -38,7 +38,7 @@ import { ESTADOS_QUE_ADMITEN_MODIFICACION } from '../modificaciones/reglas-por-t
 import { Campana } from '../notificaciones/campana';
 import { camposPara, validarDatosPasado } from './contrato-pasado';
 import { PuestoDeTramite } from '../../entities/tramite-cadena.entity';
-import { AsignarPuestosDto, CorregirEnRevisionDto, DecidirEnTramiteDto } from '../tramites-cadena/dto';
+import { AsignarPuestosDto, CorregirEnRevisionDto, DecidirEnTramiteDto, ReasignarPuestoDto } from '../tramites-cadena/dto';
 import {
   accionesQuePuede,
   anularPendientes,
@@ -239,7 +239,7 @@ export class TramitesModificacionService {
    */
   async candidatos() {
     const { elaboraId, puestos } = await this.cadenas.puestosQuePide(this.dataSource.manager, 'MOD');
-    return { elaboraId, puestos, candidatos: await this.cadenas.candidatos('MOD') };
+    return { elaboraId, puestos, candidatos: await this.cadenas.candidatosConCarga('MOD') };
   }
 
   // ----------------------------------------------------------- consulta --
@@ -368,6 +368,8 @@ export class TramitesModificacionService {
           documento: cargado ? this.verDocumento(cargado) : null,
         };
       }),
+      // Para advertir al asignar o reasignar a quien ya ocupa ese puesto en el proceso (MEJ-019).
+      puestosDelProceso: await this.cadenas.puestosDelProceso(tramite.procesoId),
       // Un adicional (MEJ-006) lo retira quien lo cargó: se dice aquí para no ofrecérselo a otros.
       documentos: documentos.map((d) => ({
         ...this.verDocumento(d),
@@ -526,7 +528,7 @@ export class TramitesModificacionService {
         const requisito = requisitos.find((r) => r.id === archivo.fieldname)!;
         await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
       }
-      await this.guardarAdicionales(em, tramite.id, adicionales, acceso);
+      await this.guardarAdicionales(em, tramite.id, adicionales, acceso, dto.descripcionAdicionales ?? null);
 
       await this.evento(em, tramite.id, 'RADICAR', acceso, null, {
         vinculada: !!contrato,
@@ -666,12 +668,12 @@ export class TramitesModificacionService {
    * documentos» en las actividades. No cuentan para radicar ni para reenviar.
    * Los adjunta quien participa en el trámite mientras no haya terminado.
    */
-  async adjuntar(id: string, archivos: ArchivoSubido[], acceso: HiringAccess) {
+  async adjuntar(id: string, archivos: ArchivoSubido[], acceso: HiringAccess, descripcion: string | null = null) {
     if (!archivos.length) throw new BadRequestException('Elige al menos un documento');
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       await this.exigirParticipa(em, tramite, acceso);
-      const guardados = await this.guardarAdicionales(em, tramite.id, archivos, acceso);
+      const guardados = await this.guardarAdicionales(em, tramite.id, archivos, acceso, descripcion);
       await this.evento(em, tramite.id, 'ADJUNTAR', acceso, null, { documentos: guardados.map((d) => d.nombre) });
     });
     return this.detalle(id, acceso);
@@ -713,7 +715,18 @@ export class TramitesModificacionService {
     }
   }
 
-  private async guardarAdicionales(em: EntityManager, tramiteId: string, archivos: ArchivoSubido[], acceso: HiringAccess) {
+  /**
+   * La descripción (BUG-018 de QA, lote 7) es el nombre del adicional en el
+   * trámite —«Concepto financiero»—; sin ella, el del archivo. El archivo
+   * conserva su nombre original para descargarlo.
+   */
+  private async guardarAdicionales(
+    em: EntityManager,
+    tramiteId: string,
+    archivos: ArchivoSubido[],
+    acceso: HiringAccess,
+    descripcion: string | null = null,
+  ) {
     const repo = em.getRepository(DocumentoTramiteModificacion);
     const guardados: DocumentoTramiteModificacion[] = [];
     for (const archivo of archivos) {
@@ -723,7 +736,7 @@ export class TramitesModificacionService {
             tramiteId,
             clase: 'OTRO',
             requisitoId: null,
-            nombre: archivo.originalname,
+            nombre: descripcion?.trim() || archivo.originalname,
             archivoUrl: `hiring/files/${archivo.filename}`,
             archivoNombreOriginal: archivo.originalname,
             archivoMimeType: archivo.mimetype,
@@ -838,6 +851,54 @@ export class TramitesModificacionService {
     });
 
     await this.trasAbrir(id, estado);
+    return this.detalle(id, acceso);
+  }
+
+  /**
+   * Cambiar a quien ocupa un puesto de la modificación ya asignada (BUG-017
+   * de QA, lote 7). Lo hace quien asigna, en cualquier momento mientras el
+   * trámite siga; exige motivo y queda en el historial. Si el puesto es el
+   * que elabora la minuta, el trámite pasa a ese abogado.
+   */
+  async reasignar(id: string, dto: ReasignarPuestoDto, acceso: HiringAccess) {
+    let nuevo: { id: string; nombre: string } | null = null;
+    let tramiteRadicado = '';
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirTramite(em, id, true);
+      await this.exigirAccion(acceso, 'decidir', 'Reasigna las modificaciones quien tenga «decidir» en Modificaciones');
+      if (ESTADOS_FINALES.includes(tramite.estado)) throw new ConflictException('La modificación ya terminó: no se reasigna');
+      if (tramite.estado === 'RADICADA') throw new ConflictException('La modificación todavía no está asignada: asígnala');
+
+      const { puesto, antes } = await this.cadenas.reasignarPuesto(
+        em,
+        { modificacionId: id },
+        'MOD',
+        dto.puestoId,
+        dto.usuarioId,
+        acceso,
+      );
+      const { elaboraId } = await this.cadenas.puestosQuePide(em, 'MOD');
+      if (puesto.puestoId === elaboraId) {
+        tramite.abogadoId = puesto.usuarioId;
+        tramite.abogadoNombre = puesto.usuarioNombre;
+        await em.save(tramite);
+      }
+      await this.evento(em, tramite.id, 'REASIGNAR', acceso, dto.motivo.trim(), {
+        puesto: puesto.puestoNombre,
+        antes: antes.nombre,
+        ahora: puesto.usuarioNombre,
+      });
+      nuevo = { id: puesto.usuarioId, nombre: puesto.puestoNombre };
+      tramiteRadicado = tramite.radicado;
+    });
+
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    await this.avisarA(
+      [nuevo!.id],
+      'Te reasignaron una modificación',
+      `${tramiteRadicado}: ${acceso.userName} te asignó como ${nuevo!.nombre}. Motivo: ${dto.motivo.trim()}`,
+      tramite,
+    );
     return this.detalle(id, acceso);
   }
 
@@ -1334,6 +1395,8 @@ export class TramitesModificacionService {
       recibir: asigna && !tramite.contratoId && tramite.estado === 'RADICADA',
       rechazar: asigna && !tramite.contratoId && tramite.estado === 'RADICADA',
       asignar: asigna && !!tramite.contratoId && tramite.estado === 'RADICADA',
+      // Reasignar un puesto (BUG-017): quien asigna, con el trámite asignado y en curso.
+      reasignar: asigna && ocupantes.length > 0 && tramite.estado !== 'RADICADA' && !ESTADOS_FINALES.includes(tramite.estado),
       decidir: decide ? accionesQuePuede(viva!.escalones, viva!.permiteMismoAprobador, quien) : [],
       ...aQuienDevuelve(decide ? escalon : undefined, viva?.escalones ?? []),
       corregirEnRevision: decide && motivoParaNoCorregirEnTramite(viva!.escalones, quien) === null,

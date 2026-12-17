@@ -7,6 +7,7 @@ import { ClaseTramiteLiquidacion, ParaRadicarLiquidacionPasado, TramiteLiquidaci
 import { Aviso, Boton, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { faltantes, InfoAyuda } from '../shared/InfoAyuda';
 import { CamposContratoPasado, camposQueFaltan, datosParaEnviar, fechasFueraDeOrden } from '../tramites-modificacion/ContratoPasado';
+import { Adicionales, AdicionalesAlRadicar, SIN_ADICIONALES } from '../tramites-cadena/AdicionalesAlRadicar';
 
 const CLASES: { valor: ClaseTramiteLiquidacion; titulo: string; ayuda: string }[] = [
   { valor: 'LIQUIDACION', titulo: 'Liquidación', ayuda: 'Cualquier contrato que no sea PSPAG.' },
@@ -37,6 +38,7 @@ export function RadicarLiquidacionPasado({
   const [valores, setValores] = useState<Record<string, string>>({});
   const [observaciones, setObservaciones] = useState('');
   const [archivos, setArchivos] = useState<Record<string, File | null>>({});
+  const [adicionales, setAdicionales] = useState<Adicionales>(SIN_ADICIONALES);
   const [enviando, setEnviando] = useState(false);
 
   useEffect(() => {
@@ -66,10 +68,14 @@ export function RadicarLiquidacionPasado({
           contratoNumero: numero.trim(),
           observaciones: observaciones.trim() || undefined,
           datosContrato: datosParaEnviar(campos, valores),
+          ...(adicionales.archivos.length && adicionales.descripcion.trim()
+            ? { descripcionAdicionales: adicionales.descripcion.trim() }
+            : {}),
         },
         Object.fromEntries(
           Object.entries(archivos).filter(([id, f]) => f && requisitos.some((r) => r.id === id)),
         ) as Record<string, File>,
+        adicionales.archivos,
       );
       toast.success(`Radicado: ${tramite.radicado}`);
       onRadicada(tramite);
@@ -173,6 +179,7 @@ export function RadicarLiquidacionPasado({
             onElegir={(f) => setArchivos((a) => ({ ...a, [r.id]: f }))}
           />
         ))}
+        <AdicionalesAlRadicar id="liq-pasado-adicionales" valor={adicionales} onCambio={setAdicionales} />
       </section>
 
       <div className="flex items-center gap-3 flex-wrap">

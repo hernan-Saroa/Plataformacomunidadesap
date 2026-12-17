@@ -10,7 +10,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
 import { DatosContratoPasado } from '../tramites-modificacion/ContratoPasado';
 import { faltantes } from '../shared/InfoAyuda';
-import { AsignarPuestos, AvisoDeDevolucion, CorregirEnRevision, DarPorRecibida, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { AsignarPuestos, AvisoDeDevolucion, CorregirEnRevision, DarPorRecibida, DecidirEscalon, avisoMismoDelProceso, HistorialDelTramite, mismosDelProceso, PuestosDelTramite, ReasignarPuesto, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
 import { DocumentosDelTramite } from '../tramites-cadena/DocumentosDelTramite';
 
@@ -46,6 +46,9 @@ const NOMBRE_ACCION: Record<string, string> = {
   CERRAR_EN_SECOP: 'Cerró el contrato en SECOP',
   CORREO_SUPERVISOR: 'Correo al supervisor',
   DESISTIR: 'Desistió',
+  ADJUNTAR: 'Adjuntó documentos adicionales',
+  REASIGNAR: 'Reasignó un puesto',
+  RETIRAR_ADICIONAL: 'Retiró un documento adicional',
 };
 
 /** Lo que produce el trámite, con el nombre que se lee en Documentos. */
@@ -112,8 +115,10 @@ export function DetalleTramiteLiquidacion({
       setPazYSalvoArchivo(null);
       onCambio?.(nuevo);
       toast.success(exito);
+      return true;
     } catch (err: any) {
       toast.error(err.message);
+      return false;
     } finally {
       setOcupado(false);
     }
@@ -123,6 +128,18 @@ export function DetalleTramiteLiquidacion({
   if (!t) return <p className="text-[11.5px] text-slate-400 m-0">Cargando el trámite…</p>;
 
   const a = t.acciones;
+
+  /**
+   * MEJ-019: si se elige a quien ya ocupa ese puesto en el proceso original
+   * —el mismo abogado estructurador—, se advierte y se deja seguir.
+   */
+  const seguirConLosMismos = async (
+    asignaciones: { puestoId: string; usuarioId: string }[],
+    accion: 'asignación' | 'reasignación',
+  ) => {
+    const repetidos = mismosDelProceso(asignaciones, t.puestosDelProceso ?? []);
+    return repetidos.length === 0 || dialogo.confirmar(avisoMismoDelProceso(repetidos, accion));
+  };
   const cierre = t.clase === 'CIERRE';
 
   const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null, soportes: File[] = []) =>
@@ -249,6 +266,18 @@ export function DetalleTramiteLiquidacion({
           {!t.puestos?.length && t.abogadoNombre ? ` · abogado ${t.abogadoNombre}` : ''}
         </p>
         <PuestosDelTramite puestos={t.puestos} />
+        {a.reasignar && !!t.puestos?.length && (
+          <ReasignarPuesto
+            puestos={t.puestos}
+            cargar={() => contratacionService.candidatosLiquidacion(t.clase)}
+            ocupado={ocupado}
+            onReasignar={async (datos) =>
+              (await seguirConLosMismos([datos], 'reasignación'))
+                ? hacer(() => contratacionService.reasignarLiquidacion(t.id, datos), 'Puesto reasignado')
+                : false
+            }
+          />
+        )}
         {t.observaciones && <p className="text-[12px] text-slate-700 m-0 whitespace-pre-line">{t.observaciones}</p>}
         {t.motivoCierre && <Aviso tono="error" titulo={t.estadoNombre}>{t.motivoCierre}</Aviso>}
         {t.estado === 'RECIBIDA' && (
@@ -308,7 +337,10 @@ export function DetalleTramiteLiquidacion({
             <AsignarPuestos
               cargar={() => contratacionService.candidatosLiquidacion(t.clase)}
               ocupado={ocupado}
-              onAsignar={(asignaciones) => hacer(() => contratacionService.asignarLiquidacion(t.id, asignaciones), 'Asignada')}
+              onAsignar={async (asignaciones) => {
+                if (!(await seguirConLosMismos(asignaciones, 'asignación'))) return;
+                await hacer(() => contratacionService.asignarLiquidacion(t.id, asignaciones), 'Asignada');
+              }}
             />
           )}
 
@@ -458,6 +490,16 @@ export function DetalleTramiteLiquidacion({
           puedeCargar={!!a.corregirDocumentos && !ocupado}
           onSubir={(requisitoId, f) => hacer(() => contratacionService.subirDocumentoLiquidacion(t.id, requisitoId, f), 'Documento cargado')}
           onVer={(d) => verODescargar(d, setVisto)}
+          adicionales={{
+            puede: !!a.adjuntar,
+            onAdjuntar: (archivos, descripcion) =>
+              hacer(
+                () => contratacionService.adjuntarAdicionalesLiquidacion(t.id, archivos, descripcion),
+                archivos.length === 1 ? 'Documento adjuntado' : `${archivos.length} documentos adjuntados`,
+              ),
+            onRetirar: (documentoId) =>
+              hacer(() => contratacionService.retirarAdicionalLiquidacion(t.id, documentoId), 'Documento retirado'),
+          }}
         />
       </Tarjeta>
 

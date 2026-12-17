@@ -179,6 +179,15 @@ export class RadicarModificacionDto {
   @IsOptional()
   @IsObject()
   datosContrato?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    example: 'Concepto financiero de la adición',
+    description: 'Qué son los documentos adicionales (BUG-018): su nombre en el trámite. Sin ella, el nombre del archivo.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  descripcionAdicionales?: string;
 }
 
 // ------------------------------------------------------------ el flujo --

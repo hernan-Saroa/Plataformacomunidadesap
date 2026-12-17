@@ -193,6 +193,7 @@ import {
   ContratoBuscado,
   ContratoModificable,
   ParaAsignarTramite,
+  ReasignacionDePuesto,
   GuardarTipoModificacion,
   ParaRadicarModificacion,
   RadicarModificacion,
@@ -2638,8 +2639,9 @@ export const contratacionService = {
   },
 
   /** Documentos que ninguna fila pide, durante el trámite (MEJ-006). */
-  adjuntarAdicionalesModificacion: (id: string, archivos: File[]) => {
+  adjuntarAdicionalesModificacion: (id: string, archivos: File[], descripcion?: string) => {
     const cuerpo = new FormData();
+    if (descripcion?.trim()) cuerpo.append('descripcion', descripcion.trim());
     archivos.forEach((archivo) => cuerpo.append('files', archivo));
     return pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/adicionales`, { method: 'POST', body: cuerpo });
   },
@@ -2671,6 +2673,10 @@ export const contratacionService = {
       method: 'POST',
       body: JSON.stringify({ asignaciones }),
     }),
+
+  /** Cambiar a quien ocupa un puesto de la modificación ya asignada (BUG-017). */
+  reasignarModificacion: (id: string, datos: ReasignacionDePuesto) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/reasignar`, { method: 'POST', body: JSON.stringify(datos) }),
 
   /** Sin `devolverA`, devolver va a quien envió; con él, a ese escalón anterior (157). */
   decidirModificacion: (
@@ -2737,12 +2743,33 @@ export const contratacionService = {
     pedir<SituacionTramiteLiquidacion>(`/procesos/${procesoId}/tramite-liquidacion`),
 
   /** Radica: un archivo por documento, con el id del requisito como campo. Abre la etapa 10. */
-  radicarTramiteLiquidacion: (procesoId: string, documentos: Record<string, File>, observaciones?: string) => {
+  radicarTramiteLiquidacion: (
+    procesoId: string,
+    documentos: Record<string, File>,
+    observaciones?: string,
+    adicionales: { archivos: File[]; descripcion?: string } = { archivos: [] },
+  ) => {
     const cuerpo = new FormData();
     if (observaciones) cuerpo.append('observaciones', observaciones);
     for (const [requisitoId, archivo] of Object.entries(documentos)) cuerpo.append(requisitoId, archivo);
+    // Los adicionales (BUG-018) van en `adicional`, sin requisito.
+    adicionales.archivos.forEach((archivo) => cuerpo.append('adicional', archivo));
+    if (adicionales.archivos.length && adicionales.descripcion?.trim()) {
+      cuerpo.append('descripcionAdicionales', adicionales.descripcion.trim());
+    }
     return pedir<TramiteLiquidacionDetalle>(`/procesos/${procesoId}/tramite-liquidacion`, { method: 'POST', body: cuerpo });
   },
+
+  /** Documentos que ninguna fila pide, durante la liquidación o el cierre (BUG-018). */
+  adjuntarAdicionalesLiquidacion: (id: string, archivos: File[], descripcion?: string) => {
+    const cuerpo = new FormData();
+    if (descripcion?.trim()) cuerpo.append('descripcion', descripcion.trim());
+    archivos.forEach((archivo) => cuerpo.append('files', archivo));
+    return pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/adicionales`, { method: 'POST', body: cuerpo });
+  },
+
+  retirarAdicionalLiquidacion: (id: string, documentoId: string) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/adicionales/${documentoId}`, { method: 'DELETE' }),
 
   bandejaLiquidaciones: () => pedir<TramiteLiquidacionResumen[]>('/tramites-liquidacion'),
 
@@ -2762,12 +2789,15 @@ export const contratacionService = {
       contratoNumero: string;
       observaciones?: string;
       datosContrato: Record<string, string | number>;
+      descripcionAdicionales?: string;
     },
     documentos: Record<string, File>,
+    adicionales: File[] = [],
   ) => {
     const cuerpo = new FormData();
     cuerpo.append('datos', JSON.stringify(datos));
     for (const [requisitoId, archivo] of Object.entries(documentos)) cuerpo.append(requisitoId, archivo);
+    adicionales.forEach((archivo) => cuerpo.append('adicional', archivo));
     return pedir<TramiteLiquidacionDetalle>('/tramites-liquidacion/contrato-pasado', { method: 'POST', body: cuerpo });
   },
 
@@ -2808,6 +2838,10 @@ export const contratacionService = {
       method: 'POST',
       body: JSON.stringify({ asignaciones }),
     }),
+
+  /** Cambiar a quien ocupa un puesto de la liquidación o del cierre (BUG-017). */
+  reasignarLiquidacion: (id: string, datos: ReasignacionDePuesto) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/reasignar`, { method: 'POST', body: JSON.stringify(datos) }),
 
   devolverLiquidacionAlArea: (id: string, observaciones: string) =>
     pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/devolver`, {
@@ -3078,7 +3112,10 @@ export const contratacionService = {
     }),
 
   /** Renombra, reordena o retira una categoría. */
-  actualizarCategoriaDocumento: (id: string, datos: { nombre?: string; orden?: number; activa?: boolean }) =>
+  actualizarCategoriaDocumento: (
+    id: string,
+    datos: { nombre?: string; orden?: number; activa?: boolean; guardaCdp?: boolean },
+  ) =>
     pedir<CategoriaDocumento>(`/configuracion/categorias-documento/${id}`, {
       method: 'PUT',
       body: JSON.stringify(datos),

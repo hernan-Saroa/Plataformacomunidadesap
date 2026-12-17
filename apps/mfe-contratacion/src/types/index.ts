@@ -869,6 +869,12 @@ export interface DocumentoExpediente {
   requisitoNombre?: string | null;
   /** Si otro archivo lo sustituyó como soporte del requisito. */
   sustituido?: boolean;
+  /**
+   * Dónde va en el .ZIP (MEJ-018): su categoría («1. ANTECEDENTES»), o null
+   * si va a «Sin categoría». `null` entero si no va —no es la versión
+   * vigente—; ausente si no es un archivo.
+   */
+  enElZip?: { categoria: string | null; orden: number | null } | null;
   mimeType?: string;
   tamano?: number | null;
   hashSha256: string;
@@ -1375,6 +1381,8 @@ export interface DocumentoDeLaActividad {
   estado: 'PENDIENTE' | 'CARGADO' | 'NO_APLICA';
   /** Si controla vigencia (169): cuántos días vale y cómo se cuentan. */
   vigencia?: { dias: number; tipo: 'HABILES' | 'CALENDARIO' } | null;
+  /** Su categoría (168): la lista los agrupa bajo ella (MEJ-018). */
+  categoria?: { nombre: string; orden: number } | null;
   /** El «No aplica» de un opcional (169), con su justificación. */
   noAplica?: { justificacion: string; marcadoPor: string | null; marcadoAt: string } | null;
   /** Si traba la actividad y por qué (169); null si está resuelto. */
@@ -1524,6 +1532,8 @@ export interface CategoriaDocumento {
   nombre: string;
   orden: number;
   activa: boolean;
+  /** La carpeta del soporte de cada CDP en el .ZIP (174, MEJ-017). A lo sumo una. */
+  guardaCdp?: boolean;
 }
 
 /** Lo que se envía al crear o corregir un documento requerido. */
@@ -4975,7 +4985,23 @@ export interface PuestoOcupado {
 export interface ParaAsignarTramite {
   elaboraId: string;
   puestos: { id: string; nombre: string }[];
-  candidatos: { id: string; nombre: string }[];
+  /** `carga`: cuántos puestos ocupa en trámites en curso (BUG-017). */
+  candidatos: { id: string; nombre: string; carga?: number }[];
+}
+
+/** Quién ocupa hoy un puesto en el proceso del que sale el trámite (MEJ-019). */
+export interface PuestoDelProceso {
+  puestoId: string;
+  puesto: string;
+  usuarioId: string;
+  nombre: string;
+}
+
+/** Cambiar a quien ocupa un puesto del trámite (BUG-017). */
+export interface ReasignacionDePuesto {
+  puestoId: string;
+  usuarioId: string;
+  motivo: string;
 }
 
 /** Lo que el escalón que espera puede hacer, además de sus acciones. */
@@ -5218,6 +5244,8 @@ export interface TramiteModificacionDetalle extends TramiteModificacionResumen {
   requisitos: (Omit<RequisitoModificacion, 'tiposModificacion'> & { documento: DocumentoTramiteModificacion | null })[];
   documentos: DocumentoTramiteModificacion[];
   puestos?: PuestoOcupado[];
+  /** Quién ocupa cada puesto en el proceso original: el aviso de MEJ-019. */
+  puestosDelProceso?: PuestoDelProceso[];
   rondas: RondaDeTramite[];
   eventos: { id: string; accion: string; observaciones: string | null; detalle: Record<string, unknown>; por: string | null; at: string }[];
   acciones: AccionesDeCadena & {
@@ -5225,6 +5253,8 @@ export interface TramiteModificacionDetalle extends TramiteModificacionResumen {
     /** Rechazar la de un contrato pasado: proceso no válido (156). */
     rechazar?: boolean;
     asignar: boolean;
+    /** Cambiar a quien ocupa un puesto, con el trámite asignado y en curso (BUG-017). */
+    reasignar?: boolean;
     decidir: AccionModificacion[];
     escalonPendiente: { nombre: string; fase: FaseCadenaModificacion } | null;
     corregirDocumentos: boolean;
@@ -5262,6 +5292,8 @@ export interface RadicarModificacion {
   /** Contrato anterior a la plataforma (156). */
   contratoPasado?: boolean;
   datosContrato?: Record<string, string | number>;
+  /** Qué son los documentos adicionales (BUG-018): su nombre en el trámite. */
+  descripcionAdicionales?: string;
 }
 
 // ------------------------------------- trámite de liquidación y cierre (151) --
@@ -5370,6 +5402,8 @@ export interface TramiteLiquidacionDetalle extends TramiteLiquidacionResumen {
   requisitos: RequisitoTramiteLiquidacion[];
   documentos: DocumentoTramiteLiquidacion[];
   puestos?: PuestoOcupado[];
+  /** Quién ocupa cada puesto en el proceso original: el aviso de MEJ-019. */
+  puestosDelProceso?: PuestoDelProceso[];
   rondas: RondaDeTramite[];
   eventos: { id: string; accion: string; observaciones: string | null; detalle: Record<string, unknown>; por: string | null; at: string }[];
   acciones: AccionesDeCadena & {
@@ -5377,6 +5411,8 @@ export interface TramiteLiquidacionDetalle extends TramiteLiquidacionResumen {
     recibir?: boolean;
     rechazar?: boolean;
     asignar: boolean;
+    /** Cambiar a quien ocupa un puesto, con el trámite asignado y en curso (BUG-017). */
+    reasignar?: boolean;
     devolverAlArea: boolean;
     decidir: AccionModificacion[];
     escalonPendiente: { nombre: string; fase: 'REVISION' | 'VISTO_BUENO' } | null;
@@ -5387,6 +5423,8 @@ export interface TramiteLiquidacionDetalle extends TramiteLiquidacionResumen {
     publicar: boolean;
     cerrarEnSecop: boolean;
     desistir: boolean;
+    /** Adjuntar documentos adicionales (BUG-018): quien participa, con el trámite en curso. */
+    adjuntar?: boolean;
   };
 }
 

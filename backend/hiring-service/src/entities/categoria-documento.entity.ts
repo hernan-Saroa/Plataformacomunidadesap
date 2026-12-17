@@ -22,6 +22,14 @@ export class CategoriaDocumento {
   @Column({ default: true })
   activa: boolean;
 
+  /**
+   * La carpeta del soporte de cada CDP (174, MEJ-017). El CDP no es un
+   * requisito de la lista de chequeo, así que no tiene categoría propia: va
+   * en la que tenga esta marca. A lo sumo una.
+   */
+  @Column({ name: 'guarda_cdp', default: false })
+  guardaCdp: boolean;
+
   @Column({ name: 'updated_by', type: 'varchar', length: 200, nullable: true })
   updatedBy: string | null;
 
