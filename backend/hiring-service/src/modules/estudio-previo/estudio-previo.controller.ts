@@ -28,6 +28,7 @@ import {
   AnotarRadicadoDto,
   CrearProcesoDesdePaaDto,
   EnviarEstudioPrevioDto,
+  CorregirTipoPersonaDto,
   GuardarBorradorDto,
   RevisarDto,
 } from './dto/estudio-previo.dto';
@@ -104,6 +105,21 @@ export class EstudioPrevioController {
     @Req() req: any,
   ) {
     return this.service.guardarBorrador(id, dto, getHiringAccess(req));
+  }
+
+  @Put(':id/estudio-previo/tipo-persona')
+  @Puede('editar', '3.1')
+  @ApiOperation({
+    summary: 'Corregir el tipo de persona de una Contratación Directa',
+    description:
+      'Natural ↔ Jurídica mientras el estudio previo esté en borrador o devuelto, solo quien creó el proceso. No suelta la línea del PAA; vuelve a decidir las actividades y la lista de documentos, y queda en el historial.',
+  })
+  corregirTipoPersona(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CorregirTipoPersonaDto,
+    @Req() req: any,
+  ) {
+    return this.service.corregirTipoPersona(id, dto, getHiringAccess(req));
   }
 
   @Post(':id/estudio-previo/enviar')

@@ -823,6 +823,12 @@ export interface EstudioPrevio {
     paaDetenido?: boolean;
     /** Quien mira puede borrar el proceso: solo el superadministrador (108). */
     puedeBorrar?: boolean;
+    /** Solo en la Contratación Directa (lote QA #8): natural o jurídica. */
+    tipoPersona?: TipoPersonaDirecta | null;
+    /** Quien mira lo puede corregir: quien creó el proceso, con la 3.1 en sus manos. */
+    tipoPersonaCorregible?: boolean;
+    /** Documentos vigentes del proceso: corregir el tipo de persona cambia la lista que los pide. */
+    documentosCargados?: number;
   };
   estado: EstadoActividad;
   version: number;
@@ -2692,6 +2698,58 @@ export interface EstadoRegistroPresupuestal {
   expedido: boolean;
   /** Avisa si el RP no alcanza a cubrir el valor del contrato. */
   advertencia: string | null;
+  /** Los correos de la 8.3 (lote QA #8): solicitud a Presupuesto y aviso de inicio. */
+  correos?: CorreosDelRp;
+  /** Lo que acaba de salir, tras enviar uno. */
+  envio?: ResultadoEnvioRp;
+}
+
+/** Lo que la 8.3 propone en cada correo y lo que ya se envió (lote QA #8, EFDS-1163). */
+export interface CorreosDelRp {
+  puedeSolicitar: boolean;
+  /** El buzón de Presupuesto de Configuración, si está. */
+  presupuesto: string | null;
+  mensajeSugerido: string;
+  /** Solo en Contratación Directa – Persona Natural. */
+  avisoInicio: boolean;
+  puedeAvisar: boolean;
+  publicador: string | null;
+  /** El del acto de la 7.3, si lo trae. */
+  contratista: string | null;
+  envios: EnvioDelRp[];
+}
+
+export interface EnvioDelRp {
+  tipo: 'PRESUPUESTO' | 'PUBLICADOR';
+  fecha: string;
+  usuario: string | null;
+  para: string[];
+  noSalio: string[];
+  documentos: string[];
+  quedanFuera: string[];
+  fechaInicio: string | null;
+}
+
+export interface ResultadoEnvioRp {
+  enviado: boolean;
+  para: string[];
+  noSalio: string[];
+  adjuntos: string[];
+  quedanFuera: string[];
+}
+
+export interface SolicitudRpPorCorreo {
+  para: string;
+  mensaje: string;
+  documentoIds: string[];
+}
+
+export interface AvisoInicioContrato {
+  publicador: string;
+  contratista?: string;
+  otros?: string;
+  fechaInicio: string;
+  mensaje?: string;
 }
 
 export interface DatosSolicitudRp {
@@ -4470,6 +4528,9 @@ export interface BusquedaLineasPaa {
   lineas: LineaEncontradaPaa[];
 }
 
+/** Natural o jurídica: decide entre la Directa de persona natural y la general (lote QA #8). */
+export type TipoPersonaDirecta = 'NATURAL' | 'JURIDICA';
+
 export interface DetalleLineaPaa {
   id: string;
   codigo: string;
@@ -4478,6 +4539,10 @@ export interface DetalleLineaPaa {
   version: { id: string; numero: number; estado: EstadoVersionPaa };
   campos: { clave: string; etiqueta: string; valor: string | number | null }[];
   enUso: { procesoId: string; radicado: string } | null;
+  /** La línea es de Contratación Directa: al crear se elige el tipo de persona. */
+  directa?: boolean;
+  /** El PAA ya dice persona natural: se ofrece marcada. */
+  tipoPersonaSugerido?: TipoPersonaDirecta | null;
 }
 
 export interface RevisionPaa {

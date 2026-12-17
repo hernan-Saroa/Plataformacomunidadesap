@@ -124,6 +124,9 @@ import {
   CdpAntesDeRadicar,
   UmbralesComite,
   EstudioPrevio,
+  TipoPersonaDirecta,
+  SolicitudRpPorCorreo,
+  AvisoInicioContrato,
   Expediente,
   SimulacionFormulario,
   Cobertura,
@@ -1055,6 +1058,29 @@ export const contratacionService = {
       { method: 'POST', body: cuerpo },
     );
   },
+
+  /**
+   * Envía la solicitud del RP a Presupuesto por correo (lote QA #8, MEJ-021).
+   * Los `adjuntos` nuevos quedan en el expediente como documentos de la 8.3.
+   */
+  solicitarRpPorCorreo: (procesoId: string, datos: SolicitudRpPorCorreo, adjuntos: File[]) => {
+    const cuerpo = new FormData();
+    cuerpo.append('para', datos.para);
+    cuerpo.append('mensaje', datos.mensaje);
+    cuerpo.append('documentoIds', JSON.stringify(datos.documentoIds));
+    adjuntos.forEach((a) => cuerpo.append('adjuntos', a));
+    return pedir<EstadoRegistroPresupuestal>(
+      `/procesos/${procesoId}/registro-presupuestal/solicitud-por-correo`,
+      { method: 'POST', body: cuerpo },
+    );
+  },
+
+  /** Avisa al publicador y al contratista la fecha de inicio (lote QA #8, MEJ-022). */
+  avisarInicioContrato: (procesoId: string, datos: AvisoInicioContrato) =>
+    pedir<EstadoRegistroPresupuestal>(`/procesos/${procesoId}/registro-presupuestal/aviso-de-inicio`, {
+      method: 'POST',
+      body: JSON.stringify(datos),
+    }),
 
   // ---------------- causal de contratación · 3.6 (3.5.1 de la matriz) -------
 
@@ -2347,10 +2373,11 @@ export const contratacionService = {
    * Objeto, modalidad y valor salen de la línea: ya no se teclean. Lo que haya
    * que corregir se corrige en la 3.1, que nace con lo que el PAA dice.
    */
-  crearProceso: (paaLineaId: string) =>
+  crearProceso: (paaLineaId: string, tipoPersona?: TipoPersonaDirecta | null) =>
     pedir<ProcesoResumen>('/procesos', {
       method: 'POST',
-      body: JSON.stringify({ paaLineaId }),
+      // En la Directa, natural o jurídica (lote QA #8).
+      body: JSON.stringify({ paaLineaId, ...(tipoPersona ? { tipoPersona } : {}) }),
     }),
 
   // -------------------------------------------- Plan Anual de Adquisiciones --
@@ -2462,11 +2489,17 @@ export const contratacionService = {
     pedir<EstudioPrevio>(`/procesos/${procesoId}/estudio-previo`),
 
   /**
-   * Cambia la modalidad mientras el área arma el estudio previo.
+   * Corrige el tipo de persona de una Contratación Directa (lote QA #8).
    *
-   * Cambia con ella la lista de documentos de la 3.1 y qué actividades recorre
-   * el proceso. Aprobar la 3.1 la ratifica: no hay otra actividad para eso.
+   * Sin soltar la línea del PAA: cambia entre la Directa de persona natural y
+   * la general, y con ella la lista de documentos y las actividades.
    */
+  corregirTipoPersona: (procesoId: string, tipoPersona: TipoPersonaDirecta, motivo?: string) =>
+    pedir<EstudioPrevio>(`/procesos/${procesoId}/estudio-previo/tipo-persona`, {
+      method: 'PUT',
+      body: JSON.stringify({ tipoPersona, ...(motivo ? { motivo } : {}) }),
+    }),
+
   /**
    * Borra el proceso con todo lo suyo (108). Solo el superadministrador; pide
    * el radicado escrito y el motivo, que es lo único que queda.
