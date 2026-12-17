@@ -10,7 +10,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, EntityManager, FindOptionsWhere, In } from 'typeorm';
+import { DataSource, EntityManager, FindOptionsWhere, In, IsNull } from 'typeorm';
 import { createHash } from 'crypto';
 import { unlink } from 'fs/promises';
 import { basename, join } from 'path';
@@ -43,12 +43,18 @@ import { CierreActividadService } from '../cierre-actividad/cierre-actividad.ser
 import { FirmaOtpDto } from '../cierre-actividad/dto/firma-otp.dto';
 import {
   BorrarProcesoDto,
+  CorregirTipoPersonaDto,
   CrearProcesoDesdePaaDto,
   CrearProcesoDto,
   GuardarBorradorDto,
 } from './dto/estudio-previo.dto';
 import { STORAGE_PATH } from '../archivos';
-import { modalidadConTipoPersona, tipoPersonaDe } from './tipo-persona';
+import {
+  ETIQUETA_TIPO_PERSONA,
+  MODALIDAD_DIRECTA_POR_TIPO,
+  modalidadConTipoPersona,
+  tipoPersonaDe,
+} from './tipo-persona';
 import { ConfiguracionService } from '../configuracion/configuracion.service';
 import {
   NUMERAL_RADICACION as NUMERAL_RADICACION_DIRECCION,
@@ -758,6 +764,85 @@ export class EstudioPrevioService implements OnModuleInit {
     });
   }
 
+  // ------------------------------------------------------ tipo de persona ---
+
+  /**
+   * Si quien mira puede corregir el tipo de persona (lote QA #8, MEJ-020).
+   *
+   * Quien creó el proceso, en la Directa, mientras el estudio previo siga en
+   * sus manos: en revisión o aprobado, el tipo de persona es parte de lo que
+   * se revisa, y corregirlo pasa por devolverlo.
+   */
+  private tipoPersonaCorregible(
+    proceso: Pick<Proceso, 'modalidad' | 'etapa' | 'createdBy' | 'estado'>,
+    estadoEstudio: string,
+    acceso?: HiringAccess,
+  ): boolean {
+    return (
+      !!tipoPersonaDe(proceso.modalidad) &&
+      proceso.etapa === ETAPA_ESTUDIOS_PREVIOS &&
+      proceso.estado === 'EN_CURSO' &&
+      ['BORRADOR', 'DEVUELTO'].includes(estadoEstudio) &&
+      this.loRadico(proceso, acceso)
+    );
+  }
+
+  /** Cuántos documentos vigentes tiene el proceso: corregir el tipo de persona cambia la lista que los pide. */
+  private async documentosCargados(em: EntityManager, procesoId: string): Promise<number> {
+    return em.getRepository(DocumentoProceso).count({ where: { procesoId, anuladoAt: IsNull() } });
+  }
+
+  /**
+   * Corrige el tipo de persona de una Contratación Directa (lote QA #8, MEJ-020).
+   *
+   * Cambia entre la de persona natural y la general sin tocar la línea del
+   * PAA: el proceso sigue ocupándola y `paa_origen` no cambia. Como cambiar la
+   * modalidad, vuelve a decidir qué actividades recorre; lo que ya se cargó no
+   * se borra, la lista lo enseña aparte como «de la modalidad anterior».
+   */
+  async corregirTipoPersona(procesoId: string, dto: CorregirTipoPersonaDto, acceso: HiringAccess) {
+    await this.dataSource.transaction(async (em) => {
+      const proceso = await this.validarEtapa(em, procesoId);
+      const actividad = await this.obtenerActividad(em, procesoId, true);
+      const anterior = tipoPersonaDe(proceso.modalidad);
+      if (!anterior) {
+        throw new BadRequestException('El tipo de persona solo se corrige en procesos de Contratación Directa');
+      }
+      if (!this.tipoPersonaCorregible(proceso, actividad.estado, acceso)) {
+        throw new ConflictException(
+          actividad.estado === 'BORRADOR' || actividad.estado === 'DEVUELTO'
+            ? 'Solo quien creó el proceso puede corregir el tipo de persona'
+            : 'El estudio previo ya se envió: el tipo de persona se corrige devolviéndolo',
+        );
+      }
+      if (anterior === dto.tipoPersona) return;
+
+      const modalidadAnterior = proceso.modalidad;
+      proceso.modalidad = MODALIDAD_DIRECTA_POR_TIPO[dto.tipoPersona];
+      await em.save(Proceso, proceso);
+
+      const actividadesCambiadas = await this.configuracionService.reaplicarModalidad(
+        em,
+        procesoId,
+        proceso.modalidad,
+      );
+      const modalidad = await em.findOne(Modalidad, { where: { codigo: proceso.modalidad } });
+
+      await this.traza(em, procesoId, 'estudio_previo', actividad.id, 'CAMBIAR_MODALIDAD', acceso, {
+        modalidad: proceso.modalidad,
+        modalidadNombre: modalidad?.nombre ?? proceso.modalidad,
+        modalidadAnterior,
+        tipoPersona: ETIQUETA_TIPO_PERSONA[dto.tipoPersona],
+        tipoPersonaAnterior: ETIQUETA_TIPO_PERSONA[anterior],
+        motivo: dto.motivo?.trim() || null,
+        documentosCargados: await this.documentosCargados(em, procesoId),
+        actividadesCambiadas,
+      });
+    });
+
+    return this.obtener(procesoId, acceso);
+  }
+
   // ------------------------------------------------------ estudio previo ---
 
   /** Devuelve los datos y la definición de campos: el front dibuja desde aquí. */
@@ -793,6 +878,13 @@ export class EstudioPrevioService implements OnModuleInit {
         // Lo decide el servicio, no la pantalla (108): el botón de borrar no
         // se le enseña a nadie más que al superadministrador.
         puedeBorrar: await this.puedeBorrar(acceso),
+        // Solo en la Directa (lote QA #8): natural o jurídica, y si quien
+        // mira puede corregirlo.
+        tipoPersona: tipoPersonaDe(proceso.modalidad),
+        tipoPersonaCorregible: this.tipoPersonaCorregible(proceso, actividad.estado, acceso),
+        documentosCargados: tipoPersonaDe(proceso.modalidad)
+          ? await this.documentosCargados(this.dataSource.manager, procesoId)
+          : 0,
       },
       estado: actividad.estado,
       version: actividad.version,

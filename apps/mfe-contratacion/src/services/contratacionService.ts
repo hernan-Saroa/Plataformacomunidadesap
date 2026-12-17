@@ -2463,6 +2463,18 @@ export const contratacionService = {
     pedir<EstudioPrevio>(`/procesos/${procesoId}/estudio-previo`),
 
   /**
+   * Corrige el tipo de persona de una Contratación Directa (lote QA #8).
+   *
+   * Sin soltar la línea del PAA: cambia entre la Directa de persona natural y
+   * la general, y con ella la lista de documentos y las actividades.
+   */
+  corregirTipoPersona: (procesoId: string, tipoPersona: TipoPersonaDirecta, motivo?: string) =>
+    pedir<EstudioPrevio>(`/procesos/${procesoId}/estudio-previo/tipo-persona`, {
+      method: 'PUT',
+      body: JSON.stringify({ tipoPersona, ...(motivo ? { motivo } : {}) }),
+    }),
+
+  /**
    * Borra el proceso con todo lo suyo (108). Solo el superadministrador; pide
    * el radicado escrito y el motivo, que es lo único que queda.
    */

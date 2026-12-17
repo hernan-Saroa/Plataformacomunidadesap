@@ -823,6 +823,12 @@ export interface EstudioPrevio {
     paaDetenido?: boolean;
     /** Quien mira puede borrar el proceso: solo el superadministrador (108). */
     puedeBorrar?: boolean;
+    /** Solo en la Contratación Directa (lote QA #8): natural o jurídica. */
+    tipoPersona?: TipoPersonaDirecta | null;
+    /** Quien mira lo puede corregir: quien creó el proceso, con la 3.1 en sus manos. */
+    tipoPersonaCorregible?: boolean;
+    /** Documentos vigentes del proceso: corregir el tipo de persona cambia la lista que los pide. */
+    documentosCargados?: number;
   };
   estado: EstadoActividad;
   version: number;

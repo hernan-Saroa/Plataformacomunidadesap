@@ -28,6 +28,19 @@ export class CrearProcesoDesdePaaDto {
   tipoPersona?: TipoPersonaDirecta;
 }
 
+/** Corregir el tipo de persona de una Contratación Directa sin soltar la línea del PAA (lote QA #8). */
+export class CorregirTipoPersonaDto {
+  @ApiProperty({ enum: TIPOS_PERSONA })
+  @IsIn(TIPOS_PERSONA, { message: 'El tipo de persona es Persona Natural o Persona Jurídica' })
+  tipoPersona: TipoPersonaDirecta;
+
+  @ApiPropertyOptional({ description: 'Por qué se corrige; queda en el historial.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  motivo?: string;
+}
+
 /**
  * Los datos con los que nace un proceso.
  *

@@ -125,6 +125,7 @@ export function useDialogo() {
         descripcion: o.descripcion,
         confirmar: o.confirmar,
         tono: o.tono,
+        alerta: o.alerta,
         campos: [
           {
             nombre: 'motivo',
