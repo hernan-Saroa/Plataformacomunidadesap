@@ -1,0 +1,523 @@
+.prima-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: rgb(10 25 52 / 57%);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.prima-dialog[hidden] { display: none; }
+.prima-dialog {
+  --prima-edge: #dbe4f0;
+  --prima-space: clamp(12px, 1.6vw, 20px);
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: calc(100vw - 24px);
+  max-height: 92vh;
+  max-height: 92dvh;
+  border: 1px solid rgb(255 255 255 / 42%);
+  background-clip: padding-box;
+  border-radius: 22px;
+  background-color: #fff;
+  box-shadow: 0 28px 90px rgb(4 16 43 / 32%), 0 6px 18px rgb(4 16 43 / 13%);
+}
+
+.prima-dialog--main {
+  max-width: 1152px;
+  height: min(92vh, 920px);
+  height: min(92dvh, 920px);
+}
+
+.prima-dialog--consult,
+.prima-dialog--bulk {
+  --prima-space: clamp(16px, 3vw, 28px);
+  max-width: 760px;
+}
+.prima-dialog--bulk[data-preview="true"] { max-width: 1000px; }
+.prima-dialog--bulk[data-preview="true"] :is(.prima-dialog__body, .prima-dialog__preview) { scroll-behavior: auto; }
+.prima-dialog:not(.prima-dialog--main) .prima-dialog__body { background: white; }
+.prima-dialog:not(.prima-dialog--main) .prima-dialog__footer { background: #f7f9fc; }
+.prima-dialog--bulk .prima-dialog__panel { border: none; box-shadow: none; padding: 0; }
+.prima-dialog--bulk .prima-dialog__panel:focus-visible {
+  outline: 2px solid #94b9ee;
+  outline-offset: 5px;
+}
+
+.prima-dialog__heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 20px var(--prima-space);
+  color: white;
+  background: linear-gradient(112deg, #103d91, #1b55c5);
+  border-bottom: 1px solid rgb(16 57 133 / 18%);
+}
+
+.prima-dialog__heading h2 {
+  font-size: clamp(18px, 1.65vw, 22px) !important;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.prima-dialog__heading p { overflow-wrap: anywhere; }
+.prima-dialog__heading, .prima-dialog__footer { flex-shrink: 0; }
+
+.prima-dialog__symbol,
+.prima-dialog__close {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  border: 1px solid rgb(255 255 255 / 32%);
+  border-radius: 13px;
+  background: rgb(255 255 255 / 12%);
+  color: white;
+}
+
+.prima-dialog__close { transition: background-color 160ms; }
+.prima-dialog__close:hover { background: rgb(255 255 255 / 24%); }
+.prima-dialog__close:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+
+.prima-dialog__summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.prima-dialog__summary span {
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 500;
+  background: rgb(255 255 255 / 15%);
+  overflow-wrap: anywhere;
+}
+
+.prima-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--prima-space);
+  background: #f3f6fb;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #bdcbe0 transparent;
+  scrollbar-width: thin;
+}
+
+.prima-dialog__panel {
+  min-width: 0;
+  padding: var(--prima-space);
+  background: white;
+  border-radius: 16px;
+  border: 1px solid var(--prima-edge);
+  box-shadow: 0 2px 5px rgb(19 50 92 / 4%);
+}
+
+.prima-dialog__template { padding: 0; overflow: hidden; }
+.prima-dialog__template > div:first-child { background: #f8faff; }
+.prima-dialog__template > div { padding: 12px 16px !important; }
+.prima-dialog__record { padding: 12px; }
+.prima-dialog__categories {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  max-height: 270px;
+  padding: 3px;
+}
+
+.prima-dialog__category[aria-pressed="true"] {
+  border-color: #659af2;
+  background: #f4f8ff;
+  box-shadow: 0 0 0 2px #e1edff;
+}
+
+.prima-dialog__category[aria-pressed="false"]:hover { border-color: #a5c4f6; }
+.prima-dialog__category:focus-visible,
+.prima-dialog input[type="radio"]:focus-visible + span {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.prima-dialog input[type="text"] {
+  border-width: 1px;
+  border-radius: 10px;
+  min-height: 42px;
+}
+
+.prima-dialog input[type="text"]:focus {
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+}
+
+.prima-consult__search label {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1b3153;
+  margin-bottom: 10px;
+}
+
+.prima-consult__matches {
+  padding-top: 18px;
+  border-top: 1px solid var(--prima-edge);
+}
+
+.prima-file__row, .prima-file__name, .prima-file__controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.prima-file__row, .prima-file__controls { flex-wrap: wrap; }
+.prima-file__controls[hidden] { display: none; }
+.prima-file__row { justify-content: space-between; }
+.prima-file__row h3 { font-size: 18px !important; color: #132d53; font-weight: 650; }
+.prima-file__name { min-width: 0; flex: 1 1 190px; color: #183c75; overflow-wrap: anywhere; }
+.prima-dialog--bulk [role="alert"] { overflow-wrap: anywhere; }
+.prima-file__name svg, .prima-action svg { flex-shrink: 0; }
+.prima-file__guide { color: #415371; font-size: 14px; }
+.prima-file__guide p { font-size: 14px !important; line-height: 1.55 !important; }
+.prima-file__examples {
+  display: grid;
+  margin-block: 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-block: 18px;
+  background: #f2f6fc;
+  border-radius: 14px;
+}
+.prima-file__examples > div { padding-inline: 20px; }
+.prima-file__examples > div + div { border-left: 1px solid #cad8ec; }
+.prima-file__examples strong { display: block; font-size: 15px; color: #132d53; }
+.prima-file__examples code {
+  display: block;
+  margin: 4px 0 8px;
+  font-size: 13px;
+  color: #1d51ad;
+  overflow-wrap: anywhere;
+}
+.prima-file__guide .prima-file__hint {
+  margin-top: 8px;
+  font-size: 13px !important;
+  color: #546782;
+}
+
+.prima-dialog__preview {
+  max-height: 340px;
+  overflow: auto;
+  border-radius: 12px;
+  border: 1px solid var(--prima-edge);
+}
+
+.prima-dialog__preview :is(th, td) {
+  padding: 10px !important;
+  font-size: 13px !important;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.prima-dialog__preview td p { font-size: inherit; }
+.prima-dialog__preview th:last-child { width: 29%; }
+.prima-dialog__preview td { word-break: normal; }
+.prima-dialog__preview td[data-label="Validación"] { min-width: 0; }
+.prima-report__notice {
+  padding: 12px 14px;
+  border: 1px solid #cddff8;
+  border-radius: 12px;
+  background: #f6faff;
+  color: #244773;
+  overflow-wrap: anywhere;
+}
+.prima-report__notice[data-warning="true"] {
+  background: #fffbeb;
+  border-color: #f4d68e;
+  color: #854606;
+}
+.prima-report__notice p { margin-top: 4px; font-size: 13px; }
+.prima-report__toolbar {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+}
+.prima-report__toolbar h4 { font-size: 15px !important; }
+.prima-report__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid #ccdaec;
+  border-radius: 10px;
+  color: #184ca7;
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 36px;
+}
+.prima-report__button:hover:not(:disabled) { background: #eef5ff; }
+.prima-report__filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.prima-report__filters button {
+  --tone: #1b50ac;
+  --tint: #edf4ff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 6px !important;
+  border: 1px solid var(--prima-edge);
+  border-radius: 12px;
+  color: var(--tone);
+  font-size: 14px !important;
+  font-weight: 600;
+  transition: background-color 160ms, border-color 160ms;
+}
+.prima-report__filters button:nth-child(2) { --tone: #06724f; --tint: #eafaf3; }
+.prima-report__filters button:nth-child(3) { --tone: #a14b08; --tint: #fff6e7; }
+.prima-report__filters button:hover:not(:disabled),
+.prima-report__filters button[aria-pressed="true"] {
+  border-color: var(--tone);
+  background: var(--tint);
+}
+.prima-report__filters button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--tone); }
+.prima-report__downloads, .prima-report__pages, .prima-report__end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.prima-report__end { display: none; }
+.prima-report__range { font-size: 13px; color: #415371; font-variant-numeric: tabular-nums; }
+.prima-report__pages {
+  flex-wrap: nowrap;
+  gap: 5px;
+  justify-content: center;
+  background: white;
+}
+.prima-report__pages button {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0 !important;
+  border: 1px solid #ccdaec;
+  border-radius: 10px;
+  color: #1b50ac;
+  transition: border-color 150ms, background-color 150ms;
+}
+.prima-report__pages button:hover:not(:disabled) { background: #edf4ff; border-color: #87ade6; }
+.prima-report__pages button:disabled { color: #657c99; background: #f1f5f9; }
+.prima-report__search {
+  position: relative;
+  scroll-margin-top: 10px;
+  flex: 1 1 255px;
+  min-width: 0;
+}
+.prima-report__search svg {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  transform: translateY(-50%);
+  color: #536c92;
+}
+.prima-report__search input, .prima-report__pages select {
+  min-height: 38px;
+  color: #163361;
+  border: 1px solid #ccdaec;
+  border-radius: 10px;
+  background-color: white;
+  font-size: 14px !important;
+}
+.prima-report__search input { width: 100%; padding: 8px 10px 8px 36px !important; }
+.prima-report__pages select {
+  width: auto;
+  min-width: 90px;
+  padding: 6px 8px !important;
+  border-color: #a8c3ee;
+  background-color: #edf4ff;
+  color: #174696;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.prima-report__progress { padding: 16px 0; text-align: center; color: #1b3c68; }
+.prima-report__progress progress {
+  appearance: none;
+  width: 100%;
+  height: 10px;
+  margin: 16px 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: #e2ebf8;
+}
+.prima-report__progress progress::-webkit-progress-bar { background: #e2ebf8; }
+.prima-report__progress progress::-webkit-progress-value { background: #1854c5; border-radius: 8px; }
+.prima-report__progress progress::-moz-progress-bar { background: #1854c5; border-radius: 8px; }
+.prima-report__progress h4 { font-size: 18px !important; font-weight: 600; }
+.prima-dialog--bulk :is(.prima-report__button, .prima-report__filters button, .prima-report__pages button, select, input):focus-visible {
+  outline: 2px solid #3978e3;
+  outline-offset: 2px;
+}
+.prima-dialog--bulk button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+@media (max-width: 800px) {
+  /* El paginador fijo debe llegar al borde superior del área desplazable. */
+  .prima-dialog--bulk[data-preview="true"] .prima-dialog__body { padding-top: 0; }
+  .prima-dialog--bulk[data-preview="true"] .prima-file__row { padding-top: var(--prima-space); }
+  .prima-report__navigation { display: contents; }
+  .prima-report__search { display: block; margin-block: 14px 6px; }
+  .prima-report__range { display: block; }
+  .prima-report__pages {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding-block: 8px;
+    border-bottom: 1px solid var(--prima-edge);
+  }
+  .prima-report__pages button { height: 42px; width: clamp(36px, 11vw, 44px); }
+  .prima-report__pages select { height: 42px; }
+  .prima-report__end { display: flex; justify-content: space-between; }
+  .prima-dialog__preview { max-height: none; overflow: hidden; }
+  .prima-dialog__preview thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .prima-dialog__preview :is(table, tbody, tr) { display: block; }
+  .prima-dialog__preview tr { padding-block: 6px; }
+  .prima-dialog__preview td {
+    display: grid;
+    grid-template-columns: 40% minmax(0, 1fr);
+    gap: 8px;
+    padding-block: 5px !important;
+  }
+  .prima-dialog__preview td::before {
+    content: attr(data-label);
+    color: #475569;
+    font-weight: 600;
+  }
+  .prima-dialog__preview td p { grid-column: 1 / -1; }
+}
+
+.prima-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--prima-edge);
+  padding: 12px var(--prima-space);
+  background: white;
+}
+
+.prima-dialog--main .prima-dialog__footer button {
+  border-radius: 10px;
+  min-width: 88px;
+  min-height: 40px;
+  background: #f8fafc;
+}
+.prima-dialog--main .prima-dialog__footer button:hover { background: #edf3fb; }
+
+.prima-dialog button.prima-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 15px !important;
+  min-height: 42px;
+  background: white;
+  border: 1px solid #c9d7eb;
+  border-radius: 11px;
+  color: #1a4da0;
+  font-size: 14px !important;
+  font-weight: 600;
+  transition: background-color 160ms, border-color 160ms;
+}
+.prima-dialog .prima-action:hover:not(:disabled) { background: #eef5ff; border-color: #9cb9e7; }
+.prima-dialog button.prima-action--primary {
+  background: #1854c5;
+  color: white;
+  border-color: transparent;
+  box-shadow: 0 3px 7px rgb(25 75 173 / 16%);
+}
+.prima-dialog .prima-action--primary:hover:not(:disabled) { background: #123f98; border-color: transparent; }
+.prima-action:focus-visible { outline: 3px solid #88b5ff; outline-offset: 2px; }
+
+@media (max-width: 700px) {
+  .prima-report__filters { gap: 5px; }
+  .prima-report__filters button {
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 3px !important;
+    font-size: 12px !important;
+  }
+  .prima-report__downloads, .prima-report__pages { width: 100%; }
+  .prima-report__downloads button { flex: 1 1 130px; }
+  .prima-report__search input { font-size: 16px !important; }
+  .prima-report__pages select { font-size: 13px !important; }
+  .prima-report__end button { padding: 6px !important; }
+  .prima-dialog { width: calc(100vw - 16px); border-radius: 17px; }
+  .prima-dialog__panel { border-radius: 13px; }
+  .prima-dialog__heading { padding: 15px; gap: 10px; }
+  .prima-dialog__symbol { display: none; }
+  .prima-dialog__footer { padding-block: 10px; }
+  .prima-dialog__footer button { min-height: 44px; }
+  .prima-file__examples { grid-template-columns: minmax(0, 1fr); padding: 0 14px; margin-block: 14px; }
+  .prima-file__examples > div { padding: 12px 0; }
+  .prima-file__examples > div + div { border-left: none; border-top: 1px solid #cad8ec; }
+  .prima-file__examples code { margin: 2px 0 4px; }
+  .prima-file__controls { width: 100%; }
+  .prima-file__controls button { flex: 1 1 auto; }
+  .prima-dialog[data-preview="true"] .prima-file__controls button {
+    width: auto;
+    flex: 1 1 120px;
+    padding-inline: 6px !important;
+  }
+  .prima-dialog button.prima-action { font-size: 13px !important; padding-inline: 10px !important; }
+}
+
+@media (max-width: 440px) {
+  .prima-dialog--bulk .prima-dialog__footer { flex-direction: column-reverse; gap: 6px; }
+  .prima-dialog--bulk .prima-action { width: 100%; }
+  .prima-dialog--bulk .prima-dialog__footer button:not(.prima-action--primary) {
+    border-color: transparent;
+    background: transparent;
+  }
+}
+
+@media (max-height: 500px) {
+  .prima-dialog__body { padding-block: 12px; }
+  .prima-dialog__heading, .prima-dialog__footer { padding-block: 8px; }
+  .prima-dialog:not(.prima-dialog--bulk) .prima-dialog__heading p,
+  .prima-dialog__footer p, .prima-dialog__symbol, .prima-dialog__summary { display: none; }
+  .prima-dialog--main .prima-dialog__footer { justify-content: flex-end; }
+}
+
+/* El modo compacto de index.css fuerza el relleno y la tipografía de los controles. */
+@media (max-width: 1365px) {
+  .prima-dialog[role="dialog"] { padding: 0 !important; }
+  .prima-dialog .truncate { max-width: 100% !important; }
+  .prima-dialog .gap-4 { gap: 14px !important; }
+  .prima-dialog .gap-3 { gap: 10px !important; }
+  .prima-dialog .gap-2 { gap: 6px !important; }
+  .prima-dialog .prima-dialog__category { padding: 12px !important; }
+  .prima-dialog__panel h3 { font-size: 15px !important; }
+  .prima-dialog button { font-size: 12px !important; }
+  .prima-dialog__category button { min-width: 30px; padding: 4px !important; }
+  .prima-dialog input[type="text"] { font-size: 16px !important; }
+  .prima-dialog input.pl-10,
+  .prima-dialog input.pl-9 { padding-left: 35px !important; }
+  .prima-dialog input.pr-12 { padding-right: 48px !important; }
+  .prima-dialog__symbol svg, .prima-dialog__close svg { width: 20px !important; height: 20px !important; }
+}

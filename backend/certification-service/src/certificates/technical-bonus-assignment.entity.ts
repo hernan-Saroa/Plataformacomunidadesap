@@ -29,8 +29,11 @@ export class TechnicalBonusAssignment {
   @Column({ type: 'varchar', length: 50 })
   id_number: string;
 
-  @Column({ type: 'decimal', precision: 5, scale: 2 })
-  percentage: number;
+  @Column({ type: 'decimal', precision: 5, scale: 2, nullable: true })
+  percentage: number | null;
+
+  @Column({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  amount: number | null;
 
   @Column({ type: 'varchar', length: 255, nullable: true })
   created_by: string | null;
