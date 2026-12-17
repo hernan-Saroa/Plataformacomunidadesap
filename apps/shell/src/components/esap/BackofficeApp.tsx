@@ -468,9 +468,15 @@ export function BackofficeApp({ onLogout, onBackToSystemSelector, onSystemChange
     urlParamModule === 'control-disciplinario' ||
     window.location.pathname.startsWith('/control-disciplinario')
   );
+  const isUrlInfraestructura = typeof window !== 'undefined' && (
+    urlParamModule === 'gestion-infraestructura' ||
+    window.location.pathname.startsWith('/umi/solicitudes') ||
+    Boolean(sessionStorage.getItem('gestion-infraestructura:pendingOpenSolicitud'))
+  );
 
   const finalInitialModule =
     (isUrlDisciplinario ? 'control-disciplinario' : undefined) ??
+    (isUrlInfraestructura && isViewAccessible('gestion-infraestructura') ? 'gestion-infraestructura' : undefined) ??
     (urlParamModule && isViewAccessible(urlParamModule) ? urlParamModule : undefined) ??
     (hasDashboardAccess ? 'executive' : undefined) ??
     moduleFromArray ??
@@ -566,18 +572,30 @@ export function BackofficeApp({ onLogout, onBackToSystemSelector, onSystemChange
         setCurrentSidebarModule('control-disciplinario');
       };
 
+      const handleOpenInfraestructura = () => {
+        setCurrentModule('gestion-infraestructura');
+        setCurrentSidebarModule('gestion-infraestructura');
+      };
+
       // Si hay un expediente disciplinario pendiente de abrir, conmutar al módulo
       if (sessionStorage.getItem('control-disciplinario:pendingOpenExpediente')) {
         handleOpenDisciplinario();
       }
 
+      // Si hay una solicitud de infraestructura pendiente de abrir (deep-link correo o campana)
+      if (sessionStorage.getItem('gestion-infraestructura:pendingOpenSolicitud')) {
+        handleOpenInfraestructura();
+      }
+
       window.addEventListener('esap:sidebar:collapse', handleSidebarCollapse);
       window.addEventListener('portal-view-change', handlePortalViewChange);
       window.addEventListener('control-disciplinario:open-expediente', handleOpenDisciplinario);
+      window.addEventListener('gestion-infraestructura:open-solicitud', handleOpenInfraestructura);
       return () => {
         window.removeEventListener('esap:sidebar:collapse', handleSidebarCollapse);
         window.removeEventListener('portal-view-change', handlePortalViewChange);
         window.removeEventListener('control-disciplinario:open-expediente', handleOpenDisciplinario);
+        window.removeEventListener('gestion-infraestructura:open-solicitud', handleOpenInfraestructura);
       };
     }, []);
 

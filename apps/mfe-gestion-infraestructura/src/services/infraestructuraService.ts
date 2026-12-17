@@ -2141,7 +2141,14 @@ export const infraestructuraService = {
 
   async registrarVoBo(
     idSolicitud: string,
-    payload: { aprobado?: boolean; voboAprobado?: boolean; observaciones?: string; voboObservaciones?: string },
+    payload: {
+      aprobado?: boolean;
+      voboAprobado?: boolean;
+      observaciones?: string;
+      voboObservaciones?: string;
+      anexoNombre?: string;
+      anexoUrl?: string;
+    },
   ): Promise<SolicitudMantenimiento> {
     const aprobadoValor = payload.aprobado !== undefined ? payload.aprobado : (payload.voboAprobado ?? true);
     const obsValor = payload.observaciones ?? payload.voboObservaciones ?? undefined;
@@ -2154,6 +2161,8 @@ export const infraestructuraService = {
         voboAprobado: aprobadoValor,
         observaciones: obsValor,
         voboObservaciones: obsValor,
+        ...(payload.anexoNombre ? { anexoNombre: payload.anexoNombre } : {}),
+        ...(payload.anexoUrl ? { anexoUrl: payload.anexoUrl } : {}),
       }),
     });
     if (!res.ok) {
@@ -2816,17 +2825,111 @@ export const infraestructuraService = {
     }
   },
 
-  async evaluarAlertas70ANS(): Promise<{ evaluadas: number; alertasEmitidas: number; ids: string[] }> {
+  async evaluarAlertas70ANS(): Promise<{
+    evaluadas: number;
+    alertasEmitidas: number;
+    ids: string[];
+    umbralPorcentaje?: number;
+    pausada?: boolean;
+  }> {
     const res = await fetch(`${API_BASE_URL}/mantenimiento/alertas/evaluar-70-ans`, {
       method: 'POST',
       credentials: 'include',
     });
     if (!res.ok) {
-      throw new Error('Error al evaluar alertas de 70% ANS.');
+      throw new Error('Error al evaluar alertas preventivas de ANS.');
+    }
+    return res.json();
+  },
+
+  // ----- Fase 3: Parametrización exclusiva de Infraestructura (Notificaciones y ANS) -----
+  async getNotificacionesYAnsConfig(): Promise<NotificacionesYAnsConfigResponse> {
+    const res = await fetch(`${API_BASE_URL}/mantenimiento/parametros/notificaciones-ans-config`, {
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      let m = 'Error consultando configuración de notificaciones y ANS';
+      try {
+        const b = await res.json();
+        if (b?.message) m = Array.isArray(b.message) ? b.message.join(', ') : String(b.message);
+      } catch {}
+      throw new Error(m);
+    }
+    return res.json();
+  },
+
+  async updateNotificacionesYAnsConfig(payload: {
+    alertasAns?: Partial<AlertasAnsConfig>;
+    notificaciones?: Partial<NotificacionesUmiConfig>;
+  }): Promise<NotificacionesYAnsConfigResponse> {
+    const res = await fetch(`${API_BASE_URL}/mantenimiento/parametros/notificaciones-ans-config`, {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let m = 'Error guardando configuración de notificaciones y ANS';
+      try {
+        const b = await res.json();
+        if (b?.message) m = Array.isArray(b.message) ? b.message.join(', ') : String(b.message);
+      } catch {}
+      throw new Error(m);
     }
     return res.json();
   },
 };
+
+export type CanalNotificacionUmi = 'AMBOS' | 'CORREO' | 'CAMPANA';
+
+export type GrupoEventoNotificacionUmi =
+  | 'RADICACION'
+  | 'REMISION_TI'
+  | 'ASIGNACION_TECNICO'
+  | 'VALORACION_INSUMOS'
+  | 'CONTRATACION_VOBO'
+  | 'CIERRE_CONFORMIDAD'
+  | 'ALERTA_ANS'
+  | 'EMERGENCIA_CRITICA';
+
+export interface AlertasAnsConfig {
+  porcentajePrealertaSla: number;
+  alertaPrealertaActiva: boolean;
+  horasEscalamientoPostVencimiento: number;
+  rolEscalamientoVencimiento: string;
+  horasConfirmacionEmergencia: number;
+  rolConfirmacionEmergencia: string;
+  responsableMantenimientoMayorEmail: string;
+  modificadoPor?: string;
+  fechaModificacion?: string;
+}
+
+export interface EventoNotificacionUmiConfig {
+  activo: boolean;
+  canal: CanalNotificacionUmi;
+}
+
+export interface NotificacionesUmiConfig {
+  activo: boolean;
+  canalPorDefecto: CanalNotificacionUmi;
+  eventos: Record<GrupoEventoNotificacionUmi, EventoNotificacionUmiConfig>;
+  modificadoPor?: string;
+  fechaModificacion?: string;
+}
+
+export interface EventoNotificacionUmiMeta {
+  grupo: GrupoEventoNotificacionUmi;
+  nombre: string;
+  descripcion: string;
+  destinatarios: string;
+  clavesEvento: string[];
+}
+
+export interface NotificacionesYAnsConfigResponse {
+  alertasAns: AlertasAnsConfig;
+  notificaciones: NotificacionesUmiConfig;
+  catalogoEventos: EventoNotificacionUmiMeta[];
+}
 
 
 export const getMisSolicitudes = (): Promise<SolicitudMantenimiento[]> =>
