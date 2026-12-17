@@ -66,6 +66,12 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
     registros: [{ setup: 'CETAP Villavicencio', territorial: 'Meta', programa: 'Administración Pública', asignatura: 'Gestión Pública', asignatura_codigo: 'GP-101', nucleo_tematico: 'Gestión' }],
     ...extra,
   });
+  const datosPta = () => ({
+    asignaturas: [
+      { codigo: 'GP-101', nombre: 'Gestión Pública', programa_nombre_completo: 'Administración Pública', cetap_nombre: 'CETAP Villavicencio', territorial_nombre: 'Meta' },
+      { codigo: 'ET-1', nombre: 'Ética', programa_nombre_completo: 'Administración Pública', cetap_nombre: 'CETAP Villavicencio', territorial_nombre: 'Meta' },
+    ],
+  });
   const insertCount = () => query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO academic_work_plan."RundHistorialAcademico"')).length;
 
   beforeAll(async () => {
@@ -92,8 +98,8 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
     claves.clear();
     failAudit = false;
     failInsert = false;
-    docentes = [{ id: docenteId, periodo: '2026-2', nucleo: 'Núcleo del docente' }];
-    pta = [{ id: ptaId, docente_id: docenteId, periodo: '2026-2', estado: 'EN_FIRME' }];
+    docentes = [{ id: docenteId, periodo: '2026-2', nucleo: 'Núcleo del docente', cedula }];
+    pta = [{ id: ptaId, docente_id: docenteId, periodo: '2026-2', estado: 'EN_FIRME', datos: datosPta() }];
     almacenado = [];
   });
 
@@ -198,6 +204,70 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
   it('si la auditoría falla se responde 503 (la transacción real se revierte)', async () => {
     failAudit = true;
     await request(app.getHttpServer()).post(`${base}/${cedula}`).auth(token(['PTA_SISTEMA']), { type: 'bearer' }).send(cuerpo()).expect(503);
+  });
+
+  describe('sincronización automática desde el PTA (POST sincronizar/:ptaId)', () => {
+    const sincronizar = (id: string, roles = ['PTA_SISTEMA']) =>
+      request(app.getHttpServer()).post(`${base}/sincronizar/${id}`).auth(token(roles), { type: 'bearer' });
+
+    it.each(['Aprobado', 'APROBADO', 'En Firme', 'Finalizado', 'TERMINADO'])(
+      'un PTA «%s» escribe todas sus asignaturas asociadas al docente por cédula', async (estado) => {
+        pta[0].estado = estado;
+        const res = await sincronizar(ptaId).expect(200);
+        expect(res.body).toEqual({ success: true, data: { docente_id: docenteId, periodo: '2026-2', recibidos: 2, creados: 2, actualizados: 0 } });
+        expect(insertCount()).toBe(2);
+        const [, params] = query.mock.calls.find(([sql]) => sql.includes('INSERT INTO academic_work_plan."RundHistorialAcademico"'))!;
+        expect(params).toEqual(expect.arrayContaining([docenteId, cedula, '2026-2', 'CETAP Villavicencio', 'Meta', 'Administración Pública', 'Núcleo del docente', ptaId, actorId]));
+        const audit = query.mock.calls.find(([sql]) => sql.includes('RundAccesoDatosLog'))![1]!;
+        expect(JSON.stringify(audit)).not.toContain(cedula);
+      },
+    );
+
+    it('es idempotente: volver a sincronizar no duplica', async () => {
+      await sincronizar(ptaId).expect(200);
+      expect((await sincronizar(ptaId).expect(200)).body.data).toMatchObject({ creados: 0, actualizados: 2 });
+      expect(claves.size).toBe(2);
+    });
+
+    it.each(['Borrador', 'Devuelto', 'Pendiente Jefatura', 'Rechazado'])('un PTA «%s» no se acepta y no escribe nada', async (estado) => {
+      pta[0].estado = estado;
+      expect((await sincronizar(ptaId).expect(422)).body.code).toBe('RUND_HISTORIAL_PTA_NO_EN_FIRME');
+      expect(insertCount()).toBe(0);
+    });
+
+    it('PTA inexistente 404, id no UUID 400', async () => {
+      pta = [];
+      expect((await sincronizar(ptaId).expect(404)).body.code).toBe('RUND_HISTORIAL_PTA_NO_ENCONTRADO');
+      expect((await sincronizar('no-uuid').expect(400)).body.code).toBe('RUND_HISTORIAL_PTA_ID_INVALIDO');
+      expect(insertCount()).toBe(0);
+    });
+
+    it('docente sin perfil o sin cédula, o PTA sin asignaturas: responde data null y no escribe', async () => {
+      docentes = [];
+      expect((await sincronizar(ptaId).expect(200)).body.data).toBeNull();
+      docentes = [{ id: docenteId, nucleo: null, cedula: null }];
+      expect((await sincronizar(ptaId).expect(200)).body.data).toBeNull();
+      docentes = [{ id: docenteId, nucleo: null, cedula }];
+      pta[0].datos = { asignaturas: [] };
+      expect((await sincronizar(ptaId).expect(200)).body.data).toBeNull();
+      expect(insertCount()).toBe(0);
+    });
+
+    it('acepta datosEstructurados como texto JSON', async () => {
+      pta[0].datos = JSON.stringify(datosPta());
+      expect((await sincronizar(ptaId).expect(200)).body.data).toMatchObject({ recibidos: 2 });
+    });
+
+    it('exige el permiso exclusivo de escritura: sin token 401; GGP, ADMIN y Consulta RUND 403', async () => {
+      await request(app.getHttpServer()).post(`${base}/sincronizar/${ptaId}`).expect(401);
+      for (const rol of ['GESTION_PROFESORAL', 'ADMIN', 'CONSULTA_RUND']) await sincronizar(ptaId, [rol]).expect(403);
+      expect(insertCount()).toBe(0);
+    });
+
+    it('si la auditoría falla responde 503 (la transacción real se revierte)', async () => {
+      failAudit = true;
+      await sincronizar(ptaId).expect(503);
+    });
   });
 
   it('GET: GGP consulta el historial por cédula sin exponer la cédula; el sistema PTA solo escribe', async () => {

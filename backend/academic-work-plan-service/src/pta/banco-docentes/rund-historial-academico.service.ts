@@ -4,13 +4,19 @@ import { DataSource } from 'typeorm';
 import { recordRundAccess, type RundAccessActor } from './rund-access-audit';
 import {
   esEstadoPtaEnFirme,
+  esEstadoPtaFirme,
   exigirPtaEnFirme,
   normalizarRegistrosHistorial,
+  registrosDesdeDatosPta,
+  type RundHistorialRegistro,
   validarCedulaHistorial,
   validarPeriodoHistorial,
 } from './rund-historial-academico';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Actor de la sincronización automática: queda en `registradoPor` y en la auditoría de accesos. */
+export const ACTOR_SISTEMA_PTA: RundAccessActor = { actorId: 'SISTEMA_PTA', roles: ['PTA_SISTEMA'], fullAccess: false };
 
 export interface RundHistorialEscrituraResultado {
   docente_id: string;
@@ -104,6 +110,68 @@ export class RundHistorialAcademicoService {
       docente = delPta;
     }
 
+    return this.persistir(docente, cedula, periodo, registros, ptaId as string | null, actor);
+  }
+
+  /**
+   * Flujo C.2 automático: cuando un PTA queda en firme, el propio PTA escribe su historial en el RUND.
+   * Lee el estado real del PTA en base de datos (no confía en el cliente), deriva la cédula del docente y
+   * reutiliza la misma escritura idempotente y auditada que el endpoint HTTP.
+   * Devuelve `null` si no hay nada que registrar (PTA aún no firme, docente sin perfil o sin asignaturas).
+   */
+  async sincronizarDesdePta(ptaId: unknown, actor: RundAccessActor = ACTOR_SISTEMA_PTA): Promise<RundHistorialEscrituraResultado | null> {
+    if (typeof ptaId !== 'string' || !UUID.test(ptaId)) {
+      throw new BadRequestException({ statusCode: 400, code: 'RUND_HISTORIAL_PTA_ID_INVALIDO', message: 'pta_id debe ser un UUID.' });
+    }
+    const [pta] = await this.db.query(
+      `SELECT id, "docenteId" AS docente_id, periodo, estado, "datosEstructurados" AS datos
+       FROM academic_work_plan."PlanTrabajoAcademico" WHERE id::text = $1`,
+      [ptaId],
+    );
+    if (!pta) {
+      throw new NotFoundException({ statusCode: 404, code: 'RUND_HISTORIAL_PTA_NO_ENCONTRADO', message: 'El PTA indicado en pta_id no existe.' });
+    }
+    if (!esEstadoPtaFirme(pta.estado)) {
+      throw new UnprocessableEntityException({
+        statusCode: 422, code: 'RUND_HISTORIAL_PTA_NO_EN_FIRME',
+        message: 'El RUND solo recibe el historial académico de un PTA en estado «En Firme».',
+      });
+    }
+    const periodo = validarPeriodoHistorial(pta.periodo);
+
+    const [docente] = await this.db.query(`
+      SELECT d.id, d."nucleoTematico" AS nucleo,
+             regexp_replace(BTRIM(p.num_identificacion), '\\.', '', 'g') AS cedula
+      FROM academic_work_plan."Docente" d
+      INNER JOIN auth.personas p ON p.id_person = d."personaId"
+      WHERE d.id::text = $1 AND COALESCE(d."eliminadoRund", false) = false
+    `, [String(pta.docente_id)]);
+    if (!docente?.cedula) return null;
+    const cedula = validarCedulaHistorial(String(docente.cedula));
+
+    const datos = typeof pta.datos === 'string' ? JSON.parse(pta.datos) : pta.datos;
+    let extraidos = registrosDesdeDatosPta(datos);
+    if (extraidos.programaIdsPendientes.length) {
+      const programas: Array<{ id: string; nombre: string }> = await this.db.query(
+        `SELECT id::text AS id, nombre FROM academic_work_plan.programa WHERE id::text = ANY($1::text[])`,
+        [extraidos.programaIdsPendientes],
+      );
+      extraidos = registrosDesdeDatosPta(datos, new Map(programas.map((p) => [p.id, p.nombre])));
+    }
+    if (!extraidos.registros.length) return null;
+
+    const registros = normalizarRegistrosHistorial(cedula, periodo, extraidos.registros);
+    return this.persistir({ id: String(pta.docente_id), nucleo: docente.nucleo ?? null }, cedula, periodo, registros, ptaId, actor);
+  }
+
+  private async persistir(
+    docente: { id: string; nucleo: string | null },
+    cedula: string,
+    periodo: string,
+    registros: RundHistorialRegistro[],
+    ptaId: string | null,
+    actor: RundAccessActor,
+  ): Promise<RundHistorialEscrituraResultado> {
     const resultado = await this.db.transaction(async (m) => {
       let creados = 0;
       for (const r of registros) {

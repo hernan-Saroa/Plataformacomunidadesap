@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
+import { BancoDocentesModule } from './banco-docentes/banco-docentes.module';
 import { PtaController } from './pta.controller';
 import { PtaService } from './pta.service';
 import { PtaPermissionsService } from './auth/pta-permissions.service';
@@ -54,6 +55,8 @@ import { PeriodoAcademicoController } from './periodo-academico.controller';
 @Module({
   imports: [
     AuthModule,
+    // REQ-RUND-F016: al quedar en firme, el PTA escribe su historial en el RUND.
+    BancoDocentesModule,
     TypeOrmModule.forFeature([
       PlanTrabajoAcademicoEntity,
       HistorialEstadoPtaEntity,
