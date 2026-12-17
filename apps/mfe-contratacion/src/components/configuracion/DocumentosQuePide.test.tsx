@@ -52,6 +52,10 @@ describe('DocumentosQuePide', () => {
         activo: true,
       },
     ]);
+    vi.spyOn(contratacionService, 'categoriasDocumento').mockResolvedValue([
+      { id: 'cat-1', nombre: 'ANTECEDENTES', orden: 1, activa: true },
+      { id: 'cat-2', nombre: 'VIEJA', orden: 9, activa: false },
+    ]);
     vi.spyOn(contratacionService, 'catalogoActividades').mockResolvedValue([
       { etapa: 5, actividades: [{ numeral: '5.4', nombre: 'Aviso', etapa: 5 }] },
     ] as never);
@@ -88,6 +92,26 @@ describe('DocumentosQuePide', () => {
     expect(screen.getByText(/Plantilla BS-FO-047 v2 · Contratación Directa/)).toBeInTheDocument();
   });
 
+  it('pagina la lista y la filtra sin perder la página al quitar filtros (MEJ-001)', async () => {
+    const muchas = Array.from({ length: 12 }, (_, i) =>
+      fila({ id: `r-${i + 1}`, codigo: `DOC_${i + 1}`, nombre: `Documento ${i + 1}`, obligatorio: i !== 11 }),
+    );
+    vi.spyOn(contratacionService, 'documentosRequeridos').mockResolvedValue(muchas);
+    render(<DocumentosQuePide numeral="3.1" modalidades={modalidades} />);
+
+    expect(await screen.findByText('Página 1 de 2')).toBeInTheDocument();
+    expect(screen.queryByText('Documento 11')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
+    expect(screen.getByText('Documento 11')).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByLabelText('Filtrar por condición'), 'OPCIONAL');
+    expect(screen.getByText('Documento 12')).toBeInTheDocument();
+    expect(screen.queryByText('Documento 1')).toBeNull();
+    expect(screen.getByText(/1 de 12/)).toBeInTheDocument();
+    // Con filtros no se reordena: el orden es el de la lista completa.
+    expect(screen.getByTitle('Mover arriba')).toBeDisabled();
+  });
+
   it('agrega un documento con plantilla, obligatoriedad y alcance', async () => {
     vi.spyOn(contratacionService, 'documentosRequeridos').mockResolvedValue([]);
     const crear = vi
@@ -99,8 +123,19 @@ describe('DocumentosQuePide', () => {
     await userEvent.type(screen.getByPlaceholderText(/Memorando de solicitud firmado/), 'Memorando');
     await userEvent.selectOptions(screen.getByLabelText('Plantilla'), 'BS-FO-047');
     await userEvent.click(screen.getByLabelText(/Puede cargarlo/));
-    await userEvent.click(screen.getByLabelText('Mínima Cuantía'));
-    await userEvent.click(screen.getByLabelText('Suministro'));
+    // Selectores con buscador en vez de casillas en fila (MEJ-002).
+    await userEvent.click(screen.getByRole('button', { name: /Elegir modalidades/ }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Mínima Cuantía' }));
+    await userEvent.click(screen.getByRole('button', { name: /Elegir tipologías/ }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Suministro' }));
+    // La categoría es la carpeta del .ZIP (168); las retiradas no se ofrecen.
+    expect(screen.queryByRole('option', { name: /VIEJA/ })).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('Categoría'), 'cat-1');
+    // Vigencia (169): activarla pide los días antes de dejar guardar.
+    await userEvent.click(screen.getByLabelText(/Controla vigencia/));
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText('Días de vigencia'), '30');
+    await userEvent.selectOptions(screen.getByLabelText('Tipo de días'), 'HABILES');
     await userEvent.click(screen.getByRole('button', { name: 'Guardar' }));
 
     await waitFor(() =>
@@ -113,6 +148,10 @@ describe('DocumentosQuePide', () => {
         informativo: false,
         modalidades: ['MINIMA_CUANTIA'],
         tipologias: ['Suministro'],
+        categoriaId: 'cat-1',
+        controlaVigencia: true,
+        vigenciaDias: 30,
+        vigenciaTipoDias: 'HABILES',
       }),
     );
   });

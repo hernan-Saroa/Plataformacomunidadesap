@@ -28,12 +28,8 @@ import { copyToClipboard } from '@/utils/browser';
 import { Button } from '../ui/button';
 import { Card } from '../ui/card';
 import graduadosService from '../../services/api/graduados.service';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
 import { buildServiceAssetUrl, getPublicBaseUrl } from '../../config/environment';
-import headerImg from '../../assets/graduation-certificates/img_primera.png';
-import footerImg from '../../assets/graduation-certificates/img_segunda.png';
-import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
+import { QRCodeCanvas } from 'qrcode.react';
 import { ESAPLogo } from '../assets/ESAPLogo';
 
 const getRuntimePublicBaseUrl = () =>
@@ -48,7 +44,6 @@ interface VerificationCertificateDisplayProps {
 
 export function VerificationCertificateDisplay({ certificate, onClose }: VerificationCertificateDisplayProps) {
   const certificateRef = useRef<HTMLDivElement>(null);
-  const pdfTemplateRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -83,38 +78,6 @@ export function VerificationCertificateDisplay({ certificate, onClose }: Verific
       year: 'numeric',
       month: 'long',
       day: 'numeric',
-    });
-  };
-
-  const formatDateLong = (value?: string) => {
-    if (!value) {
-      return '';
-    }
-
-    const isoMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (isoMatch) {
-      const year = Number(isoMatch[1]);
-      const month = Number(isoMatch[2]) - 1;
-      const day = Number(isoMatch[3]);
-      const parsed = new Date(year, month, day, 12, 0, 0);
-      return parsed.toLocaleDateString('es-CO', {
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-        timeZone: 'America/Bogota',
-      });
-    }
-
-    const parsed = new Date(value);
-    if (Number.isNaN(parsed.getTime())) {
-      return value;
-    }
-
-    return parsed.toLocaleDateString('es-CO', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      timeZone: 'America/Bogota',
     });
   };
 
@@ -168,38 +131,6 @@ export function VerificationCertificateDisplay({ certificate, onClose }: Verific
     if (containerRef.current) {
       containerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  };
-
-  const generatePdfFromTemplate = async () => {
-    if (!pdfTemplateRef.current) {
-      throw new Error('No se pudo preparar la plantilla del certificado.');
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 300));
-
-    const canvas = await html2canvas(pdfTemplateRef.current, {
-      scale: 3,
-      useCORS: true,
-      allowTaint: true,
-      logging: false,
-      backgroundColor: '#ffffff',
-      windowWidth: 816,
-      windowHeight: 1056,
-      imageTimeout: 0,
-    });
-
-    const pdf = new jsPDF({
-      unit: 'px',
-      format: [816, 1056],
-      orientation: 'portrait',
-      compress: true,
-    });
-
-    const imgData = canvas.toDataURL('image/png', 1.0);
-    pdf.addImage(imgData, 'PNG', 0, 0, 816, 1056, '', 'FAST');
-
-    const fileName = `Certificado_ESAP_${certificate.certificateNumber}.pdf`;
-    return { pdf, fileName };
   };
 
   const downloadBlobAsFile = (pdfBlob: Blob) => {
@@ -332,11 +263,11 @@ export function VerificationCertificateDisplay({ certificate, onClose }: Verific
   // Por eso eliminamos el useEffect que llamaba a enviarCertificadoPorEmail()
   // para evitar enviar correos duplicados.
 
-  const handleCopyVerificationUrl = async () => {
-    const shareUrl = `${getRuntimePublicBaseUrl()}/verificar-certificado/${certificate.qrCode}`;
+  const verificationUrl = `${getRuntimePublicBaseUrl()}/verificar-certificado/${encodeURIComponent(certificate.qrCode)}`;
 
+  const handleCopyVerificationUrl = async () => {
     try {
-      const copied = await copyToClipboard(shareUrl);
+      const copied = await copyToClipboard(verificationUrl);
 
       if (!copied) {
         throw new Error('No se pudo copiar al portapapeles');
@@ -354,12 +285,6 @@ export function VerificationCertificateDisplay({ certificate, onClose }: Verific
     }
   };
 
-  const verificationUrl = `${getRuntimePublicBaseUrl()}/verificar-certificado/${certificate.qrCode}`;
-  const templateFechaExpedicion = formatDateLong(certificate.generatedAt);
-  const templateLugarFecha = `Bogotá, D. C., ${formatDateLong(certificate.graduate.graduationDate)}`;
-  const templateRegistroFolio = certificate.graduate.diplomaNumber || 'N/A';
-  const templateTitulo = certificate.graduate.titleType || certificate.graduate.programName;
-
   const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
     // Solo cerrar si se hace clic directamente en el backdrop, no en sus hijos
     if (e.target === e.currentTarget && onClose) {
@@ -373,140 +298,6 @@ export function VerificationCertificateDisplay({ certificate, onClose }: Verific
       className="fixed inset-0 bg-transparent backdrop-blur-md z-50 overflow-y-auto cursor-pointer"
       onClick={handleBackdropClick}
     >
-      <div className="fixed left-[-9999px] top-0 opacity-0 pointer-events-none">
-        <div
-          ref={pdfTemplateRef}
-          style={{
-            width: '816px',
-            height: '1056px',
-            backgroundColor: '#ffffff',
-            fontFamily: '"Times New Roman", "Liberation Serif", "DejaVu Serif", Times, serif',
-            fontSize: '11pt',
-            lineHeight: '1.45',
-            color: '#000000',
-            padding: '45px',
-            boxSizing: 'border-box',
-            display: 'flex',
-            flexDirection: 'column',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '18px' }}>
-            <img
-              src={headerImg}
-              alt="Función Pública"
-              style={{ width: '58%', height: 'auto', maxHeight: '68px', objectFit: 'contain' }}
-            />
-            <div style={{ textAlign: 'right', fontSize: '9pt', marginTop: '8px' }}>
-              <strong>Código para validaciones:</strong> {certificate.qrCode}
-            </div>
-          </div>
-
-          <div style={{ textAlign: 'left', marginBottom: '30px', fontSize: '10.5pt' }}>
-            Bogotá, D. C., {templateFechaExpedicion}
-          </div>
-
-          <div style={{ textAlign: 'center', fontSize: '14pt', fontWeight: 'bold', marginBottom: '18px', textTransform: 'uppercase' }}>
-            Escuela Superior de Administración Pública - ESAP
-          </div>
-
-          <div style={{ textAlign: 'center', fontSize: '12.5pt', fontWeight: 'bold', marginBottom: '28px' }}>
-            Verificación de título
-          </div>
-
-          <div style={{ textAlign: 'center', fontWeight: 'bold', marginBottom: '28px' }}>
-            A QUIEN INTERESE
-          </div>
-
-          <div style={{ textAlign: 'justify', marginBottom: '28px', padding: '0 15px' }}>
-            <p style={{ marginBottom: '18px' }}>
-              De conformidad con los registros del Sistema de Control Académico de la Escuela Superior de
-              Administración Pública (ESAP), se informa la verificación del siguiente título académico:
-            </p>
-          </div>
-
-          <table style={{ width: '92%', borderCollapse: 'collapse', margin: '28px auto' }}>
-            <tbody>
-              <tr>
-                <td style={{ padding: '6px 8px', border: '1px solid #000000', fontSize: '10pt', fontWeight: 'bold', backgroundColor: '#f5f5f5', width: '40%', verticalAlign: 'middle' }}>
-                  Título otorgado:
-                </td>
-                <td style={{ padding: '6px 8px', border: '1px solid #000000', fontSize: '10pt', verticalAlign: 'middle' }}>
-                  {templateTitulo}
-                </td>
-              </tr>
-              <tr>
-                <td style={{ padding: '6px 8px', border: '1px solid #000000', fontSize: '10pt', fontWeight: 'bold', backgroundColor: '#f5f5f5', verticalAlign: 'middle' }}>
-                   Nombres y apellidos del graduado:
-                </td>
-                <td style={{ padding: '6px 8px', border: '1px solid #000000', fontSize: '10pt', verticalAlign: 'middle' }}>
-                  {certificate.graduate.fullName}
-                </td>
-              </tr>
-              <tr>
-                <td style={{ padding: '6px 8px', border: '1px solid #000000', fontSize: '10pt', fontWeight: 'bold', backgroundColor: '#f5f5f5', verticalAlign: 'middle' }}>
-                  Número de documento de identificación:
-                </td>
-                <td style={{ padding: '6px 8px', border: '1px solid #000000', fontSize: '10pt', verticalAlign: 'middle' }}>
-                  CC {certificate.graduate.documentNumber}
-                </td>
-              </tr>
-              <tr>
-                <td style={{ padding: '6px 8px', border: '1px solid #000000', fontSize: '10pt', fontWeight: 'bold', backgroundColor: '#f5f5f5', verticalAlign: 'middle' }}>
-                  Lugar y fecha de expedición del título:
-                </td>
-                <td style={{ padding: '6px 8px', border: '1px solid #000000', fontSize: '10pt', verticalAlign: 'middle' }}>
-                  {templateLugarFecha}
-                </td>
-              </tr>
-              <tr>
-                <td style={{ padding: '6px 8px', border: '1px solid #000000', fontSize: '10pt', fontWeight: 'bold', backgroundColor: '#f5f5f5', verticalAlign: 'middle' }}>
-                   Registro - Folio - Libro:
-                </td>
-                <td style={{ padding: '6px 8px', border: '1px solid #000000', fontSize: '10pt', verticalAlign: 'middle' }}>
-                  {templateRegistroFolio}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginTop: '16px', padding: '0 15px' }}>
-            <div style={{ flex: 1 }}>
-              <p style={{ marginBottom: '12px' }}>Cordialmente,</p>
-              <div style={{ marginTop: '22px', fontWeight: 'bold', fontSize: '10.5pt' }}>
-                 Dirección Técnica de Registro y Control
-              </div>
-            </div>
-            {/* Código QR de validación */}
-            <div style={{ textAlign: 'center', marginLeft: '20px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-              <QRCodeSVG
-                value={verificationUrl}
-                size={105}
-                level="H"
-                includeMargin={false}
-                fgColor="#000000"
-              />
-              <div style={{ marginTop: '6px', maxWidth: '108px', fontSize: '7pt', lineHeight: '1.2' }}>
-                Escanee y verifique el certificado
-              </div>
-            </div>
-          </div>
-
-          <div style={{ marginTop: '28px', textAlign: 'center', fontSize: '9pt', fontWeight: 'bold' }}>
-             Puede validar la autenticidad de esta verificación en:<br />
-            <a href={verificationUrl} style={{ color: '#1d4ed8', textDecoration: 'underline' }}>
-              {verificationUrl}
-            </a>
-          </div>
-
-          <div style={{ marginTop: 'auto', textAlign: 'center', paddingTop: '15px' }}>
-            <img
-              src={footerImg}
-              alt="Pie de página ESAP"
-              style={{ width: '100%', height: 'auto', maxHeight: '113px', objectFit: 'contain' }}
-            />
-          </div>
-        </div>
-      </div>
       <div className="min-h-screen flex items-start justify-center px-4 pt-12 pb-8 cursor-auto" onClick={(e) => e.stopPropagation()}>
         <div className="max-w-5xl w-full relative cursor-auto">
           {/* Botón flotante de cerrar premium - Esquina superior derecha del certificado */}
@@ -751,27 +542,33 @@ export function VerificationCertificateDisplay({ certificate, onClose }: Verific
                 </div>
 
                 {/* Verification URL */}
-                <div className="mt-6 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl border border-[#1e5da8]/20 p-5">
+                <section aria-label="Enlace de verificación pública" className="mt-6 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl border border-[#1e5da8]/20 p-5">
                   <div className="flex items-center gap-3 mb-3">
                     <div className="w-8 h-8 bg-[#1e5da8] rounded-lg flex items-center justify-center">
                       <Share2 className="w-4 h-4 text-white" />
                     </div>
-                    <p className="font-semibold text-gray-900 text-sm">URL de Verificación Pública</p>
+                    <p className="font-semibold text-gray-900 text-sm">Enlace de verificación pública</p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 bg-white px-4 py-3 rounded-lg border-2 border-gray-200 text-xs font-mono text-gray-700 overflow-x-auto">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <a
+                      href={verificationUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-w-0 flex-1 break-all rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-[#174a91] underline"
+                    >
                       {verificationUrl}
-                    </code>
+                    </a>
                     <Button
+                      type="button"
                       onClick={handleCopyVerificationUrl}
                       size="sm"
                       className="flex-shrink-0 bg-[#1e5da8] hover:bg-[#174a87]"
                     >
                       <Copy className="w-3.5 h-3.5 mr-1.5" />
-                      Copiar
+                      Copiar enlace
                     </Button>
                   </div>
-                </div>
+                </section>
 
                 {/* Digital Verification Section */}
                 <div className="mt-8 bg-gradient-to-br from-emerald-50 via-green-50 to-teal-50 rounded-2xl border-2 border-emerald-300 p-6 shadow-sm">

@@ -48,6 +48,8 @@ import { ResponsiveGrid } from '@esap-mfe/shared-ui/responsive-grid';
 
 // ✅ Descarga de Expedientes en ZIP
 import { BotonDescargarExpedienteZip } from './DescargarExpedienteZip';
+import { VistaContenidoZip } from './VistaContenidoZip';
+import { esArchivoZip, leerContenidoZip, type ContenidoZip } from './utils/contenidoZip';
 
 // ════════════════════════════════════════════════════════════════════════════
 // TIPOS
@@ -59,7 +61,9 @@ type FaseAuditoria =
   | 'HALLAZGOS'
   | 'COMUNICACION_RESULTADOS'
   | 'SEGUIMIENTO'
-  | 'CIERRE';
+  | 'CIERRE'
+  // Soportes de la auditoría entregados en .zip (EFDS-2508)
+  | 'DOCUMENTOS_TRABAJO';
 
 interface Documento {
   id: string;
@@ -176,6 +180,13 @@ const FASES_AUDITORIA = [
     descripcion: 'Acta de cierre definitivo, certificaciones',
     color: 'gray',
     icon: Archive
+  },
+  {
+    id: 'DOCUMENTOS_TRABAJO' as FaseAuditoria,
+    nombre: 'Documentos de trabajo',
+    descripcion: 'Soportes de la auditoría en .zip para Gestión Documental',
+    color: 'gray',
+    icon: Folder
   }
 ];
 
@@ -214,7 +225,9 @@ function mapEtapaToFase(etapa: string): FaseAuditoria {
     'Seguimiento': 'SEGUIMIENTO',
     'cierre': 'CIERRE',
     'CIERRE': 'CIERRE',
-    'Finalizada': 'CIERRE'
+    'Finalizada': 'CIERRE',
+    'documentos_trabajo': 'DOCUMENTOS_TRABAJO',
+    'DOCUMENTOS_TRABAJO': 'DOCUMENTOS_TRABAJO'
   };
   return mapa[etapa] || 'PLANIFICACION';
 }
@@ -659,7 +672,8 @@ function CardExpediente({ expediente, expandido, onToggleExpand, onRefresh }: Ca
       HALLAZGOS: [],
       COMUNICACION_RESULTADOS: [],
       SEGUIMIENTO: [],
-      CIERRE: []
+      CIERRE: [],
+      DOCUMENTOS_TRABAJO: []
     };
 
     expediente.documentos.forEach(doc => {
@@ -1344,6 +1358,7 @@ function ModalVerDocumento({ documento, fase, onClose }: ModalVerDocumentoProps)
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [documentBlob, setDocumentBlob] = useState<Blob | null>(null);
   const [excelHtml, setExcelHtml] = useState<string | null>(null);
+  const [contenidoZip, setContenidoZip] = useState<ContenidoZip | null>(null);
   const [docxReady, setDocxReady] = useState(false);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -1369,6 +1384,8 @@ function ModalVerDocumento({ documento, fase, onClose }: ModalVerDocumentoProps)
   const esDocx = isDocxDoc(documento);
   const esExcel = isExcelDoc(documento);
   const esPowerPoint = isPowerPointDoc(documento);
+  // Un .zip no se previsualiza: se lista lo que trae (EFDS-2508)
+  const esZip = !esWord && !esExcel && !esPowerPoint && esArchivoZip(documento);
 
   const handleDownload = useCallback(async () => {
     const rawUrl = downloadUrl || previewUrl;
@@ -1401,7 +1418,7 @@ function ModalVerDocumento({ documento, fase, onClose }: ModalVerDocumentoProps)
   };
 
   useEffect(() => {
-    const sourceUrl = (esWord || esExcel) ? downloadUrl || previewUrl : previewUrl || downloadUrl;
+    const sourceUrl = (esWord || esExcel || esZip) ? downloadUrl || previewUrl : previewUrl || downloadUrl;
     if (!sourceUrl) {
       setError('No hay URL disponible para este documento');
       setCargando(false);
@@ -1415,6 +1432,7 @@ function ModalVerDocumento({ documento, fase, onClose }: ModalVerDocumentoProps)
     setBlobUrl(null);
     setDocumentBlob(null);
     setExcelHtml(null);
+    setContenidoZip(null);
     setDocxReady(false);
 
     fetch(url, { headers: getDefaultHeaders() })
@@ -1424,6 +1442,12 @@ function ModalVerDocumento({ documento, fase, onClose }: ModalVerDocumentoProps)
       })
       .then(async (blob) => {
         if (revoked) return;
+
+        if (esZip) {
+          const contenido = await leerContenidoZip(blob);
+          if (!revoked) setContenidoZip(contenido);
+          return;
+        }
 
         if (esExcel) {
           try {
@@ -1463,7 +1487,7 @@ function ModalVerDocumento({ documento, fase, onClose }: ModalVerDocumentoProps)
         return null;
       });
     };
-  }, [previewUrl, downloadUrl, esWord, esExcel, esDocx]);
+  }, [previewUrl, downloadUrl, esWord, esExcel, esDocx, esZip]);
 
   useEffect(() => {
     if (!documentBlob || !esDocx || !docxContainerRef.current) return;
@@ -1587,6 +1611,8 @@ function ModalVerDocumento({ documento, fase, onClose }: ModalVerDocumentoProps)
                   Descargar archivo
                 </button>
               </div>
+            ) : esZip && contenidoZip ? (
+              <VistaContenidoZip contenido={contenidoZip} onDescargar={handleDownload} />
             ) : esImagen && srcParaPreview ? (
               <div className="w-full h-full flex-1 flex items-center justify-center overflow-auto p-2">
                 <img
@@ -1694,4 +1720,4 @@ function ModalVerDocumento({ documento, fase, onClose }: ModalVerDocumentoProps)
 // ════════════════════════════════════════════════════════════════════════════
 // BOTÓN DESCARGAR ZIP - Importado desde DescargarExpedienteZip.tsx
 // ════════════════════════════════════════════════════════════════════════════
-// El componente BotonDescargarExpedienteZip está importado arriba ↑
+// El componente BotonDescargarExpedienteZip está importado arriba ↑

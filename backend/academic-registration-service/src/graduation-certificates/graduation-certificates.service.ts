@@ -45,12 +45,20 @@ import { UpdateTemplateTextsDto } from './dto/update-template-texts.dto';
 import {
   buildGraduationCertificateTemplateSnapshot,
   DEFAULT_GRADUATION_CERTIFICATE_TEMPLATE_TEXTS,
+  GRADUATION_CERTIFICATE_CLAUSE_TOKENS,
   GRADUATION_CERTIFICATE_TEMPLATE_SCHEMA_VERSION,
   normalizeGraduationCertificateTemplateTexts,
   parseGraduationCertificateTemplateSnapshot,
   parseGraduationCertificateTemplateTexts,
   serializeGraduationCertificateTemplateTexts,
 } from './certificate-template-texts';
+import { certificateIssueDateKey } from './certificate-issue-date';
+import {
+  certificateVerificationUrl,
+  normalizeCertificatePublicOrigin,
+  resolveCertificatePublicOrigin,
+  resolveExplicitCertificatePublicOrigin,
+} from './certificate-verification-url';
 import {
   GraduateOracleIntegrationService,
   type OracleGraduateRecord,
@@ -1819,7 +1827,7 @@ export class GraduationCertificatesService {
       signatureUrl: signer.signatureUrl,
       templateSnapshot,
       status: 'VALID',
-      issueDate: new Date(),
+      issueDate: certificateIssueDateKey(new Date()),
       createdBy: 'SYSTEM',
     });
 
@@ -3274,10 +3282,10 @@ export class GraduationCertificatesService {
     const baseUrl = this.resolveNotificationsBaseUrl();
     const url = `${baseUrl}/api/v1/emails/send-with-attachment`;
 
-    const validationUrl = `${this.resolveCertificateValidationBaseUrl(
-      certificate,
-      frontendBaseUrl,
-    )}/verificar-certificado/${certificate.verificationCode}`;
+    const validationUrl = certificateVerificationUrl(
+      this.resolveCertificateValidationBaseUrl(certificate, frontendBaseUrl),
+      certificate.verificationCode,
+    );
 
     const trimmedReviewNotes = (reviewNotes || '').trim();
     const publicReviewNotesText = trimmedReviewNotes
@@ -3809,54 +3817,18 @@ export class GraduationCertificatesService {
     return actor || 'Sistema';
   }
 
-  private normalizePublicBaseUrl(value?: string | null): string | null {
-    const raw = String(value || '').trim();
-    if (!raw) return null;
-
-    try {
-      return new URL(raw).origin.replace(/\/$/, '');
-    } catch (_) {
-      return raw.replace(/\/$/, '');
-    }
-  }
-
-  private resolveExplicitCertificatePublicBaseUrl(
-    frontendBaseUrl?: string,
-  ): string | null {
-    return (
-      this.normalizePublicBaseUrl(frontendBaseUrl) ||
-      this.normalizePublicBaseUrl(process.env.PUBLIC_FRONTEND_URL) ||
-      this.normalizePublicBaseUrl(process.env.FRONTEND_PUBLIC_URL) ||
-      this.normalizePublicBaseUrl(process.env.VITE_PUBLIC_FRONTEND_URL) ||
-      this.normalizePublicBaseUrl(process.env.FRONTEND_URL)
-    );
-  }
-
   private resolveCertificatePublicBaseUrl(frontendBaseUrl?: string): string {
-    return (
-      this.resolveExplicitCertificatePublicBaseUrl(frontendBaseUrl) ||
-      'http://localhost:3000'
-    );
+    return resolveCertificatePublicOrigin(frontendBaseUrl);
   }
 
   private resolveCertificateValidationBaseUrl(
     certificate: GraduationCertificate,
     frontendBaseUrl?: string,
   ): string {
-    const runtimeBaseUrl =
-      this.resolveExplicitCertificatePublicBaseUrl(frontendBaseUrl);
-    if (runtimeBaseUrl) {
-      return runtimeBaseUrl;
-    }
-
     const snapshot = parseGraduationCertificateTemplateSnapshot(
       certificate.templateSnapshot,
     );
-
-    return (
-      snapshot?.validationBaseUrl ||
-      this.resolveCertificatePublicBaseUrl(frontendBaseUrl)
-    );
+    return resolveCertificatePublicOrigin(frontendBaseUrl, snapshot?.validationBaseUrl);
   }
 
   private getCertificateSnapshotValidationBaseUrl(
@@ -3865,7 +3837,7 @@ export class GraduationCertificatesService {
     const snapshot = parseGraduationCertificateTemplateSnapshot(
       certificate.templateSnapshot,
     );
-    return this.normalizePublicBaseUrl(snapshot?.validationBaseUrl);
+    return normalizeCertificatePublicOrigin(snapshot?.validationBaseUrl);
   }
 
   private shouldRegenerateCertificatePdfForBaseUrl(
@@ -3873,7 +3845,7 @@ export class GraduationCertificatesService {
     frontendBaseUrl?: string,
   ): boolean {
     const desiredBaseUrl =
-      this.resolveExplicitCertificatePublicBaseUrl(frontendBaseUrl);
+      resolveExplicitCertificatePublicOrigin(frontendBaseUrl);
     if (!desiredBaseUrl) return false;
 
     const snapshotBaseUrl =
@@ -3886,7 +3858,7 @@ export class GraduationCertificatesService {
     frontendBaseUrl?: string,
   ): boolean {
     const desiredBaseUrl =
-      this.resolveExplicitCertificatePublicBaseUrl(frontendBaseUrl);
+      resolveExplicitCertificatePublicOrigin(frontendBaseUrl);
     if (!desiredBaseUrl) return false;
 
     const snapshot = parseGraduationCertificateTemplateSnapshot(
@@ -3916,7 +3888,7 @@ export class GraduationCertificatesService {
       version: config.version,
       updatedAt: config.updatedAt,
       validationBaseUrl:
-        this.resolveExplicitCertificatePublicBaseUrl(frontendBaseUrl),
+        resolveExplicitCertificatePublicOrigin(frontendBaseUrl),
       typographyFont: config.typographyFont,
       signerId: config.signerId,
       institutionLogoUrl: config.institutionLogoUrl,
@@ -5308,6 +5280,14 @@ export class GraduationCertificatesService {
   }
 
   async actualizarTextosPlantillaCertificado(payload: UpdateTemplateTextsDto) {
+    if (payload.authenticityClause !== undefined && (
+      typeof payload.authenticityClause !== 'string' ||
+      !Object.values(GRADUATION_CERTIFICATE_CLAUSE_TOKENS).every(token => payload.authenticityClause?.includes(token))
+    )) {
+      throw new BadRequestException(
+        'La cláusula de autenticidad y validación debe incluir la fecha de expedición y el enlace de verificación.',
+      );
+    }
     const config = await this.getOrCreateCertificateTemplateConfig();
     const currentTexts =
       parseGraduationCertificateTemplateTexts(config.certificateContentHtml) ||

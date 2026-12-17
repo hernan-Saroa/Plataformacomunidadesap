@@ -18,6 +18,7 @@ import { AccionTraza, Trazabilidad } from '../../entities/trazabilidad.entity';
 import { Documento } from '../../entities/documento.entity';
 import { Expediente } from '../../entities/expediente.entity';
 import { ActoAdjudicacion } from '../../entities/acto-adjudicacion.entity';
+import { DeclaratoriaDesierta } from '../../entities/declaratoria-desierta.entity';
 import { aplicaArl, aplicanGarantias } from '../legalizacion/legalizacion.service';
 import { ActividadExcluida } from '../../entities/actividad.entity';
 import { InformeDefinitivo } from '../../entities/informe-definitivo.entity';
@@ -27,6 +28,7 @@ import { AlcanceService } from '../../auth/alcance.service';
 import {
   AceptarContratoDto,
   FirmarContratoDto,
+  FirmarVariasDto,
   GenerarContratoDto,
   RechazarContratoDto,
 } from './dto/contrato.dto';
@@ -35,6 +37,13 @@ import { FirmaOtpDto } from '../cierre-actividad/dto/firma-otp.dto';
 
 /** Actividad 8.1 de la matriz: la elaboración del contrato. */
 export const NUMERAL_CONTRATO = '8.1';
+
+/** Una parte que firma, con quién firmó por ella. */
+interface Firmante {
+  parte: 'ORDENADOR' | 'CONTRATISTA';
+  nombre: string;
+  documento: string | null;
+}
 
 /**
  * Qué respuestas admite un contrato según su estado.
@@ -107,11 +116,15 @@ export function actividadCumplida(estado: EstadoContrato | null | undefined): bo
 /** El acto de adjudicación: donde la matriz lo excluye, vale el informe definitivo. */
 const NUMERAL_ACTO_ADJUDICACION = '7.3';
 
+/** El informe definitivo: donde tampoco aplica, el contrato parte del estudio previo. */
+const NUMERAL_INFORME_DEFINITIVO = '7.2';
+
 /** Lo que la adjudicación vigente dice del contrato que sigue. */
 export interface AdjudicacionVigente {
   /** De dónde sale, para los mensajes: «el acto RES-1» o «el informe definitivo (7.2)». */
   fuente: string;
-  valor: number;
+  /** Tope del contrato; nulo si nada lo fija (proceso sin valor estimado). */
+  valor: number | null;
   contratista: {
     nombre: string;
     documento: string | null;
@@ -152,7 +165,7 @@ export function contradiceElActo(
   contrato: { valor: number; contratistaDocumento: string },
   acto: AdjudicacionVigente,
 ): string | null {
-  if (contrato.valor > acto.valor) {
+  if (acto.valor != null && contrato.valor > acto.valor) {
     return (
       `El valor del contrato ($ ${contrato.valor.toLocaleString('es-CO')}) supera el adjudicado ` +
       `en ${acto.fuente} ($ ${acto.valor.toLocaleString('es-CO')})`
@@ -203,7 +216,7 @@ export class ContratosService {
       order: { orden: 'ASC', nombre: 'ASC' },
     });
 
-    const { adjudicado, motivo, acto } = await this.estadoDeLaAdjudicacion(
+    const { adjudicado, motivo, acto, desierto } = await this.estadoDeLaAdjudicacion(
       this.dataSource.manager,
       procesoId,
     );
@@ -236,6 +249,8 @@ export class ContratosService {
       // falta, no solo que no se puede.
       adjudicado,
       motivoNoAdjudicado: motivo,
+      // Desierto no es «falta algo»: el proceso terminó, y la pantalla lo dice así.
+      desierto,
       // Lo que fija el acto: la pantalla parte de aquí en vez de un formulario
       // en blanco, y el servidor rechaza el contrato que se aparte.
       adjudicacion: acto,
@@ -329,7 +344,8 @@ export class ContratosService {
     await this.dataSource.transaction(async (em) => {
       await this.exigirProceso(em, procesoId);
 
-      const { adjudicado, motivo, acto } = await this.estadoDeLaAdjudicacion(em, procesoId);
+      const { adjudicado, motivo, acto, desierto } = await this.estadoDeLaAdjudicacion(em, procesoId);
+      if (desierto) throw new ConflictException(motivo);
       if (!adjudicado || !acto) {
         throw new ConflictException(
           `El proceso todavía no está adjudicado: ${motivo}`,
@@ -513,6 +529,55 @@ export class ContratosService {
     hash: string,
     acceso: HiringAccess,
   ) {
+    return this.registrarFirmas(
+      procesoId,
+      [{ parte: dto.parte, nombre: dto.firmanteNombre, documento: dto.firmanteDocumento ?? null }],
+      dto.fechaFirma,
+      dto.firma,
+      evidencia,
+      hash,
+      acceso,
+    );
+  }
+
+  /**
+   * Registra las firmas de una o de las dos partes con **una sola evidencia**
+   * (AJU-001 de QA, 17/11).
+   *
+   * Cuando el contrato firmado por las dos partes es un mismo documento, pedir
+   * el archivo una vez por firmante era cargarlo dos veces. Se guarda un solo
+   * documento en el expediente y las dos firmas apuntan a él. Si cada parte
+   * tiene su propio soporte, se sigue registrando una a la vez con `firmar`.
+   */
+  async firmarVarias(
+    procesoId: string,
+    dto: FirmarVariasDto,
+    evidencia: ArchivoCargado,
+    hash: string,
+    acceso: HiringAccess,
+  ) {
+    const firmantes: Firmante[] = [];
+    if (dto.ordenadorNombre?.trim()) {
+      firmantes.push({ parte: 'ORDENADOR', nombre: dto.ordenadorNombre.trim(), documento: dto.ordenadorDocumento ?? null });
+    }
+    if (dto.contratistaNombre?.trim()) {
+      firmantes.push({ parte: 'CONTRATISTA', nombre: dto.contratistaNombre.trim(), documento: dto.contratistaDocumento ?? null });
+    }
+    if (!firmantes.length) {
+      throw new BadRequestException('Indica al menos una parte que firma, con el nombre de quien firma');
+    }
+    return this.registrarFirmas(procesoId, firmantes, dto.fechaFirma, dto.firma, evidencia, hash, acceso);
+  }
+
+  private async registrarFirmas(
+    procesoId: string,
+    firmantes: Firmante[],
+    fechaFirma: string,
+    firmaOtp: FirmaOtpDto | undefined,
+    evidencia: ArchivoCargado,
+    hash: string,
+    acceso: HiringAccess,
+  ) {
     await this.dataSource.transaction(async (em) => {
       const contrato = await this.exigirContrato(procesoId, em);
 
@@ -529,7 +594,7 @@ export class ContratosService {
       // registra la del contratista, que no tiene cuenta —editar la 8.1—,
       // pero no puede firmar por la entidad.
       if (
-        dto.parte === 'ORDENADOR' &&
+        firmantes.some((f) => f.parte === 'ORDENADOR') &&
         !(await this.alcance.puedeEn(acceso, 'decidir', NUMERAL_CONTRATO))
       ) {
         throw new ForbiddenException(
@@ -541,15 +606,17 @@ export class ContratosService {
         .getRepository(FirmaContrato)
         .find({ where: { contratoId: contrato.id } });
 
-      if (yaFirmadas.some((f) => f.parte === dto.parte)) {
-        throw new ConflictException(
-          dto.parte === 'ORDENADOR'
-            ? 'El ordenador del gasto ya firmó este contrato'
-            : 'El contratista ya firmó este contrato',
-        );
+      for (const f of firmantes) {
+        if (yaFirmadas.some((y) => y.parte === f.parte)) {
+          throw new ConflictException(
+            f.parte === 'ORDENADOR'
+              ? 'El ordenador del gasto ya firmó este contrato'
+              : 'El contratista ya firmó este contrato',
+          );
+        }
       }
 
-      this.validarFecha(dto.fechaFirma);
+      this.validarFecha(fechaFirma);
 
       const expediente = await em.findOne(Expediente, { where: { procesoId } });
       if (!expediente) throw new NotFoundException('El proceso no tiene expediente, y debería tenerlo desde que se creó: avisa a quien administra la plataforma');
@@ -558,29 +625,35 @@ export class ContratosService {
         em,
         expediente.id,
         `Contrato ${contrato.numero} · firma ${
-          dto.parte === 'ORDENADOR' ? 'del ordenador del gasto' : 'del contratista'
+          firmantes.length > 1
+            ? 'del ordenador del gasto y del contratista'
+            : firmantes[0].parte === 'ORDENADOR'
+              ? 'del ordenador del gasto'
+              : 'del contratista'
         }`,
         evidencia,
         hash,
         acceso,
       );
 
-      await em.save(
-        em.create(FirmaContrato, {
-          contratoId: contrato.id,
-          parte: dto.parte,
-          firmanteNombre: dto.firmanteNombre,
-          firmanteDocumento: dto.firmanteDocumento ?? null,
-          // Quién firmó y quién lo anotó son dos datos distintos: el gestor
-          // registra la firma del contratista con su evidencia.
-          registradaPor: acceso.userName,
-          fechaFirma: dto.fechaFirma,
-          evidenciaDocumentoId: doc.id,
-          hashDocumento: hash,
-        } as Partial<FirmaContrato>),
-      );
+      for (const f of firmantes) {
+        await em.save(
+          em.create(FirmaContrato, {
+            contratoId: contrato.id,
+            parte: f.parte,
+            firmanteNombre: f.nombre,
+            firmanteDocumento: f.documento,
+            // Quién firmó y quién lo anotó son dos datos distintos: el gestor
+            // registra la firma del contratista con su evidencia.
+            registradaPor: acceso.userName,
+            fechaFirma,
+            evidenciaDocumentoId: doc.id,
+            hashDocumento: hash,
+          } as Partial<FirmaContrato>),
+        );
+      }
 
-      const partes = [...yaFirmadas.map((f) => f.parte), dto.parte];
+      const partes = [...yaFirmadas.map((f) => f.parte), ...firmantes.map((f) => f.parte)];
 
       if (estaSuscrito(partes)) {
         contrato.estado = 'PERFECCIONADO';
@@ -602,16 +675,19 @@ export class ContratosService {
         await em.save(contrato);
       }
 
-      await this.marcarActividad(em, procesoId, acceso, dto.firma);
+      await this.marcarActividad(em, procesoId, acceso, firmaOtp);
 
-      await this.traza(em, procesoId, contrato.id, 'FIRMAR', acceso, {
-        actividad: NUMERAL_CONTRATO,
-        numero: contrato.numero,
-        parte: dto.parte,
-        firmante: dto.firmanteNombre,
-        fechaFirma: dto.fechaFirma,
-        perfeccionado: estaSuscrito(partes),
-      });
+      for (const f of firmantes) {
+        await this.traza(em, procesoId, contrato.id, 'FIRMAR', acceso, {
+          actividad: NUMERAL_CONTRATO,
+          numero: contrato.numero,
+          parte: f.parte,
+          firmante: f.nombre,
+          fechaFirma,
+          evidenciaCompartida: firmantes.length > 1,
+          perfeccionado: estaSuscrito(partes),
+        });
+      }
     });
 
     return this.estado(procesoId, acceso);
@@ -710,6 +786,21 @@ export class ContratosService {
     });
     if (!sinActo) return null;
 
+    // Sin acto ni informe definitivo —Contratación Directa – Persona Natural
+    // (165) pasa del estudio previo al contrato—: no hay adjudicación que
+    // copiar. El contratista se escribe en la 8.1 y el tope es el valor del
+    // proceso, que sale del PAA y respalda el CDP de la 3.1.
+    const sinDefinitivo = await em.getRepository(ActividadExcluida).findOne({
+      where: { numeral: NUMERAL_INFORME_DEFINITIVO, modalidad: proceso?.modalidad ?? '' },
+    });
+    if (sinDefinitivo) {
+      return {
+        fuente: 'el estudio previo',
+        valor: proceso?.valorEstimado != null ? Number(proceso.valorEstimado) : null,
+        contratista: { nombre: '', documento: null, tipo: null },
+      };
+    }
+
     const definitivo = await em
       .getRepository(InformeDefinitivo)
       .findOne({ where: { procesoId, estado: 'PUBLICADO' } });
@@ -728,8 +819,23 @@ export class ContratosService {
   }
 
   private async estadoDeLaAdjudicacion(em: EntityManager, procesoId: string) {
+    // Desierto, no hay contrato. Va primero y no se deja a la falta del acto:
+    // el mensaje tiene que decir por qué, y donde la modalidad no tiene acto
+    // (TVEC) el definitivo publicado podría pasar por adjudicación.
+    const desierta = await em
+      .getRepository(DeclaratoriaDesierta)
+      .findOne({ where: { procesoId, estado: 'VIGENTE' } });
+    if (desierta) {
+      return {
+        adjudicado: false,
+        motivo: `El proceso se declaró desierto con la resolución ${desierta.numeroActo}: sin adjudicación no hay contrato que elaborar`,
+        acto: null,
+        desierto: true,
+      };
+    }
+
     const acto = await this.adjudicacionVigente(em, procesoId);
-    return { ...evaluarAdjudicacion(acto), acto };
+    return { ...evaluarAdjudicacion(acto), acto, desierto: false };
   }
 
   /**

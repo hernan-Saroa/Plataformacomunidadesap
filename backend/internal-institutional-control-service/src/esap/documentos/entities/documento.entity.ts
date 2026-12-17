@@ -47,6 +47,8 @@ export enum EtapaDocumento {
   COMUNICACION_RESULTADOS = 'comunicacion_resultados',
   SEGUIMIENTO = 'seguimiento',
   CIERRE = 'cierre',
+  /** Soportes de la auditoría que la OCI entrega a Gestión Documental en un .zip (EFDS-2508) */
+  DOCUMENTOS_TRABAJO = 'documentos_trabajo',
 }
 
 @Entity('documento', { schema: 'control_interno' })

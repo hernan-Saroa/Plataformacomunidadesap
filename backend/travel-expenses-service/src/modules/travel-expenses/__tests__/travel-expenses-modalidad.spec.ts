@@ -147,31 +147,32 @@ describe('RF-PRE-003 — Etapa 7: Determinar Modalidad de Pago (AVANCE vs. RECON
 
   describe('2. Determinación de Modalidad de Pago (determinarModalidadPago)', () => {
     it(`debe clasificar como AVANCE si los días hábiles son mayores o iguales a ${DIAS_HABILES_MINIMOS_AVANCE_DEFAULT}`, () => {
-      expect(service.determinarModalidadPago(5)).toBe('AVANCE');
+      expect(DIAS_HABILES_MINIMOS_AVANCE_DEFAULT).toBe(2);
+      expect(service.determinarModalidadPago(2)).toBe('AVANCE');
+      expect(service.determinarModalidadPago(4)).toBe('AVANCE');
       expect(service.determinarModalidadPago(10)).toBe('AVANCE');
     });
 
     it(`debe clasificar como RECONOCIMIENTO_POSTERIOR si los días hábiles son menores a ${DIAS_HABILES_MINIMOS_AVANCE_DEFAULT}`, () => {
-      expect(service.determinarModalidadPago(4)).toBe('RECONOCIMIENTO_POSTERIOR');
       expect(service.determinarModalidadPago(1)).toBe('RECONOCIMIENTO_POSTERIOR');
       expect(service.determinarModalidadPago(0)).toBe('RECONOCIMIENTO_POSTERIOR');
     });
   });
 
   describe('3. Expedición de RP individual con RF-PRE-003 (registrarRP)', () => {
-    it('debe asignar modalidad AVANCE cuando hay 6 días hábiles antes del viaje', async () => {
+    it('debe asignar modalidad AVANCE cuando hay 2 o más días hábiles antes del viaje (ej. 4 días hábiles — EFDS-1304)', async () => {
       const mockSolicitud: Partial<SolicitudComisionEntity> = {
         id: 'sol-avance-1',
-        consecutivoUnico: 'COM-2026-0001',
+        consecutivoUnico: 'COM-2026-0008',
         estadoSolicitud: EstadoSolicitud.EN_PRESUPUESTO,
-        fechaInicio: new Date('2026-09-29T00:00:00Z'), // Martes 29 sep
+        fechaInicio: new Date('2026-09-28T00:00:00Z'), // Lunes 28 sep
       };
 
       mockSolicitudRepo.findOne.mockResolvedValue(mockSolicitud);
 
       const dto: IssueRpDto = {
         numeroRp: '77701',
-        fechaRp: '2026-09-21', // Lunes 21 sep -> Mar 22, Mié 23, Jue 24, Vie 25, Lun 28 = 5 días hábiles
+        fechaRp: '2026-09-21', // Lunes 21 sep -> Mar 22, Mié 23, Jue 24, Vie 25 = 4 días hábiles
         valorComprometido: 1200000,
         rubroPresupuestal: 'C-2101-01',
         soporteRpPath: '20260921_RP_77701.pdf',
@@ -180,31 +181,31 @@ describe('RF-PRE-003 — Etapa 7: Determinar Modalidad de Pago (AVANCE vs. RECON
       const resultado = await service.registrarRP('sol-avance-1', dto, 'usr-pres-001');
 
       expect(resultado.estadoSolicitud).toBe(EstadoSolicitud.COMPROMETIDA);
-      expect(resultado.diasHabilesPrevios).toBe(5);
+      expect(resultado.diasHabilesPrevios).toBe(4);
       expect(resultado.modalidadPago).toBe('AVANCE');
       expect(resultado.fechaCalculoModalidad).toBeInstanceOf(Date);
 
       expect(mockHistorialRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({
           estadoNuevo: EstadoSolicitud.COMPROMETIDA,
-          motivo: expect.stringContaining('Modalidad: AVANCE (5 días hábiles previos)'),
+          motivo: expect.stringContaining('Modalidad: AVANCE (4 días hábiles previos)'),
         }),
       );
     });
 
-    it('debe asignar modalidad RECONOCIMIENTO_POSTERIOR cuando hay menos de 5 días hábiles antes del viaje', async () => {
+    it('debe asignar modalidad RECONOCIMIENTO_POSTERIOR cuando hay menos de 2 días hábiles antes del viaje (ej. 1 día hábil)', async () => {
       const mockSolicitud: Partial<SolicitudComisionEntity> = {
         id: 'sol-reconocimiento-1',
-        consecutivoUnico: 'COM-2026-0002',
+        consecutivoUnico: 'COM-2026-0010',
         estadoSolicitud: EstadoSolicitud.AUTORIZADA,
-        fechaInicio: new Date('2026-09-24T00:00:00Z'), // Jueves 24 sep
+        fechaInicio: new Date('2026-09-23T00:00:00Z'), // Miércoles 23 sep
       };
 
       mockSolicitudRepo.findOne.mockResolvedValue(mockSolicitud);
 
       const dto: IssueRpDto = {
         numeroRp: '77702',
-        fechaRp: '2026-09-21', // Lunes 21 sep -> Mar 22, Mié 23 = 2 días hábiles
+        fechaRp: '2026-09-21', // Lunes 21 sep -> Mar 22 = 1 día hábil
         valorComprometido: 850000,
         rubroPresupuestal: 'C-2101-01',
         soporteRpPath: '20260921_RP_77702.pdf',
@@ -213,14 +214,14 @@ describe('RF-PRE-003 — Etapa 7: Determinar Modalidad de Pago (AVANCE vs. RECON
       const resultado = await service.registrarRP('sol-reconocimiento-1', dto, 'usr-pres-001');
 
       expect(resultado.estadoSolicitud).toBe(EstadoSolicitud.COMPROMETIDA);
-      expect(resultado.diasHabilesPrevios).toBe(2);
+      expect(resultado.diasHabilesPrevios).toBe(1);
       expect(resultado.modalidadPago).toBe('RECONOCIMIENTO_POSTERIOR');
       expect(resultado.fechaCalculoModalidad).toBeInstanceOf(Date);
 
       expect(mockHistorialRepo.save).toHaveBeenCalledWith(
         expect.objectContaining({
           estadoNuevo: EstadoSolicitud.COMPROMETIDA,
-          motivo: expect.stringContaining('Modalidad: RECONOCIMIENTO_POSTERIOR (2 días hábiles previos)'),
+          motivo: expect.stringContaining('Modalidad: RECONOCIMIENTO_POSTERIOR (1 días hábiles previos)'),
         }),
       );
     });
@@ -239,7 +240,7 @@ describe('RF-PRE-003 — Etapa 7: Determinar Modalidad de Pago (AVANCE vs. RECON
         id: 'sol-lote-2',
         consecutivoUnico: 'COM-2026-0101',
         estadoSolicitud: EstadoSolicitud.EN_PRESUPUESTO,
-        fechaInicio: new Date('2026-09-23T00:00:00Z'), // Viaje cercano
+        fechaInicio: new Date('2026-09-23T00:00:00Z'), // Viaje a 1 día hábil previo
       };
 
       mockSolicitudRepo.findOne
@@ -267,10 +268,10 @@ describe('RF-PRE-003 — Etapa 7: Determinar Modalidad de Pago (AVANCE vs. RECON
 
       expect(resultado.exitosos).toBe(2);
       expect(resultado.procesados[0].modalidadPago).toBe('AVANCE');
-      expect(resultado.procesados[0].diasHabilesPrevios).toBeGreaterThanOrEqual(5);
+      expect(resultado.procesados[0].diasHabilesPrevios).toBeGreaterThanOrEqual(2);
 
       expect(resultado.procesados[1].modalidadPago).toBe('RECONOCIMIENTO_POSTERIOR');
-      expect(resultado.procesados[1].diasHabilesPrevios).toBeLessThan(5);
+      expect(resultado.procesados[1].diasHabilesPrevios).toBeLessThan(2);
     });
   });
 
@@ -290,7 +291,7 @@ describe('RF-PRE-003 — Etapa 7: Determinar Modalidad de Pago (AVANCE vs. RECON
       expect(respuesta.data.consecutivoUnico).toBe('COM-2026-0999');
       expect(respuesta.data.modalidadPago).toBe('AVANCE');
       expect(respuesta.data.diasHabilesPrevios).toBe(6);
-      expect(respuesta.data.umbralMinimoAvance).toBe(5);
+      expect(respuesta.data.umbralMinimoAvance).toBe(2);
     });
   });
 });

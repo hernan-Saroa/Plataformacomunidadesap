@@ -120,6 +120,26 @@ describe('Docencia territorial: revisión y aprobación independientes', () => {
     expect(filas).toContainEqual(expect.objectContaining({ territorialId: 'Pasto', nivel: 'posgrado', estado: 'pendiente' }));
   });
 
+  it('EFDS-2485: la tarjeta territorial guarda el rol que autorizó, resuelto en el servidor, no el que envía la pantalla', async () => {
+    const service = setup();
+    await revisar(service, 'Pasto');
+    await revisar(service, 'Bucaramanga');
+    // Cuenta con varios roles: solo Jefatura Territorial otorga el permiso territorial.
+    const rolesDetalle = [
+      { codigo: 'DOCENTE', nombre: 'Docente', permisos: [] },
+      { codigo: 'DECANO', nombre: 'Decano', permisos: ['pta.approve.investigacion'] },
+      { codigo: 'JEFATURA_TERRITORIAL', nombre: 'Jefatura Territorial', permisos: ['pta.approve.academica.territorial.pregrado'] },
+    ];
+    const conRoles = (territorial: string) => ({ ...actor(territorial, 'approve'), roles: ['DOCENTE', 'DECANO', 'JEFATURA_TERRITORIAL'], rolesDetalle });
+    await service.aprobarComponente('pta-1', { componente, estado: 'aprobado', territorialId: 'Pasto', nivel: 'pregrado', aprobadorRol: 'Docente' }, conRoles('Pasto'));
+    await service.aprobarComponente('pta-1', { componente, estado: 'aprobado', aprobadorRol: 'Super Administrador' }, conRoles('Bucaramanga'));
+    const pares = await service.ptaTerritorialApprovalRepo.find({ where: { componente } });
+    expect(pares).toHaveLength(2);
+    expect(pares.map((f: any) => f.actorRol)).toEqual(['Jefatura Territorial', 'Jefatura Territorial']);
+    const consolidada = await service.ptaComponentApprovalRepo.findOne({ where: { ptaId: 'pta-1', componente } });
+    expect(consolidada).toMatchObject({ estado: 'aprobado', aprobadorRol: 'Jefatura Territorial' });
+  });
+
   it('el lote procesa solo los pares propios revisados y deja pendientes los niveles propios todavía sin revisión', async () => {
     const service = setup(true);
     await revisar(service, 'Pasto');

@@ -70,6 +70,16 @@ export class GuardarPuestoDto {
   @IsOptional()
   @IsUUID('all', { message: 'El rol se identifica con su id' })
   rolId?: string | null;
+
+  @ApiPropertyOptional({ description: 'Se ocupa en los procesos, en la 3.3 (157)' })
+  @IsOptional()
+  @IsBoolean()
+  enProcesos?: boolean;
+
+  @ApiPropertyOptional({ description: 'Se ocupa en los trámites de modificación, liquidación y cierre (157)' })
+  @IsOptional()
+  @IsBoolean()
+  enTramites?: boolean;
 }
 
 /** Lo que se cambia de un puesto: cualquiera de sus datos. */
@@ -102,4 +112,14 @@ export class ActualizarPuestoDto {
   @IsOptional()
   @IsUUID('all', { message: 'El rol se identifica con su id' })
   rolId?: string | null;
+
+  @ApiPropertyOptional({ description: 'Se ocupa en los procesos, en la 3.3 (157)' })
+  @IsOptional()
+  @IsBoolean()
+  enProcesos?: boolean;
+
+  @ApiPropertyOptional({ description: 'Se ocupa en los trámites de modificación, liquidación y cierre (157)' })
+  @IsOptional()
+  @IsBoolean()
+  enTramites?: boolean;
 }

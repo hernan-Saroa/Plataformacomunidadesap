@@ -6,6 +6,7 @@ import { contratacionService } from '../../services/contratacionService';
 import { EstadoCausalProceso, EvidenciaFirmaOtp } from '../../types';
 import { Aviso, Ayuda, Boton, Marco, Titulo, campo } from '../shared/PiezasPanel';
 import { useFirma } from '../shared/useFirma';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -225,6 +226,7 @@ export function PanelCausal({ procesoId, onCambio }: Props) {
             <Boton
               icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
               disabled={!elegida || guardando}
+              falta={faltantes([!!elegida, 'Elegir la causal'])}
               onClick={() => firma.conFirma(guardar)}
             >
               Registrar la causal

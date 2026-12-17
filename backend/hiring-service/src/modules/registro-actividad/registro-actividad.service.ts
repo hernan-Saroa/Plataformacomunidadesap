@@ -89,7 +89,11 @@ export class RegistroActividadService {
     procesoId: string,
     numeral: string,
   ): Promise<boolean> {
-    return (await this.catalogo.faltantes(procesoId, numeral, em)).length > 0;
+    // El soporte del registro cubre un obligatorio sin cargar; los opcionales
+    // por resolver y los vencidos se resuelven en la lista (169).
+    return (await this.catalogo.faltantes(procesoId, numeral, em)).some(
+      (r) => r.obligatorio && r.motivo === 'SIN_CARGAR',
+    );
   }
 
   // -------------------------------------------------------------- consulta --
@@ -235,6 +239,17 @@ export class RegistroActividadService {
         hoy: new Date().toISOString().slice(0, 10),
       });
       if (falta) throw new BadRequestException(falta);
+
+      // Lo que la lista de documentos aún no resuelve —un opcional sin cargar
+      // ni marcar «No aplica», uno vencido— tampoco deja registrar (169).
+      const porResolver = (await this.catalogo.faltantes(procesoId, numeral, em)).filter(
+        (r) => !(r.obligatorio && r.motivo === 'SIN_CARGAR'),
+      );
+      if (porResolver.length > 0) {
+        throw new BadRequestException(
+          `Antes de registrar, resuelve en la lista de documentos: ${porResolver.map((r) => r.nombre).join('; ')}`,
+        );
+      }
 
       if (await this.exigeFirma(em, numeral)) {
         this.exigirFirmaValida(dto.firma);
@@ -440,7 +455,11 @@ export class RegistroActividadService {
     hash: string,
     acceso: HiringAccess,
   ) {
-    const [pendiente] = await this.catalogo.faltantes(procesoId, numeral, em);
+    // Solo un obligatorio sin cargar y sin fecha que pedir: el soporte del
+    // registro no trae fecha de expedición (169).
+    const pendiente = (await this.catalogo.faltantes(procesoId, numeral, em)).find(
+      (r) => r.obligatorio && r.motivo === 'SIN_CARGAR' && !r.controlaVigencia,
+    );
     if (pendiente) {
       return this.catalogo.cargar(procesoId, numeral, pendiente.codigo, archivo, hash, acceso, em);
     }

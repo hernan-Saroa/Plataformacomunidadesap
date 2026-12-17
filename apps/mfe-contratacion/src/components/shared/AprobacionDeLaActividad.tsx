@@ -6,6 +6,17 @@ import { useFirma } from './useFirma';
 import { HistorialRevisiones } from './HistorialRevisiones';
 import { ElegirSoportes } from './ElegirSoportes';
 import { EscalonesDeLaRonda } from './EscalonesDeLaRonda';
+import { Destino, DestinoDeDevolucion, destinoInicial } from './DestinoDeDevolucion';
+import { ConFaltantes, faltantes } from './InfoAyuda';
+import { useDialogo } from './useDialogo';
+import { SIN_CORRECCIONES, pasaConCorrecciones } from './pasoConCorrecciones';
+import {
+  confirmarAprobacion,
+  confirmarDevolucion,
+  confirmarNegativa,
+  confirmarPaso,
+  confirmarRetiro,
+} from './confirmacionesDeDecision';
 
 interface Props {
   procesoId: string;
@@ -117,6 +128,8 @@ export function AprobacionDeLaActividad({
   const [comentario, setComentario] = useState('');
   /** Las correcciones marcadas que acompañan la devolución (migraciones 091 y 093). */
   const [soportes, setSoportes] = useState<File[]>([]);
+  /** A quién se devuelve (149): quien envió, o un escalón de la cadena. */
+  const [destino, setDestino] = useState<Destino>(null);
 
   /**
    * La firma es de quien aprueba, no de quien envió: cada quien firma su
@@ -131,8 +144,61 @@ export function AprobacionDeLaActividad({
    */
   const escalones = a.ronda?.escalones ?? [];
   const actual = escalones.find((e) => e.estado === 'PENDIENTE');
-  const siguiente = actual ? escalones.find((e) => e.orden > actual.orden) : undefined;
+  // Tras una devolución dentro de la cadena (149) sigue quien la devolvió, no
+  // el siguiente por número: el servidor lo calcula.
+  const siguiente =
+    a.ronda?.siguiente !== undefined
+      ? (a.ronda.siguiente ?? undefined)
+      : actual
+        ? escalones.find((e) => e.orden > actual.orden)
+        : undefined;
+  const destinos = a.ronda?.destinos ?? [];
+  const soloAQuienEnvio = destinos.length <= 1 && (destinos[0]?.escalon ?? null) === null;
   const puede = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR') => a.acciones.includes(accion);
+  /*
+   * El escalón intermedio que no puede devolver entrega sus correcciones al
+   * pasar, y las carga a la vista antes de pulsar (MEJ-004 de QA, 03/12). El
+   * que puede devolver —el abogado revisor de la 5.6.1— aprueba sin adjuntar:
+   * lo que haya que corregir va con la devolución (BUG-013).
+   */
+  const conCorrecciones = pasaConCorrecciones(siguiente, a.acciones);
+  const dialogo = useDialogo();
+  /** Pasar sin adjuntos casi siempre es un olvido: se pregunta antes. */
+  const empezarAAprobar = async () => {
+    if (conCorrecciones && soportes.length === 0 && !(await dialogo.confirmar(SIN_CORRECCIONES))) return;
+    setAprobando(true);
+  };
+
+  /*
+   * Cada decisión pregunta antes qué va a pasar (AJU-009 de QA, 01/12):
+   * aprobar, devolver y negar cambian el estado del proceso y bloquean o
+   * mueven la actividad. Cancelar no toca nada.
+   */
+  const aprobar = async () => {
+    const pregunta = siguiente ? confirmarPaso(numeral, siguiente) : confirmarAprobacion(numeral, pasaA);
+    if (!(await dialogo.confirmar(pregunta))) return;
+    const adjuntos = conCorrecciones ? soportes : [];
+    // La firma es de la aprobación definitiva: en un escalón intermedio no se pide.
+    return siguiente
+      ? a.aprobar(undefined, comentario, adjuntos)
+      : firma.conFirma((f) => a.aprobar(f, comentario, adjuntos));
+  };
+
+  const devolver = async () => {
+    const aEscalon = destino === null ? null : (a.ronda?.destinos?.find((d) => d.escalon === destino)?.nombre ?? `el escalón ${destino}`);
+    if (!(await dialogo.confirmar(confirmarDevolucion(numeral, aEscalon)))) return;
+    return a.devolver(motivo, soportes, destino);
+  };
+
+  const negar = async () => {
+    if (!(await dialogo.confirmar(confirmarNegativa(numeral)))) return;
+    return a.negar(motivo, soportes);
+  };
+
+  const retirar = async () => {
+    if (!(await dialogo.confirmar(confirmarRetiro(numeral)))) return;
+    return a.retirar();
+  };
 
   /**
    * Si hay algo que decidir aquí, hacia quien monta el bloque.
@@ -301,37 +367,30 @@ export function AprobacionDeLaActividad({
                   aria-label="Observaciones de la aprobación"
                   className={campo}
                 />
-                {/* Las correcciones solo en un escalón intermedio, que las carga
-                    y pasa al siguiente. En la aprobación definitiva no hay nada
-                    que corregir: el campo ahí confundía (AJU-006 de QA, 14/11).
-                    Corregir es devolver, y la devolución sí lleva adjuntos. */}
-                {siguiente ? (
-                  <ElegirSoportes
-                    archivos={soportes}
-                    onCambio={setSoportes}
-                    etiqueta="Correcciones o documentos de tu revisión (opcional)"
-                  />
+                {/* Las correcciones ya se cargaron a la vista, antes de pulsar
+                    (MEJ-004): aquí solo se recuerdan. En la aprobación
+                    definitiva y en el escalón que puede devolver no se adjunta
+                    nada (AJU-006 del 14/11, BUG-013 del 03/12): corregir es
+                    devolver, y la devolución sí lleva adjuntos. */}
+                {conCorrecciones ? (
+                  <p className="text-xs text-slate-600 m-0">
+                    {soportes.length
+                      ? `Correcciones que pasan: ${soportes.map((f) => f.name).join(', ')}.`
+                      : 'Pasa sin archivos de corrección.'}
+                  </p>
                 ) : null}
                 <p className="text-[11px] text-slate-500 m-0">
-                  {siguiente
-                    ? 'Lo que escribas y adjuntes queda en el historial de la revisión, con tu nombre.'
-                    : 'Lo que escribas queda en el historial de la revisión, con tu nombre.'}
+                  Lo que escribas queda en el historial de la revisión, con tu nombre.
                 </p>
                 <div className="flex flex-col gap-1.5">
                   <button
                     type="button"
                     className={`${primario} justify-center w-full`}
-                    // La firma es de la aprobación definitiva: en un escalón
-                    // intermedio no se pide.
-                    onClick={() =>
-                      siguiente
-                        ? a.aprobar(undefined, comentario, soportes)
-                        : firma.conFirma((f) => a.aprobar(f, comentario, soportes))
-                    }
+                    onClick={aprobar}
                     disabled={a.guardando}
                   >
                     <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
-                    {siguiente ? 'Pasar al siguiente escalón' : 'Confirmar la aprobación'}
+                    {siguiente ? 'Confirmar' : 'Confirmar la aprobación'}
                   </button>
                   <button
                     type="button"
@@ -362,15 +421,17 @@ export function AprobacionDeLaActividad({
                   etiqueta="Documentos que fundan la negativa (opcional)"
                 />
                 <div className="flex flex-col gap-1.5">
-                  <button
-                    type="button"
-                    className={`${secundario} justify-center w-full !border-red-300 !text-red-700 hover:!bg-red-50`}
-                    onClick={() => a.negar(motivo, soportes)}
-                    disabled={a.guardando || !motivo.trim()}
-                  >
-                    <Ban className="w-3.5 h-3.5" aria-hidden="true" />
-                    Negar la actividad
-                  </button>
+                  <ConFaltantes falta={faltantes([!!motivo.trim(), 'Escribir por qué se niega'])} ancho>
+                    <button
+                      type="button"
+                      className={`${secundario} justify-center w-full !border-red-300 !text-red-700 hover:!bg-red-50`}
+                      onClick={negar}
+                      disabled={a.guardando || !motivo.trim()}
+                    >
+                      <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                      Negar la actividad
+                    </button>
+                  </ConFaltantes>
                   <button
                     type="button"
                     onClick={() => setNegando(false)}
@@ -390,17 +451,20 @@ export function AprobacionDeLaActividad({
                   aria-label="Observaciones de la devolución"
                   className={campo}
                 />
+                <DestinoDeDevolucion ronda={a.ronda} valor={destino} onCambio={setDestino} />
                 <ElegirSoportes archivos={soportes} onCambio={setSoportes} />
                 <div className="flex flex-col gap-1.5">
-                  <button
-                    type="button"
-                    className={`${secundario} justify-center w-full`}
-                    onClick={() => a.devolver(motivo, soportes)}
-                    disabled={a.guardando || !motivo.trim()}
-                  >
-                    <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    Devolver
-                  </button>
+                  <ConFaltantes falta={faltantes([!!motivo.trim(), 'Escribir qué debe corregirse'])} ancho>
+                    <button
+                      type="button"
+                      className={`${secundario} justify-center w-full`}
+                      onClick={devolver}
+                      disabled={a.guardando || !motivo.trim()}
+                    >
+                      <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Devolver
+                    </button>
+                  </ConFaltantes>
                   <button
                     type="button"
                     onClick={() => setDevolviendo(false)}
@@ -414,33 +478,45 @@ export function AprobacionDeLaActividad({
               /* Apilados y a todo el ancho: en una columna de 17rem, dos
                  botones en fila se parten a media palabra. */
               <div className="flex flex-col gap-1.5">
+                {puede('APROBAR') && conCorrecciones ? (
+                  <div>
+                    <ElegirSoportes
+                      archivos={soportes}
+                      onCambio={setSoportes}
+                      etiqueta="Correcciones de tu revisión"
+                    />
+                    <p className="text-xs text-slate-500 m-0 mt-1">
+                      Cárgalas antes de pasar. Si no corregiste nada, puedes pasar sin adjuntar.
+                    </p>
+                  </div>
+                ) : null}
                 {puede('APROBAR') ? (
-                  <button
-                    type="button"
-                    className={`${primario} justify-center w-full`}
-                    // La firma es de la aprobación definitiva: en un escalón
-                    // intermedio no se pide.
-                    onClick={() => setAprobando(true)}
-                    disabled={a.guardando || faltanDocumentos > 0}
-                    title={
-                      faltanDocumentos > 0
-                        ? 'No se puede aprobar mientras falten formatos por cargar'
-                        : undefined
-                    }
-                  >
-                    <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
-                    {siguiente ? 'Cargar correcciones y pasar al siguiente escalón' : 'Aprobar'}
-                  </button>
+                  <ConFaltantes falta={faltanDocumentos > 0 ? [faltanDocumentos === 1 ? 'Cargar el formato que falta' : `Cargar los ${faltanDocumentos} formatos que faltan`] : null} ancho>
+                    <button
+                      type="button"
+                      className={`${primario} justify-center w-full`}
+                      // La firma es de la aprobación definitiva: en un escalón
+                      // intermedio no se pide.
+                      onClick={empezarAAprobar}
+                      disabled={a.guardando || faltanDocumentos > 0}
+                    >
+                      <Check className="w-3.5 h-3.5" strokeWidth={3} aria-hidden="true" />
+                      {conCorrecciones ? 'Pasar al siguiente escalón' : 'Aprobar'}
+                    </button>
+                  </ConFaltantes>
                 ) : null}
                 {puede('DEVOLVER') ? (
                   <button
                     type="button"
                     className={`${secundario} justify-center w-full`}
-                    onClick={() => setDevolviendo(true)}
+                    onClick={() => {
+                      setDestino(destinoInicial(a.ronda));
+                      setDevolviendo(true);
+                    }}
                     disabled={a.guardando}
                   >
                     <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    Devolver a quien la envió
+                    {soloAQuienEnvio ? 'Devolver a quien la envió' : 'Devolver'}
                   </button>
                 ) : null}
                 {puede('NEGAR') ? (
@@ -462,6 +538,7 @@ export function AprobacionDeLaActividad({
             <HistorialRevisiones revisiones={a.revisiones} />
           </div>
           {firma.modal}
+          {dialogo.elemento}
         </div>
       );
     }
@@ -497,11 +574,12 @@ export function AprobacionDeLaActividad({
             esto tendría que pedirle al aprobador que se la devuelva para
             corregir un error que él mismo ya vio. */}
         {a.esMia ? (
-          <button type="button" className={secundario} onClick={a.retirar} disabled={a.guardando}>
+          <button type="button" className={secundario} onClick={retirar} disabled={a.guardando}>
             <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
             Retirar de aprobación
           </button>
         ) : null}
+        {dialogo.elemento}
       </>,
     );
   }
@@ -514,6 +592,24 @@ export function AprobacionDeLaActividad({
   // devuelta hay que decirle qué corregir.
   /** La retiró quien la envió: vuelve a borrador con su trabajo intacto. */
   const retirada = a.estado === 'BORRADOR' && a.ronda?.estado === 'RETIRADA' && a.esMia;
+
+  /*
+   * Sin enviar todavía y sin nada que corregir, esto es solo un dato: quién la
+   * aprobará. En tarjeta, encima del formulario, se leía antes que el trabajo
+   * mismo y empujaba la actividad hacia abajo; en una línea basta.
+   */
+  if (a.estado === 'BORRADOR' && !retirada && !a.revisiones.length) {
+    return (
+      <p className="flex items-start gap-1.5 text-[11.5px] text-slate-600 m-0 mb-3 px-1">
+        <ClipboardCheck className="w-3.5 h-3.5 flex-shrink-0 mt-px text-slate-400" aria-hidden="true" />
+        <span>
+          <strong className="font-bold text-slate-700">Requiere aprobación.</strong> {quien} Se envía sola
+          al registrar la actividad.
+        </span>
+      </p>
+    );
+  }
+
   return marco(
     a.estado === 'DEVUELTO' ? 'aviso' : 'neutro',
     <>

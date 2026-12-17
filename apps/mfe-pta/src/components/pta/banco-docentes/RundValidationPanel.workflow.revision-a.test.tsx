@@ -87,10 +87,10 @@ async function approveDataRows(){
 
 describe('Revisión documental persistida en el panel RUND', () => {
   it.each([
-    ['IDENTIDAD','00 Datos básicos','documento_identidad'],
-    ['FORMACION','01 Títulos de formación','diploma_pregrado'],
-    ['VINCULACION','10 Novedades talento humano','contrato'],
-    ['ACADEMICO','04 Experiencia investigativa','acto_asignacion_nucleo'],
+    ['IDENTIDAD','Datos básicos','documento_identidad'],
+    ['FORMACION','Títulos de formación','diploma_pregrado'],
+    ['VINCULACION','Novedades talento humano','contrato'],
+    ['ACADEMICO','Experiencia investigativa','acto_asignacion_nucleo'],
     ['TRANSVERSAL','Transversal','autorizacion_habeas_data'],
   ])('un archivo pendiente o devuelto no respalda datos en %s y conserva su motivo',async(code,label,type)=>{
     const block=blocks.find(block=>block.bloque===code);
@@ -121,10 +121,10 @@ describe('Revisión documental persistida en el panel RUND', () => {
     expect(screen.getByText('Este archivo no corresponde al dato.')).toBeTruthy();
   });
   it.each([
-    ['IDENTIDAD','00 Datos básicos','documento_identidad'],
-    ['FORMACION','01 Títulos de formación','diploma_pregrado'],
-    ['VINCULACION','10 Novedades talento humano','contrato'],
-    ['ACADEMICO','04 Experiencia investigativa','acto_asignacion_nucleo'],
+    ['IDENTIDAD','Datos básicos','documento_identidad'],
+    ['FORMACION','Títulos de formación','diploma_pregrado'],
+    ['VINCULACION','Novedades talento humano','contrato'],
+    ['ACADEMICO','Experiencia investigativa','acto_asignacion_nucleo'],
     ['TRANSVERSAL','Transversal','autorizacion_habeas_data'],
   ])('solo cuenta y permite consultar archivos aceptados para los datos de %s',async(code,label,type)=>{
     const fields=code==='IDENTIDAD'?['DOCUMENTO_IDENTIDAD','NOMBRE_COMPLETO','GENERO','SEXO_BIOLOGICO','FECHA_NACIMIENTO']:
@@ -168,7 +168,7 @@ describe('Revisión documental persistida en el panel RUND', () => {
     fireEvent.click(screen.getByRole('button',{name:'Validar soporte',exact:true}));
     await waitFor(()=>expect(view.container.querySelectorAll('.rund-data-sources')).toHaveLength(5));
   });
-  it.each([['IDENTIDAD','00 Datos básicos'],['FORMACION','01 Títulos de formación'],['VINCULACION','10 Novedades talento humano'],['ACADEMICO','04 Experiencia investigativa'],['TRANSVERSAL','Transversal']])('permite revisar datos y aprobar %s sin adjuntar archivos',async(code,label)=>{
+  it.each([['IDENTIDAD','Datos básicos'],['FORMACION','Títulos de formación'],['VINCULACION','Novedades talento humano'],['ACADEMICO','Experiencia investigativa'],['TRANSVERSAL','Transversal']])('permite revisar datos y aprobar %s sin adjuntar archivos',async(code,label)=>{
     for(const block of blocks){block.soportes=[];block.estado='Soporte faltante';}
     render(<RundValidationPanel docenteId="docente-1"/>);
     await screen.findByText('RUND-PRUEBA');

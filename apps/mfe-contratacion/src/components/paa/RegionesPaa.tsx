@@ -6,6 +6,7 @@ import { contratacionService } from '../../services/contratacionService';
 import { DocumentoPaa, RegionPaa } from '../../types';
 import { Permitido } from '../shared/Permitido';
 import { Modal } from '../shared/Modal';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 
 const CLASE_CAMPO =
@@ -167,14 +168,16 @@ export function RegionesPaa() {
         icon={<MapPin className="w-5 h-5" />}
         footer={
           <>
-            <button
-              type="button"
-              onClick={guardar}
-              disabled={guardando || !form.nombre.trim() || !form.unidadContratacion.trim()}
-              className="px-3.5 py-2 text-xs font-extrabold rounded-lg text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm disabled:opacity-50"
-            >
-              {guardando ? 'Guardando…' : 'Guardar'}
-            </button>
+            <ConFaltantes falta={faltantes([!!form.nombre.trim(), 'Escribir el nombre de la región'], [!!form.unidadContratacion.trim(), 'Escribir la unidad de contratación'])}>
+              <button
+                type="button"
+                onClick={guardar}
+                disabled={guardando || !form.nombre.trim() || !form.unidadContratacion.trim()}
+                className="px-3.5 py-2 text-xs font-extrabold rounded-lg text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm disabled:opacity-50"
+              >
+                {guardando ? 'Guardando…' : 'Guardar'}
+              </button>
+            </ConFaltantes>
             <button
               type="button"
               onClick={() => setEditando(null)}

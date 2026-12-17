@@ -17,6 +17,9 @@ const { rundRequestActor } = require(path.join(serviceRoot, 'src/pta/banco-docen
     for (const table of ['module', 'role', 'permission', 'role_permissions', 'personas']) {
       await client.query(`CREATE TEMP TABLE "${table}" (LIKE auth."${table}" INCLUDING DEFAULTS) ON COMMIT DROP`);
     }
+    await client.query(`CREATE TEMP TABLE "user" (id_user TEXT PRIMARY KEY, is_active BOOLEAN) ON COMMIT DROP;
+      CREATE TEMP TABLE user_roles (id_user TEXT, id_rol UUID, is_active BOOLEAN) ON COMMIT DROP;
+      INSERT INTO pg_temp."user" VALUES ('FIXTURE', true)`);
     for (const table of ['module', 'role', 'permission']) await client.query(`CREATE UNIQUE INDEX ON pg_temp."${table}" (code)`);
     await client.query('CREATE UNIQUE INDEX ON pg_temp.role_permissions (id_rol, id_permission)');
     await client.query(`INSERT INTO pg_temp.module SELECT * FROM auth.module WHERE code='gestion-profesoral'`);
@@ -54,7 +57,10 @@ const { rundRequestActor } = require(path.join(serviceRoot, 'src/pta/banco-docen
     };
     const allowed = async (role, permission) => {
       const reflector = { getAllAndOverride: key => key === 'rundPermissions' ? [permission] : ['GESTION_PROFESORAL', 'SUPER_ADMIN'] };
-      const request = { user: { userId: 'FIXTURE', roles: Array.isArray(role) ? role : [role] } };
+      await client.query('DELETE FROM pg_temp.user_roles WHERE id_user = $1', ['FIXTURE']);
+      await client.query(`INSERT INTO pg_temp.user_roles SELECT $1, id, true FROM pg_temp.role WHERE code = ANY($2::text[])`,
+        ['FIXTURE', Array.isArray(role) ? role : [role]]);
+      const request = { user: { userId: 'FIXTURE', roles: ['SUPER_ADMIN'] } };
       const context = { getHandler: () => null, getClass: () => null, switchToHttp: () => ({ getRequest: () => request }) };
       const guard = new BancoDocentesRolesGuard(reflector, db);
       try { await guard.canActivate(context); return rundRequestActor(request); }

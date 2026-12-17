@@ -26,6 +26,7 @@ import {
 } from '../shared/PiezasPanel';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -341,7 +342,7 @@ function Manifestaciones({ estado }: { estado: EstadoMipyme }) {
  *
  * Cuando se aplicó en SMMLV se muestra también el equivalente en pesos hecho
  * con el salario que quedó congelado. Sin ese salario, corregirlo después en
- * Umbrales dejaría la comparación sin forma de rehacerse: "300 SMMLV" no dice
+ * Salario mínimo dejaría la comparación sin forma de rehacerse: "300 SMMLV" no dice
  * contra cuántos pesos se midió el proceso.
  */
 function topeAplicado(decision: DecisionMipyme): string | null {
@@ -396,7 +397,7 @@ function DecisionTomada({ decision }: { decision: DecisionMipyme }) {
       )}
 
       {/* Congelado: si mañana se corrigen los parámetros —o el salario mínimo,
-          que se edita desde Umbrales—, esta decisión debe seguir explicándose
+          que se edita en Salario mínimo—, esta decisión debe seguir explicándose
           con los que regían el día en que se tomó. */}
       <div className="pt-2 border-t border-gray-200">
         <p className="text-xs text-slate-500 m-0 leading-relaxed">
@@ -502,6 +503,7 @@ function FormularioManifestacion({
       <div className="flex items-center gap-2">
         <Boton
           disabled={trabajando || !nombre.trim() || !identificacion.trim() || !fecha}
+          falta={faltantes([!!nombre.trim(), 'Escribir la razón social'], [!!identificacion.trim(), 'Escribir el NIT'], [!!fecha, 'Indicar la fecha de la manifestación'])}
           onClick={() =>
             onRegistrar(
               {
@@ -645,6 +647,7 @@ function FormularioDecision({
       <div className="flex items-center gap-2">
         <Boton
           disabled={trabajando || limitado === null || faltaMotivo || faltaActo}
+          falta={faltantes([limitado !== null, 'Elegir si se limita o no a MIPYME'], [!faltaMotivo, 'Escribir por qué la decisión difiere de las condiciones'], [!faltaActo, 'Adjuntar el acto de la limitación'])}
           onClick={() =>
             onDecidir({ limitado: limitado!, motivo: motivo.trim() || undefined }, acto)
           }

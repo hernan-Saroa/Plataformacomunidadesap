@@ -7,6 +7,8 @@ import { contratacionService } from '../../services/contratacionService';
 import { ParametroAlerta } from '../../types';
 import { Modal } from '../shared/Modal';
 import { CLAVE_CUANTIA_COMITE } from '../configuracion/CuantiaDelComite';
+import { CLAVE_EXIGIR_FIN_PLAZO } from '../configuracion/OpcionesDeDesarrollo';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 /** Cómo se llama cada plazo y cómo se lee su valor. */
 const PLAZO: Record<string, { nombre: string; valor: (n: number) => string }> = {
@@ -25,13 +27,23 @@ const PLAZO: Record<string, { nombre: string; valor: (n: number) => string }> = 
     valor: (n) => `${n} ${n === 1 ? 'día' : 'días'} antes`,
   },
   hora_aviso: { nombre: 'Aviso diario', valor: (n) => `${n}:00, hora de Bogotá` },
+  meses_aviso_liquidacion: {
+    nombre: 'Recordatorio al supervisor para liquidar',
+    valor: (n) => `el día de la terminación y luego cada ${n === 1 ? 'mes' : `${n} meses`}`,
+  },
+  meses_fin_aviso_liquidacion: {
+    nombre: 'Último recordatorio para liquidar',
+    valor: (n) => `hasta ${n} ${n === 1 ? 'mes' : 'meses'} después de la terminación`,
+  },
 };
 
 /**
- * La cuantía del comité se guarda en la misma tabla, pero no es una alerta:
- * decide si la 3.7 se convoca. Se configura en Configuración → Comité.
+ * La cuantía del comité y las opciones de desarrollo se guardan en la misma
+ * tabla, pero no son alertas: se configuran en Configuración → Comité y
+ * Configuración → Desarrollo.
  */
-const esPlazoDeAlerta = (p: ParametroAlerta) => p.clave !== CLAVE_CUANTIA_COMITE;
+const esPlazoDeAlerta = (p: ParametroAlerta) =>
+  p.clave !== CLAVE_CUANTIA_COMITE && p.clave !== CLAVE_EXIGIR_FIN_PLAZO;
 
 const nombreDe = (p: ParametroAlerta) => PLAZO[p.clave]?.nombre ?? p.clave;
 const valorDe = (p: ParametroAlerta) => PLAZO[p.clave]?.valor(p.valor) ?? String(p.valor);
@@ -193,15 +205,17 @@ function EditorParametro({
         </span>
       </label>
 
-      <button
-        type="button"
-        disabled={guardando || !valido}
-        onClick={guardar}
-        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 transition-all"
-      >
-        <Check className="w-3.5 h-3.5" strokeWidth={3} />
-        Guardar plazo
-      </button>
+      <ConFaltantes falta={faltantes([valido, `Escribir un número entero entre ${parametro.minimo} y ${parametro.maximo}`])}>
+        <button
+          type="button"
+          disabled={guardando || !valido}
+          onClick={guardar}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-extrabold rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 transition-all"
+        >
+          <Check className="w-3.5 h-3.5" strokeWidth={3} />
+          Guardar plazo
+        </button>
+      </ConFaltantes>
     </div>
   );
 }

@@ -49,8 +49,19 @@ describe('RN-04 :: el tope del docente se respeta en el portal y en el backoffic
   let horasPorGrupo = 200;
   const ids = { persona: '', grupo1: '', grupo2: '', grupo3: '', franja1: '', franja2: '', franja3: '' };
 
+  let anidadas = 0;
   const dataSource: any = {
     query: (sql: string, params?: any[]) => client!.query(sql, params).then((r) => r.rows),
+    // Como `DataSource.transaction`: lo que hace `fn` se confirma o se revierte entero (savepoint).
+    transaction: async (fn: (m: any) => Promise<any>) => {
+      const sp = `tx${++anidadas}`;
+      await client!.query(`SAVEPOINT ${sp}`);
+      try {
+        const r = await fn({ query: (sql: string, params?: any[]) => client!.query(sql, params).then((x) => x.rows) });
+        await client!.query(`RELEASE SAVEPOINT ${sp}`);
+        return r;
+      } catch (e) { await client!.query(`ROLLBACK TO SAVEPOINT ${sp}`); throw e; }
+    },
     createQueryRunner: () => ({
       connect: async () => {},
       startTransaction: async () => { await client!.query('SAVEPOINT qr'); },

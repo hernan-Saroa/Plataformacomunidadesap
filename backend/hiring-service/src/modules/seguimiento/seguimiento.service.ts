@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { finPropuesto } from '../contratos/plazo-pactado';
 import { DataSource, EntityManager } from 'typeorm';
 
 import {
@@ -119,6 +120,11 @@ export class SeguimientoService {
         estado: contrato.estado,
         valor: contrato.valor,
         ejecucionDesde: contrato.ejecucionDesde,
+        /** El último día de ejecución, con las prórrogas (170, MEJ-016). */
+        terminaEl:
+          contrato.ejecucionDesde && contrato.plazoDias
+            ? finPropuesto(contrato.ejecucionDesde, { ...contrato, plazoUnidad: null, plazoCantidad: null, plazoFechaFin: null })
+            : null,
         perfeccionadoAt: contrato.perfeccionadoAt,
         legalizadoAt: contrato.legalizadoAt,
       },

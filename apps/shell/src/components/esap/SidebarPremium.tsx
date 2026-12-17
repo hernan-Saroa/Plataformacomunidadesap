@@ -3,6 +3,7 @@
  * Actualizado: Módulo de Gestión Profesoral restaurado en v2
  */
 import { useState, useEffect } from 'react';
+import { canOpenRund } from '../../../../shared/rund-permissions';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   X,
@@ -235,12 +236,8 @@ export function SidebarPremium({ isOpen, currentModule, currentSidebarModule, on
       }
     }
 
-    // 2. Segmentación del RUND según permisos de usuario o si no se especifican permisos
     if (module === 'banco-docentes-pta') {
-      if (userPermissions && userPermissions.length > 0) {
-        const hasRundPerm = userPermissions.some(p => p.startsWith('banco-docentes.rund.'));
-        if (hasRundPerm) return true;
-      }
+      return canOpenRund(userPermissions, userRole?.some(role => role.trim().toUpperCase() === 'SUPER_ADMIN'));
     }
 
     // 3. Verificación por permisos de usuario (assignedModules)
@@ -281,6 +278,7 @@ export function SidebarPremium({ isOpen, currentModule, currentSidebarModule, on
     'gestion-infraestructura',
     'contratacion',
     'viaticos',
+    'chatbot',
   ];
   const hasGestionAcademica = gestionAcademicaModules.some(canShowModule);
 

@@ -11,6 +11,7 @@ import { DetalleVersion } from './DetalleVersion';
 import { ErroresDelArchivo } from './ErroresDelArchivo';
 import { BotonFormatoPaa } from './FormatoDelPaa';
 import { ESTADO_VERSION, fechaCorta } from './formato';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 const CLASE_CAMPO =
   'w-full px-3 py-2 text-sm rounded-lg border border-gray-300 focus:outline-none focus:border-[#003DA5] focus:ring-2 focus:ring-[#003DA5]/20';
@@ -299,14 +300,16 @@ export function VigenciasYVersiones() {
         icon={<Upload className="w-5 h-5" />}
         footer={
           <>
-            <button
-              type="button"
-              onClick={cargar}
-              disabled={cargando || !carga?.archivo || !carga.anio.trim()}
-              className="px-3.5 py-2 text-xs font-extrabold rounded-lg text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm disabled:opacity-50"
-            >
-              {cargando ? 'Validando el archivo…' : 'Cargar'}
-            </button>
+            <ConFaltantes falta={faltantes([!!carga?.anio.trim(), 'Escribir el año de la vigencia'], [!!carga?.archivo, 'Elegir el archivo Excel del PAA'])}>
+              <button
+                type="button"
+                onClick={cargar}
+                disabled={cargando || !carga?.archivo || !carga.anio.trim()}
+                className="px-3.5 py-2 text-xs font-extrabold rounded-lg text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm disabled:opacity-50"
+              >
+                {cargando ? 'Validando el archivo…' : 'Cargar'}
+              </button>
+            </ConFaltantes>
             <button
               type="button"
               onClick={() => setCarga(null)}

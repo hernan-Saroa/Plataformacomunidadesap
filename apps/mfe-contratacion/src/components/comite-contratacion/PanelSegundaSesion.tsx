@@ -23,6 +23,8 @@ import { momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
 import { DocumentoVisible, VisorDocumento, sePuedeVer } from '../shared/VisorDocumento';
 import { ActaDeLaSesion } from './ActaDeLaSesion';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
+import { DocumentosDelEstudioEnElPliego } from './DocumentosDelEstudioEnElPliego';
 
 interface Props {
   procesoId: string;
@@ -32,10 +34,12 @@ interface Props {
 const NUMERAL = '5.6.1';
 
 const ROTULO: Record<DecisionComite, string> = {
-  APROBADO: 'Aprobado',
-  APROBADO_CON_CONDICIONES: 'Aprobado con condiciones',
-  OBSERVADO: 'Observado',
-  RECHAZADO: 'Rechazado',
+  // Terminología de la Dirección (AJUSTE-003 de QA, 30/11): el Comité es
+  // asesor, recomienda o no; no aprueba.
+  APROBADO: 'Se recomienda la contratación',
+  APROBADO_CON_CONDICIONES: 'Se recomienda la contratación sujeto a los ajustes solicitados',
+  OBSERVADO: 'No se recomienda / Se devuelven los documentos para ajuste',
+  RECHAZADO: 'No se recomienda la contratación',
 };
 
 /** En qué va la revisión del pliego definitivo, dicho para quien lo trabaja. */
@@ -215,7 +219,7 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
 
       {/* --------------------------------------- versiones definitivas ---- */}
       <div className="space-y-1.5">
-        <p className="text-xs font-bold text-gray-600 m-0">Documentos del proceso</p>
+        <p className="text-xs font-bold text-gray-600 m-0">Documentos del proceso (5.1)</p>
         <p className="text-[11px] text-slate-500 m-0">
           {cambiados === 0
             ? 'Todos conservan la versión del proyecto de pliego.'
@@ -245,12 +249,27 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
         </ul>
       </div>
 
+      {/* ------------------------- documentos del estudio previo (AJU-007) -- */}
+      {estado.documentosEstudioPrevio && (
+        <DocumentosDelEstudioEnElPliego
+          procesoId={procesoId}
+          documentos={estado.documentosEstudioPrevio}
+          puedeAjustar={estado.puedeAjustar}
+          onEstado={(nuevo) => {
+            setEstado(nuevo);
+            onCambio?.();
+          }}
+          onVer={setViendo}
+        />
+      )}
+
       {/* --------------------------------------------- enviar a revisión -- */}
       {estado.puedeAjustar && (
         <div className="space-y-1">
           <Boton
             icono={<Send className="w-3.5 h-3.5" />}
             disabled={guardando || !estado.cdp.cumplido}
+            falta={faltantes([estado.cdp.cumplido, estado.cdp.motivo ?? 'Cargar el CDP del proceso'])}
             title={estado.cdp.cumplido ? undefined : 'Falta el CDP cargado'}
             onClick={() =>
               tramite(
@@ -373,10 +392,10 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
               onChange={(e) => setDecision(e.target.value as DecisionComite)}
               className={campo}
             >
-              <option value="APROBADO">Aprobado</option>
-              <option value="APROBADO_CON_CONDICIONES">Aprobado con condiciones</option>
-              <option value="OBSERVADO">Observado: hay que ajustar el pliego definitivo</option>
-              <option value="RECHAZADO">Rechazado: el proceso no sale al mercado</option>
+              <option value="APROBADO">{ROTULO.APROBADO}</option>
+              <option value="APROBADO_CON_CONDICIONES">{ROTULO.APROBADO_CON_CONDICIONES}</option>
+              <option value="OBSERVADO">{ROTULO.OBSERVADO}</option>
+              <option value="RECHAZADO">{ROTULO.RECHAZADO}</option>
             </select>
             {decision === 'OBSERVADO' && (
               <Aviso tono="aviso" titulo="Vuelve a revisión">
@@ -385,7 +404,7 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
               </Aviso>
             )}
             {decision === 'RECHAZADO' && (
-              <Aviso tono="aviso" titulo="El rechazo termina el proceso">
+              <Aviso tono="aviso" titulo="No recomendar la contratación termina el proceso">
                 La actividad queda negada y el proceso también.
               </Aviso>
             )}
@@ -394,9 +413,9 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
               <>
                 <label htmlFor="segunda-texto" className="block text-xs font-bold text-gray-600">
                   {decision === 'APROBADO_CON_CONDICIONES'
-                    ? 'A qué queda condicionada la aprobación'
+                    ? 'Qué ajustes solicitó el Comité'
                     : decision === 'RECHAZADO'
-                      ? 'Por qué se rechaza el proceso'
+                      ? 'Por qué no se recomienda la contratación'
                       : 'Qué observó el comité'}{' '}
                   <span className="text-red-600">*</span>
                 </label>
@@ -424,6 +443,7 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
               <Boton
                 icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
                 disabled={!completo || guardando}
+                falta={faltantes([!!fecha, 'Indicar la fecha de la sesión'], pideTexto ? minimoCaracteres(decision === 'APROBADO_CON_CONDICIONES' ? 'Escribir qué ajustes solicitó el Comité' : decision === 'RECHAZADO' ? 'Escribir por qué no se recomienda la contratación' : 'Escribir las observaciones de fondo', texto, 10) : [true, ''])}
                 onClick={() =>
                   firma.conFirma((firmaOtp) =>
                     hacer(
@@ -446,7 +466,7 @@ export function PanelSegundaSesion({ procesoId, onCambio }: Props) {
                       decision === 'OBSERVADO'
                         ? 'Registrado: el pliego definitivo vuelve a revisión'
                         : decision === 'RECHAZADO'
-                          ? 'Registrado: el comité rechazó el proceso'
+                          ? 'Registrado: el Comité no recomendó la contratación'
                           : 'Registrado: ya se puede abrir el proceso',
                     ),
                   )

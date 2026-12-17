@@ -37,6 +37,7 @@ import {
 import { MantenimientoService } from './mantenimiento.service.js';
 import {
   CreateMantenimientoDto,
+  CreateMantenimientoPublicoDto,
   UpdateMantenimientoEstadoDto,
   RemitirATIDto,
   IniciarValoracionDto,
@@ -405,6 +406,54 @@ export class MantenimientoController {
   })
   listarPendientesConformidad() {
     return this.mantenimientoService.listarSolicitudesPendientesConformidad();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Planes de Mantenimiento Preventivo Recurrente (Hoja 8 Plantilla UMI v1)
+  // ---------------------------------------------------------------------------
+  @Get('planes-preventivos')
+  @Public()
+  @ApiOperation({
+    summary: 'Listar rutinas del Plan de Mantenimiento Preventivo UMI.',
+  })
+  listarPlanesPreventivos(@Query('incluirInactivos') incluirInactivos?: string) {
+    const incluir =
+      incluirInactivos === undefined
+        ? true
+        : String(incluirInactivos).toLowerCase() !== 'false';
+    return this.mantenimientoService.listarPlanesPreventivos(incluir);
+  }
+
+  @Post('planes-preventivos')
+  @ApiOperation({
+    summary: 'Crear una nueva rutina en el Plan de Mantenimiento Preventivo UMI.',
+  })
+  crearPlanPreventivo(@Body() body: any, @Req() req: any) {
+    return this.mantenimientoService.crearPlanPreventivo(body, req?.user);
+  }
+
+  @Patch('planes-preventivos/:idPlan')
+  @ApiOperation({
+    summary: 'Actualizar sede, categoría, periodicidad, responsable o fecha de inicio de una rutina preventiva.',
+  })
+  actualizarPlanPreventivo(
+    @Param('idPlan') idPlan: string,
+    @Body() body: any,
+    @Req() req: any,
+  ) {
+    return this.mantenimientoService.actualizarPlanPreventivo(idPlan, body, req?.user);
+  }
+
+  @Post('planes-preventivos/:idPlan/generar-solicitud')
+  @ApiOperation({
+    summary: 'Generar una orden/solicitud real de mantenimiento PREVENTIVO a partir de una rutina programada.',
+  })
+  generarSolicitudDesdePlanPreventivo(
+    @Param('idPlan') idPlan: string,
+    @Body() body: any,
+    @Req() req: any,
+  ) {
+    return this.mantenimientoService.generarSolicitudDesdePlanPreventivo(idPlan, body || {}, req?.user);
   }
 
   // ---------------------------------------------------------------------------
@@ -1276,6 +1325,27 @@ export class MantenimientoController {
     res.redirect(HttpStatus.FOUND, info.redirectUrl);
   }
 
+  @Post('publico')
+  @Public()
+  @ApiOperation({
+    summary:
+      'Radicación pública de una solicitud de mantenimiento sin inicio de sesión (Portal Institucional ESAP). Exige nombre completo y correo institucional @esap.edu.co.',
+  })
+  @ApiResponse({ status: 201, description: 'Solicitud radicada públicamente con consecutivo y estado RECIBIDA' })
+  @ApiResponse({ status: 400, description: 'Datos inválidos, correo no institucional o sede inactiva' })
+  @ApiResponse({ status: 429, description: 'Límite temporal de radicaciones excedido' })
+  createPublico(@Body() dto: CreateMantenimientoPublicoDto, @Req() req: any) {
+    const xff = req?.headers?.['x-forwarded-for'];
+    const rawIp =
+      (Array.isArray(xff) ? xff[0] : typeof xff === 'string' ? xff.split(',')[0] : undefined) ||
+      req?.headers?.['x-real-ip'] ||
+      req?.ip ||
+      req?.socket?.remoteAddress ||
+      '';
+    const ipOrigen = String(rawIp || '').trim().slice(0, 45) || undefined;
+    return this.mantenimientoService.createPublico(dto, ipOrigen);
+  }
+
   @Post()
   @ApiOperation({ summary: 'Radicación oficial de una solicitud de mantenimiento (EFDS-1730)' })
   @ApiResponse({ status: 201, description: 'Solicitud radicada con consecutivo y estado RECIBIDA' })
@@ -1328,6 +1398,47 @@ export class MantenimientoController {
   // ---------------------------------------------------------------------------
   // Evidencias / Upload
   // ---------------------------------------------------------------------------
+  @Post('publico/evidencias/upload')
+  @Public()
+  @ApiOperation({
+    summary:
+      'Subir evidencia previa a la radicación pública sin inicio de sesión (Portal Institucional ESAP). Nunca adjunta a solicitudes existentes; solo genera evidencias pendientes para POST /mantenimiento/publico.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage() }))
+  async subirEvidenciaPublica(
+    @UploadedFile(
+      new ParseFilePipe({
+        validators: [
+          new MaxFileSizeValidator({ maxSize: MAX_SIZE_20MB, message: 'Archivo excede 20MB' }),
+        ],
+      }),
+    )
+    file: any,
+    @Body() body: any,
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('Archivo no puede estar vacío');
+    }
+    const mimeType = String(file.mimetype || '');
+    const nombreOriginal = String(file.originalname || '');
+    if (!MIMES_PERMITIDOS.test(mimeType) && !EXTENSIONES_EVIDENCIA_PERMITIDAS.test(nombreOriginal)) {
+      throw new BadRequestException(
+        'Tipo de archivo no permitido. Solo imagenes, videos MP4/WEBM/MOV/AVI/MPEG o PDF, hasta 20MB.',
+      );
+    }
+    return this.mantenimientoService.subirEvidencia({
+      nombreOriginal,
+      buffer: file.buffer,
+      mimeType,
+      tamanoBytes: file.size,
+      user: undefined,
+      idSolicitud: undefined,
+      orden: body?.orden ? parseInt(body.orden, 10) : undefined,
+      notas: body?.notas || 'radicacion_publica',
+    });
+  }
+
   @Post('evidencias/upload')
   @ApiOperation({
     summary:

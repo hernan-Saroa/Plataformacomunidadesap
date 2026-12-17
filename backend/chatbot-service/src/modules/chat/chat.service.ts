@@ -5,16 +5,19 @@ import { Conversacion } from './entities/conversacion.entity';
 import { Mensaje } from './entities/mensaje.entity';
 import { CreateConversacionDto } from './dto/create-conversacion.dto';
 import { CreateMensajeDto } from './dto/create-mensaje.dto';
-import { institutionalGuidance } from './institutional-guidance';
+import { institutionalGuidance, menuSearchHelp } from './institutional-guidance';
 import type { ChatbotAuthContext } from '../../auth/chatbot-auth.guard';
 import { IsolucionService, searchTerms } from '../isolucion/isolucion.service';
 import { KnowledgeAnswerService } from '../knowledge/knowledge-answer.service';
-import { contentPolicy, isContextFollowup, isScopeClarification } from './content-policy';
+import { contentPolicy, contextQuestion, isContextFollowup, isScopeClarification, questionForReply, safeHistory } from './content-policy';
+import { requestsRephrasing } from './conversation-voice';
 import { briefDocumentAnswer } from '../knowledge/fast-knowledge';
 import { relevantSources } from '../knowledge/evidence-policy';
 import { platformGuidance } from './platform-guidance';
 import { evidenceTerms } from '../isolucion/document-query';
 import { DocumentReaderService } from '../knowledge/document-reader.service';
+import { ChatbotTraceService } from './chatbot-trace.service';
+import { TRACE_CONSENT_VERSION } from './trace-evidence';
 
 export type ConversacionVisible = Omit<Conversacion, 'propietarioUsuarioId'> & { puedeEscribir: boolean };
 
@@ -28,6 +31,7 @@ export class ChatService {
     private readonly isolucion: IsolucionService,
     @Optional() private readonly knowledge?: KnowledgeAnswerService,
     @Optional() private readonly reader?: DocumentReaderService,
+    @Optional() private readonly trace?: ChatbotTraceService,
   ) {}
 
   async crearConversacion(dto: CreateConversacionDto, actor: ChatbotAuthContext): Promise<ConversacionVisible> {
@@ -107,11 +111,13 @@ export class ChatService {
     conversacionId: string,
     dto: CreateMensajeDto,
     actor: ChatbotAuthContext,
-  ): Promise<{ userMessage: Mensaje; botMessage: Mensaje }> {
+  ): Promise<{ userMessage: Mensaje; botMessage: Mensaje; referenciaTrazabilidad?: string }> {
     // El permiso de lectura institucional nunca concede escritura sobre consultas ajenas.
     const conversacion = await this.buscarConversacion(conversacionId, actor, true, false);
+    await this.trace?.ensureReady();
     // La consulta externa no mantiene una transacción ni un bloqueo de PostgreSQL.
-    const response = await this.generarRespuesta(dto.contenido, conversacion.contexto);
+    const history = isContextFollowup(dto.contenido) ? await this.recentTopic(conversacionId) : [];
+    const response = await this.generarRespuesta(dto.contenido, conversacion.contexto, history);
     return this.conversacionRepo.manager.transaction(async (manager) => {
       const conversaciones = manager.getRepository(Conversacion);
       const mensajes = manager.getRepository(Mensaje);
@@ -139,7 +145,9 @@ export class ChatService {
         ...(['Nueva conversación', 'Nueva consulta'].includes(vigente.titulo)
           ? { titulo: dto.contenido.slice(0, 50) + (dto.contenido.length > 50 ? '...' : '') } : {}),
       });
-      return { userMessage, botMessage };
+      const reference = await this.trace?.record(dto.contenido, response, 'autenticado',
+        dto.consentimientoAuditoria === TRACE_CONSENT_VERSION, actor.userId, manager);
+      return reference ? { userMessage, botMessage, referenciaTrazabilidad: reference } : { userMessage, botMessage };
     });
   }
 
@@ -159,37 +167,53 @@ export class ChatService {
     return { ...datos, puedeEscribir: propietarioUsuarioId === actor.userId };
   }
 
-  private async generarRespuesta(pregunta: string, contexto: string) {
-    const policy = contentPolicy(pregunta);
+  // Solo después de verificar al propietario y sin recuperar respuestas ni metadatos.
+  private async recentTopic(conversacionId: string) {
+    const questions = await this.mensajeRepo.find({
+      select: { contenido: true }, where: { conversacionId, rol: 'user' },
+      order: { createdAt: 'DESC' }, take: 10,
+    });
+    const topic = questions.findIndex(({ contenido }) => !isContextFollowup(contenido));
+    if (topic < 0) return [];
+    const followups = questions.slice(0, topic);
+    const detail = followups.find(({ contenido }) => /\b(?:fase|etapa)\b/i.test(contenido))
+      ?? followups.find(({ contenido }) => !requestsRephrasing(contenido));
+    return safeHistory([questions[topic], ...(detail ? [detail] : [])].map(({ contenido }) => ({ pregunta: contenido, respuesta: '' })), true);
+  }
+
+  private async generarRespuesta(pregunta: string, contexto: string, history: { pregunta: string; respuesta: string }[]) {
+    const policy = contentPolicy(pregunta, history);
     if (policy && !isScopeClarification(policy)) return policy;
-    if (this.knowledge?.isEnabled()) return this.knowledge.answer(pregunta, 'private');
+    if (this.knowledge?.isEnabled()) return this.knowledge.answer(pregunta, 'private', history);
+    pregunta = questionForReply(pregunta, history);
+    const query = contextQuestion(pregunta, history);
     const searchEnabled = this.isolucion.isSearchEnabled();
     if (policy && (!searchEnabled || isContextFollowup(pregunta) || !evidenceTerms(pregunta).length)) return policy;
-    const guide = !policy && platformGuidance(pregunta);
+    const guide = !policy && platformGuidance(pregunta, query);
     if (guide) return { contenido: guide, metadatos: { motor: 'plataforma-verificada', fuentes: [] } };
-    if (!searchEnabled || !searchTerms(pregunta).length) {
+    if (!searchEnabled || !searchTerms(query).length) {
       return {
-        contenido: institutionalGuidance(pregunta, contexto),
+        contenido: institutionalGuidance(pregunta, contexto, query),
         metadatos: { motor: 'esap-knowledge-base' },
       };
     }
     try {
-      const sources = relevantSources(pregunta, await this.isolucion.search(pregunta), Boolean(policy));
+      const sources = relevantSources(query, await this.isolucion.search(query), Boolean(policy));
       if (!sources.length) return policy ?? {
-        contenido: 'No encontré documentos habilitados de Isolución que coincidan con tu consulta. Puedes indicar el nombre del procedimiento o palabras más específicas. No tengo una respuesta documental verificada para esa pregunta.',
+        contenido: menuSearchHelp(query) ?? 'No encontré documentos habilitados de Isolución que coincidan con tu consulta. Puedes indicar el nombre del procedimiento o palabras más específicas. No tengo una respuesta documental verificada para esa pregunta.',
         metadatos: { motor: 'isolucion-documentos', fuentes: [], estado_fuente: 'sin_coincidencias' },
       };
       const reader = this.reader;
-      if (!reader) return briefDocumentAnswer(pregunta, sources);
+      if (!reader) return briefDocumentAnswer(query, sources, pregunta);
       const checked = sources.map((source) => reader.cached(source));
-      const answer = briefDocumentAnswer(pregunta, checked);
+      const answer = briefDocumentAnswer(query, checked, pregunta);
       const [citation] = answer.metadatos.fuentes as typeof sources;
       const citedIndex = checked.findIndex((source) => citation && source.id === citation.id
         && source.titulo === citation.titulo && source.codigo === citation.codigo
         && source.version === citation.version && source.extracto === citation.extracto);
       const cited = sources[citedIndex];
       return cited && reader.needsEnrichment(cited)
-        ? briefDocumentAnswer(pregunta, [await reader.enrich(cited, 1600)])
+        ? briefDocumentAnswer(query, [await reader.enrich(cited, 1600)], pregunta)
         : answer;
     } catch {
       // La falta de red nunca se presenta como ausencia de documentos ni expone errores SQL.

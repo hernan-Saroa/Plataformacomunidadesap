@@ -40,7 +40,15 @@ describe('Macro Docente: nombre y documento del docente en el reporte', () => {
       getMany: jest.fn().mockResolvedValue(options.ptas) };
     const ptaRepo = { createQueryBuilder: jest.fn(() => qb) };
     const personaRepo = repoWith(options.legacy ?? []);
-    const dataSource = { query: jest.fn().mockResolvedValue(options.authRows ?? []) };
+    const dataSource = { query: jest.fn(async sql => {
+      if (!sql.includes('WITH asignaturas AS')) return options.authRows ?? [];
+      const rows = options.ptas.flatMap(pta => pta.datosEstructurados.asignaturas.map(asignatura => ({
+        docente_id: pta.docenteId, periodo: pta.periodo, asignatura_codigo: asignatura.codigo,
+        nucleo_tematico: options.docentes.find(docente => docente.id === pta.docenteId)?.nucleoTematico ?? null,
+        horas_original: asignatura.horas,
+      })));
+      return rows.map(row => ({ ...row, total: rows.length }));
+    }) };
     const instance = new MacroDocenteService(
       ptaRepo as any, repoWith(options.docentes) as any, personaRepo as any, repoWith([]) as any,
       repoWith([]) as any, repoWith([]) as any, {} as any, (options.withDataSource === false ? undefined : dataSource) as any,
@@ -49,13 +57,14 @@ describe('Macro Docente: nombre y documento del docente en el reporte', () => {
   }
 
   it('muestra el nombre y la cédula del docente tomados de auth.personas', async () => {
-    const { instance, personaRepo } = service({
+    const { instance, personaRepo, dataSource } = service({
       ptas: [pta('d-1')], docentes: [{ id: 'd-1', personaId: 'p-1', nucleoTematico: 'Gestión' }],
       authRows: [{ id: 'p-1', nombre: 'ANA LOPEZ', documento: '1020304050' }],
     });
     const { items } = await instance.getHistorial({ periodo: '2026-2' });
     expect(items[0]).toMatchObject({ docente_nombre: 'ANA LOPEZ', documento_identidad: '1020304050', nucleo_tematico: 'Gestión', asignatura_codigo: 'A1' });
     expect(personaRepo.find).not.toHaveBeenCalled();
+    expect(dataSource.query.mock.calls[0][0]).toContain('LIMIT $7 OFFSET $8');
   });
 
   it('recurre a la tabla antigua solo para las personas que no están en auth.personas', async () => {

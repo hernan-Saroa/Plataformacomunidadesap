@@ -161,13 +161,23 @@ describe('CronogramaPorActividad', () => {
     render(<CronogramaPorActividad procesoId="p-1" />);
 
     await usuario.click(await screen.findByRole('button', { name: /Programar actividades/ }));
-    await usuario.selectOptions(screen.getByLabelText('Agregar una actividad propia al cronograma'), '6');
+    // Un botón a la vista, no un desplegable de etapas (BUG-012 de QA, 03/12).
+    await usuario.click(screen.getByRole('button', { name: 'Añadir actividad personalizada' }));
+    const anadir = screen.getByRole('button', { name: /Añadir al cronograma/ });
+    // Sin nombre ni fin no se deja añadir.
+    expect(anadir).toBeDisabled();
 
-    // Sin nombre no se deja guardar.
-    expect(screen.getByRole('button', { name: /Guardar el cronograma por actividad/ })).toBeDisabled();
+    await usuario.type(screen.getByLabelText('Nombre de la actividad personalizada'), 'Visita técnica');
+    await usuario.selectOptions(screen.getByLabelText('Etapa de la actividad personalizada'), '6');
+    await usuario.type(screen.getByLabelText('Inicio de la actividad personalizada'), '2026-12-05');
+    await usuario.type(screen.getByLabelText('Fin de la actividad personalizada'), '2026-12-03');
+    // El inicio después del fin no se deja añadir.
+    expect(anadir).toBeDisabled();
+    await usuario.clear(screen.getByLabelText('Inicio de la actividad personalizada'));
+    await usuario.click(anadir);
 
-    await usuario.type(screen.getByLabelText('Nombre de la actividad propia'), 'Visita técnica');
-    await usuario.type(screen.getByLabelText('Fin de la actividad Visita técnica'), '2026-12-03');
+    // Queda en el formulario, editable como cualquier propia.
+    expect(screen.getByLabelText('Fin de la actividad Visita técnica')).toHaveValue('2026-12-03');
     await usuario.click(screen.getByRole('button', { name: /Guardar el cronograma por actividad/ }));
 
     await waitFor(() => expect(guardar).toHaveBeenCalled());
@@ -175,6 +185,42 @@ describe('CronogramaPorActividad', () => {
     expect(enviadas).toHaveLength(1);
     expect(enviadas[0]).toMatchObject({ id: null, nombre: 'Visita técnica', etapa: 6, fechaFin: '2026-12-03' });
     expect(enviadas[0]).not.toHaveProperty('numeral');
+  });
+
+  it('la personalizada lleva hora de inicio y de fin, responsable y observación (173)', async () => {
+    const usuario = userEvent.setup();
+    vi.spyOn(contratacionService, 'cronograma').mockResolvedValue(cronograma([actividad()]) as never);
+    const guardar = vi
+      .spyOn(contratacionService, 'guardarCronogramaActividades')
+      .mockResolvedValue(cronograma([actividad()]) as never);
+    render(<CronogramaPorActividad procesoId="p-1" />);
+
+    await usuario.click(await screen.findByRole('button', { name: /Programar actividades/ }));
+    await usuario.click(screen.getByRole('button', { name: 'Añadir actividad personalizada' }));
+    const anadir = screen.getByRole('button', { name: /Añadir al cronograma/ });
+
+    await usuario.type(screen.getByLabelText('Nombre de la actividad personalizada'), 'Visita técnica');
+    await usuario.type(screen.getByLabelText('Fin de la actividad personalizada'), '2026-12-03');
+    await usuario.type(screen.getByLabelText('Hora de inicio de la actividad personalizada'), '15:00');
+    await usuario.type(screen.getByLabelText('Hora de fin de la actividad personalizada'), '10:00');
+    // En el mismo día, la hora de inicio no puede pasar la de fin.
+    expect(anadir).toBeDisabled();
+    await usuario.clear(screen.getByLabelText('Hora de inicio de la actividad personalizada'));
+    await usuario.type(screen.getByLabelText('Hora de inicio de la actividad personalizada'), '08:30');
+    await usuario.type(screen.getByLabelText('Responsable de la actividad personalizada'), 'Abogado estructurador');
+    await usuario.type(screen.getByLabelText('Observación de la actividad personalizada'), 'En la sede central');
+    await usuario.click(anadir);
+    await usuario.click(screen.getByRole('button', { name: /Guardar el cronograma por actividad/ }));
+
+    await waitFor(() => expect(guardar).toHaveBeenCalled());
+    expect(guardar.mock.calls[0][1][0]).toMatchObject({
+      nombre: 'Visita técnica',
+      fechaFin: '2026-12-03',
+      horaInicio: '08:30',
+      horaFin: '10:00',
+      responsable: 'Abogado estructurador',
+      nota: 'En la sede central',
+    });
   });
 
   it('las propias del predeterminado entran sin fecha y no se guardan si no se les pone', async () => {

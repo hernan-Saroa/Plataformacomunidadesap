@@ -24,7 +24,10 @@ const PERMISSION_DESARROLLO_OTIC_VIEW = 'dashboard.desarrollo_otic.view';
 const PERMISSION_DESARROLLO_OTIC_EDIT = 'dashboard.desarrollo_otic.edit';
 
 // ═══════ TYPES ═══════
-interface DashboardExecutivoProps { onNavigateToModule?: (moduleId: string) => void; }
+interface DashboardExecutivoProps {
+  onNavigateToModule?: (moduleId: string) => void;
+  canReadRund?: boolean;
+}
 type ViewTab = 'estrategico' | 'operacional' | 'panel_seguimiento' | 'desarrollo_otic';
 
 // ═══════ CONSTANTS ═══════
@@ -379,7 +382,7 @@ function DashboardHtmlViewer({ templateName, title, description, canEdit = false
 // ═══════════════════════════════════════════════════════════════
 // MAIN COMPONENT
 // ═══════════════════════════════════════════════════════════════
-export function DashboardExecutivo({ onNavigateToModule }: DashboardExecutivoProps) {
+export function DashboardExecutivo({ onNavigateToModule, canReadRund = false }: DashboardExecutivoProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string|null>(null);
   const [stats, setStats] = useState<any>(null);
@@ -628,7 +631,7 @@ export function DashboardExecutivo({ onNavigateToModule }: DashboardExecutivoPro
               { l:'Carpetas', v: r.totalCarpetas, i: FolderOpen, cs: CARD_STYLES[5], s:'carpeta-digital' },
               { l:'PTAs', v: r.totalPTAs, i: ClipboardList, cs: CARD_STYLES[6], s:'pta' },
               { l:'Audit Logs', v: r.totalAuditLogs, i: Activity, cs: CARD_STYLES[7], s:'audit' },
-            ].map((k,idx) => (
+            ].filter(k => canReadRund || k.s !== 'banco-docentes-pta').map((k,idx) => (
               <motion.div key={k.l} initial={{ opacity:0, y:12 }} animate={{ opacity:1, y:0 }} transition={{ delay: idx*0.04 }}
                 onClick={() => nav(k.s)}
                 className="rounded-xl p-3 cursor-pointer group hover:scale-[1.03] transition-all relative overflow-hidden"
@@ -661,7 +664,7 @@ export function DashboardExecutivo({ onNavigateToModule }: DashboardExecutivoPro
                   </div>
                   <span className={`mt-2 px-3 py-1 rounded-full text-[10px] font-bold ${sl(hs.estado).b} ${sl(hs.estado).t}`}>{sl(hs.estado).l}</span>
                   <div className="mt-4 w-full grid grid-cols-2 gap-2">
-                    {Object.entries(stats.saludModulos || {}).map(([k, m]: [string, any]) => {
+                    {Object.entries(stats.saludModulos || {}).filter(([key]) => canReadRund || key !== 'docentes').map(([k, m]: [string, any]) => {
                       const nameMap: Record<string,string> = {
                         personas:'Personas',
                         docentes:'RUND Docentes',
@@ -831,7 +834,7 @@ export function DashboardExecutivo({ onNavigateToModule }: DashboardExecutivoPro
         <div className="space-y-4">
           <p className="text-[10px] text-gray-500">Vista detallada por módulo con analítica profunda. Click en cualquier tarjeta para navegar.</p>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {modules.map(mod => <ModuleCard key={mod.key} mod={mod} onClick={() => nav(mod.sid)} />)}
+            {modules.filter(mod => canReadRund || mod.sid !== 'banco-docentes-pta').map(mod => <ModuleCard key={mod.key} mod={mod} onClick={() => nav(mod.sid)} />)}
           </div>
         </div>
       )}

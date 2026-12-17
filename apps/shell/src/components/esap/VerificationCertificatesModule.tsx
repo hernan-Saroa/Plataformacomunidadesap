@@ -53,6 +53,14 @@ import { Card } from '../ui/card';
 import { Badge } from '../ui/badge';
 import { Avatar, AvatarFallback } from '../ui/avatar';
 import { PaginationPremium } from '../shared/PaginationPremium';
+import {
+  DEFAULT_AUTHENTICITY_CLAUSE,
+  GraduationCertificateAuthenticityClause,
+  GraduationCertificateClauseEditor,
+  ISSUE_DATE_TOKEN,
+  VERIFICATION_LINK_TOKEN,
+  formatGraduationCertificateIssueDate,
+} from '../shared/GraduationCertificateAuthenticityClause';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from '../ui/dialog';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
@@ -142,6 +150,7 @@ interface CertificateRequest {
   firstRequestedAt: string; // Primera vez que se solicitó
   lastRequestedAt: string; // Última solicitud
   generatedAt: string; // Fecha de generación del certificado
+  issueDate?: string;
   generatedBy: string;
   requestCount: number; // Número de solicitudes asociadas al certificado
   qrScanCount: number; // Número de veces que se ha escaneado el QR
@@ -182,6 +191,7 @@ const DEFAULT_CERTIFICATE_TEMPLATE_TEXTS: GraduationCertificateTemplateTexts = {
   documentLabel: 'Número de documento de identificación:',
   issuePlaceDateLabel: 'Lugar y fecha de expedición del título:',
   registryLabel: 'Registro - Folio - Libro:',
+  authenticityClause: DEFAULT_AUTHENTICITY_CLAUSE,
   closingText: 'Cordialmente,',
   signerTitle: 'Dirección Técnica de Registro y Control',
   validationMessage:
@@ -205,10 +215,15 @@ const TEMPLATE_TEXT_FIELDS: Array<{
   { key: 'documentLabel', label: 'Etiqueta del documento' },
   { key: 'issuePlaceDateLabel', label: 'Etiqueta del lugar y la fecha' },
   { key: 'registryLabel', label: 'Etiqueta de registro, folio y libro' },
+  { key: 'authenticityClause', label: 'Cláusula de autenticidad y validación' },
   { key: 'closingText', label: 'Texto de cierre' },
-  { key: 'validationMessage', label: 'Mensaje de validación', rows: 2 },
   { key: 'footerAddress', label: 'Dirección del pie de página', rows: 4 },
 ];
+
+const getEditableTemplateTexts = (config?: GraduationCertificateTemplateConfig | null) => ({
+  ...DEFAULT_CERTIFICATE_TEMPLATE_TEXTS,
+  ...config?.texts,
+});
 
 const DEFAULT_TEMPLATE_SIGNATURE_FORM = {
   enabled: false,
@@ -584,6 +599,7 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
             firstRequestedAt,
             lastRequestedAt,
             generatedAt: normalizeDate(certificate.issueDate),
+            issueDate: certificate.issueDate,
             acceptedAt: normalizeDate(acceptedAtRaw),
             generatedBy: certificate.signerName || 'Verificación de títulos',
             requestCount: 1,
@@ -1124,7 +1140,7 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
     try {
       const config = await graduadosService.plantilla.obtenerConfiguracion();
       setTemplateConfig(config);
-      setTemplateForm(config?.texts || DEFAULT_CERTIFICATE_TEMPLATE_TEXTS);
+      setTemplateForm(getEditableTemplateTexts(config));
       setTemplateSignatureForm(getSignatureFormFromConfig(config));
       setNewHeaderLogoFile(null);
       setNewFooterLogoFile(null);
@@ -1154,6 +1170,8 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
   };
 
   const handleSaveTemplateConfig = async () => {
+    if (!templateConfig || isLoadingTemplateConfig || isSavingTemplateConfig) return;
+
     const invalidField = TEMPLATE_TEXT_FIELDS.find(({ key }) => {
       const value = String(templateForm[key] || '').trim();
       return !value;
@@ -1161,6 +1179,10 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
 
     if (invalidField) {
       toast.error(`El campo "${invalidField.label}" es obligatorio`);
+      return;
+    }
+    if (![ISSUE_DATE_TOKEN, VERIFICATION_LINK_TOKEN].every(token => templateForm.authenticityClause.includes(token))) {
+      toast.error('Inserta la fecha de expedición y el enlace de verificación en la cláusula.');
       return;
     }
 
@@ -1211,8 +1233,11 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
         footerLogoFilename: newFooterLogoFile ? newFooterLogoFile.filename : undefined,
         updatedBy: resolveTemplateActor(),
       });
+      if (response.texts?.authenticityClause !== nextTemplateForm.authenticityClause) {
+        throw new Error('El servicio no confirmó el guardado de la cláusula.');
+      }
       setTemplateConfig(response);
-      setTemplateForm(response.texts);
+      setTemplateForm(getEditableTemplateTexts(response));
       setTemplateSignatureForm(getSignatureFormFromConfig(response));
       setNewHeaderLogoFile(null);
       setNewFooterLogoFile(null);
@@ -1231,13 +1256,15 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
   };
 
   const handleResetTemplateConfig = async () => {
+    if (!templateConfig || isLoadingTemplateConfig || isSavingTemplateConfig) return;
+
     setIsSavingTemplateConfig(true);
     try {
       const response = await graduadosService.plantilla.restablecerTextos(
         resolveTemplateActor(),
       );
       setTemplateConfig(response);
-      setTemplateForm(response.texts);
+      setTemplateForm(getEditableTemplateTexts(response));
       setTemplateSignatureForm(getSignatureFormFromConfig(response));
       setNewHeaderLogoFile(null);
       setNewFooterLogoFile(null);
@@ -1932,6 +1959,7 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
           day: 'numeric',
         }).toUpperCase()}`,
         registry: latestCertificate.actaNumber || '3213-79-28',
+        issueDate: latestCertificate.issueDate || latestCertificate.generatedAt,
         validationCode: latestCertificate.qrCode,
         validationUrl: getPublicValidationUrl(latestCertificate.qrCode),
       };
@@ -1944,12 +1972,13 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
       issuePlaceDate:
         'Bolívar - Córdoba - Sucre - San Andrés 26 DE FEBRERO DE 2026',
       registry: '3213-79-28',
+      issueDate: new Date().toISOString(),
       validationCode: 'QR-GR-2026-0005-ao3uf5yrxp',
       validationUrl: getPublicValidationUrl('QR-GR-2026-0005-ao3uf5yrxp'),
     };
   }, [certificates]);
   const hasTemplateChanges = useMemo(() => {
-    const baseTexts = templateConfig?.texts || DEFAULT_CERTIFICATE_TEMPLATE_TEXTS;
+    const baseTexts = getEditableTemplateTexts(templateConfig);
     const baseSignature = getSignatureFormFromConfig(templateConfig);
     const signatureChanged =
       baseSignature.enabled !== templateSignatureForm.enabled ||
@@ -3358,6 +3387,17 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                     <Loader2 className="h-4 w-4 animate-spin text-[#003DA5]" />
                     Cargando configuración de la plantilla...
                   </div>
+                ) : !templateConfig ? (
+                  <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700">
+                    <p role="alert">La plantilla del certificado no está disponible.</p>
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenTemplateEditor()}
+                      className="mt-3 rounded-lg border border-[#BFD6FF] px-3 py-2 font-semibold text-[#003DA5]"
+                    >
+                      Reintentar carga
+                    </button>
+                  </div>
                 ) : (
                   <section className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
                     <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3">
@@ -3376,33 +3416,43 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                           key={field.key}
                           className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm transition-colors focus-within:border-[#8BB8F6] focus-within:bg-[#FBFDFF]"
                         >
-                          <Label
-                            htmlFor={`template-${field.key}`}
-                            className="text-[13px] font-semibold text-slate-800"
-                          >
-                            {field.label}
-                          </Label>
-                          {field.rows ? (
-                            <Textarea
-                              id={`template-${field.key}`}
-                              rows={field.rows}
-                              value={templateForm[field.key]}
-                              onChange={(e) =>
-                                handleTemplateTextChange(field.key, e.target.value)
-                              }
-                              placeholder={field.label}
-                              className="mt-2 min-h-[104px] border-slate-200 bg-slate-50/80 text-slate-900 shadow-inner shadow-slate-200/50 focus-visible:ring-[#003DA5]/20"
+                          {field.key === 'authenticityClause' ? (
+                            <GraduationCertificateClauseEditor
+                              id="template-authenticityClause"
+                              value={templateForm.authenticityClause}
+                              onChange={value => handleTemplateTextChange('authenticityClause', value)}
                             />
                           ) : (
-                            <Input
-                              id={`template-${field.key}`}
-                              value={templateForm[field.key]}
-                              onChange={(e) =>
-                                handleTemplateTextChange(field.key, e.target.value)
-                              }
-                              placeholder={field.label}
-                              className="mt-2 border-slate-200 bg-slate-50/80 text-slate-900 shadow-inner shadow-slate-200/50 focus-visible:border-[#003DA5] focus-visible:ring-[#003DA5]/20"
-                            />
+                            <>
+                              <Label
+                                htmlFor={`template-${field.key}`}
+                                className="text-[13px] font-semibold text-slate-800"
+                              >
+                                {field.label}
+                              </Label>
+                              {field.rows ? (
+                                <Textarea
+                                  id={`template-${field.key}`}
+                                  rows={field.rows}
+                                  value={templateForm[field.key]}
+                                  onChange={(e) =>
+                                    handleTemplateTextChange(field.key, e.target.value)
+                                  }
+                                  placeholder={field.label}
+                                  className="mt-2 min-h-[104px] border-slate-200 bg-slate-50/80 text-slate-900 shadow-inner shadow-slate-200/50 focus-visible:ring-[#003DA5]/20"
+                                />
+                              ) : (
+                                <Input
+                                  id={`template-${field.key}`}
+                                  value={templateForm[field.key]}
+                                  onChange={(e) =>
+                                    handleTemplateTextChange(field.key, e.target.value)
+                                  }
+                                  placeholder={field.label}
+                                  className="mt-2 border-slate-200 bg-slate-50/80 text-slate-900 shadow-inner shadow-slate-200/50 focus-visible:border-[#003DA5] focus-visible:ring-[#003DA5]/20"
+                                />
+                              )}
+                            </>
                           )}
                         </div>
                       ))}
@@ -3410,7 +3460,7 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                   </section>
                 )}
 
-                {!isLoadingTemplateConfig && (
+                {!isLoadingTemplateConfig && templateConfig && (
                   <section className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
                     <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-[#F7FAFF] px-4 py-3">
                       <div>
@@ -3465,7 +3515,7 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                   </section>
                 )}
 
-                {!isLoadingTemplateConfig && (
+                {!isLoadingTemplateConfig && templateConfig && (
                   <section className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
                     <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-[#F7FAFF] px-4 py-3">
                       <div>
@@ -3520,7 +3570,7 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                   </section>
                 )}
 
-                {!isLoadingTemplateConfig && (
+                {!isLoadingTemplateConfig && templateConfig && (
                   <section className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
                     <div className="flex items-start gap-3 px-4 py-4">
                       <div className="pt-0.5">
@@ -3658,7 +3708,7 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                 )}
               </div>
 
-              <div className="min-w-0 xl:sticky xl:top-5 xl:self-start">
+              {!isLoadingTemplateConfig && templateConfig && <div className="min-w-0 xl:sticky xl:top-5 xl:self-start">
                 <section className="overflow-hidden rounded-lg border border-[#DDE6F3] bg-white shadow-sm">
                   <div className="flex items-center justify-between gap-3 border-b border-[#DDE6F3] bg-[#F7FAFF] px-4 py-3">
                     <div>
@@ -3713,11 +3763,7 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                           </div>
 
                         <div className="mt-6 text-sm text-slate-900">
-                          {templateForm.cityDatePrefix} {new Date().toLocaleDateString('es-CO', {
-                            year: 'numeric',
-                            month: 'long',
-                            day: 'numeric',
-                          })}
+                          {templateForm.cityDatePrefix} {formatGraduationCertificateIssueDate(previewCertificate.issueDate).heading}
                         </div>
 
                         <div className="mt-10 text-center">
@@ -3756,7 +3802,14 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                           ))}
                         </div>
 
-                        <div className="mt-10 flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+                        <GraduationCertificateAuthenticityClause
+                          text={templateForm.authenticityClause}
+                          issueDate={previewCertificate.issueDate}
+                          verificationUrl={previewCertificate.validationUrl}
+                          className="mt-5 text-justify text-[14px] leading-relaxed text-slate-900"
+                        />
+
+                        <div className="mt-5 flex flex-col gap-6 sm:flex-row sm:items-start sm:justify-between">
                           <div className="flex-1">
                             <p className="whitespace-pre-line text-[15px] text-slate-900">
                               {templateForm.closingText}
@@ -3776,7 +3829,7 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                                 </p>
                               </div>
                             ) : (
-                              <p className="mt-8 whitespace-pre-line text-[16px] font-semibold text-slate-900">
+                              <p className="mt-4 whitespace-pre-line pt-14 text-[16px] font-semibold text-slate-900">
                                 {templateForm.signerTitle}
                               </p>
                             )}
@@ -3785,7 +3838,7 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                           <div className="flex w-fit flex-col items-center rounded-lg border border-slate-200 bg-white p-2 shadow-sm">
                             <QRCodeSVG
                               value={previewCertificate.validationUrl}
-                              size={92}
+                              size={108}
                               level="M"
                               includeMargin
                             />
@@ -3793,15 +3846,6 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                               Escanee y verifique el certificado
                             </p>
                           </div>
-                        </div>
-
-                        <div className="mt-8 text-center">
-                          <p className="text-sm font-semibold text-slate-900">
-                            {templateForm.validationMessage}
-                          </p>
-                          <p className="mt-2 break-all text-xs font-medium text-[#003DA5]">
-                            {previewCertificate.validationUrl}
-                          </p>
                         </div>
 
                         <div className="mt-10 border-t border-slate-300 pt-3">
@@ -3832,7 +3876,7 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                     </div>
                   </div>
                 </section>
-              </div>
+              </div>}
             </div>
           </div>
 
@@ -3846,16 +3890,16 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                 }
               />
               <span>
-                {hasTemplateChanges
+                {templateConfig && (hasTemplateChanges
                   ? 'Hay cambios pendientes por guardar.'
-                  : 'No hay cambios pendientes.'}
+                  : 'No hay cambios pendientes.')}
               </span>
             </div>
             <div className="flex flex-wrap justify-end gap-2">
               <button
                 onClick={() => void handleResetTemplateConfig()}
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:border-[#003DA5] hover:text-[#003DA5] disabled:cursor-not-allowed disabled:opacity-60"
-                disabled={isSavingTemplateConfig || isLoadingTemplateConfig}
+                disabled={isSavingTemplateConfig || isLoadingTemplateConfig || !templateConfig}
               >
                 <RotateCcw className="w-4 h-4" />
                 Restablecer formato original
@@ -3871,7 +3915,7 @@ export function VerificationCertificatesModule({ onPendingCountChange }: Verific
                 onClick={() => void handleSaveTemplateConfig()}
                 className="flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold shadow-sm transition-transform hover:-translate-y-0.5 disabled:translate-y-0 disabled:cursor-not-allowed disabled:opacity-60"
                 style={{ background: '#003DA5', color: '#FFFFFF' }}
-                disabled={isSavingTemplateConfig || isLoadingTemplateConfig || !hasTemplateChanges}
+                disabled={isSavingTemplateConfig || isLoadingTemplateConfig || !templateConfig || !hasTemplateChanges}
               >
                 {isSavingTemplateConfig ? (
                   <Loader2 className="w-4 h-4 animate-spin" />

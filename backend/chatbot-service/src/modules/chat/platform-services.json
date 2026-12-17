@@ -11,6 +11,7 @@
     "path": "/solicitar-certificado-laboral",
     "landingView": "solicitar-certificados-laborales",
     "component": "SolicitarCertificadoLaboral",
-    "fields": ["tipo-documento", "numero-documento", "codigo-validacion"]
+    "relatedCode": "GH-FO-002",
+    "fields": ["tipo-documento", "numero-documento", "codigo-validacion", "sin-salario", "incluir-funciones-paso1"]
   }
 }

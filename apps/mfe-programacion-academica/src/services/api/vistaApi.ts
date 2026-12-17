@@ -115,12 +115,30 @@ export interface FranjaCalendario {
   estado: string | null;
 }
 
+/** Grupo virtual o a distancia asignado que aún no tiene horario: consume el tope, pero no tiene sesiones. */
+export interface GrupoPorDefinir {
+  idGrupo: string;
+  numeroGrupo: number | null;
+  tipoOferta: string | null;
+  modalidad: string;
+  cicloInicio: string | null;
+  cicloFin: string | null;
+  codigoAsignatura: string;
+  asignatura: string;
+  programa: string | null;
+  nivel: 'pregrado' | 'posgrado' | null;
+  horas: number | null;
+}
+
 export interface CalendarioDocente {
   docente: { idDocente: string; documento: string | null; nombre: string | null; vinculacion: Vinculacion | null };
   periodo: PeriodoVista;
-  horas: { total: number | null; tope: number | null };
+  /** total: asignadas, lo que consume el tope = programadas (en el calendario) + porDefinir (sin horario). */
+  horas: { total: number | null; tope: number | null; programadas?: number | null; porDefinir?: number | null };
   /** Horas del docente en cada grupo visible (cálculo único). */
   horasPorGrupo: Record<string, number | null>;
+  /** EFDS-2517. Ausente si el servidor es anterior. */
+  gruposPorDefinir?: GrupoPorDefinir[];
   franjas: FranjaCalendario[];
 }
 
@@ -131,6 +149,7 @@ export interface DocenteBuscado {
   vinculacion: Vinculacion | null;
   horas: number | null;
   franjas: number;
+  gruposPorDefinir?: number;
 }
 
 const qs = (o: Record<string, string | undefined | boolean>) =>

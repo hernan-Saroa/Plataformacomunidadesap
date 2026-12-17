@@ -58,7 +58,8 @@ describeConArchivo('Carga masiva RUND embebida en PTA — archivo de referencia 
   it('normaliza las 263 filas con los campos obligatorios completos', () => {
     const faltantes: string[] = [];
     for (const row of capturedRows) {
-      const p = normalizeBancoDocentePayload({ ...row, PERIODO_CARGA: capturedOptions.periodoCarga });
+      const p = normalizeBancoDocentePayload({ ...row, PERIODO_CARGA: capturedOptions.periodoCarga }, true);
+      expect(p.claseDocente).toBe('PLANTA');
       for (const key of ['documentNumber', 'documentType', 'fullName', 'genero', 'fechaNacimiento', 'correoInstitucional', 'tipoVinculacion',
         'territorialNombre', 'dedicacion', 'escalafon', 'fechaInicioVinculacion', 'actoAdministrativoVinculacion', 'nivelFormacion',
         'pregrado', 'nucleoTematico', 'perfilAcademico', 'periodoCarga']) {

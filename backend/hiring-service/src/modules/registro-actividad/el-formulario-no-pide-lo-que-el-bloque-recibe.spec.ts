@@ -49,7 +49,7 @@ describe('RegistroActividadService · quién recibe el soporte de la actividad',
     ).estado('proc-1', '5.10');
   };
 
-  const requisito = { codigo: 'BS-FO-101', nombre: 'Análisis del sector', obligatorio: true };
+  const requisito = { codigo: 'BS-FO-101', nombre: 'Análisis del sector', obligatorio: true, motivo: 'SIN_CARGAR' };
 
   it('sin documentos requeridos el soporte lo sigue pidiendo el formulario', async () => {
     const estado = await consultar([], []);

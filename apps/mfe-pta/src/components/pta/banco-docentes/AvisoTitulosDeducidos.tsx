@@ -57,7 +57,7 @@ export function AvisoTitulosDeducidos({ reconocidos, deducidos, sinClasificar, f
       )}
       {conError > 0 && (
         <p className="text-amber-700">
-          {plural(conError, 'fila con errores no se analizó', 'filas con errores no se analizaron')}: corrige el reporte de errores y vuelve a cargar para que se reconozcan sus títulos.
+          {plural(conError, 'fila con errores no se analizó', 'filas con errores no se analizaron')}. El detalle está en el reporte de errores.
         </p>
       )}
     </div>

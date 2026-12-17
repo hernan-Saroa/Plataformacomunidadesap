@@ -16,7 +16,7 @@ import { join } from 'path';
 import { unlink } from 'fs/promises';
 
 import { ComiteContratacionService } from './comite-contratacion.service';
-import { RegistrarSesionComiteDto } from './dto/comite-contratacion.dto';
+import { AtenderAjustesComiteDto, RegistrarSesionComiteDto } from './dto/comite-contratacion.dto';
 import { getHiringAccess } from '../../auth/hiring-access';
 import { Puede } from '../../auth/puede.guard';
 import { MIME_DOCUMENTOS, opcionesDeCarga, sha256Archivo, STORAGE_PATH } from '../archivos';
@@ -140,6 +140,20 @@ export class ComiteContratacionController {
       await unlink(ruta).catch(() => undefined);
       throw error;
     }
+  }
+
+  @Post('ajustes-atendidos')
+  @ApiOperation({
+    summary: 'Dar por atendidos los ajustes a los que el Comité sujetó su recomendación',
+    description:
+      'Solo cuando la última sesión de la 3.7 recomendó contratar sujeto a ajustes. Mientras estén pendientes, los documentos de la 3.1 se pueden sustituir sin devolver el proceso; al darlos por atendidos se vuelven a cerrar.',
+  })
+  atenderAjustes(
+    @Param('id', ParseUUIDPipe) procesoId: string,
+    @Body() dto: AtenderAjustesComiteDto,
+    @Req() req: any,
+  ) {
+    return this.service.atenderAjustes(procesoId, dto.nota, getHiringAccess(req));
   }
 
   @Post('no-va')

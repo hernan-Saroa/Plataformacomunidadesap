@@ -8,6 +8,7 @@ import { onPhotoChanged } from '../../../../../shared/profile-photos';
 vi.mock('../../../../../shell/src/services/api',()=>({ apiClient: { get: vi.fn(),post: vi.fn(),upload: vi.fn() } }));
 vi.mock('../../../../../shared/profile-photos',()=>({
   PHOTO_API: '/pta/api/v1/pta/fotos-perfil',PHOTO_ACCEPT: 'image/png,image/jpeg',PHOTO_HELP: 'PNG o JPEG. Máximo 2 MB. 200 a 4096 px.',
+  profilePhotoHelp: () => 'PNG o JPEG. Máximo 25 MB. 200 a 4096 px.',
   PublishedAvatar: ({ personaId }: any)=><span data-testid="published">Foto aprobada {personaId}</span>,
   onPhotoChanged: vi.fn(()=>()=>{}),photoChanged: vi.fn(),validatePhotoFile: vi.fn(async()=>{}),
 }));

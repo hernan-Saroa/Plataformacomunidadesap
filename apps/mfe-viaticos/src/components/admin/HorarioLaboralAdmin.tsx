@@ -49,7 +49,7 @@ export default function HorarioLaboralAdmin() {
   const [formHoraFin, setFormHoraFin] = useState('16:30');
   const [formDiasLaborales, setFormDiasLaborales] = useState<number[]>([1, 2, 3, 4, 5]);
   const [formDiasAnticipacion, setFormDiasAnticipacion] = useState(14);
-  const [formDiasUmbralAvance, setFormDiasUmbralAvance] = useState(5);
+  const [formDiasUmbralAvance, setFormDiasUmbralAvance] = useState(2);
   const [formActivo, setFormActivo] = useState(false);
   const [formDescripcion, setFormDescripcion] = useState('');
 
@@ -82,7 +82,7 @@ export default function HorarioLaboralAdmin() {
     setFormHoraFin('16:30');
     setFormDiasLaborales([1, 2, 3, 4, 5]);
     setFormDiasAnticipacion(14);
-    setFormDiasUmbralAvance(5);
+    setFormDiasUmbralAvance(2);
     setFormActivo(jornadas.length === 0);
     setFormDescripcion('');
     setError(null);
@@ -98,7 +98,7 @@ export default function HorarioLaboralAdmin() {
     setFormHoraFin(j.horaFin || '16:30');
     setFormDiasLaborales(Array.isArray(j.diasLaborales) ? j.diasLaborales : [1, 2, 3, 4, 5]);
     setFormDiasAnticipacion(j.diasAnticipacionMinima || 14);
-    setFormDiasUmbralAvance(j.diasUmbralAvance || 5);
+    setFormDiasUmbralAvance(j.diasUmbralAvance || 2);
     setFormActivo(j.activo);
     setFormDescripcion(j.descripcion || '');
     setError(null);

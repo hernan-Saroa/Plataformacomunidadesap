@@ -12,6 +12,7 @@ import {
   UseGuards,
   ParseUUIDPipe,
   Header,
+  BadRequestException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiParam, ApiQuery, ApiBearerAuth } from '@nestjs/swagger';
 import { ChatService } from './chat.service';
@@ -20,6 +21,9 @@ import { CreateMensajeDto } from './dto/create-mensaje.dto';
 import { ChatbotAuthGuard } from '../../auth/chatbot-auth.guard';
 import type { ChatbotRequest } from '../../auth/chatbot-auth.guard';
 import { ChatbotEnabledGuard } from '../../auth/chatbot-enabled.guard';
+import { PublicChatService } from './public-chat.service';
+import { ConsultaPublicaDto } from './public-chat.controller';
+import { TRACE_CONSENT_VERSION } from './trace-evidence';
 
 @ApiTags('ChatBot')
 @ApiBearerAuth()
@@ -27,7 +31,17 @@ import { ChatbotEnabledGuard } from '../../auth/chatbot-enabled.guard';
 // El gateway elimina /:service/api/v1; conservar también la ruta directa anterior.
 @Controller(['chat', 'api/v1/chat'])
 export class ChatController {
-  constructor(private readonly chatService: ChatService) {}
+  constructor(private readonly chatService: ChatService, private readonly temporaryChat: PublicChatService) {}
+
+  @Post('consultas-temporales')
+  @Header('Cache-Control', 'private, no-store')
+  @HttpCode(HttpStatus.OK)
+  consultarTemporal(@Body() dto: ConsultaPublicaDto, @Req() req: ChatbotRequest) {
+    if (dto.consentimientoAuditoria !== TRACE_CONSENT_VERSION) {
+      throw new BadRequestException('Se requiere autorización para asociar la consulta a tu cuenta.');
+    }
+    return this.temporaryChat.consultar(dto.contenido, dto.historial, dto.consentimientoAuditoria, req.chatbotAuth.userId);
+  }
 
   @Get('acceso')
   @Header('Cache-Control', 'private, no-store')

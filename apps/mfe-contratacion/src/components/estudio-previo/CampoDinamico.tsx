@@ -2,7 +2,7 @@ import React from 'react';
 import { CampoFormulario } from '../../types';
 import { SelectorPersona } from './SelectorPersona';
 import { SelectorDependencia } from './SelectorDependencia';
-import { CAMPOS_PLAZO_EN_DIAS, plazoEnMeses } from '../shared/fechas';
+import { CAMPOS_PLAZO_EN_DIAS, fechaLarga, hoyEnBogota, plazoEnMeses, ultimoDiaDeEjecucion } from '../shared/fechas';
 
 /**
  * Campos que nombran a un funcionario. Va por codigo y no por tipo porque
@@ -256,6 +256,16 @@ export function CampoDinamico({ campo, valor, error, disabled, onChange }: Props
       {CAMPOS_PLAZO_EN_DIAS.includes(campo.codigo) && plazoEnMeses(valor) && (
         <span className="text-[10.5px] text-slate-500 leading-snug">
           {Number(valor).toLocaleString('es-CO')} días: {plazoEnMeses(valor)}
+        </span>
+      )}
+
+      {/* La fecha estimada de fin (MEJ-016): la real se fija en el acta de inicio. */}
+      {CAMPOS_PLAZO_EN_DIAS.includes(campo.codigo) && Number(valor) > 0 && (
+        <span className="text-[10.5px] text-slate-500 leading-snug">
+          Fecha estimada de finalización: {fechaLarga(
+            ultimoDiaDeEjecucion(hoyEnBogota(), { dias: Number(valor), unidad: null, cantidad: null, fechaFin: null })!,
+          )}{' '}
+          si la ejecución iniciara hoy. La fecha real se fija en el acta de inicio.
         </span>
       )}
 

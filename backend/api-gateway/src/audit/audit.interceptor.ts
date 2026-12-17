@@ -30,9 +30,10 @@ export class AuditInterceptor implements NestInterceptor {
     const method = request.method;
     const rawUrl = request.originalUrl || request.url;
     const rund = isRundAuditUrl(rawUrl);
-    const transientChat = method === 'POST' && /^\/(?:services\/)?chatbot\/api\/v1\/public\/consultas\/?(?:\?|$)/i.test(rawUrl);
-    const redactContent = rund || transientChat;
-    const url = transientChat ? rawUrl.split('?')[0] : redactRundAuditUrl(rawUrl);
+    const confidentialChat = (method === 'POST' && /^\/(?:services\/)?chatbot\/api\/v1\/(?:public\/(?:consultas|valoraciones)|chat\/(?:consultas-temporales|conversaciones\/[^/?]+\/mensajes))\/?(?:\?|$)/i.test(rawUrl))
+      || (method === 'PUT' && /^\/(?:services\/)?chatbot\/api\/v1\/chat\/trazabilidad\/[^/?]+\/revision\/?(?:\?|$)/i.test(rawUrl));
+    const redactContent = rund || confidentialChat;
+    const url = confidentialChat ? rawUrl.split('?')[0] : redactRundAuditUrl(rawUrl);
     const path = redactRundAuditUrl(request.path);
     const queryParams = redactContent ? {} : request.query;
 

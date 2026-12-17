@@ -8,16 +8,20 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   Req,
+  Res,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { diskStorage } from 'multer';
-import { extname, join } from 'path';
+import { extname, join, resolve, sep } from 'path';
 import { createHash, randomBytes } from 'crypto';
-import { createReadStream } from 'fs';
+import { createReadStream, existsSync } from 'fs';
+import type { Response } from 'express';
+import archiver = require('archiver');
 
 import { EstudioPrevioService } from './estudio-previo.service';
 import {
@@ -32,6 +36,7 @@ import { Puede } from '../../auth/puede.guard';
 import { MAX_BYTES_ADJUNTO, NOMBRE_EN_UTF8, MIME_DOCUMENTOS, opcionesDeCarga } from '../archivos';
 import { RegistrarCdpExistenteDto } from '../cdp/dto/cdp.dto';
 import { RetirarCdpDto } from './dto/estudio-previo.dto';
+import { disposicionConNombre } from './files.controller';
 
 
 const STORAGE_PATH = process.env.HIRING_STORAGE_PATH || './uploads';
@@ -91,7 +96,7 @@ export class EstudioPrevioController {
   }
 
   @Put(':id/estudio-previo')
-  @Puede('editar', '3.1')
+  @Puede('editar', '3.1', { oQuienCorrige: 'DATOS' })
   @ApiOperation({ summary: 'Guardar borrador (no valida campos obligatorios)' })
   guardar(
     @Param('id', ParseUUIDPipe) id: string,
@@ -138,7 +143,7 @@ export class EstudioPrevioController {
   @ApiOperation({
     summary: 'Cargar el CDP desde el estudio previo',
     description:
-      'Número, valor, rubro, fecha y soporte del CDP que la Dirección Financiera expidió por fuera. Queda expedido; al cerrarse la etapa 3, la 4.2 se da por atendida. Si ya hay uno cargado por el área, lo corrige (el soporte es opcional al corregir).',
+      'Número, valor, rubro, fecha y soporte de un CDP que la Dirección Financiera expidió por fuera. Queda expedido; al cerrarse la etapa 3, la 4.2 se da por atendida. El proceso puede llevar uno o más (152): sin cdpId se agrega otro, con cdpId se corrige ese (el soporte es opcional al corregir).',
   })
   async registrarCdp(
     @Param('id', ParseUUIDPipe) id: string,
@@ -158,7 +163,7 @@ export class EstudioPrevioController {
       'Anula el CDP que cargó el área, o una solicitud hecha desde el estudio previo antes de que el CDP se tramitara por fuera. Queda en la trazabilidad.',
   })
   retirarCdp(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RetirarCdpDto, @Req() req: any) {
-    return this.service.retirarCdp(id, dto?.motivo, getHiringAccess(req));
+    return this.service.retirarCdp(id, dto?.motivo, getHiringAccess(req), dto?.cdpId);
   }
 
   @Post(':id/estudio-previo/aprobar')
@@ -189,7 +194,7 @@ export class EstudioPrevioController {
     @Body() dto: RevisarDto,
     @Req() req: any,
   ) {
-    return this.service.devolver(id, dto.observaciones ?? '', getHiringAccess(req));
+    return this.service.devolver(id, dto.observaciones ?? '', getHiringAccess(req), dto.devolverA ?? null);
   }
 
   @Post(':id/estudio-previo/devolver-desde-la-radicacion')
@@ -226,6 +231,40 @@ export class EstudioPrevioController {
   @ApiOperation({ summary: 'Documentos del expediente electrónico del proceso' })
   expediente(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.expediente(id);
+  }
+
+  /**
+   * Todo el expediente en un .ZIP (168, MEJ-014), una carpeta por categoría.
+   * Se arma en streaming: un expediente grande no se carga entero en memoria.
+   */
+  @Get(':id/expediente/zip')
+  @ApiOperation({ summary: 'Descargar todos los documentos vigentes del expediente en un .ZIP, por categoría' })
+  async expedienteZip(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res() res: Response,
+    @Query('numeral') numeral?: string,
+  ) {
+    const { nombre, entradas } = await this.service.paqueteDelExpediente(id, numeral?.trim() || null);
+    const base = resolve(STORAGE_PATH);
+    const zip = archiver('zip', { zlib: { level: 6 } });
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', disposicionConNombre('attachment', nombre));
+    zip.on('error', (err: Error) => res.destroy(err));
+    zip.pipe(res);
+    const faltan: string[] = [];
+    for (const e of entradas) {
+      const ruta = resolve(join(base, e.enDisco));
+      if (ruta.startsWith(base + sep) && existsSync(ruta)) zip.file(ruta, { name: e.ruta });
+      else faltan.push(e.ruta);
+    }
+    // Lo que el expediente registra y el disco ya no tiene se dice, no se calla.
+    if (faltan.length) {
+      zip.append(
+        `Estos documentos están registrados en el expediente pero su archivo ya no está en el servidor:\r\n\r\n${faltan.join('\r\n')}\r\n`,
+        { name: 'LEEME - archivos no disponibles.txt' },
+      );
+    }
+    await zip.finalize();
   }
 
   @Post(':id/estudio-previo/documentos')

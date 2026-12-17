@@ -345,7 +345,20 @@ export function retirarAsignacion(idGrupo: string): Promise<{ retirado: boolean 
 export interface ConsumoPorOferta {
   idPeriodo: string | null;
   periodo: string | null;
+  /** Oferta dentro del periodo (regular, créditos virtuales, interperiodo). */
+  tipoOferta?: string | null;
   horas: number;
+}
+
+/** Consumo de UN periodo frente al tope: la cifra que valida el servidor (EFDS-1375). */
+export interface ConsumoPorPeriodo {
+  idPeriodo: string | null;
+  periodo: string | null;
+  horas: number;
+  tope: number;
+  disponible: number;
+  excedido: boolean;
+  ofertas: ConsumoPorOferta[];
 }
 
 export interface AcumuladoDocente {
@@ -361,10 +374,13 @@ export interface AcumuladoDocente {
   disponible: number;
   /** Desglose por oferta académica (periodo) — la dimensión de EFDS-1375. */
   porOferta: ConsumoPorOferta[];
+  /** Consumo por periodo frente al tope. Ausente si el servidor es anterior a EFDS-1375. */
+  porPeriodo?: ConsumoPorPeriodo[];
 }
 
-export function getAcumulado(documento: string): Promise<AcumuladoDocente> {
-  return pedirJson<AcumuladoDocente>(`${BASE_ASIGN}/acumulado/${encodeURIComponent(documento)}`, { method: 'GET' });
+export function getAcumulado(documento: string, idGrupo?: string): Promise<AcumuladoDocente> {
+  const contexto = idGrupo ? `?grupo=${encodeURIComponent(idGrupo)}` : '';
+  return pedirJson<AcumuladoDocente>(`${BASE_ASIGN}/acumulado/${encodeURIComponent(documento)}${contexto}`, { method: 'GET' });
 }
 
 export function eliminarSesion(idFranja: string): Promise<{ eliminado: true }> {

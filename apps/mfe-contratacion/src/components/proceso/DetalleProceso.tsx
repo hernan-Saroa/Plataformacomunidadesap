@@ -13,7 +13,7 @@ import {
 
 import { contratacionService } from '../../services/contratacionService';
 import { ActividadProceso, EstadoParticipacion,
-  PuestosDelProceso, EstudioPrevio } from '../../types';
+  PuestosDelProceso, EstudioPrevio, RevisionEstudioPrevio } from '../../types';
 import { AvanceEtapa, LineaDeTiempoEtapas } from './Etapas';
 import { ActividadEtapa } from './ListaActividades';
 import { estadoDeActividad } from './estadoActividad';
@@ -22,6 +22,7 @@ import {
   actividadesDisponibles,
   estaTerminada,
   motivoDelBloqueo,
+  OpcionesDeSecuencia,
   noDetiene,
   PasoDelFlujo,
 } from './secuenciaActividades';
@@ -55,6 +56,8 @@ import { FranjaSituacion } from './FranjaSituacion';
 import { FichaDelProceso } from './FichaDelProceso';
 import { VerEstudioPrevio } from '../revision/VerEstudioPrevio';
 import { BorrarProceso } from './BorrarProceso';
+import { ReabrirActividades } from './ReabrirActividades';
+import { PERMISOS } from '../../auth/permisos';
 import { usePlazos } from '../../hooks/usePlazos';
 
 /**
@@ -90,7 +93,7 @@ const ACTIVIDADES_ETAPA_3 = [
     numeral: '3.5',
     etapa: 3,
     nombre: 'Definir modalidad de contratación',
-    descripcion: 'Según cuantía y umbral vigente (Decreto 1082/2015)',
+    descripcion: 'La trae la línea del PAA (Decreto 1082/2015)',
   },
   {
     numeral: '3.6',
@@ -142,6 +145,7 @@ export const actividadReabierta = (flujo: PasoDelFlujo[]): PasoDelFlujo | null =
 export const actividadEnCurso = (
   catalogo: any[],
   estadoDelEstudio: string,
+  opciones: OpcionesDeSecuencia = {},
 ): string | null => {
   if (catalogo.length === 0) return null;
 
@@ -152,7 +156,7 @@ export const actividadEnCurso = (
     construida: TIENEN_PANEL(act.numeral),
     secuencia: act.secuencia ?? null,
   }));
-  const disponibles = actividadesDisponibles(flujo);
+  const disponibles = actividadesDisponibles(flujo, opciones);
 
   for (const act of catalogo) {
     if (!TIENEN_PANEL(act.numeral)) continue;
@@ -274,7 +278,7 @@ export function DetalleProceso({
    * trabajo. Mientras el alcance no llega responde que no, así que la duda cae
    * del lado de enseñarlo todo.
    */
-  const { puede, cargado: alcanceCargado } = useAlcance();
+  const { puede, tiene, cargado: alcanceCargado } = useAlcance();
   const soloPresupuesto = esSoloPresupuesto(puede);
   /** Qué roles responden por cada punto, para decir a quién le toca. */
   const responsables = useResponsables();
@@ -299,6 +303,12 @@ export function DetalleProceso({
   const recortado = soloPresupuesto && !verTodasLasEtapas;
   /** Actividades de la etapa, con su estado. Vacío mientras carga o si falla. */
   const [catalogo, setCatalogo] = useState<ActividadProceso[]>([]);
+  /**
+   * Si la etapa 10 ya se abrió (151): se abre al radicar la liquidación o el
+   * cierre del contrato. Mientras no se sepa, abierta, como antes.
+   */
+  const [etapa10Abierta, setEtapa10Abierta] = useState<boolean | undefined>(undefined);
+  const secuencia = { etapa10Abierta };
   const [tokenExpediente, setTokenExpediente] = useState(0);
   /** Los plazos que aprietan, releídos cuando algo cambia en el expediente. */
   const plazos = usePlazos(tokenExpediente);
@@ -374,8 +384,8 @@ export function DetalleProceso({
     const flujoActual: PasoDelFlujo[] = (catalogo.length > 0 ? catalogo : ACTIVIDADES_ETAPA_3)
       .filter((act: any) => act.numeral !== NUMERAL_REVISION)
       // Lo que no está en el riel tampoco se ofrece como siguiente paso: la
-      // 5.4 y la 10.3 se registran dentro de la 5.3 y la 10.2, y las adendas y
-      // las modificaciones tienen su botón en la cabecera.
+      // 5.4 y la 10.3 se registran dentro de la 5.3 y la 10.2, y las adendas tienen
+      // su botón en la cabecera y las modificaciones van en su propio módulo.
       .filter(
         (act: any) =>
           ![NUMERAL_PUBLICACION_WEB, NUMERAL_CIERRE_FINANCIERO, NUMERAL_ADENDAS, NUMERAL_MODIFICACIONES].includes(
@@ -444,7 +454,7 @@ export function DetalleProceso({
     const nombreSiguiente =
       catalogo.find((a: any) => a.numeral === siguiente.numeral)?.nombre ?? siguiente.numeral;
 
-    const disponibles = actividadesDisponibles(flujoActual);
+    const disponibles = actividadesDisponibles(flujoActual, secuencia);
     if (disponibles.has(siguiente.numeral)) {
       // Si lo que sigue es un grupo en paralelo, se dice que hay varias: no
       // hay una «siguiente», cualquiera de ellas lo es.
@@ -475,7 +485,7 @@ export function DetalleProceso({
     } else {
       setAvisoPaso({
         tipo: 'bloqueado',
-        motivo: motivoDelBloqueo(siguiente.numeral, flujoActual) ?? 'Debe continuar otra persona del equipo',
+        motivo: motivoDelBloqueo(siguiente.numeral, flujoActual, secuencia) ?? 'Debe continuar otra persona del equipo',
       });
     }
   }, [tokenExpediente, expandida, catalogo, datos]);
@@ -491,6 +501,10 @@ export function DetalleProceso({
     contratacionService
       .puestosDelProceso(procesoId)
       .then((p) => vigente && setPuestos(p))
+      .catch(() => undefined);
+    contratacionService
+      .situacionTramiteLiquidacion(procesoId)
+      .then((s) => vigente && setEtapa10Abierta(s.etapa10Abierta))
       .catch(() => undefined);
     return () => {
       vigente = false;
@@ -536,6 +550,29 @@ export function DetalleProceso({
     };
   }, [procesoId, tokenExpediente]);
 
+  /*
+   * Las observaciones de la última devolución de la 3.1, para la franja: quien
+   * recibe el estudio de vuelta debe leer qué corregir sin abrir el historial.
+   * Solo se piden mientras el área lo tiene (BORRADOR tras la cadena, DEVUELTO
+   * tras la radicación).
+   */
+  const [devolucion, setDevolucion] = useState<RevisionEstudioPrevio | null>(null);
+  const estadoDelEstudio = datos?.estado ?? null;
+  useEffect(() => {
+    if (estadoDelEstudio !== 'BORRADOR' && estadoDelEstudio !== 'DEVUELTO') {
+      setDevolucion(null);
+      return;
+    }
+    let vigente = true;
+    contratacionService
+      .revisiones(procesoId)
+      .then((rs) => vigente && setDevolucion(rs.find((r) => r.decision === 'DEVUELTO') ?? null))
+      .catch(() => vigente && setDevolucion(null));
+    return () => {
+      vigente = false;
+    };
+  }, [procesoId, tokenExpediente, estadoDelEstudio]);
+
   // Se abre sola al entrar, no en cada refresco: una vez el gestor ha elegido,
   // mandar la pantalla de vuelta a la actividad en curso sería quitarle lo que
   // estaba mirando. Va aquí arriba, con el resto de los efectos y antes de las
@@ -543,7 +580,7 @@ export function DetalleProceso({
   // cambia el número de hooks entre renders y React rompe la pantalla.
   useEffect(() => {
     if (abiertaLaPrimera || expandida || !datos) return;
-    const enCurso = actividadEnCurso(catalogo, datos.estado);
+    const enCurso = actividadEnCurso(catalogo, datos.estado, secuencia);
     if (!enCurso) return;
     setAbiertaLaPrimera(true);
     setExpandida(enCurso);
@@ -611,7 +648,7 @@ export function DetalleProceso({
     secuencia: act.secuencia ?? null,
   }));
 
-  const disponibles = actividadesDisponibles(flujo);
+  const disponibles = actividadesDisponibles(flujo, secuencia);
 
   /**
    * Dónde está el proceso y a quién le toca, con la misma secuencia del riel.
@@ -642,6 +679,7 @@ export function DetalleProceso({
     puedo: alcanceCargado ? puede : undefined,
     estadoProceso: datos.proceso.estado,
     detenidoPorPaa: datos.proceso.paaDetenido,
+    etapa10Abierta,
   };
   const situacion = situacionDelProceso(entradaSituacion);
 
@@ -683,7 +721,7 @@ export function DetalleProceso({
             ? 'No aplica a esta modalidad'
             : // Un candado sin explicación se lee como un fallo: decir cuál es
               // la actividad que falta lo convierte en una instrucción.
-              (alcanzada ? undefined : motivoDelBloqueo(act.numeral, flujo) ?? undefined),
+              (alcanzada ? undefined : motivoDelBloqueo(act.numeral, flujo, secuencia) ?? undefined),
           adjuntos,
         };
       }
@@ -702,16 +740,10 @@ export function DetalleProceso({
   const actividades = delCatalogo;
 
   /**
-   * Las modificaciones (9.5) no van en el riel.
-   *
-   * El riel cuenta una secuencia, y una prórroga, una adición o una suspensión
-   * no son un paso de ella: caben en cualquier momento de la ejecución. En el
-   * riel se leían como «lo siguiente después de los pagos», así que se abren
-   * desde su propio botón en la cabecera, igual que el expediente.
+   * Las modificaciones (9.5) no van en el riel ni en la cabecera: se radican y
+   * se consultan solo en su propio módulo, el trámite de Modificaciones (BUG-015
+   * de QA, 04/12). El panel heredado del proceso se retiró.
    */
-  const modificaciones =
-    actividades.find((a) => a.numeral === NUMERAL_MODIFICACIONES && a.estado !== 'no_aplica') ??
-    null;
   // La publicación en la página web (5.4) se registra dentro de la 5.3: es una
   // sola actividad de publicación con dos evidencias (revisión de QA de
   // EFDS-1150). Sigue existiendo para guardar su constancia.
@@ -750,7 +782,7 @@ export function DetalleProceso({
         // algo que no destrabaría nada.
         !TIENEN_PANEL(actividadSeleccionada.numeral)
         ? 'Esta actividad todavía no está construida en la plataforma'
-        : (motivoDelBloqueo(actividadSeleccionada.numeral, flujo) ??
+        : (motivoDelBloqueo(actividadSeleccionada.numeral, flujo, secuencia) ??
           'Esta actividad todavía no está habilitada')
       : null;
 
@@ -852,7 +884,7 @@ export function DetalleProceso({
   const motivoDe = (numeral: string): string | null => {
     const act = actividades.find((a) => a.numeral === numeral);
     if (!act || act.disponible) return null;
-    return motivoDelBloqueo(numeral, flujo) ?? act.detalle ?? 'Esta actividad todavía no está habilitada';
+    return motivoDelBloqueo(numeral, flujo, secuencia) ?? act.detalle ?? 'Esta actividad todavía no está habilitada';
   };
 
   // La cuantía se muestra en la cabecera porque desde EFDS-1147 es dato del
@@ -924,6 +956,20 @@ export function DetalleProceso({
             {/* En la cabecera y no en la 3.1: se consulta desde cualquier
                 actividad sin perder el sitio. */}
             <VerEstudioPrevio estudio={datos} procesoId={procesoId} />
+            {/* La llave de corrección (153): quien la tiene reabre lo ya cerrado. */}
+            {tiene(PERMISOS.actividadReabrir) && (
+              <ReabrirActividades
+                procesoId={procesoId}
+                radicado={datos.proceso.radicado}
+                onCambio={() => {
+                  contratacionService
+                    .obtenerEstudioPrevio(procesoId)
+                    .then(setDatos)
+                    .catch(() => undefined);
+                  setTokenExpediente((t) => t + 1);
+                }}
+              />
+            )}
             {datos.proceso.puedeBorrar && (
               <BorrarProceso
                 procesoId={procesoId}
@@ -939,6 +985,15 @@ export function DetalleProceso({
             onIr={trabajarEn}
             onRevisar={onRevisar}
             plazos={plazos.get(procesoId) ?? []}
+            devolucion={
+              situacion.numeral === '3.1' && situacion.momento === 'redaccion' && devolucion?.observaciones
+                ? {
+                    observaciones: devolucion.observaciones,
+                    por: devolucion.revisadoPor,
+                    fecha: devolucion.createdAt,
+                  }
+                : null
+            }
           />
 
           <div className="mt-4 pt-4 border-t border-gray-100 flex items-center justify-between gap-3 flex-wrap">
@@ -1021,35 +1076,6 @@ export function DetalleProceso({
               >
                 <FilePen className="w-3.5 h-3.5" />
                 Adendas
-              </button>
-            )}
-
-            {/* Desde que la ejecución arrancó, o mirando la etapa 9 o la 10.
-                No se pregunta por `datos.proceso.etapa`: en la base se queda
-                atrás —hay contratos en ejecución con el proceso en la 5— y el
-                botón no salía nunca. Antes de eso no hay nada que modificar.
-                Mirando la etapa 9 sin acta de inicio se abre igual, como
-                cualquier actividad del riel: el panel queda de solo lectura y
-                dice qué falta. */}
-            {modificaciones && (modificaciones.disponible || etapaVista >= 9) && (
-              <button
-                type="button"
-                onClick={() => trabajarEn(NUMERAL_MODIFICACIONES)}
-                aria-pressed={expandida === NUMERAL_MODIFICACIONES}
-                title={
-                  modificaciones.disponible
-                    ? 'Prórroga, adición, cesión, suspensión y demás modificaciones del contrato'
-                    : modificaciones.detalle ?? 'Todavía no se puede modificar el contrato'
-                }
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold
-                  border transition-colors ${
-                    expandida === NUMERAL_MODIFICACIONES
-                      ? 'bg-[#E0EDFF] border-[#003DA5]/30 text-[#003DA5]'
-                      : 'bg-white border-gray-200 text-slate-600 hover:border-[#003DA5]/30 hover:text-[#003DA5]'
-                  }`}
-              >
-                <FilePen className="w-3.5 h-3.5" />
-                Modificaciones
               </button>
             )}
 
@@ -1198,9 +1224,10 @@ export function DetalleProceso({
                 devuelta={fueDevuelta}
                 recargarToken={tokenExpediente}
                 onRevisar={onRevisar}
+                onIrA={trabajarEn}
                 // Solo si la modalidad tiene adendas: es a donde salta la 6.1
                 // para extender el cierre (EFDS-1155).
-                onIrA={adendas ? trabajarEn : undefined}
+                hayAdendas={!!adendas}
               />
             </div>
 

@@ -1,4 +1,7 @@
-const MOJIBAKE_PATTERN = /(?:Ãƒ.|Ã‚.|Ã¢.|Ã°Å¸|ï¿½|�)/;
+const WINDOWS_1252 = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ';
+const continuation = `[\\u0080-\\u00bf${WINDOWS_1252}]`;
+const MOJIBAKE_SEQUENCE = new RegExp(`[ÂÃ]${continuation}|[âï]${continuation}{2}|ð${continuation}{3}`, 'g');
+const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 const BROKEN_SPANISH_REPAIRS: Array<[RegExp, string]> = [
   [/\bMaestr[�?]a\b/gi, 'Maestría'],
@@ -23,25 +26,16 @@ const BROKEN_SPANISH_REPAIRS: Array<[RegExp, string]> = [
   [/\bG[eé]nero\b/gi, 'Género'],
 ];
 
-const SIMPLE_MOJIBAKE_REPAIRS: Array<[RegExp, string]> = [
-  [/ÃƒÂ±/g, '\u00f1'],
-  [/Ã±/g, '\u00f1'],
-  [/ÃƒÂ¡/g, '\u00e1'],
-  [/Ã¡/g, '\u00e1'],
-  [/ÃƒÂ©/g, '\u00e9'],
-  [/Ã©/g, '\u00e9'],
-  [/ÃƒÂ­/g, '\u00ed'],
-  [/Ã­/g, '\u00ed'],
-  [/ÃƒÂ³/g, '\u00f3'],
-  [/Ã³/g, '\u00f3'],
-  [/ÃƒÂº/g, '\u00fa'],
-  [/Ãº/g, '\u00fa'],
-  [/ÃƒÂ‘/g, '\u00d1'],
-  [/Ã‘/g, '\u00d1'],
-];
-
-function looksLikeMojibake(value: string): boolean {
-  return MOJIBAKE_PATTERN.test(value);
+function decodeMojibake(sequence: string): string {
+  const bytes = Uint8Array.from(sequence, char => {
+    const byte = char.charCodeAt(0);
+    return byte <= 0xff ? byte : 0x80 + WINDOWS_1252.indexOf(char);
+  });
+  try {
+    return utf8.decode(bytes);
+  } catch {
+    return sequence;
+  }
 }
 
 function preserveCase(template: string, source: string): string {
@@ -53,9 +47,6 @@ function preserveCase(template: string, source: string): string {
 
 function repairKnownBrokenSpanish(value: string): string {
   let result = value;
-  for (const [pattern, replacement] of SIMPLE_MOJIBAKE_REPAIRS) {
-    result = result.replace(pattern, replacement);
-  }
   for (const [pattern, replacement] of BROKEN_SPANISH_REPAIRS) {
     result = result.replace(pattern, (match) => preserveCase(replacement, match));
   }
@@ -64,10 +55,10 @@ function repairKnownBrokenSpanish(value: string): string {
 
 export function sanitizeText(value: string): string {
   let result = value;
+  // Repara solo secuencias mal interpretadas. El resto puede contener Unicode válido.
   for (let attempt = 0; attempt < 2; attempt++) {
-    if (!looksLikeMojibake(result)) break;
-    const repaired = Buffer.from(result, 'latin1').toString('utf8');
-    if (!repaired || repaired === result) break;
+    const repaired = result.replace(MOJIBAKE_SEQUENCE, decodeMojibake);
+    if (repaired === result) break;
     result = repaired;
   }
   return repairKnownBrokenSpanish(result);

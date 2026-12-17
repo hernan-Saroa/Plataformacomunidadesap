@@ -14,13 +14,17 @@ import {
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
+import { SelectorMultiple } from './SelectorMultiple';
+import { CategoriasDeDocumentos, carpetaDe } from './CategoriasDeDocumentos';
 import {
   ActividadCatalogo,
+  CategoriaDocumento,
   DatosDocumentoRequerido,
   DocumentoRequeridoConfig,
   Modalidad,
   PlantillaFormato,
 } from '../../types';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   numeral: string;
@@ -45,6 +49,12 @@ interface Borrador {
   informativo: boolean;
   modalidades: string[];
   tipologias: string[];
+  /** Carpeta del .ZIP (168); vacío, sin categoría. */
+  categoriaId: string;
+  /** Vigencia (169): días desde la expedición y cómo se cuentan. */
+  controlaVigencia: boolean;
+  vigenciaDias: string;
+  vigenciaTipoDias: 'HABILES' | 'CALENDARIO';
 }
 
 const VACIO: Borrador = {
@@ -55,6 +65,10 @@ const VACIO: Borrador = {
   informativo: false,
   modalidades: [],
   tipologias: [],
+  categoriaId: '',
+  controlaVigencia: false,
+  vigenciaDias: '',
+  vigenciaTipoDias: 'CALENDARIO',
 };
 
 /**
@@ -70,11 +84,53 @@ const VACIO: Borrador = {
  * aquí se elige cuál acompaña a cada documento, y se puede subir uno nuevo sin
  * salir cuando todavía no está.
  */
+export type CondicionDocumento = 'TODOS' | 'OBLIGATORIO' | 'OPCIONAL' | 'CONSULTA';
+
+export interface FiltrosDocumentos {
+  texto: string;
+  modalidad: string;
+  tipologia: string;
+  condicion: CondicionDocumento;
+}
+
+const SIN_FILTROS: FiltrosDocumentos = { texto: '', modalidad: '', tipologia: '', condicion: 'TODOS' };
+
+const hayFiltros = (f: FiltrosDocumentos) =>
+  !!f.texto.trim() || !!f.modalidad || !!f.tipologia || f.condicion !== 'TODOS';
+
+const sinTildes = (t: string) =>
+  t
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+/**
+ * Los documentos que pasan los filtros, combinados (MEJ-001 de QA, 03/12).
+ *
+ * Un documento sin modalidades o sin tipologías se pide en todas: aparece
+ * con cualquier modalidad o tipología elegida, que es cuando de verdad se pide.
+ */
+export function filtrarDocumentos<
+  T extends Pick<DocumentoRequeridoConfig, 'nombre' | 'codigo' | 'obligatorio' | 'informativo' | 'modalidades' | 'tipologias'>,
+>(filas: T[], f: FiltrosDocumentos): T[] {
+  const q = sinTildes(f.texto.trim());
+  return filas.filter((d) => {
+    if (q && !sinTildes(`${d.nombre} ${d.codigo ?? ''}`).includes(q)) return false;
+    if (f.modalidad && d.modalidades.length > 0 && !d.modalidades.includes(f.modalidad)) return false;
+    if (f.tipologia && d.tipologias.length > 0 && !d.tipologias.includes(f.tipologia)) return false;
+    if (f.condicion === 'CONSULTA' && !d.informativo) return false;
+    if (f.condicion === 'OBLIGATORIO' && (!d.obligatorio || d.informativo)) return false;
+    if (f.condicion === 'OPCIONAL' && (d.obligatorio || d.informativo)) return false;
+    return true;
+  });
+}
+
 export function DocumentosQuePide({ numeral, modalidades }: Props) {
   const [filas, setFilas] = useState<DocumentoRequeridoConfig[]>([]);
   const [plantillas, setPlantillas] = useState<PlantillaFormato[]>([]);
   const [actividades, setActividades] = useState<ActividadCatalogo[]>([]);
   const [tipologias, setTipologias] = useState<string[]>([]);
+  const [categorias, setCategorias] = useState<CategoriaDocumento[]>([]);
   const [cargando, setCargando] = useState(true);
   /** La fila que se edita, 'nueva' para el alta, o null si no hay formulario. */
   const [editando, setEditando] = useState<string | 'nueva' | null>(null);
@@ -86,6 +142,12 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
       .documentosRequeridos(numeral)
       .then(setFilas)
       .catch(() => setFilas([]));
+
+  const leerCategorias = () =>
+    contratacionService
+      .categoriasDocumento()
+      .then(setCategorias)
+      .catch(() => setCategorias([]));
 
   const leerPlantillas = () =>
     contratacionService
@@ -99,6 +161,7 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
     Promise.all([
       leer(),
       leerPlantillas(),
+      leerCategorias(),
       contratacionService
         .catalogoActividades()
         .then((etapas) => setActividades(etapas.flatMap((e) => e.actividades)))
@@ -129,6 +192,24 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
   const activos = filas.filter((f) => f.activo);
   const retirados = filas.filter((f) => !f.activo);
 
+  /*
+   * Filtros y paginación de la lista (MEJ-001 de QA, 03/12): con decenas de
+   * documentos por actividad había que recorrerla entera. Viven aquí y no en
+   * la fila, así que editar un documento no los borra.
+   */
+  const [filtros, setFiltros] = useState<FiltrosDocumentos>(SIN_FILTROS);
+  const [porPagina, setPorPagina] = useState(10);
+  const [pagina, setPagina] = useState(1);
+  const filtrando = hayFiltros(filtros);
+  const filtrados = useMemo(() => filtrarDocumentos(activos, filtros), [activos, filtros]);
+  const paginas = Math.max(1, Math.ceil(filtrados.length / porPagina));
+  const paginaActual = Math.min(pagina, paginas);
+  const enPagina = filtrados.slice((paginaActual - 1) * porPagina, paginaActual * porPagina);
+  const filtrar = (cambio: Partial<FiltrosDocumentos>) => {
+    setFiltros((f) => ({ ...f, ...cambio }));
+    setPagina(1);
+  };
+
   /**
    * Modalidades en las que la 3.1 se radicaría sin ningún documento obligatorio.
    *
@@ -157,6 +238,10 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
       informativo: b.informativo,
       modalidades: b.modalidades,
       tipologias: b.tipologias,
+      categoriaId: b.categoriaId || null,
+      controlaVigencia: !b.informativo && b.controlaVigencia,
+      vigenciaDias: !b.informativo && b.controlaVigencia ? Number(b.vigenciaDias) : null,
+      vigenciaTipoDias: !b.informativo && b.controlaVigencia ? b.vigenciaTipoDias : null,
     };
     setOcupado(id);
     try {
@@ -262,6 +347,8 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
         )}
       </div>
 
+      <CategoriasDeDocumentos categorias={categorias} onCambio={leerCategorias} />
+
       {sinObligatorios.length > 0 && (
         <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5">
           <p className="text-[12.5px] font-bold text-amber-800 m-0">
@@ -285,12 +372,84 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
           formatos={formatos}
           modalidades={modalidades}
           tipologias={tipologias}
+          categorias={categorias}
           ocupado={ocupado === 'nueva'}
           onCancelar={() => setEditando(null)}
           onGuardar={(b) => guardar('nueva', b)}
           onPlantillaSubida={leerPlantillas}
         />
       )}
+
+      {activos.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-slate-50 px-3 py-2">
+          <input
+            type="search"
+            aria-label="Buscar documento por nombre"
+            placeholder="Buscar por nombre o código…"
+            value={filtros.texto}
+            onChange={(e) => filtrar({ texto: e.target.value })}
+            className="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2 py-1 text-xs focus:outline-none focus:border-[#003DA5]"
+          />
+          <select
+            aria-label="Filtrar por modalidad"
+            value={filtros.modalidad}
+            onChange={(e) => filtrar({ modalidad: e.target.value })}
+            className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs"
+          >
+            <option value="">Todas las modalidades</option>
+            {modalidades.map((m) => (
+              <option key={m.codigo} value={m.codigo}>
+                {m.nombre}
+              </option>
+            ))}
+          </select>
+          {tipologias.length > 0 && (
+            <select
+              aria-label="Filtrar por tipología"
+              value={filtros.tipologia}
+              onChange={(e) => filtrar({ tipologia: e.target.value })}
+              className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs"
+            >
+              <option value="">Todas las tipologías</option>
+              {tipologias.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          )}
+          <select
+            aria-label="Filtrar por condición"
+            value={filtros.condicion}
+            onChange={(e) => filtrar({ condicion: e.target.value as CondicionDocumento })}
+            className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs"
+          >
+            <option value="TODOS">Todos</option>
+            <option value="OBLIGATORIO">Obligatorios</option>
+            <option value="OPCIONAL">Opcionales</option>
+            <option value="CONSULTA">Solo de consulta</option>
+          </select>
+          {filtrando && (
+            <button
+              type="button"
+              onClick={() => filtrar(SIN_FILTROS)}
+              className="text-xs font-semibold text-slate-500 hover:underline"
+            >
+              Quitar filtros
+            </button>
+          )}
+          {filtrando && (
+            <p className="w-full text-xs text-slate-500 m-0">
+              {filtrados.length} de {activos.length}. Con filtros no se cambia el orden: quítalos para
+              mover documentos.
+            </p>
+          )}
+        </div>
+      )}
+
+      {activos.length > 0 && filtrados.length === 0 ? (
+        <p className="text-xs text-slate-500 m-0 px-1">Ningún documento coincide con los filtros.</p>
+      ) : null}
 
       {activos.length === 0 && editando !== 'nueva' ? (
         <div className="rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 py-5 text-center">
@@ -302,8 +461,10 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
         </div>
       ) : (
         <ul className="m-0 p-0 list-none space-y-1.5">
-          {activos.map((fila, i) =>
-            editando === fila.id ? (
+          {enPagina.map((fila) => {
+            // La posición real en la lista, no en la página: es la que ordena.
+            const i = activos.indexOf(fila);
+            return editando === fila.id ? (
               <li key={fila.id}>
                 <Formulario
                   inicial={{
@@ -314,10 +475,15 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
                     informativo: fila.informativo,
                     modalidades: fila.modalidades,
                     tipologias: fila.tipologias,
+                    categoriaId: fila.categoriaId ?? '',
+                    controlaVigencia: !!fila.controlaVigencia,
+                    vigenciaDias: fila.vigenciaDias ? String(fila.vigenciaDias) : '',
+                    vigenciaTipoDias: fila.vigenciaTipoDias ?? 'CALENDARIO',
                   }}
                   formatos={formatos}
                   modalidades={modalidades}
                   tipologias={tipologias}
+                  categorias={categorias}
                   ocupado={ocupado === fila.id}
                   onCancelar={() => setEditando(null)}
                   onGuardar={(b) => guardar(fila.id, b)}
@@ -329,20 +495,65 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
                 key={fila.id}
                 fila={fila}
                 modalidades={modalidades}
+                categorias={categorias}
                 actividades={actividades}
                 numeral={numeral}
                 ocupada={ocupado === fila.id}
-                primera={i === 0}
-                ultima={i === activos.length - 1}
+                primera={filtrando || i === 0}
+                ultima={filtrando || i === activos.length - 1}
                 onEditar={() => setEditando(fila.id)}
                 onSubir={() => mover(i, -1)}
                 onBajar={() => mover(i, 1)}
                 onRetirar={() => cambiar(fila, { activo: false }, 'Listo: el documento ya no se pide en esta actividad')}
                 onCopiar={(destino) => copiar(fila, destino)}
               />
-            ),
-          )}
+            );
+          })}
         </ul>
+      )}
+
+      {filtrados.length > 10 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <label className="flex items-center gap-1.5">
+            Por página
+            <select
+              aria-label="Documentos por página"
+              value={porPagina}
+              onChange={(e) => {
+                setPorPagina(Number(e.target.value));
+                setPagina(1);
+              }}
+              className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs"
+            >
+              {[10, 20, 50].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPagina(paginaActual - 1)}
+              disabled={paginaActual <= 1}
+              className="rounded-md border border-gray-300 bg-white px-2 py-1 font-semibold disabled:opacity-50"
+            >
+              Anterior
+            </button>
+            <span className="tabular-nums">
+              Página {paginaActual} de {paginas}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPagina(paginaActual + 1)}
+              disabled={paginaActual >= paginas}
+              className="rounded-md border border-gray-300 bg-white px-2 py-1 font-semibold disabled:opacity-50"
+            >
+              Siguiente
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Lo retirado no se borra: los procesos que ya lo entregaron tienen que
@@ -387,6 +598,7 @@ export function DocumentosQuePide({ numeral, modalidades }: Props) {
 function Fila({
   fila,
   modalidades,
+  categorias,
   actividades,
   numeral,
   ocupada,
@@ -400,6 +612,7 @@ function Fila({
 }: {
   fila: DocumentoRequeridoConfig;
   modalidades: Modalidad[];
+  categorias: CategoriaDocumento[];
   actividades: ActividadCatalogo[];
   numeral: string;
   ocupada: boolean;
@@ -458,6 +671,13 @@ function Fila({
             {' · '}
             {alcance}
             {fila.tipologias.length > 0 && ` · Solo para ${fila.tipologias.join(' · ')}`}
+            {(() => {
+              const categoria = categorias.find((c) => c.id === fila.categoriaId);
+              return categoria ? ` · Carpeta ${carpetaDe(categoria)}` : ' · Sin categoría';
+            })()}
+            {fila.controlaVigencia &&
+              fila.vigenciaDias &&
+              ` · Vigencia ${fila.vigenciaDias} días ${fila.vigenciaTipoDias === 'HABILES' ? 'hábiles' : 'calendario'}`}
           </p>
         </div>
 
@@ -566,6 +786,7 @@ function Formulario({
   formatos,
   modalidades,
   tipologias,
+  categorias,
   ocupado,
   onCancelar,
   onGuardar,
@@ -575,6 +796,7 @@ function Formulario({
   formatos: PlantillaFormato[];
   modalidades: Modalidad[];
   tipologias: string[];
+  categorias: CategoriaDocumento[];
   ocupado: boolean;
   onCancelar: () => void;
   onGuardar: (b: Borrador) => void;
@@ -584,9 +806,6 @@ function Formulario({
   const [subiendo, setSubiendo] = useState(false);
   const [codigoNuevo, setCodigoNuevo] = useState('');
   const archivo = useRef<HTMLInputElement>(null);
-
-  const alternar = (lista: string[], valor: string) =>
-    lista.includes(valor) ? lista.filter((v) => v !== valor) : [...lista, valor];
 
   const elegida = formatos.find((f) => f.codigo === b.plantillaCodigo);
 
@@ -620,6 +839,8 @@ function Formulario({
       setSubiendo(false);
     }
   };
+
+  const vigenciaIncompleta = !b.informativo && b.controlaVigencia && !(Number(b.vigenciaDias) >= 1);
 
   return (
     <div className="rounded-lg border border-[#003DA5] bg-white px-3.5 py-3 space-y-3">
@@ -728,42 +949,86 @@ function Formulario({
         </div>
       </fieldset>
 
-      <fieldset className="m-0 p-0 border-0">
-        <legend className="text-[11px] font-semibold text-gray-600">
-          Modalidades en las que se pide (si no marcas ninguna, se pide en todas)
-        </legend>
-        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-          {modalidades.map((m) => (
-            <label key={m.codigo} className="flex items-center gap-1.5 text-[11px] text-gray-700">
+      {!b.informativo && (
+        <label className="block">
+          <span className="text-[11px] font-semibold text-gray-600">Categoría (carpeta en la que va al descargar todo en .ZIP)</span>
+          <select
+            aria-label="Categoría"
+            className={CLASE_ENTRADA}
+            value={b.categoriaId}
+            onChange={(e) => setB({ ...b, categoriaId: e.target.value })}
+          >
+            <option value="">Sin categoría</option>
+            {categorias
+              .filter((c) => c.activa || c.id === b.categoriaId)
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {carpetaDe(c)}
+                  {c.activa ? '' : ' (retirada)'}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
+
+      {/* Vigencia (169): al cargarlo se pide la fecha de expedición y no se acepta vencido. */}
+      {!b.informativo && (
+        <div className="rounded-lg border border-gray-200 bg-white px-3 py-2 space-y-2">
+          <label className="flex items-center gap-2 text-xs font-semibold text-gray-700">
+            <input
+              type="checkbox"
+              checked={b.controlaVigencia}
+              onChange={(e) => setB({ ...b, controlaVigencia: e.target.checked })}
+            />
+            Controla vigencia
+            <span className="font-normal text-gray-500">
+              (al cargarlo se pide la fecha de expedición y no se acepta vencido)
+            </span>
+          </label>
+          {b.controlaVigencia && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-700">
+              <span>Vale</span>
               <input
-                type="checkbox"
-                checked={b.modalidades.includes(m.codigo)}
-                onChange={() => setB({ ...b, modalidades: alternar(b.modalidades, m.codigo) })}
+                type="number"
+                min={1}
+                aria-label="Días de vigencia"
+                value={b.vigenciaDias}
+                onChange={(e) => setB({ ...b, vigenciaDias: e.target.value })}
+                className="w-20 rounded-md border border-gray-300 px-2 py-1 text-xs"
               />
-              {m.nombre}
-            </label>
-          ))}
+              <select
+                aria-label="Tipo de días"
+                value={b.vigenciaTipoDias}
+                onChange={(e) => setB({ ...b, vigenciaTipoDias: e.target.value as 'HABILES' | 'CALENDARIO' })}
+                className="rounded-md border border-gray-300 px-2 py-1 text-xs"
+              >
+                <option value="CALENDARIO">días calendario</option>
+                <option value="HABILES">días hábiles</option>
+              </select>
+              <span>desde su expedición.</span>
+            </div>
+          )}
         </div>
-      </fieldset>
+      )}
+
+      {/* Selectores con buscador en vez de dos muros de casillas en fila
+          (MEJ-002 de QA, 03/12). Sin ninguna elegida, aplica a todas. */}
+      <SelectorMultiple
+        etiqueta="Modalidades en las que se pide"
+        vacio="Todas las modalidades (no marcaste ninguna)"
+        opciones={modalidades.map((m) => ({ valor: m.codigo, nombre: m.nombre }))}
+        elegidas={b.modalidades}
+        onCambio={(elegidas) => setB({ ...b, modalidades: elegidas })}
+      />
 
       {tipologias.length > 0 && (
-        <fieldset className="m-0 p-0 border-0">
-          <legend className="text-[11px] font-semibold text-gray-600">
-            Tipologías contractuales (si no marcas ninguna, aplica a todas)
-          </legend>
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-            {tipologias.map((t) => (
-              <label key={t} className="flex items-center gap-1.5 text-[11px] text-gray-700">
-                <input
-                  type="checkbox"
-                  checked={b.tipologias.includes(t)}
-                  onChange={() => setB({ ...b, tipologias: alternar(b.tipologias, t) })}
-                />
-                {t}
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        <SelectorMultiple
+          etiqueta="Tipologías contractuales"
+          vacio="Todas las tipologías (no marcaste ninguna)"
+          opciones={tipologias.map((t) => ({ valor: t, nombre: t }))}
+          elegidas={b.tipologias}
+          onCambio={(elegidas) => setB({ ...b, tipologias: elegidas })}
+        />
       )}
 
       <div className="flex items-center justify-end gap-2">
@@ -774,19 +1039,16 @@ function Formulario({
         >
           Cancelar
         </button>
-        <button
-          type="button"
-          disabled={ocupado || !b.nombre.trim() || (b.informativo && !b.plantillaCodigo)}
-          title={
-            b.informativo && !b.plantillaCodigo
-              ? 'Un documento de consulta necesita el archivo que se va a ofrecer'
-              : undefined
-          }
-          onClick={() => onGuardar(b)}
-          className="rounded-lg bg-[#003DA5] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-        >
-          {ocupado ? 'Guardando…' : 'Guardar'}
-        </button>
+        <ConFaltantes falta={faltantes([!!b.nombre.trim(), 'Escribir el nombre del documento'], [!(b.informativo && !b.plantillaCodigo), 'Un documento de consulta necesita el archivo que se va a ofrecer'], [!vigenciaIncompleta, 'Indicar cuántos días vale el documento'])}>
+          <button
+            type="button"
+            disabled={ocupado || !b.nombre.trim() || (b.informativo && !b.plantillaCodigo) || vigenciaIncompleta}
+            onClick={() => onGuardar(b)}
+            className="rounded-lg bg-[#003DA5] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+          >
+            {ocupado ? 'Guardando…' : 'Guardar'}
+          </button>
+        </ConFaltantes>
       </div>
     </div>
   );

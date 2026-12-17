@@ -111,6 +111,10 @@
 .rund-review-workspace .rund-checkpoint-row__data{grid-column:1;grid-row:1;padding:16px 20px 4px;background:#fff;border-right:0}
 .rund-review-workspace .rund-checkpoint-row__evidence{grid-column:1;grid-row:2;padding:4px 20px 15px;border:0;gap:6px;background:#fff;justify-content:flex-start}
 .rund-review-workspace .rund-checkpoint-row__status{grid-column:1;grid-row:3;padding:12px 20px;background:#fafcfb;border-left:0;border-top:1px solid #edf1ef;text-align:left;justify-content:flex-start}
+.rund-review-workspace .rund-data-section--historical .rund-checkpoint-row{grid-template-rows:1fr}
+.rund-review-workspace .rund-data-section--historical .rund-checkpoint-row__data{padding-bottom:16px}
+.rund-historical-legacy{padding:16px 24px}
+.rund-historical-legacy button{overflow-wrap:anywhere;text-align:left}
 .rund-checkpoint-label{display:block;max-width:100%;box-sizing:border-box;padding:0;background:transparent;font-size:11px;font-weight:700;letter-spacing:.025em;color:#66736f;margin-bottom:8px;line-height:1.5;overflow-wrap:anywhere}
 .rund-review-workspace .rund-checkpoint-row[data-state=Derivado]{background:#fafbfc}
 .rund-review-workspace .rund-checkpoint-row[data-state=Derivado] .rund-checkpoint-row__status{background:#f6f7f8}

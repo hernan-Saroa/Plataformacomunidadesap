@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import * as xlsx from 'xlsx';
 import { Equivalencia, interpretarNucleo, buscarEquivalencia } from './rund-nucleos';
+import { maskIdentityDocument } from './banco-docentes-sensitive-data';
+import { recordRundAccess, type RundAccessActor } from './rund-access-audit';
 
 /**
  * EFDS-2345 / EFDS-2375 — Núcleo de cada docente (`academic_work_plan.docente_nucleo`).
@@ -95,7 +97,7 @@ export class RundNucleosService {
   }
 
   /** Carga el archivo del puente (§21.2). `dryRun` valida sin escribir. */
-  async cargarPuente(buffer: Buffer, opciones: { dryRun: boolean; actor?: string }) {
+  async cargarPuente(buffer: Buffer, opciones: { dryRun: boolean; actor: RundAccessActor }) {
     const filas = this.leerPuente(buffer);
     return this.dataSource.transaction(async (m) => {
       const equivalencias = await this.equivalencias(m);
@@ -151,10 +153,14 @@ export class RundNucleosService {
              FROM unnest($1::uuid[], $2::bigint[], $3::text[]) AS n(id_persona, id_area, texto)
            ON CONFLICT (id_persona, id_area, origen) DO UPDATE SET texto_origen = EXCLUDED.texto_origen`,
           [lista.map((p) => p.idPersona), lista.map((p) => p.idArea),
-            lista.map((p) => 'Dicta: ' + p.texto.join(' · ')), opciones.actor || 'SISTEMA'],
+            lista.map((p) => 'Dicta: ' + p.texto.join(' · ')), opciones.actor.actorId],
         );
       }
 
+      if (documentos.length) {
+        await recordRundAccess(m, { ...opciones.actor, fields: ['DOCUMENTO_IDENTIDAD'],
+          endpoint: opciones.dryRun ? 'RUND_PREVISUALIZAR_PUENTE_NUCLEOS' : 'RUND_CARGAR_PUENTE_NUCLEOS' });
+      }
       return {
         dryRun: opciones.dryRun,
         filas: filas.length,
@@ -162,7 +168,8 @@ export class RundNucleosService {
         nucleosCreados: nuevos.length,
         sinCambios: lista.length - nuevos.length,
         nucleosRetirados: retirar.length,
-        rechazadas,
+        rechazadas: opciones.actor.fullAccess ? rechazadas
+          : rechazadas.map(row => ({ ...row, documento: maskIdentityDocument(row.documento) ?? '' })),
       };
     });
   }

@@ -6,6 +6,7 @@ import { contratacionService } from '../../services/contratacionService';
 import { CandidatoAPuesto, PuestoEnProceso, PuestosDelProceso as Datos } from '../../types';
 import { Boton, BotonSecundario, campo } from '../shared/PiezasPanel';
 import { momento } from '../shared/fechas';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -201,6 +202,7 @@ function FilaDePuesto({
             <Boton
               icono={<UserPlus className="w-3.5 h-3.5" />}
               disabled={!elegido || guardando || (cambiando && !motivoValido)}
+              falta={faltantes([!!elegido, 'Elegir a quién'], cambiando ? minimoCaracteres('Escribir el motivo del cambio', motivo, 10) : [true, ''])}
               onClick={() =>
                 hacer(
                   () => contratacionService.asignarPuesto(procesoId, puesto.id, elegido, cambiando ? motivo.trim() : undefined),
@@ -231,6 +233,7 @@ function FilaDePuesto({
             <Boton
               icono={<UserMinus className="w-3.5 h-3.5" />}
               disabled={!motivoValido || guardando}
+              falta={faltantes(minimoCaracteres('Escribir el motivo', motivo, 10))}
               onClick={() =>
                 hacer(
                   () => contratacionService.quitarPuesto(procesoId, puesto.id, motivo.trim()),

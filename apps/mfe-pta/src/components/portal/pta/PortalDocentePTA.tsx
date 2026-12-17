@@ -37,6 +37,7 @@ import {
 import { formatPtaAssignmentName, formatPtaPensum } from '../../../utils/ptaPensumCompatibility';
 import { getPtaHistoryActorLabel } from '../../../utils/ptaHistoryActor';
 import { getPtaResearchData } from '../../../utils/ptaResearch';
+import { etiquetaClaseDocente } from '../../../utils/rundPerfilCabezote';
 import { PTAForm } from './PTAForm';
 import { PTAResumenPrint } from './PTAResumenPrint';
 import { RevisionPropuesta } from './RevisionPropuesta';
@@ -630,6 +631,7 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
   const [aprobacionTerritorialReporte, setAprobacionTerritorialReporte] = useState<any[]>([]);
   const loadPtasRequestRef = useRef(0);
   const loadPtasPendingRef = useRef<number | null>(null);
+  const periodoPerfilRef = useRef<string | null>(null);
   const loadSolicitudesRequestRef = useRef(0);
   const docenteActualRef = useRef(userPersonId);
   docenteActualRef.current = userPersonId;
@@ -669,10 +671,11 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
       // El encabezado oficial del reporte usa la ficha RUND/Banco de Docentes.
       // Este lookup acepta persona_id, usuario_id o docente_id y devuelve la
       // cédula y los demás datos institucionales sin confundirlos con UUIDs.
-      if (showLoading) {
+      if (showLoading || periodoCodigo !== periodoPerfilRef.current) {
         const perfilRes = await getBancoDocenteById(userPersonId, periodoCodigo || undefined);
         if (requestId !== loadPtasRequestRef.current) return;
-        if (perfilRes.success) setDocentePerfil(perfilRes.data);
+        periodoPerfilRef.current = periodoCodigo;
+        setDocentePerfil(perfilRes.success ? perfilRes.data : null);
       }
 
       if (res.success && Array.isArray(res.data)) {
@@ -752,6 +755,7 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
     setShowSolicitudModal(false);
     setAllPtas([]);
     setComponentApprovalsByPta({});
+    periodoPerfilRef.current = null;
     setDocentePerfil(null);
     setSelectedPtaId(null);
     setSelectedPta(null);
@@ -972,7 +976,11 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
     todasLasSolicitudes.some(s => s.estado === 'pendiente'), 
   [todasLasSolicitudes]);
 
-  const puedeCrearPTA = (!loading && !ptaActivo && !limiteAnualAlcanzado) || tienePermisoEspecial;
+  const claseDocente = activePeriodo && getPeriodoCode(docentePerfil?.periodo_carga ?? docentePerfil?.periodoCarga) === activePeriodo
+    ? etiquetaClaseDocente(docentePerfil?.clase_docente, docentePerfil?.horas_programables, docentePerfil?.dedicacion_codigo ?? docentePerfil?.dedicacion)
+    : null;
+  const puedeCrearPTA = !loading && claseDocente === 'Planta' && docentePerfil?.estado !== 'INACTIVO'
+    && (tienePermisoEspecial || (!ptaActivo && !limiteAnualAlcanzado));
 
     const mensajeBloqueo = !tienePermisoEspecial && limiteAnualAlcanzado
     ? `Límite anual alcanzado: ya registraste 2 planes de trabajo en ${anioActual}.`
@@ -1200,7 +1208,9 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
               ) : ptas.length === 0 ? (
                 <EmptyStateIllustration 
                   title="Aún no tienes PTAs registrados"
-                  description="No tienes planes de trabajo en tu base de datos para este periodo."
+                  description={claseDocente === 'Cátedra'
+                    ? 'La creación de PTA está habilitada para docentes de planta.'
+                    : 'No tienes planes de trabajo para este periodo.'}
                   actionText={puedeCrearPTA ? "Crear PTA" : undefined}
                   onAction={puedeCrearPTA ? () => { setVista('v03_formulario'); setEditPtaId(null); } : undefined}
                 />

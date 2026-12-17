@@ -1138,7 +1138,10 @@ export default function ViaticosModulePremium() {
                         {formatearMoneda(
                           solicitudes
                             .filter((s) => ESTADOS_PAGADA.includes(s.estado))
-                            .reduce((acc, s) => acc + (s.valorPagado || s.montoTotalEstimado || 0), 0)
+                            .reduce(
+                              (acc, s) => acc + (Number(s.valorPagado || s.montoTotalEstimado || 0) || 0),
+                              0,
+                            )
                         )}
                       </h3>
                       <p className="text-xs text-purple-600 font-medium mt-1">Pagos ejecutados en SIIF</p>
@@ -1193,9 +1196,17 @@ export default function ViaticosModulePremium() {
                     <div>
                       <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Días Totales en Territorio</p>
                       <h3 className="text-2xl font-black text-slate-800 mt-1">
-                        {solicitudes
-                          .filter((s) => ESTADOS_TESORERIA_SST.includes(s.estado))
-                          .reduce((acc, s) => acc + (s.diasComision || 1), 0)}
+                        {(() => {
+                          const totalDias = solicitudes
+                            .filter((s) => ESTADOS_TESORERIA_SST.includes(s.estado))
+                            .reduce((acc, s) => {
+                              const dias = Number(s.diasComision);
+                              return acc + (Number.isFinite(dias) && dias > 0 ? dias : 1);
+                            }, 0);
+                          return Number.isInteger(totalDias)
+                            ? totalDias
+                            : Number(totalDias.toFixed(2));
+                        })()}
                       </h3>
                       <p className="text-xs text-purple-600 font-medium mt-1">Exposición operativa</p>
                     </div>
@@ -2495,7 +2506,7 @@ export default function ViaticosModulePremium() {
                     {/* ========================================================================= */}
                     {/* HITO GRÁFICO SST (RF-PAG-002 — Etapa 8: Notificación Automática a SST)    */}
                     {/* ========================================================================= */}
-                    {Boolean(solicitudSeleccionada.notificadoSst || logsSst.length > 0 || ['COMPROMETIDA', ...ESTADOS_TESORERIA_SST].includes(solicitudSeleccionada.estado)) && (() => {
+                    {Boolean(solicitudSeleccionada.notificadoSst || logsSst.length > 0 || ESTADOS_PAGADA.includes(solicitudSeleccionada.estado)) && (() => {
                       const ultimoLogSst = logsSst[0];
                       const payloadSst = (ultimoLogSst?.payloadNotificado as any) || {
                         nombre_completo_comisionado: solicitudSeleccionada.nombreComisionado,
@@ -2521,7 +2532,7 @@ export default function ViaticosModulePremium() {
                                 <span className="text-[11px] font-medium text-emerald-800">
                                   {ultimoLogSst?.fechaEnvio
                                     ? `Despachado: ${new Date(ultimoLogSst.fechaEnvio).toLocaleString('es-CO')}`
-                                    : 'Despacho formalizado en compromiso financiero'}
+                                    : 'Despacho formalizado al procesar desembolso'}
                                 </span>
                               </div>
                             </div>

@@ -579,7 +579,7 @@ export class ConfigService {
     fallback.horaFin = '16:30';
     fallback.diasLaborales = [1, 2, 3, 4, 5];
     fallback.diasAnticipacionMinima = 14;
-    fallback.diasUmbralAvance = 5;
+    fallback.diasUmbralAvance = 2;
     fallback.activo = true;
     fallback.descripcion = 'Jornada estándar institucional por defecto (8:00 AM - 4:30 PM, Lunes a Viernes)';
     return fallback;

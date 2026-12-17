@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { BellRing, Check, Eye, Mail, Paperclip, Send, Undo2, UserCheck } from 'lucide-react';
+import { BellRing, Check, Eye, Mail, Paperclip, Plus, Send, Trash2, Undo2, UserCheck, Users } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
 import {
+  ApoyoSupervision,
   DatosReasignacion,
   DatosSupervisor,
   EstadoSupervision,
@@ -24,6 +25,7 @@ import {
 import { ElegirSoportes } from '../shared/ElegirSoportes';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
+import { faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -363,6 +365,7 @@ export function PanelSupervision({ procesoId, onCambio }: Props) {
                     <Boton
                       icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
                       disabled={guardando || !evidenciaAviso}
+                      falta={faltantes([!!evidenciaAviso, 'Adjuntar la evidencia de la notificación'])}
                       onClick={avisar}
                     >
                       Guardar la constancia
@@ -420,6 +423,15 @@ export function PanelSupervision({ procesoId, onCambio }: Props) {
               )}
             </div>
           ) : null}
+
+          <ApoyosDeLaSupervision
+            procesoId={procesoId}
+            apoyos={estado.supervisor.apoyos ?? []}
+            onGuardado={(respuesta) => {
+              setEstado(respuesta);
+              onCambio?.();
+            }}
+          />
 
           {estado.supervisor.email && !estado.avisoPendiente && !reenviando && !reasignando ? (
             <BotonSecundario
@@ -523,6 +535,7 @@ export function PanelSupervision({ procesoId, onCambio }: Props) {
             <Boton
               icono={<UserCheck className="w-3.5 h-3.5" />}
               disabled={!completo || motivo.trim().length < 10 || guardando}
+              falta={faltantes([!!datos.nombre.trim(), 'Escribir el nombre del supervisor'], [!!datos.email.trim() && correoValido(datos.email), 'Escribir un correo válido del supervisor'], [!!datos.fechaDesignacion, 'Indicar la fecha de designación'], [!!acto, 'Adjuntar el memorando de reasignación'], minimoCaracteres('Escribir el motivo de la reasignación', motivo, 10))}
               onClick={() => firmaReasignacion.conFirma(reasignar)}
             >
               {guardando ? 'Reasignando…' : 'Reasignar'}
@@ -553,6 +566,22 @@ export function PanelSupervision({ procesoId, onCambio }: Props) {
                 {s.relevadoAt ? ` al ${momento(s.relevadoAt)}` : ''}
                 {s.motivoRelevo ? ` · ${s.motivoRelevo}` : ''}
               </p>
+              {s.acto?.url ? (
+                <a
+                  href={contratacionService.urlDescarga(s.acto.url)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 mt-1 text-[11px] font-bold text-[#003DA5] hover:underline break-all"
+                >
+                  <Paperclip className="w-3.5 h-3.5 flex-shrink-0" />
+                  {s.acto.nombre}
+                </a>
+              ) : null}
+              {s.apoyos?.length ? (
+                <p className="text-[11px] text-slate-500 m-0 mt-0.5 leading-relaxed break-words">
+                  Apoyos: {s.apoyos.map((a) => `${ETIQUETA_APOYO[a.tipo]} · ${a.nombre}`).join('; ')}
+                </p>
+              ) : null}
             </div>
           ))}
         </div>
@@ -572,8 +601,8 @@ export function PanelSupervision({ procesoId, onCambio }: Props) {
 
           <SelectorArchivo
             id="sup-acto"
-            etiqueta="Memorando de designación"
-            ayuda="Firmado por el ordenador del gasto; viaja adjunto en el correo al supervisor."
+            etiqueta="Memorando de designación / notificación"
+            ayuda="Firmado por el ordenador del gasto, o la notificación cuando la supervisión ya viene definida en el contrato; viaja adjunto en el correo al supervisor."
             archivo={acto}
             onElegir={setActo}
           />
@@ -590,6 +619,7 @@ export function PanelSupervision({ procesoId, onCambio }: Props) {
             <Boton
               icono={<UserCheck className="w-3.5 h-3.5" />}
               disabled={guardando || !completo}
+              falta={faltantes([!!datos.nombre.trim(), 'Escribir el nombre del supervisor'], [!!datos.email.trim() && correoValido(datos.email), 'Escribir un correo válido del supervisor'], [!!datos.fechaDesignacion, 'Indicar la fecha de designación'], [!!acto, 'Adjuntar el memorando de designación / notificación'])}
               onClick={() => firmaDesignacion.conFirma(designar)}
             >
               Designar
@@ -607,6 +637,220 @@ export function PanelSupervision({ procesoId, onCambio }: Props) {
       {firmaDesignacion.modal}
       {firmaReasignacion.modal}
     </Marco>
+  );
+}
+
+const ETIQUETA_APOYO: Record<ApoyoSupervision['tipo'], string> = {
+  JURIDICO: 'Jurídico',
+  TECNICO: 'Técnico',
+  FINANCIERO: 'Financiero',
+};
+
+type ApoyoEnEdicion = { tipo: ApoyoSupervision['tipo']; nombre: string; cargo: string; email: string };
+
+const apoyoVacio = (tipo: ApoyoSupervision['tipo'] = 'JURIDICO'): ApoyoEnEdicion => ({
+  tipo,
+  nombre: '',
+  cargo: '',
+  email: '',
+});
+
+/**
+ * Apoyos a la supervisión (171, validación de QA del 14/12): además del
+ * supervisor, el ordenador del gasto puede asignar apoyos jurídico, técnico y
+ * financiero, cada uno con su persona. Son opcionales y se pueden registrar o
+ * cambiar en cualquier momento; al reasignar al supervisor pasan al nuevo.
+ */
+export function ApoyosDeLaSupervision({
+  procesoId,
+  apoyos,
+  onGuardado,
+}: {
+  procesoId: string;
+  apoyos: ApoyoSupervision[];
+  onGuardado: (estado: EstadoSupervision) => void;
+}) {
+  const [editando, setEditando] = useState(false);
+  const [filas, setFilas] = useState<ApoyoEnEdicion[]>([]);
+  const [guardando, setGuardando] = useState(false);
+
+  const empezar = () => {
+    setFilas(
+      apoyos.length
+        ? apoyos.map((a) => ({ tipo: a.tipo, nombre: a.nombre, cargo: a.cargo ?? '', email: a.email ?? '' }))
+        : [apoyoVacio()],
+    );
+    setEditando(true);
+  };
+
+  const cambiar = (indice: number, cambio: Partial<ApoyoEnEdicion>) =>
+    setFilas((previas) => previas.map((f, i) => (i === indice ? { ...f, ...cambio } : f)));
+
+  const sinNombre = filas.some((f) => !f.nombre.trim() && (f.cargo.trim() || f.email.trim()));
+  const correoMalo = filas.some((f) => !correoValido(f.email));
+
+  const guardar = async () => {
+    setGuardando(true);
+    try {
+      const respuesta = await contratacionService.apoyosSupervision(
+        procesoId,
+        filas
+          .filter((f) => f.nombre.trim())
+          .map((f) => ({
+            tipo: f.tipo,
+            nombre: f.nombre.trim(),
+            ...(f.cargo.trim() ? { cargo: f.cargo.trim() } : {}),
+            ...(f.email.trim() ? { email: f.email.trim() } : {}),
+          })),
+      );
+      setEditando(false);
+      toast.success('Apoyos a la supervisión guardados');
+      onGuardado(respuesta);
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  return (
+    <div className="rounded-lg border border-gray-200 bg-white px-3.5 py-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-[12.5px] font-bold text-slate-800 m-0">
+          <Users className="w-3.5 h-3.5" />
+          Apoyos a la supervisión
+        </p>
+        {!editando ? (
+          <BotonSecundario icono={<Plus className="w-3.5 h-3.5" />} onClick={empezar}>
+            {apoyos.length ? 'Editar apoyos' : 'Registrar apoyos'}
+          </BotonSecundario>
+        ) : null}
+      </div>
+
+      {!editando ? (
+        apoyos.length ? (
+          <ul className="m-0 p-0 list-none space-y-1">
+            {apoyos.map((a, indice) => (
+              <li key={`${a.tipo}-${a.nombre}-${indice}`} className="text-[11.5px] text-slate-700 break-words">
+                <span className="font-bold">{ETIQUETA_APOYO[a.tipo]}:</span> {a.nombre}
+                {a.cargo ? ` · ${a.cargo}` : ''}
+                {a.email ? ` · ${a.email}` : ''}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-[11.5px] text-slate-500 m-0">
+            Sin apoyos registrados. Son opcionales: el ordenador del gasto puede asignar apoyo jurídico, técnico o
+            financiero además del supervisor.
+          </p>
+        )
+      ) : (
+        <div className="space-y-2.5">
+          {filas.map((f, indice) => (
+            <div key={indice} className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-2">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label htmlFor={`apoyo-tipo-${indice}`} className="block text-xs font-bold text-gray-600 mb-1.5">
+                    Apoyo
+                  </label>
+                  <select
+                    id={`apoyo-tipo-${indice}`}
+                    value={f.tipo}
+                    onChange={(e) => cambiar(indice, { tipo: e.target.value as ApoyoSupervision['tipo'] })}
+                    className={campo}
+                  >
+                    {(Object.keys(ETIQUETA_APOYO) as ApoyoSupervision['tipo'][]).map((t) => (
+                      <option key={t} value={t}>
+                        {ETIQUETA_APOYO[t]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor={`apoyo-nombre-${indice}`} className="block text-xs font-bold text-gray-600 mb-1.5">
+                    Persona <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    id={`apoyo-nombre-${indice}`}
+                    type="text"
+                    maxLength={200}
+                    value={f.nombre}
+                    onChange={(e) => cambiar(indice, { nombre: e.target.value })}
+                    placeholder="Nombre completo"
+                    className={campo}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`apoyo-cargo-${indice}`} className="block text-xs font-bold text-gray-600 mb-1.5">
+                    Cargo
+                  </label>
+                  <input
+                    id={`apoyo-cargo-${indice}`}
+                    type="text"
+                    maxLength={200}
+                    value={f.cargo}
+                    onChange={(e) => cambiar(indice, { cargo: e.target.value })}
+                    className={campo}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`apoyo-email-${indice}`} className="block text-xs font-bold text-gray-600 mb-1.5">
+                    Correo
+                  </label>
+                  <input
+                    id={`apoyo-email-${indice}`}
+                    type="email"
+                    maxLength={200}
+                    value={f.email}
+                    onChange={(e) => cambiar(indice, { email: e.target.value })}
+                    placeholder="nombre@esap.edu.co"
+                    className={campo}
+                  />
+                  {!correoValido(f.email) ? (
+                    <p className="text-[11px] text-red-600 m-0 mt-1">Ese correo no es válido.</p>
+                  ) : null}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFilas((previas) => previas.filter((_, i) => i !== indice))}
+                className="inline-flex items-center gap-1 text-[11.5px] font-bold text-slate-500 hover:text-red-700"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Quitar
+              </button>
+            </div>
+          ))}
+          <div className="flex flex-wrap gap-2">
+            <BotonSecundario
+              icono={<Plus className="w-3.5 h-3.5" />}
+              disabled={guardando}
+              onClick={() => setFilas((previas) => [...previas, apoyoVacio()])}
+            >
+              Agregar otro apoyo
+            </BotonSecundario>
+            <Boton
+              icono={<Check className="w-3.5 h-3.5" strokeWidth={3} />}
+              disabled={guardando || sinNombre || correoMalo}
+              falta={faltantes(
+                [!sinNombre, 'Escribir el nombre de cada apoyo'],
+                [!correoMalo, 'Corregir los correos que no son válidos'],
+              )}
+              onClick={guardar}
+            >
+              {guardando ? 'Guardando…' : 'Guardar apoyos'}
+            </Boton>
+            <BotonSecundario
+              icono={<Undo2 className="w-3.5 h-3.5" />}
+              disabled={guardando}
+              onClick={() => setEditando(false)}
+            >
+              Cancelar
+            </BotonSecundario>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

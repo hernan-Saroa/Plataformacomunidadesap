@@ -20,6 +20,7 @@ const configFile = path.join(appRoot, `.chatbot-browser-${randomUUID()}.mjs`);
 const entryFile = path.join(appRoot, `.chatbot-browser-${randomUUID()}.tsx`);
 const output = path.join(temporary, 'dist');
 let browser, server, crossGateway;
+let laborChat;
 const date = '2026-10-22T12:00:00Z';
 const rows = new Map();
 const requests = [];
@@ -68,6 +69,10 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
 
   server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://fixture.invalid');
+    if (url.pathname === '/docs/constancias') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.end('<main>Código: GH-FO-002<br>Versión: 1<br>Solicitud de Constancias Laborales</main>');
+    }
     if (url.pathname.startsWith('/services/')) {
       requests.push({ url: url.pathname, method: req.method, cookie: req.headers.cookie });
       res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store');
@@ -83,6 +88,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
       }
       if (url.pathname.includes('/chat/') && (rejectSession || req.headers.cookie?.includes('synthetic-expired'))) return send({ message: 'Synthetic rejected session' }, 401);
       if (url.pathname.endsWith('/public/consultas') && req.method === 'POST') {
+        if (laborChat) return send({ ...await laborChat.consultar(body.contenido, body.historial), tokenValoracion: 'fixture' });
         if(failNextSend){failNextSend=false;return send({message:'Synthetic unavailable service'},503);}
         return send({ respuesta: `Orientación pública. ${'texto'.repeat(200)}` });
       }
@@ -141,7 +147,19 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
     await page.waitForFunction((text) => [...document.querySelectorAll('button')].some((button) => (button.getAttribute('aria-label') || button.textContent.trim()) === text && button.getClientRects().length && !button.disabled), {}, label);
     await page.evaluate((text) => [...document.querySelectorAll('button')].find((button) => (button.getAttribute('aria-label') || button.textContent.trim()) === text && button.getClientRects().length && !button.disabled).click(), label);
   };
-  const inputSelector = 'input[aria-label="Mensaje para el asistente"]';
+  const inputSelector = 'textarea[aria-label="Mensaje para el asistente"]';
+  const capturePanel = async name => {
+    const panel = await page.$('.esap-chatbot-widget__panel[aria-hidden="false"]');
+    await panel.evaluate(async element => {
+      await document.fonts.ready;
+      await Promise.all(element.getAnimations({ subtree: true })
+        .filter(animation => animation.effect.getTiming().iterations !== Infinity)
+        .map(animation => animation.finished.catch(() => {})));
+    });
+    const clip = await panel.boundingBox();
+    await page.screenshot({ path: path.join(screenshots, name + '.png'), clip, captureBeyondViewport: false });
+  };
+  const filterSelector = 'input[aria-label="Filtrar procesos por nombre o tema"]';
   const ready = (selector=inputSelector) => page.waitForFunction(selector=>{const input=document.querySelector(selector);return input&&!input.disabled;},{},selector);
   const fill = async(text,selector=inputSelector)=>{await page.focus(selector);await page.keyboard.down('Control');await page.keyboard.press('A');await page.keyboard.up('Control');await page.keyboard.press('Backspace');await page.type(selector,text);};
   const checkBounds = async (selector=inputSelector) => {
@@ -165,7 +183,8 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
   for(const viewport of [{width:1440,height:900},{width:1333,height:600},{width:1366,height:570},{width:1024,height:500},{width:800,height:450},{width:390,height:844},{width:320,height:568},{width:280,height:500},{width:844,height:390},{width:390,height:300}]){
     await page.setViewport(viewport);await page.goto(origin);await click('Asistente ESAP');await ready();await checkBounds();
     await page.screenshot({path:path.join(screenshots,'transient-'+viewport.width+'x'+viewport.height+'.png')});
-    const processButtons = 'nav[aria-label="Procesos institucionales"] button';
+    if (viewport.width === 1440) await capturePanel('menu-desktop');
+    const processButtons = 'nav[aria-label="Procesos institucionales"] button[data-process]';
     assert.equal(await page.$$eval(processButtons, buttons => buttons.length), 17);
     assert(await page.$eval(processButtons, button => {
       const rect = button.getBoundingClientRect();
@@ -179,22 +198,31 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
     assert.equal(await page.$eval(inputSelector, input => input.value), '¿Dónde consulto el Manual de Contratación de la ESAP?');
+    if (viewport.width === 390 && viewport.height === 844) await capturePanel('faq-mobile');
     await click('Volver al menú');
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), 'Adquisición de Bienes y Servicios');
+    await fill('viaticos', filterSelector);
+    assert.deepEqual(await page.$$eval(processButtons, buttons => buttons.map(button => button.textContent.trim())), ['Gestión Financiera']);
+    await checkBounds();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.$eval(filterSelector, input => input.value), '');
+    assert.equal(await page.$$eval(processButtons, buttons => buttons.length), 17);
     await fill('Borrador conservado');await click('Ampliar chat');await checkBounds();await click('Restaurar tamaño del chat');
     assert.equal(await page.$eval(inputSelector,input=>input.value),'Borrador conservado');
     await page.focus(inputSelector);await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(()=>document.activeElement?.textContent.trim()),'Asistente ESAP');
     await click('Asistente ESAP');assert.equal(await page.$eval(inputSelector,input=>input.value),'Borrador conservado');
   }
-  console.log('PASS: diez tamaños, menú y FAQ por teclado, ampliar/restaurar y minimizar sin perder el borrador.');
+  console.log('PASS: diez tamaños, filtro de procesos, menú y FAQ por teclado, ampliar/restaurar y minimizar sin perder el borrador.');
   await page.setViewport({width:390,height:600});
   rejectSession=true; // Las rutas privadas rechazan la sesión; la consulta general sigue funcionando.
   await fill('Pregunta sin inicio de sesión');await click('Enviar');await ready();
   assert(await page.$eval('[role=log]',log=>log.textContent.includes('Orientación pública.')));
-  await click('Ampliar información');
-  assert.equal(await page.$eval(inputSelector, input => input.value), 'Requisitos');
+  assert.equal(await page.$('.esap-chatbot-temporary__followup'), null);
+  await fill('Requisitos');
   await click('Enviar');
-  await page.waitForFunction(() => document.querySelector('[role=log]')?.textContent.includes('No tengo detalles adicionales'));
+  await page.waitForFunction(() => [...document.querySelectorAll('[role=log] article')]
+    .filter(article => article.textContent.includes('Orientación pública.')).length === 2);
   await click('Volver al menú');
   await click('Ver conversación');
   await fill('Mantener al navegar');
@@ -204,7 +232,7 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
     assert(await page.$eval('[role=log]',log=>log.textContent.includes('Pregunta sin inicio de sesión')));
   }
   await page.evaluate(()=>window.fixtureActions.full(true));
-  const fullInput='.esap-chatbot-temporary--page input';
+  const fullInput = `.esap-chatbot-temporary--page ${inputSelector}`;
   await ready(fullInput);
   assert.equal(await page.$eval(fullInput,input=>input.value),'Mantener al navegar');
   assert(await page.$eval('.esap-chatbot-temporary--page [role=log]',log=>log.textContent.includes('Pregunta sin inicio de sesión')));
@@ -213,6 +241,20 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
   await page.evaluate(()=>window.fixtureActions.full(false));await page.waitForSelector('[role=dialog]',{visible:true});
   assert.equal(await page.$eval(inputSelector,input=>input.value),'Borrador de vista completa');
   console.log('PASS: conversación y borrador sobreviven a inicio/cierre de sesión, navegación y vista completa compartida.');
+
+  await click('Volver al menú');
+  await fill('viaticos', filterSelector);
+  await page.evaluate(() => window.fixtureActions.full(true));
+  await ready(fullInput);
+  const fullFilter = `.esap-chatbot-temporary--page ${filterSelector}`;
+  assert.equal(await page.$eval(fullFilter, input => input.value), 'viaticos');
+  await click('Nueva conversación');
+  assert.equal(await page.$eval(fullFilter, input => input.value), '');
+  await page.evaluate(() => window.fixtureActions.full(false));
+  await page.waitForSelector('[role=dialog]', { visible: true });
+  assert.equal(await page.$eval(filterSelector, input => input.value), '');
+  console.log('PASS: el filtro se conserva al cambiar de vista y se limpia en ambas con una nueva conversación.');
+
   await page.reload();await click('Asistente ESAP');await ready();
   assert.equal(await page.$eval(inputSelector,input=>input.value),'');
   assert.equal(await page.$('[role=log]'), null);
@@ -238,6 +280,201 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`);
   assert.equal(creates,0);assert.equal(refreshes,0);
   assert.deepEqual(errors,[]);
   console.log('PASS: gateway separado y prefijo propio, consultas sin cookies, cero llamadas a historial/permisos/refresh y cero conversaciones persistidas.');
+
+  // Con el servicio compilado, prueba la conversación real sin SQL, correo ni llamadas externas.
+  if (process.argv.includes('--verify-labor')) {
+    const { PublicChatService } = await import('../backend/chatbot-service/dist/modules/chat/public-chat.service.js');
+    const { KnowledgeAnswerService } = await import('../backend/chatbot-service/dist/modules/knowledge/knowledge-answer.service.js');
+    const { DocumentReaderService } = await import('../backend/chatbot-service/dist/modules/knowledge/document-reader.service.js');
+    const env = { CHATBOT_AI_ENABLED: 'true', CHATBOT_ISOLUCION_FETCH_DOCUMENTS: 'true',
+      CHATBOT_ISOLUCION_DOCUMENT_BASE_URL: origin, CHATBOT_ISOLUCION_DOCUMENT_PATHS: '/docs/' };
+    const config = { get: key => env[key] };
+    const source = { isPublicSearchEnabled: () => true, isSearchEnabled: () => true,
+      search: async (query, audience) => query === 'GH-FO-002' && audience === 'public'
+        ? [{ id: 'fixture', codigo: query, titulo: 'Solicitud de Constancias Laborales', version: '1',
+          extracto: '', url: origin + '/docs/constancias' }] : [] };
+    const knowledge = new KnowledgeAnswerService(config, source, new DocumentReaderService(config), {});
+    laborChat = new PublicChatService({ query: async () => [{ is_active: true }] }, {}, knowledge);
+    await click('Nueva conversación');
+    await page.setViewport({ width: 480, height: 720 });
+    const processes = await page.$$eval('button[data-process]', buttons => buttons.map(button => button.textContent.trim()));
+    let checked = 0;
+    for (const processName of processes) {
+      await click(processName);
+      const questions = await page.$$eval('[aria-label="Preguntas frecuentes"] button', items => items.map(item => item.textContent.trim()));
+      for (const question of questions) {
+        const count = requests.length;
+        await click(question);
+        assert.equal(await page.$eval(inputSelector, field => field.value), question);
+        assert.equal(requests.length, count);
+        await click('Enviar');
+        await page.waitForFunction(n => document.querySelectorAll('[role=log] article').length === n, {}, ++checked);
+        const answer = await page.$eval('[role=log] article:last-child .esap-chatbot-temporary__answer', el => el.textContent);
+        assert.doesNotMatch(answer, /Indícame el módulo|Puedo orientarte sobre los módulos|No encontré información verificada/, question);
+        assert.equal(answer.includes('Validar y Generar Certificado'), question.includes('certificado laboral'), question);
+        assert.equal(await page.$$eval('.esap-chatbot-temporary__followup button', items => items.length),
+          question.includes('certificado laboral') ? 4 : 0, question);
+        await click('Volver al menú');
+        await click(processName);
+      }
+      await click('Volver al menú');
+    }
+    assert.equal(checked, 35);
+    console.log('PASS: 35 preguntas de 17 procesos con el servicio compilado, sin arrastrar el trámite anterior.');
+    await click('Nueva conversación');
+    await page.setViewport({ width: 280, height: 500 });
+    await click('Gestión del Talento Humano');
+    await fill('Mi borrador');
+    await click('¿Cómo solicito un certificado laboral?');
+    await checkBounds();
+    await click('Recuperar mi borrador');
+    assert.equal(await page.$eval(inputSelector, field => field.value), 'Mi borrador');
+    await fill('');
+    await page.setViewport({ width: 480, height: 720 });
+    const explanations = new Set();
+    for (const [index, [question, expected]] of [
+      ['¿Cómo solicito un certificado laboral?', 'Validar y Generar Certificado'],
+      ['Requisitos', 'correo registrado en la ESAP'], ['Soportes', 'No necesitas adjuntar archivos'],
+      ['No entendí', 'No necesitas adjuntar archivos'], ['En otras palabras', 'No necesitas adjuntar archivos'],
+      ['Plazos', 'descargar el PDF'], ['Fuente', 'formato de Isolución'],
+      ['Requisitos, por favor', 'correo registrado en la ESAP'],
+      ['¿Qué archivos debo adjuntar?', 'No necesitas adjuntar archivos'],
+      ['¿Cuál es el soporte documental?', 'formato de Isolución'],
+    ].entries()) {
+      if (index === 1) {
+        await click('Fuente');
+        assert.equal(await page.$eval(inputSelector, field => field.value), 'Fuente');
+      }
+      if (index === 0 || ['Requisitos', 'Soportes', 'Plazos', 'Fuente'].includes(question)) await click(question);
+      else await fill(question);
+      assert.equal(await page.$eval(inputSelector, input => input.value), question);
+      await click('Enviar');
+      await page.waitForFunction((text, count) => document.querySelectorAll('[role=log] article').length === count
+        && document.querySelector('[role=log] article:last-child')?.textContent.includes(text),
+        { timeout: 5000 }, expected, index + 1);
+      const responseText = await page.$eval('[role=log] article:last-child .esap-chatbot-temporary__answer', el => el.textContent);
+      const answered = [null, 'Requisitos', 'Soportes', 'Soportes', 'Soportes', 'Plazos', 'Fuente', 'Requisitos', 'Soportes', 'Fuente'][index];
+      assert.deepEqual(await page.$$eval('.esap-chatbot-temporary__followup button', items => items.map(item => item.textContent)),
+        ['Requisitos', 'Soportes', 'Plazos', 'Fuente'].filter(label => label !== answered), question);
+      if (index >= 2 && index <= 4) {
+        assert(!explanations.has(responseText), 'Cada aclaración de soportes debe usar una explicación diferente');
+        explanations.add(responseText);
+      }
+      await checkBounds();
+      const visible = await page.$eval('[role=log] article:last-child', article => {
+        const view = article.closest('[role=region]').getBoundingClientRect();
+        const answer = article.querySelector('.esap-chatbot-temporary__answer').getBoundingClientRect();
+        return answer.top >= view.top - 1 && answer.top + 35 < view.bottom;
+      });
+      assert(visible, 'Debe ser visible el inicio de la respuesta a ' + question);
+      const links = await page.$$eval('[role=log] article:last-child a', items => items.map(item => item.href));
+      assert.deepEqual(links, [origin + '/solicitar-certificado-laboral', origin + '/docs/constancias']);
+      await capturePanel('labor-' + index);
+    }
+    await page.setViewport({ width: 390, height: 844 });
+    await fill('¿Me puedes dar');
+    const measure = () => page.$eval(inputSelector, field => field.getBoundingClientRect().height);
+    const oneLine = await measure();
+    await page.keyboard.down('Shift'); await page.keyboard.press('Enter'); await page.keyboard.up('Shift');
+    await page.keyboard.type('los requisitos, por favor?');
+    assert((await measure()) > oneLine);
+    assert.equal(await page.$$eval('[role=log] article',items => items.length), 10);
+    await checkBounds();
+    await capturePanel('composer-mobile');
+    assert(await page.$eval('[role=log] article:last-child', article => {
+      const viewport = article.closest('[role=region]');
+      return article.getBoundingClientRect().top - viewport.getBoundingClientRect().top <= 14
+        || viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 2;
+    }), 'Mantener el último turno al cambiar el ancho y crecer el cuadro de texto');
+    await page.focus(inputSelector);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('[role=log] article').length === 11);
+    assert((await page.$eval('[role=log] article:last-child', el => el.textContent)).includes('correo registrado'));
+    assert.equal(await page.$eval(inputSelector, field => field.value), '');
+    assert.equal(await measure(), oneLine);
+    await fill('¿Qué archivos debo adjuntar?');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('[role=log] article').length === 12);
+    assert((await page.$eval('[role=log] article:last-child', el => el.textContent)).includes('No necesitas adjuntar'));
+    await capturePanel('conversation-mobile');
+    const position = await page.$eval('[role=log] article:last-child', article => {
+      const viewport = article.closest('[role=region]');
+      return { gap: article.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+        remaining: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop };
+    });
+    assert(position.gap <= 14 || position.remaining < 2, JSON.stringify(position));
+    await page.$eval('[role=region]', region => { region.scrollTop = 0; });
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await click('Ampliar chat');
+    await checkBounds();
+    assert.equal(await page.$eval('[role=region]', region => region.scrollTop), 0, 'Conservar la lectura de mensajes anteriores');
+    await click('Restaurar tamaño del chat');
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+    for (const [width, height] of [[280, 500], [390, 300], [844, 390], [390, 844]]) {
+      await page.setViewport({ width, height });
+      await page.focus(inputSelector);
+      await page.keyboard.sendCharacter('A'.repeat(2000));
+      assert.equal(await page.$eval(inputSelector, field => field.value.length), 2000);
+      await checkBounds();
+      assert(await page.$eval('.esap-chatbot-temporary__question-form', form => form.scrollWidth <= form.clientWidth + 1));
+      await page.click('.esap-chatbot-audit-notice summary');
+      await checkBounds();
+      await page.click('.esap-chatbot-audit-notice summary');
+      await fill('');
+    }
+    assert.equal(await page.$eval('article:last-child .esap-chatbot-temporary__answer', el => getComputedStyle(el).animationName), 'none');
+    console.log('PASS: varias líneas, Enter, 2000 caracteres, privacidad y movimiento reducido.');
+    await click('Nueva conversación');
+    let turns = 0;
+    for (const [question, expected] of [
+      ['hola, necesito un certificado porfa', /¿Necesitas/],
+      ['el laboral', /Solicitar Certificado/],
+      ['y q necesito para eso?', /correo registrado/],
+      ['¿toca subir algo?', /No necesitas adjuntar/],
+      ['no entendí, porfa', /No necesitas adjuntar/],
+      ['¿qué necesito y cuánto tarda?', /correo registrado[\s\S]*descargar el PDF/],
+      ['no me ha llegado el codigo', /Reenviar Código/],
+      ['no tengo acceso a ese correo', /Talento Humano/],
+      ['me puedes pasar el link de Isolución porfa', /Abrir documento en Isolución/],
+      ['¿Y para los viáticos?', /Viáticos/],
+      ['legalizarla', /Enviar a revisión/],
+      ['y para los títulos, ¿cómo verifico mi diploma?', /Verificación de títulos/],
+      ['se me olvidó la contraseña', /recuperación/],
+      ['cómo puedo radicar una pqrs por favor', /PQRSD de la ESAP/],
+    ]) {
+      await fill(question);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(n => document.querySelectorAll('[role=log] article').length === n, {timeout:5000}, ++turns);
+      const text = await page.$eval('[role=log] article:last-child .esap-chatbot-temporary__answer', node => node.textContent);
+      assert.match(text, expected, question + ' → ' + text);
+      if (turns >= 10) assert(!text.includes('certificado laboral'), question);
+    }
+    await checkBounds();
+    console.log('PASS: 14 turnos escritos, sin preguntas del menú ni burbujas, con aclaraciones y cambios de trámite.');
+    await click('Nueva conversación');
+    let count = 0;
+    for (const [question, expected] of [
+      ['¿Cuánto tiempo es válido el certificado laboral?', /vigencia del certificado/],
+      ['¿Y para pensión?', /fines de pensión/],
+      ['¿Cómo solicito un certificado laboral?', /Solicitar Certificado/],
+      ['¿Y cómo los legalizo?', /¿Te refieres a legalizar/],
+      ['Ya tengo una comisión', /Legalización de Gastos/],
+    ]) {
+      await fill(question);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(n => document.querySelectorAll('[role=log] article').length === n, {timeout:5000}, ++count);
+      const answer = await page.$eval('[role=log] article:last-child .esap-chatbot-temporary__answer', node => node.textContent);
+      assert.match(answer, expected, question);
+      if (count !== 3) {
+        assert.doesNotMatch(answer, /Solicitar certificado laboral|código QR|descargar el PDF/);
+        assert.equal(await page.$('.esap-chatbot-temporary__followup'), null);
+      }
+    }
+    console.log('PASS: vigencia, pensión y cambio a una comisión sin sugerencias de otro trámite.');
+    knowledge.onModuleDestroy();
+    assert.deepEqual(errors, []);
+    console.log('PASS: certificado laboral, siete seguimientos, dos aclaraciones y enlaces de formulario e Isolución con datos simulados.');
+  }
 } finally {
   await browser?.close();
   if (server) await new Promise((resolve) => server.close(resolve));

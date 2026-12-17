@@ -214,8 +214,9 @@ export class LiquidationService {
     } else if (tipo === TipoComisionadoLiquidacion.ESTUDIANTE) {
       const smmlv = await this.obtenerSMMLV();
       salarioBaseAplicado = smmlv;
-      const escala = await this.obtenerEscalaPorSalario(smmlv);
+      const escala = await this.obtenerEscalaPorSalario(smmlv, fechaInicio);
       tarifaDiariaBase = Number(escala.tarifaDiaria);
+      if (escala.decretoVigente) decretoAplicado = escala.decretoVigente;
     } else {
       const asignaciones =
         dto.asignacionesBasicas && dto.asignacionesBasicas.length > 0
@@ -223,8 +224,12 @@ export class LiquidationService {
           : [0];
       salarioBaseAplicado = Math.max(...asignaciones);
 
-      const escala = await this.obtenerEscalaPorSalario(salarioBaseAplicado);
+      const escala = await this.obtenerEscalaPorSalario(
+        salarioBaseAplicado,
+        fechaInicio,
+      );
       tarifaDiariaBase = Number(escala.tarifaDiaria);
+      if (escala.decretoVigente) decretoAplicado = escala.decretoVigente;
     }
 
     const factorComisionado = await this.obtenerFactorComisionado(tipo);
@@ -444,22 +449,38 @@ export class LiquidationService {
     return `${y}-${m}-${d}`;
   }
 
+  private normalizarFechaISO(valor?: string | Date | null): string | null {
+    if (valor === undefined || valor === null || valor === '') return null;
+    if (valor instanceof Date) {
+      if (Number.isNaN(valor.getTime())) return null;
+      return this.formatearFechaISO(valor);
+    }
+    const match = String(valor).trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    return match ? match[1] : null;
+  }
+
   /**
-   * Obtiene la escala de viáticos vigente para un salario base.
-   * Usa caché en memoria TTL configurable.
+   * Obtiene la escala de viáticos vigente para un salario base y una fecha de comisión.
+   * Prioriza las escalas cuya ventana [vigenciaDesde, vigenciaHasta] cubre la fecha;
+   * para registros heredados sin fechas explícitas aplica el año de vigencia.
+   * Usa caché en memoria TTL configurable (invalidada al modificar escalas).
    */
   private async obtenerEscalaPorSalario(
     salarioBase: number,
+    fechaReferencia: Date = new Date(),
   ): Promise<EscalaViaticoEntity> {
-    const anoVigencia = Number(
-      await this.obtenerParametro('ANO_VIGENCIA_ESCALAS', '2026'),
+    const fechaISO = this.formatearFechaISO(fechaReferencia);
+    const anoReferencia = fechaReferencia.getFullYear();
+    const anoVigenciaParam = Number(
+      await this.obtenerParametro('ANO_VIGENCIA_ESCALAS', String(anoReferencia)),
     );
-    const cacheKey = `escalas_${anoVigencia}`;
+
+    const cacheKey = 'escalas_activas';
     let escalas = getCached<EscalaViaticoEntity[]>(this.escalaCache, cacheKey);
     if (!escalas) {
       escalas = await this.escalaRepo.find({
-        where: { anoVigencia },
-        order: { rangoMinimo: 'ASC' },
+        where: { activo: true },
+        order: { anoVigencia: 'DESC', rangoMinimo: 'ASC' },
       });
       if (escalas.length === 0) {
         throw new BadRequestException(
@@ -469,18 +490,65 @@ export class LiquidationService {
       setCached(this.escalaCache, cacheKey, escalas, this.cacheTtlMs);
     }
 
-    const escala = escalas.find(
+    const candidatasSalario = escalas.filter(
       (e) =>
+        e.activo !== false &&
         salarioBase >= Number(e.rangoMinimo) &&
         salarioBase <= Number(e.rangoMaximo),
     );
 
-    if (!escala) {
+    if (candidatasSalario.length === 0) {
       throw new BadRequestException(
         `No se encontró una escala de viáticos para el salario base ${salarioBase}.`,
       );
     }
-    return escala;
+
+    // 1. Escalas con fechas de vigencia explícitas (vigenciaDesde / vigenciaHasta) que cubran fechaISO
+    const conFechasVigentes = candidatasSalario
+      .filter((e) => {
+        const desde = this.normalizarFechaISO(e.vigenciaDesde);
+        const hasta = this.normalizarFechaISO(e.vigenciaHasta);
+        if (!desde && !hasta) return false;
+        const cumpleDesde = !desde || fechaISO >= desde;
+        const cumpleHasta = !hasta || fechaISO <= hasta;
+        return cumpleDesde && cumpleHasta;
+      })
+      .sort((a, b) => {
+        const desdeA = this.normalizarFechaISO(a.vigenciaDesde) || '';
+        const desdeB = this.normalizarFechaISO(b.vigenciaDesde) || '';
+        if (desdeB !== desdeA) return desdeB.localeCompare(desdeA);
+        const actA = a.actualizadoEn ? new Date(a.actualizadoEn).getTime() : 0;
+        const actB = b.actualizadoEn ? new Date(b.actualizadoEn).getTime() : 0;
+        if (actB !== actA) return actB - actA;
+        return (b.id || 0) - (a.id || 0);
+      });
+
+    if (conFechasVigentes.length > 0) {
+      return conFechasVigentes[0];
+    }
+
+    // 2. Fallback para registros heredados sin fechas explícitas: usar año de vigencia
+    const sinFechas = candidatasSalario.filter(
+      (e) =>
+        !this.normalizarFechaISO(e.vigenciaDesde) &&
+        !this.normalizarFechaISO(e.vigenciaHasta),
+    );
+    const porAnoReferencia = sinFechas.find(
+      (e) => Number(e.anoVigencia) === anoReferencia,
+    );
+    if (porAnoReferencia) {
+      return porAnoReferencia;
+    }
+    const porAnoParam = sinFechas.find(
+      (e) => Number(e.anoVigencia) === anoVigenciaParam,
+    );
+    if (porAnoParam) {
+      return porAnoParam;
+    }
+
+    throw new BadRequestException(
+      `No se encontró una escala de viáticos vigente para la fecha ${fechaISO} y el salario base ${salarioBase}.`,
+    );
   }
 
   /**

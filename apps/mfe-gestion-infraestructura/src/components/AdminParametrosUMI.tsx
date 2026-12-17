@@ -16,9 +16,10 @@ import {
   DollarSign,
   Layers,
   ShieldCheck,
-  Play,
   RotateCcw,
+  Calendar,
 } from 'lucide-react';
+import { AdminPlanesPreventivos } from './AdminPlanesPreventivos';
 import {
   infraestructuraService,
   CatalogoItem,
@@ -28,7 +29,7 @@ import {
   SolicitudPendienteConformidad,
 } from '../services/infraestructuraService';
 
-type TabActiva = 'tiempo' | 'reglas' | 'tecnicos' | 'vobo' | 'conformidad';
+type TabActiva = 'tiempo' | 'reglas' | 'tecnicos' | 'vobo' | 'conformidad' | 'preventivos';
 
 type ModalModoTecnico = 'crear' | 'editar' | null;
 
@@ -108,23 +109,22 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
     modalidadVoBo: 'UN_ACTOR' | 'DOS_ACTORES';
   }>({
     requiereVoBoGlobal: false,
-    requiereVoBoMantenimientoMayor: true,
+    requiereVoBoMantenimientoMayor: false,
     requiereVoBoInsumos: true,
-    montoMinimoInsumosVoBoCop: 500000,
+    montoMinimoInsumosVoBoCop: 0,
     categoriasVoBoObligatorio: [25, 31, 48, 54],
     categoriasCodigosVoBoObligatorio: ['CS_002', 'CS_008'],
     requiereVoBoContratacion: true,
     modalidadVoBo: 'UN_ACTOR',
   });
 
-  // Tab Conformidad y Cierre Automático (RF-INF-008)
+  // Tab Conformidad y Cierre Automático
   const [cargandoConformidad, setCargandoConformidad] = useState(false);
   const [guardandoConformidad, setGuardandoConformidad] = useState(false);
-  const [ejecutandoCierreBatch, setEjecutandoCierreBatch] = useState(false);
   const [conformidadConfig, setConformidadConfig] = useState<ConformidadConfig>({
     plazoValor: 5,
     plazoUnidad: 'DIAS_HABILES',
-    cierreAutomaticoActivo: true,
+    cierreAutomaticoActivo: false,
     estadoDestino: 'CERRADA_SIN_RESPUESTA',
     intervaloVerificacionSegundos: 60,
   });
@@ -163,9 +163,9 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
           final.push(p);
           const meta = (p.metadata ?? {}) as any;
           const idCat = Number(meta.idCategoria ?? p.idCatalogo ?? 0);
-          const actual = Number(meta.actual ?? 2);
+          const actual = Number(meta.actual ?? 3);
           if (idCat > 0) {
-            mapaDias[idCat] = Math.max(1, Math.min(3, Number.isFinite(actual) ? actual : 2));
+            mapaDias[idCat] = Math.max(1, Math.min(3, Number.isFinite(actual) ? actual : 3));
           }
         });
       } else {
@@ -183,11 +183,11 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
               idCategoria: idCat,
               codCategoriaCS: info.cod,
               nombreCategoriaCS: info.nombre,
-              min: 1, max: 3, default: 2, actual: 2, unidad: 'DIAS_NATURALES',
+              min: 1, max: 3, default: 3, actual: 3, unidad: 'DIAS_NATURALES',
             },
           } as CatalogoItem;
           final.push(temp);
-          mapaDias[idCat] = 2;
+          mapaDias[idCat] = 3;
         }
       }
       setParamsTiempo(final);
@@ -202,7 +202,7 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
   const guardarTiempoPorCategoria = async (idCategoria: number) => {
     if (readOnly) return;
     if (guardandoTiempoIds.has(idCategoria)) return;
-    const dias = Math.max(1, Math.min(3, Math.trunc(diasPorCategoria[idCategoria] ?? 2)));
+    const dias = Math.max(1, Math.min(3, Math.trunc(diasPorCategoria[idCategoria] ?? 3)));
     const nextSet = new Set(guardandoTiempoIds);
     nextSet.add(idCategoria);
     setGuardandoTiempoIds(nextSet);
@@ -424,7 +424,7 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
           requiereVoBoGlobal: Boolean(cfg.requiereVoBoGlobal),
           requiereVoBoMantenimientoMayor: Boolean(cfg.requiereVoBoMantenimientoMayor),
           requiereVoBoInsumos: Boolean(cfg.requiereVoBoInsumos),
-          montoMinimoInsumosVoBoCop: Number(cfg.montoMinimoInsumosVoBoCop ?? 500000),
+          montoMinimoInsumosVoBoCop: Number(cfg.montoMinimoInsumosVoBoCop ?? 0),
           categoriasVoBoObligatorio: Array.isArray(cfg.categoriasVoBoObligatorio)
             ? cfg.categoriasVoBoObligatorio
             : [25, 31, 48, 54],
@@ -452,7 +452,7 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
           requiereVoBoGlobal: Boolean(resp.requiereVoBoGlobal),
           requiereVoBoMantenimientoMayor: Boolean(resp.requiereVoBoMantenimientoMayor),
           requiereVoBoInsumos: Boolean(resp.requiereVoBoInsumos),
-          montoMinimoInsumosVoBoCop: Number(resp.montoMinimoInsumosVoBoCop ?? 500000),
+          montoMinimoInsumosVoBoCop: Number(resp.montoMinimoInsumosVoBoCop ?? 0),
           categoriasVoBoObligatorio: Array.isArray(resp.categoriasVoBoObligatorio)
             ? resp.categoriasVoBoObligatorio
             : [25, 31, 48, 54],
@@ -487,7 +487,7 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
         setConformidadConfig({
           plazoValor: Number(cfg.plazoValor) || 5,
           plazoUnidad: (cfg.plazoUnidad as any) || 'DIAS_HABILES',
-          cierreAutomaticoActivo: cfg.cierreAutomaticoActivo ?? true,
+          cierreAutomaticoActivo: cfg.cierreAutomaticoActivo ?? false,
           estadoDestino: cfg.estadoDestino || 'CERRADA_SIN_RESPUESTA',
           intervaloVerificacionSegundos: Number(cfg.intervaloVerificacionSegundos) || 60,
         });
@@ -523,33 +523,13 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
     }
   };
 
-  const ejecutarCierreInmediato = async () => {
-    if (readOnly) return;
-    setEjecutandoCierreBatch(true);
-    try {
-      const res = await infraestructuraService.ejecutarCierresSinRespuesta();
-      const n = Number(res?.actualizadas ?? 0);
-      setToast({
-        tipo: 'ok',
-        texto: n > 0
-          ? `Se cerraron automáticamente ${n} solicitud(es) vencidas sin respuesta.`
-          : 'No se encontraron solicitudes vencidas pendientes de cierre.',
-      });
-      await cargarConformidad();
-    } catch (err: any) {
-      setToast({ tipo: 'err', texto: err?.message || 'Error ejecutando cierres automáticos.' });
-    } finally {
-      setEjecutandoCierreBatch(false);
-    }
-  };
-
   useEffect(() => {
     if (tab === 'conformidad') cargarConformidad();
   }, [tab]);
 
   // ---------------- Derivados ----------------
   const slaPreviewPorDias = (dias: number) => {
-    const d = Math.max(1, Math.min(3, Number.isFinite(+dias) ? +dias : 2));
+    const d = Math.max(1, Math.min(3, Number.isFinite(+dias) ? +dias : 3));
     const fechaFutura = new Date(Date.now() + d * 24 * 3600 * 1000);
     return clasificarSLA(fechaFutura);
   };
@@ -577,7 +557,8 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
     { k: 'reglas', label: 'Reglas escalamiento', icono: Wand2, desc: 'Configurar reglas de escalamiento' },
     { k: 'tecnicos', label: 'Técnicos', icono: Users, desc: 'Configurar tecnicos' },
     { k: 'vobo', label: 'Visto Bueno (VoBo)', icono: BadgeCheck, desc: 'Configuración y reglas de obligatoriedad del VoBo' },
-    { k: 'conformidad', label: 'Conformidad y Cierre', icono: CheckCircle2, desc: 'Plazos de confirmación del usuario y cierre automático (RF-INF-008)' },
+    { k: 'conformidad', label: 'Conformidad y Cierre', icono: CheckCircle2, desc: 'Plazos de confirmación del usuario y cierre automático' },
+    { k: 'preventivos', label: 'Plan Preventivo', icono: Calendar, desc: 'Cronograma recurrente de mantenimientos preventivos UMI' },
   ];
 
   return (
@@ -678,7 +659,7 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
                     const idCat = Number(meta.idCategoria ?? 0);
                     const codCS = String(meta.codCategoriaCS ?? `CS_${String(idCat).padStart(3, '0')}`);
                     const nombreCS = String(meta.nombreCategoriaCS ?? `Categoría ${idCat}`);
-                    const dias = Number(diasPorCategoria[idCat] ?? meta.actual ?? 2);
+                    const dias = Number(diasPorCategoria[idCat] ?? meta.actual ?? 3);
                     const esElectrica = idCat === 48 || codCS === 'CS_002';
                     const guardando = guardandoTiempoIds.has(idCat);
                     const preview = slaPreviewPorDias(dias);
@@ -1400,7 +1381,15 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
                       />
                     </div>
                     <p className="text-[11px] text-slate-400">
-                      Valor actual: <strong className="text-emerald-700">${Number(voboConfig.montoMinimoInsumosVoBoCop).toLocaleString('es-CO')} COP</strong>. Toda valoración que estime un gasto igual o superior requerirá visto bueno.
+                      {Number(voboConfig.montoMinimoInsumosVoBoCop) === 0 ? (
+                        <>
+                          Valor actual: <strong className="text-emerald-700">$0 COP (cualquier valor)</strong>. Toda valoración con insumos de cualquier monto requerirá visto bueno.
+                        </>
+                      ) : (
+                        <>
+                          Valor actual: <strong className="text-emerald-700">${Number(voboConfig.montoMinimoInsumosVoBoCop).toLocaleString('es-CO')} COP</strong>. Toda valoración que estime un gasto igual o superior requerirá visto bueno.
+                        </>
+                      )}
                     </p>
                   </div>
                 )}
@@ -1414,7 +1403,7 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
                   </div>
                   <div>
                     <span className="font-bold text-slate-900 text-sm block">
-                      Modalidad de Aprobación de la Valoración Técnica (EFDS-2355)
+                      Modalidad de Aprobación de la Valoración Técnica
                     </span>
                     <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
                       Define los roles y participantes requeridos para validar y dar trámite a la valoración técnica previa al inicio de ejecución.
@@ -1613,7 +1602,7 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
                   </div>
                   <div>
                     <h3 className="font-black text-slate-900 text-base tracking-tight">
-                      Confirmación de Conformidad y Cierre Automático (RF-INF-008)
+                      Confirmación de Conformidad y Cierre Automático
                     </h3>
                     <p className="text-xs text-slate-600 leading-relaxed mt-1">
                       Controla el plazo máximo concedido al usuario solicitante para confirmar la satisfacción del servicio una vez el técnico o contratista realiza el cierre técnico (estado <span className="font-semibold text-slate-800">COMPLETADA</span>). Si el plazo vence sin respuesta, el worker en segundo plano cierra automáticamente la solicitud bajo el estado <span className="font-semibold text-slate-800">Cerrada – Sin respuesta</span>.
@@ -1677,13 +1666,13 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
                       }
                       className={inputBase + 'border-slate-200 font-semibold bg-white'}
                     >
-                      <option value="DIAS_HABILES">Días hábiles (Lunes a Viernes - ERS estándar 5 días)</option>
+                      <option value="DIAS_HABILES">Días hábiles (Lunes a Viernes)</option>
                       <option value="DIAS_CALENDARIO">Días calendario (Continuos)</option>
                       <option value="HORAS">Horas continuas</option>
-                      <option value="MINUTOS">Minutos (Pruebas rápidas en vivo)</option>
+                      <option value="MINUTOS">Minutos</option>
                     </select>
                     <p className="text-[11px] text-slate-500">
-                      Selecciona &ldquo;Minutos&rdquo; para pruebas inmediatas en tiempo real.
+                      Unidad de tiempo aplicable al plazo de espera del solicitante.
                     </p>
                   </div>
 
@@ -1781,20 +1770,6 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
                     >
                       <RefreshCw className={`w-4 h-4 ${cargandoConformidad ? 'animate-spin' : ''}`} />
                     </button>
-
-                    {!readOnly && (
-                      <button
-                        type="button"
-                        onClick={ejecutarCierreInmediato}
-                        disabled={ejecutandoCierreBatch || cargandoConformidad}
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black shadow-sm transition-all disabled:opacity-50"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        {ejecutandoCierreBatch
-                          ? 'Cerrando solicitudes…'
-                          : 'Ejecutar Cierre Automático Ahora (Prueba en Vivo)'}
-                      </button>
-                    )}
                   </div>
                 </div>
 
@@ -1893,6 +1868,11 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB PLAN PREVENTIVO */}
+      {tab === 'preventivos' && (
+        <AdminPlanesPreventivos readOnly={readOnly} onToast={setToast} />
       )}
 
       {/* Modales */}

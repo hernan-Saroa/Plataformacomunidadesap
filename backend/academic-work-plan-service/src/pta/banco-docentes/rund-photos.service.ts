@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException, 
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { validateProfilePhoto } from './rund-photo-validation';
+import { RUND_MAX_ARCHIVO_BYTES } from './rund-limites';
 import { resolveRundActorNames, rundActorName } from './rund-actor-names';
 import { normalizeRundUpload } from './rund-text-encoding';
 
@@ -46,7 +47,7 @@ export class RundPhotosService {
 
   async upload(person: string, file: Express.Multer.File | undefined, actor: string, origin: 'PTA'|'RUND'|'MASIVA') {
     normalizeRundUpload(file);
-    const info = validateProfilePhoto(file);
+    const info = validateProfilePhoto(file, origin === 'RUND' ? RUND_MAX_ARCHIVO_BYTES : undefined);
     await this.db.transaction(async tx => {
       // Lock the identity so simultaneous uploads/decisions cannot overwrite one
       // another or publish a version which the reviewer has not seen.
@@ -72,6 +73,20 @@ export class RundPhotosService {
       await tx.query(`UPDATE ${TABLE} SET estado=$3,revisado_por=$4,revisado_en=now(),observacion=$5 WHERE persona_id=$1 AND id=$2`, [person,id,decision,actor,note || null]);
     });
     return this.status(person);
+  }
+
+  async publishHistorical(tx: Pick<DataSource, 'query'>, person: string, file: Express.Multer.File, actor: string) {
+    normalizeRundUpload(file);
+    const info = validateProfilePhoto(file, RUND_MAX_ARCHIVO_BYTES);
+    const rows = await tx.query('SELECT id_person FROM auth.personas WHERE id_person=$1 FOR UPDATE', [person]);
+    if (!rows.length) throw new NotFoundException('Persona no encontrada.');
+    const [current] = await tx.query(`SELECT id,contenido FROM ${TABLE} WHERE persona_id=$1 AND estado='APROBADA'`, [person]);
+    if (current?.contenido.equals(file.buffer)) return { id: current.id, omitido: true };
+    await tx.query(`UPDATE ${TABLE} SET estado='ARCHIVADA' WHERE persona_id=$1 AND estado='APROBADA'`, [person]);
+    const [photo] = await tx.query(`INSERT INTO ${TABLE}(persona_id,contenido,mime,nombre,ancho,alto,origen,creado_por,estado,revisado_por,revisado_en,observacion)
+      VALUES($1,$2,$3,$4,$5,$6,'MASIVA',$7,'APROBADA',$7,NOW(),'Publicación desde la carpeta histórica del RUND') RETURNING id`,
+      [person, file.buffer, info.mime, Array.from(file.originalname).slice(0, 255).join(''), info.width, info.height, actor]);
+    return { id: photo.id, omitido: false };
   }
 
   async pending(page: number) {

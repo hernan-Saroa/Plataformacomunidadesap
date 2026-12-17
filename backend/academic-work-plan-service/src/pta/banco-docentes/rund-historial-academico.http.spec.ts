@@ -28,16 +28,18 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
   let pta: any[];
   let failAudit: boolean;
   let failInsert: boolean;
+  let liveRoles: string[];
   const claves = new Set<string>();
   let almacenado: any[];
   const query = jest.fn(async (sql: string, params?: any[]) => {
     if (sql.includes('auth.role_permissions')) {
-      const roles: string[] = params?.[0] ?? [];
-      const codes: string[] = [];
-      if (roles.includes('PTA_SISTEMA')) codes.push(RUND_HISTORIAL_PERMISSION);
-      if (roles.includes('GESTION_PROFESORAL')) codes.push(RUND_PERMISSIONS.MANAGE, RUND_PERMISSIONS.VIEW);
-      if (roles.includes('CONSULTA_RUND')) codes.push(RUND_PROFILE_PERMISSIONS.CONSULTA);
-      return codes.map((code) => ({ code }));
+      const permissions: Record<string, string[]> = {
+        PTA_SISTEMA: [RUND_HISTORIAL_PERMISSION],
+        GESTION_PROFESORAL: [RUND_PERMISSIONS.MANAGE, RUND_PERMISSIONS.VIEW],
+        CONSULTA_RUND: [RUND_PROFILE_PERMISSIONS.CONSULTA],
+      };
+      return liveRoles.flatMap(role => (permissions[role] || [null])
+        .map(permission => ({ role_code: role, permission_code: permission })));
     }
     if (sql.includes('INSERT INTO academic_work_plan."RundAccesoDatosLog"')) {
       if (failAudit) throw new Error('audit unavailable');
@@ -55,7 +57,10 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
     if (sql.includes('FROM academic_work_plan."Docente"')) return docentes;
     return [];
   });
-  const token = (roles: string[]) => jwt.sign({ sub: actorId, roles }, { expiresIn: '5m' });
+  const token = (roles: string[]) => {
+    liveRoles = roles;
+    return jwt.sign({ sub: actorId, roles }, { expiresIn: '5m' });
+  };
   const cuerpo = (extra: Record<string, unknown> = {}) => ({
     periodo: '2026-2', estado_pta: 'En Firme',
     registros: [{ setup: 'CETAP Villavicencio', territorial: 'Meta', programa: 'Administración Pública', asignatura: 'Gestión Pública', asignatura_codigo: 'GP-101', nucleo_tematico: 'Gestión' }],

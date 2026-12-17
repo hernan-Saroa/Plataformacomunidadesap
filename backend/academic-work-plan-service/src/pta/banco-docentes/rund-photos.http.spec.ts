@@ -25,7 +25,8 @@ describe('Fotos RUND: permisos HTTP y propiedad', () => {
     const module = await Test.createTestingModule({ controllers: [RundPhotosController],providers: [
       { provide: RundPhotosService,useValue: service },
       { provide: BancoDocentesService,useValue: { getById: jest.fn().mockResolvedValue({ persona_id: person }) } },
-      { provide: DataSource,useValue: { query: jest.fn(async (_sql: string,[roles]: string[][]) => roles.flatMap(role => permissions[role] || []).map(code => ({ code }))) } },
+      { provide: DataSource, useValue: { query: jest.fn(async () => (permissions[role] || [null])
+        .map(permission => ({ role_code: role, permission_code: permission }))) } },
     ] }).compile();
     app=module.createNestApplication();
     app.use((req: any,_res: any,next: any)=>{ req.user={ userId: 'AUTHENTICATED',roles: [role] }; next(); });
@@ -61,6 +62,16 @@ describe('Fotos RUND: permisos HTTP y propiedad', () => {
     await request(app.getHttpServer()).post(`/pta/fotos-perfil/docentes/${person}`)
       .attach('file',Buffer.from('fixture'),'test.png').expect(201);
     expect(service.upload).toHaveBeenCalledWith(person,expect.anything(),'AUTHENTICATED','RUND');
+  });
+  it('dos expedientes de la misma persona consultan la misma foto y sus versiones', async () => {
+    role = 'VIEWER';
+    const expedientes = ['33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444'];
+    for (const id of expedientes) {
+      await request(app.getHttpServer()).get(`/pta/fotos-perfil/docentes/${id}`).expect(200, { personaId: person });
+      await request(app.getHttpServer()).get(`/pta/fotos-perfil/docentes/${id}/versiones/${photo}`).expect(200);
+    }
+    expect(service.status.mock.calls).toEqual([[person], [person]]);
+    expect(service.preview.mock.calls).toEqual([[person, photo], [person, photo]]);
   });
   it('las versiones pendientes ajenas no son accesibles al docente, incluso con UUID conocido',async()=>{
     await request(app.getHttpServer()).get(`/pta/fotos-perfil/docentes/${person}/versiones/${photo}`).expect(403);

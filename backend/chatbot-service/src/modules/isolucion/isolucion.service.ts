@@ -4,7 +4,7 @@ import type * as Sql from 'mssql';
 import { identifier, isolucionConfig, IsolucionConfig, IsolucionError } from './isolucion.config';
 import { searchTermVariants } from '../chat/query-language';
 import { catalogProbes, evidenceTerms, searchTerms } from './document-query';
-import { relevantSources } from '../knowledge/evidence-policy';
+import { boundedPassage, relevantSources } from '../knowledge/evidence-policy';
 
 export { searchTerms } from './document-query';
 
@@ -14,14 +14,16 @@ type TimedRequestConstructor = new (pool: Sql.ConnectionPool, overrides: { reque
 export interface DocumentSource {
   id: string; titulo: string; extracto: string; version?: string; url?: string;
   verifiedUrl?: string;
+  sessionUrl?: string;
   codigo?: string; proceso?: string; contenidoDisponible?: boolean;
 }
 
 export function safeDocumentUrl(value: unknown, base?: string, pathPrefix = ''): string | undefined {
   try {
-    if (!value || String(value).startsWith('//')) return undefined;
-    const url = new URL(String(value), base || undefined);
-    if (pathPrefix && String(value).startsWith('/')) {
+    const raw = String(value ?? '').trim();
+    if (!raw || /^[\/\\]{2}/.test(raw)) return undefined;
+    const url = new URL(raw, base || undefined);
+    if (pathPrefix && !/^[a-z][a-z0-9+.-]*:/i.test(raw)) {
       if (!pathPrefix.startsWith('/') || pathPrefix.includes('..') || /[?#]/.test(pathPrefix)) return undefined;
       if (!url.pathname.startsWith(pathPrefix.replace(/\/$/, '') + '/')) url.pathname = pathPrefix.replace(/\/$/, '') + url.pathname;
     }
@@ -195,7 +197,7 @@ export class IsolucionService implements OnModuleDestroy {
         ORDER BY (${rank}) DESC, ${asText(c.title, 500)}, ${asText(c.id, 200)}`);
         return result.recordset.map((row) => ({
           id: String(row.id ?? '').slice(0, 200), titulo: String(row.titulo ?? '').slice(0, 500),
-          extracto: String(row.extracto ?? '').slice(0, 2000),
+          extracto: boundedPassage(String(row.extracto ?? ''), 2000),
           ...(row.version ? { version: String(row.version).slice(0, 100) } : {}),
           ...(row.codigo ? { codigo: String(row.codigo).slice(0, 100) } : {}),
           ...(row.proceso ? { proceso: String(row.proceso).slice(0, 200) } : {}),

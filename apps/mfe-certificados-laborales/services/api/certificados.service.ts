@@ -151,13 +151,18 @@ export type PrimaTecnicaCategoriaConfig = {
   updated_by?: string | null;
 };
 
+export type PrimaTecnicaEntradaApi =
+  | { percentage: number; amount?: never }
+  | { amount: number; percentage?: never };
+
 export type PrimaTecnicaRegistroApi = {
   id: string;
   category: PrimaTecnicaCategoria;
   request_id: string | null;
   full_name: string;
   id_number: string;
-  percentage: number;
+  percentage: number | null;
+  amount?: number | null;
   created_by?: string | null;
   updated_by?: string | null;
   created_at: string;
@@ -658,24 +663,22 @@ export const certificadosService = {
     /**
      * Crear o actualizar un registro de Prima Tecnica
      */
-    async guardarPrimaTecnica(data: {
+    async guardarPrimaTecnica(data: PrimaTecnicaEntradaApi & {
       category: PrimaTecnicaCategoria;
       idNumber: string;
       fullName?: string;
       requestId?: string;
-      percentage: number;
       updatedBy?: string;
     }): Promise<PrimaTecnicaRegistroApi & { action: 'created' | 'updated' }> {
       return apiClient.post(`${SERVICE_PREFIX}/certificates/technical-bonus`, data);
     },
 
     /**
-     * Editar porcentaje de un registro de Prima Tecnica
+     * Editar el porcentaje o el monto de un registro de Prima Tecnica
      */
     async actualizarPrimaTecnica(
       id: string,
-      data: {
-        percentage: number;
+      data: PrimaTecnicaEntradaApi & {
         updatedBy?: string;
       },
     ): Promise<PrimaTecnicaRegistroApi & { action: 'updated' }> {
@@ -740,6 +743,7 @@ export const certificadosService = {
         fullName?: string;
         idNumber?: string;
         percentage?: number | string;
+        amount?: number | string;
       }>;
       updatedBy?: string;
     }): Promise<{
@@ -754,27 +758,20 @@ export const certificadosService = {
       results: Array<{
         rowNumber: number;
         status: 'success' | 'error';
+        unconfirmed?: boolean;
         id_number?: string;
         full_name?: string;
-        percentage?: number;
+        percentage?: number | null;
+        amount?: number | null;
         action?: 'created' | 'updated';
         message: string;
-        record?: {
-          id: string;
-          category: PrimaTecnicaCategoria;
-          request_id: string | null;
-          full_name: string;
-          id_number: string;
-          percentage: number;
-          created_by?: string | null;
-          updated_by?: string | null;
-          created_at: string;
-          updated_at: string;
-          action: 'created' | 'updated';
-        };
+        record?: PrimaTecnicaRegistroApi & { action: 'created' | 'updated' };
       }>;
     }> {
-      return apiClient.post(`${SERVICE_PREFIX}/certificates/technical-bonus/bulk`, data);
+      return apiClient.post(`${SERVICE_PREFIX}/certificates/technical-bonus/bulk`, data, {
+        retries: 0,
+        skipErrorToast: true,
+      });
     },
   },
 

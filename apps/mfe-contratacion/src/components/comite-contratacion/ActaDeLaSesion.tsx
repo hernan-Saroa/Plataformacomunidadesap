@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { contratacionService } from '../../services/contratacionService';
 import { SesionComite } from '../../types';
 import { Boton, SelectorArchivo } from '../shared/PiezasPanel';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -72,6 +73,7 @@ export function ActaDeLaSesion({ procesoId, sesion, puedeCargar, onCargada }: Pr
             <Boton
               icono={<Upload className="w-3.5 h-3.5" />}
               disabled={!acta || guardando}
+              falta={faltantes([!!acta, 'Adjuntar el acta de la sesión'])}
               onClick={cargar}
             >
               Guardar el acta

@@ -1,5 +1,6 @@
 import { Client } from 'pg';
 
+import { GrupoEntity } from '../grupos/grupo.entity.js';
 import { HorariosService } from './horarios.service.js';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -29,7 +30,8 @@ describe('EFDS-2432/2430 :: horarios — estados, devolución, lote (agregado re
 
   const filas = (sql: string, p?: any[]) => client!.query(sql, p).then((r) => r.rows);
   const aCamel = (r: any) => (r ? Object.fromEntries(Object.entries(r).map(([k, v]) => [camel(k), v])) : r);
-  const manager: any = { query: filas, transaction: (cb: (m: any) => Promise<any>) => cb(manager) };
+  const manager: any = { query: filas, transaction: (cb: (m: any) => Promise<any>) => cb(manager),
+    getRepository: (e: any) => (e === GrupoEntity ? grupoRepo : franjaRepo) };
   const franjaRepo: any = {
     manager, query: filas,
     findOne: async ({ where }: any) => aCamel((await filas(`SELECT * FROM "${S}".franja_horaria WHERE id_franja = $1`, [where.idFranja]))[0]),

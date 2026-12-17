@@ -28,6 +28,9 @@ import {
 import { TerminarPlazo } from '../shared/TerminarPlazo';
 import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
+import { useDialogo } from '../shared/useDialogo';
+import { confirmarCierreSinObservaciones } from '../shared/confirmacionesDeDecision';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -60,6 +63,7 @@ export function PanelObservaciones({ procesoId, onCambio, pliego = 'PROYECTO' }:
     definitivo ? NUMERAL_DEFINITIVO : NUMERAL_PROYECTO,
     'Cerrar la recepción de observaciones',
   );
+  const dialogo = useDialogo();
   const [estado, setEstado] = useState<EstadoObservaciones | null>(null);
   const [cargando, setCargando] = useState(true);
   const [trabajando, setTrabajando] = useState(false);
@@ -267,14 +271,16 @@ export function PanelObservaciones({ procesoId, onCambio, pliego = 'PROYECTO' }:
               </Ayuda>
               <BotonSecundario
                 disabled={trabajando}
-                onClick={() =>
+                onClick={async () => {
+                  // Cierra la actividad: se pregunta antes (AJU-009 de QA, 01/12).
+                  if (!(await dialogo.confirmar(confirmarCierreSinObservaciones()))) return;
                   firma.conFirma((firmaOtp) =>
                     ejecutar(
                       () => contratacionService.cerrarSinObservaciones(procesoId, firmaOtp, ruta),
                       'Actividad cerrada sin observaciones',
                     ),
-                  )
-                }
+                  );
+                }}
                 icono={<CheckCheck className="w-3.5 h-3.5" />}
               >
                 Dar por cumplida: no hubo observaciones
@@ -286,6 +292,7 @@ export function PanelObservaciones({ procesoId, onCambio, pliego = 'PROYECTO' }:
 
       <Origen />
       {firma.modal}
+      {dialogo.elemento}
     </Marco>
   );
 }
@@ -483,6 +490,7 @@ function Observacion({
             <div className="flex items-center gap-2">
               <Boton
                 disabled={trabajando || !respuesta.trim()}
+                falta={faltantes([!!respuesta.trim(), 'Escribir la respuesta'])}
                 onClick={async () => {
                   // Solo se cierra si la respuesta pasó: si falló, lo escrito
                   // debe seguir ahí para reintentar.
@@ -612,6 +620,7 @@ function FormularioObservacion({
       <div className="flex items-center gap-2">
         <Boton
           disabled={trabajando || !completo}
+          falta={faltantes([!!fecha, 'Indicar la fecha'], [!!contenido.trim(), 'Escribir la observación general'])}
           onClick={() =>
             onRegistrar(
               {
@@ -702,6 +711,7 @@ function RespuestaGeneral({
       <div className="flex items-center gap-2">
         <Boton
           disabled={trabajando || archivos.length === 0}
+          falta={faltantes([archivos.length > 0, 'Adjuntar el documento de respuestas'])}
           onClick={async () => {
             const ok = await onResponder(
               { respuesta: nota.trim() || undefined, modificoPliego: modifico ?? undefined },

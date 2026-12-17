@@ -212,6 +212,138 @@ describe('TicketsService', () => {
 
       expect(res.requires_route_exception).toBe(false);
     });
+
+    it('detecta ruta corta restringida cuando la ciudad se envía como "Bogotá D.C." o "Bogotá, D.C." (Ibagué → Bogotá D.C. y Bogotá D.C. → Villavicencio)', async () => {
+      const rutasSeed = [
+        {
+          id: 1,
+          origenCiudad: 'IBAGUE',
+          destinoCiudad: 'BOGOTA',
+          descripcionRestriccion:
+            'Ruta corta restringida. Requiere autorización del Director Nacional o Sindicato.',
+          activo: true,
+        },
+        {
+          id: 2,
+          origenCiudad: 'BOGOTA',
+          destinoCiudad: 'VILLAVICENCIO',
+          descripcionRestriccion:
+            'Ruta corta restringida. Requiere autorización del Director Nacional o Sindicato.',
+          activo: true,
+        },
+      ];
+
+      const saldoRepo = {
+        findOne: jest.fn().mockResolvedValue({
+          dependenciaId: 'DEP-QA',
+          presupuestoInicial: 2_000_000,
+          presupuestoReservado: 0,
+          presupuestoDisponible: 2_000_000,
+          holguraPorcentaje: 15,
+          activo: true,
+        }),
+      };
+
+      // Simula el filtro real de BD: compara UPPER(origen_ciudad) = :origen y UPPER(destino_ciudad) = :destino
+      const rutaRepo = {
+        createQueryBuilder: jest.fn(() => {
+          let origenParam = '';
+          let destinoParam = '';
+          const qb: any = {
+            where: jest.fn((_sql: string, params?: any) => {
+              if (params?.origen) origenParam = params.origen;
+              return qb;
+            }),
+            andWhere: jest.fn((_sql: string, params?: any) => {
+              if (params?.destino) destinoParam = params.destino;
+              return qb;
+            }),
+            getOne: jest.fn(async () =>
+              rutasSeed.find(
+                (r) =>
+                  r.origenCiudad.toUpperCase() === origenParam &&
+                  r.destinoCiudad.toUpperCase() === destinoParam,
+              ) ?? null,
+            ),
+          };
+          return qb;
+        }),
+        find: jest.fn().mockResolvedValue(rutasSeed),
+      };
+
+      const module = await createMockModule({ saldoRepo, rutaRepo });
+      const service = module.get<TicketsService>(TicketsService);
+
+      const resIbagueBogotaDC = await service.validarTiquete({
+        dependenciaId: 'DEP-QA',
+        origenCiudad: 'Ibagué',
+        destinoCiudad: 'Bogotá D.C.',
+        tipoTransporte: 'AEREO',
+        montoEstimadoTiquete: 300_000,
+      });
+
+      expect(resIbagueBogotaDC.is_valid).toBe(false);
+      expect(resIbagueBogotaDC.requires_route_exception).toBe(true);
+      expect(resIbagueBogotaDC.ruta_restringida_encontrada).toMatchObject({
+        origen: 'IBAGUE',
+        destino: 'BOGOTA',
+      });
+
+      const resBogotaDCVillavicencio = await service.validarTiquete({
+        dependenciaId: 'DEP-QA',
+        origenCiudad: 'Bogotá, D.C.',
+        destinoCiudad: 'Villavicencio',
+        tipoTransporte: 'AEREO',
+        montoEstimadoTiquete: 300_000,
+      });
+
+      expect(resBogotaDCVillavicencio.is_valid).toBe(false);
+      expect(resBogotaDCVillavicencio.requires_route_exception).toBe(true);
+      expect(resBogotaDCVillavicencio.ruta_restringida_encontrada).toMatchObject({
+        origen: 'BOGOTA',
+        destino: 'VILLAVICENCIO',
+      });
+    });
+
+    it('detecta ruta restringida incluso si en BD quedó registrada con sufijo legado (p. ej. "BOGOTA D C")', async () => {
+      const rutasLegadas = [
+        {
+          id: 9,
+          origenCiudad: 'IBAGUE',
+          destinoCiudad: 'BOGOTA D C',
+          descripcionRestriccion: 'Ruta corta restringida.',
+          activo: true,
+        },
+      ];
+      const saldoRepo = {
+        findOne: jest.fn().mockResolvedValue({
+          dependenciaId: 'DEP-QA',
+          presupuestoInicial: 2_000_000,
+          presupuestoReservado: 0,
+          presupuestoDisponible: 2_000_000,
+          holguraPorcentaje: 15,
+          activo: true,
+        }),
+      };
+      const rutaRepo = {
+        createQueryBuilder: jest.fn(() => buildMockQueryBuilder([])),
+        find: jest.fn().mockResolvedValue(rutasLegadas),
+      };
+
+      const module = await createMockModule({ saldoRepo, rutaRepo });
+      const service = module.get<TicketsService>(TicketsService);
+
+      const res = await service.validarTiquete({
+        dependenciaId: 'DEP-QA',
+        origenCiudad: 'Ibagué',
+        destinoCiudad: 'Bogotá D.C.',
+        tipoTransporte: 'AEREO',
+        montoEstimadoTiquete: 300_000,
+      });
+
+      expect(res.is_valid).toBe(false);
+      expect(res.requires_route_exception).toBe(true);
+    });
   });
 
   describe('Escenario 3: Presupuesto agotado', () => {

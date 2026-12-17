@@ -72,12 +72,12 @@ export class ConfigJornadaLaboralEntity {
 
   /**
    * Días hábiles de umbral para determinar expedición de RP como anticipo (AVANCE) vs RECONOCIMIENTO_POSTERIOR (RF-PRE-003).
-   * Por defecto: 5 días hábiles.
+   * Por defecto: 2 días hábiles.
    */
   @Column({
     name: 'dias_umbral_avance',
     type: 'int',
-    default: 5,
+    default: 2,
   })
   diasUmbralAvance: number;
 

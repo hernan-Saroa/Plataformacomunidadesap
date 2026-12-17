@@ -3048,6 +3048,16 @@ function Paso4Programacion({
   // tres etapas quedan abiertas y se llenan las que apliquen (EFDS-1923).
   const planeacionHabilitada = !!esAuditoriaEspecial || planeacionCompleta;
   const ejecucionHabilitada = !!esAuditoriaEspecial || ejecucionCompleta;
+  const comunicacionCompleta = !!(formData.fechaInicioComunicacion && formData.fechaFinComunicacion);
+
+  // Si se limpia una etapa, la siguiente conserva sus fechas. Antes quedaba bloqueada
+  // con esas fechas: no se podía corregir ni limpiar, y mostraba a la vez "Completa" y
+  // "Complete la etapa anterior primero" (EFDS-2492). Ahora una etapa con fechas sigue
+  // editable y avisa que falta la anterior; al guardar se sigue exigiendo el orden.
+  const ejecucionTieneFechas = !!(formData.fechaInicioEjecucion || formData.fechaFinEjecucion);
+  const comunicacionTieneFechas = !!(formData.fechaInicioComunicacion || formData.fechaFinComunicacion);
+  const ejecucionEditable = planeacionHabilitada || ejecucionTieneFechas;
+  const comunicacionEditable = ejecucionHabilitada || comunicacionTieneFechas;
 
   // Limitar el calendario al año de la vigencia seleccionada
   const añoVigencia = formData.planAnualAño || new Date().getFullYear();
@@ -3162,20 +3172,26 @@ function Paso4Programacion({
       </Card>
 
       {/* ETAPA 2: EJECUCIÓN - Se habilita al completar Planeación */}
-      <Card className={`p-4 sm:p-6 border-2 ${planeacionHabilitada ? 'border-amber-200 bg-amber-50/30' : 'border-gray-200 bg-gray-50 opacity-60'}`}>
+      <Card className={`p-4 sm:p-6 border-2 ${ejecucionEditable ? 'border-amber-200 bg-amber-50/30' : 'border-gray-200 bg-gray-50 opacity-60'}`}>
         <div className="flex flex-wrap items-center gap-3 mb-4">
-          <div className={`w-8 h-8 rounded-full ${planeacionHabilitada ? 'bg-amber-600' : 'bg-gray-400'} text-white flex items-center justify-center font-bold text-sm`}>2</div>
+          <div className={`w-8 h-8 rounded-full ${ejecucionEditable ? 'bg-amber-600' : 'bg-gray-400'} text-white flex items-center justify-center font-bold text-sm`}>2</div>
           <div>
             <h4 className="font-bold text-gray-900">Etapa de Ejecución</h4>
             <p className="text-xs text-gray-600">Trabajo de campo y desarrollo de la auditoría</p>
           </div>
-          {!planeacionHabilitada && (
+          {!planeacionHabilitada && !ejecucionTieneFechas && (
             <Badge className="ml-auto bg-gray-100 text-gray-600 border-gray-300">
               <AlertCircle className="w-3 h-3 mr-1" />
               Complete la etapa de Planeación primero
             </Badge>
           )}
-          {ejecucionCompleta && (
+          {!planeacionHabilitada && ejecucionTieneFechas && (
+            <Badge className="ml-auto bg-amber-100 text-amber-800 border-amber-300" data-testid="aviso-falta-planeacion">
+              <AlertCircle className="w-3 h-3 mr-1" />
+              Falta la etapa de Planeación
+            </Badge>
+          )}
+          {planeacionHabilitada && ejecucionCompleta && (
             <Badge className="ml-auto bg-green-100 text-green-700 border-green-300">
               <CheckCircle className="w-3 h-3 mr-1" />
               Completa
@@ -3194,7 +3210,7 @@ function Paso4Programacion({
               etapa="E"
               extremo="inicio"
               valor={formData.fechaInicioEjecucion}
-              deshabilitado={!planeacionHabilitada}
+              deshabilitado={!ejecucionEditable}
             />
           </FieldWrapper>
 
@@ -3208,7 +3224,7 @@ function Paso4Programacion({
               etapa="E"
               extremo="fin"
               valor={formData.fechaFinEjecucion}
-              deshabilitado={!planeacionHabilitada}
+              deshabilitado={!ejecucionEditable}
             />
           </FieldWrapper>
         </div>
@@ -3221,20 +3237,26 @@ function Paso4Programacion({
       </Card>
 
       {/* ETAPA 3: COMUNICACIÓN - Se habilita al completar Ejecución */}
-      <Card className={`p-4 sm:p-6 border-2 ${ejecucionHabilitada ? 'border-green-200 bg-green-50/30' : 'border-gray-200 bg-gray-50 opacity-60'}`}>
+      <Card className={`p-4 sm:p-6 border-2 ${comunicacionEditable ? 'border-green-200 bg-green-50/30' : 'border-gray-200 bg-gray-50 opacity-60'}`}>
         <div className="flex flex-wrap items-center gap-3 mb-4">
-          <div className={`w-8 h-8 rounded-full ${ejecucionHabilitada ? 'bg-green-600' : 'bg-gray-400'} text-white flex items-center justify-center font-bold text-sm`}>3</div>
+          <div className={`w-8 h-8 rounded-full ${comunicacionEditable ? 'bg-green-600' : 'bg-gray-400'} text-white flex items-center justify-center font-bold text-sm`}>3</div>
           <div>
             <h4 className="font-bold text-gray-900">Etapa de Comunicación</h4>
             <p className="text-xs text-gray-600">Elaboración y entrega del informe final</p>
           </div>
-          {!ejecucionHabilitada && (
+          {!ejecucionHabilitada && !comunicacionTieneFechas && (
             <Badge className="ml-auto bg-gray-100 text-gray-600 border-gray-300">
               <AlertCircle className="w-3 h-3 mr-1" />
               Complete la etapa de Ejecución primero
             </Badge>
           )}
-          {formData.fechaInicioComunicacion && formData.fechaFinComunicacion && (
+          {!ejecucionHabilitada && comunicacionTieneFechas && (
+            <Badge className="ml-auto bg-amber-100 text-amber-800 border-amber-300" data-testid="aviso-falta-ejecucion">
+              <AlertCircle className="w-3 h-3 mr-1" />
+              Falta la etapa de Ejecución
+            </Badge>
+          )}
+          {ejecucionHabilitada && comunicacionCompleta && (
             <Badge className="ml-auto bg-green-100 text-green-700 border-green-300">
               <CheckCircle className="w-3 h-3 mr-1" />
               Completa
@@ -3253,7 +3275,7 @@ function Paso4Programacion({
               etapa="C"
               extremo="inicio"
               valor={formData.fechaInicioComunicacion}
-              deshabilitado={!ejecucionHabilitada}
+              deshabilitado={!comunicacionEditable}
             />
           </FieldWrapper>
 
@@ -3267,7 +3289,7 @@ function Paso4Programacion({
               etapa="C"
               extremo="fin"
               valor={formData.fechaFinComunicacion}
-              deshabilitado={!ejecucionHabilitada}
+              deshabilitado={!comunicacionEditable}
             />
           </FieldWrapper>
         </div>

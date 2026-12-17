@@ -7,6 +7,8 @@ export type AccionTraza =
   | 'ADJUNTAR'
   | 'APROBAR'
   | 'DEVOLVER'
+  // Quien revisa corrige lo enviado sin devolverlo (149).
+  | 'CORREGIR'
   // Ciclo del CDP (etapa 4). La columna es varchar, así que ampliar esta
   // unión no exige migración.
   | 'SOLICITAR'

@@ -26,7 +26,8 @@ import { TableroInvitacionesRUND } from './TableroInvitacionesRUND';
 import { useAuth } from '../../../contexts/AuthContext';
 import { RundExtractionNotificationDetail } from './RundExtractionNotificationDetail';
 import { rundReviewStatus } from '../../../utils/rundReviewStatus';
-import { hasRundPermission, isRundReadOnly } from '../../../../../shared/rund-permissions';
+import { hasRundPermission, isRundReadOnly, RUND_PHOTO_PERMISSIONS } from '../../../../../shared/rund-permissions';
+import { RundPhotoBulkUpload, RundPhotoInbox } from './RundPhotoPanel';
 import { RundRegistrationHistory } from './RundRegistrationHistory';
 import { RundConfiguracionCarpetas } from './RundConfiguracionCarpetas';
 import { RUND_CONFIGURE_PERMISSION } from '../../../utils/rundCarpetasConfig';
@@ -140,7 +141,7 @@ function BarChart({ data }: { data: { label: string; value: number }[] }) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-type Tab = 'listado' | 'estadisticas' | 'carga-masiva' | 'invitaciones' | 'trazabilidad' | 'configuracion';
+type Tab = 'listado' | 'estadisticas' | 'carga-masiva' | 'invitaciones' | 'trazabilidad' | 'configuracion' | 'carga-fotos' | 'revision-fotos';
 
 export function BancoDocentesPTA() {
   const auth = useAuth();
@@ -150,8 +151,20 @@ export function BancoDocentesPTA() {
   const hasPermission = (perm: string) => hasRundPermission({ isSuperUser: auth.isSuperUser,
     hasAnyPermission: codes => codes.some(code => auth.hasPermission(code)),
   }, perm);
-  
-  const [tab, setTab] = useState<Tab>('listado');
+  const canManage = hasPermission('banco-docentes.rund.manage');
+  const canRead = hasPermission('banco-docentes.rund.view') || canManage;
+  const availableTabs: Record<Tab, boolean> = {
+    listado: canRead,
+    estadisticas: canRead,
+    'carga-masiva': hasPermission('banco-docentes.rund.import') || canManage,
+    invitaciones: hasPermission('banco-docentes.rund.invite') || canManage,
+    trazabilidad: !readOnly && canRead,
+    configuracion: hasPermission(RUND_CONFIGURE_PERMISSION),
+    'carga-fotos': hasPermission(RUND_PHOTO_PERMISSIONS.MANAGE),
+    'revision-fotos': hasPermission(RUND_PHOTO_PERMISSIONS.VALIDATE),
+  };
+  const [requestedTab, setTab] = useState<Tab>('listado');
+  const tab = availableTabs[requestedTab] ? requestedTab : (Object.keys(availableTabs) as Tab[]).find(key => availableTabs[key]);
   const [docentes, setDocentes] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [listStats, setListStats] = useState<any>(null);
@@ -176,7 +189,7 @@ export function BancoDocentesPTA() {
   const [filterVinculacion, setFilterVinculacion] = useState('');
   const [filterEstado, setFilterEstado] = useState('');
   const [territorialFilterOptions, setTerritorialFilterOptions] = useState<Array<{ value: string; label: string }>>([]);
-  const [filterPeriodo, setFilterPeriodo] = useState('');
+  const [filterPeriodo, setFilterPeriodo] = useState<string>();
   const [periodoDropdownOpen, setPeriodoDropdownOpen] = useState(false);
   const [periodoSearch, setPeriodoSearch] = useState('');
   const [periodos, setPeriodos] = useState<any[]>([]);
@@ -190,7 +203,7 @@ export function BancoDocentesPTA() {
   const [decisionPrueba, setDecisionPrueba] = useState<any>(null);
   const [comiteDocente, setComiteDocente] = useState<any>(null);
   const [recategorizarDocente, setRecategorizarDocente] = useState<any>(null);
-  const [alertasPrueba, setAlertasPrueba] = useState<{ total: number; items: Array<{ docente_id: string; nombre_completo: string; cumplimiento: string | null; dias_vencido: number | null }> } | null>(null);
+  const [alertasPrueba, setAlertasPrueba] = useState<{ periodo: string; total: number; items: Array<{ docente_id: string; nombre_completo: string; cumplimiento: string | null; dias_vencido: number | null }> } | null>(null);
   const canDelete = hasPermission('banco-docentes.rund.carga') || hasPermission('banco-docentes.rund.manage');
   // HU 2424 (CA-08): solo quien gestiona el RUND (GGP autorizado) ve la decisión del comité; el servidor lo vuelve a exigir.
   const canDecidirPrueba = !readOnly && hasPermission('banco-docentes.rund.manage');
@@ -213,6 +226,7 @@ export function BancoDocentesPTA() {
   const searchTimeout = useRef<any>(null);
   const listadoRequest = useRef(0);
   const statsRequest = useRef(0);
+  const alertasRequest = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragActive, setDragActive] = useState(false);  const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -221,15 +235,18 @@ export function BancoDocentesPTA() {
 
   // HU 2424 (CA-03): alerta al GGP con los docentes cuyo año de prueba ya se cumplió y no tienen decisión del comité.
   const cargarAlertasPrueba = useCallback(async () => {
-    if (!canDecidirPrueba) { setAlertasPrueba(null); return; }
-    try {
-      const res = await getAlertasPeriodoPrueba();
-      setAlertasPrueba(res.success && res.data ? res.data : null);
-    } catch {
-      setAlertasPrueba(null);
+    const request = ++alertasRequest.current;
+    setAlertasPrueba(null);
+    if (!canDecidirPrueba || filterPeriodo === undefined) return;
+    const res = await getAlertasPeriodoPrueba(filterPeriodo || undefined);
+    if (request === alertasRequest.current && res.success && res.data) {
+      setAlertasPrueba({ ...res.data, periodo: filterPeriodo });
     }
-  }, [canDecidirPrueba]);
-  useEffect(() => { void cargarAlertasPrueba(); }, [cargarAlertasPrueba]);
+  }, [canDecidirPrueba, filterPeriodo]);
+  useEffect(() => {
+    void cargarAlertasPrueba();
+    return () => { ++alertasRequest.current; };
+  }, [cargarAlertasPrueba]);
 
   useEffect(() => {
     import('../../../../../shell/src/services/api').then(({ apiClient }) => {
@@ -242,13 +259,7 @@ export function BancoDocentesPTA() {
           
           // Buscar el periodo activo (estado 'en_curso')
           const activo = data.find((p: any) => p.estado === 'en_curso' && !p.extraordinario);
-          if (activo) {
-            setFilterPeriodo(activo.codigo);
-          } else if (data.length > 0) {
-            setFilterPeriodo(data[0].codigo);
-          } else {
-            setFilterPeriodo('');
-          }
+          setFilterPeriodo(activo?.codigo || data[0]?.codigo || '');
         })
         .catch((err) => {
           console.error('Error cargando periodos:', err);
@@ -333,6 +344,7 @@ export function BancoDocentesPTA() {
   };
 
   const loadData = useCallback(async (p = page) => {
+    if (!canRead) return;
     const requestId = ++listadoRequest.current;
     setLoading(true);
     try {
@@ -361,14 +373,27 @@ export function BancoDocentesPTA() {
     } finally {
       if (requestId === listadoRequest.current) setLoading(false);
     }
-  }, [filterTerritorial, filterDedicacion, filterClase, filterPrueba, filterVinculacion, filterEstado, search, page, filterPeriodo]);
+  }, [canRead, filterTerritorial, filterDedicacion, filterClase, filterPrueba, filterVinculacion, filterEstado, search, page, filterPeriodo]);
 
-  useEffect(() => { loadData(1); setPage(1); }, [filterTerritorial, filterDedicacion, filterClase, filterPrueba, filterVinculacion, filterEstado, filterPeriodo]);
+  useEffect(() => {
+    if (!canRead) {
+      ++listadoRequest.current;
+      setDocentes([]);
+      setListStats(null);
+      setStats(null);
+      setTotal(0);
+      setPages(1);
+      setSelectedDocente(null);
+      return;
+    }
+    loadData(1);
+    setPage(1);
+  }, [canRead, filterTerritorial, filterDedicacion, filterClase, filterPrueba, filterVinculacion, filterEstado, filterPeriodo]);
   useEffect(() => {
     clearTimeout(searchTimeout.current);
     searchTimeout.current = setTimeout(() => { loadData(1); setPage(1); }, 400);
     return () => clearTimeout(searchTimeout.current);
-  }, [search, filterPeriodo, filterTerritorial, filterDedicacion, filterClase, filterPrueba, filterVinculacion, filterEstado]);
+  }, [canRead, search, filterPeriodo, filterTerritorial, filterDedicacion, filterClase, filterPrueba, filterVinculacion, filterEstado]);
   useEffect(() => {
     clearTimeout(searchTimeout.current);
     loadData(page);
@@ -378,12 +403,13 @@ export function BancoDocentesPTA() {
     if (!bulkFile) return;
     setBulkLoading(true);
     setBulkResult(null);
-    const res = await bulkUploadBancoDocentes(bulkFile, false, false, filterPeriodo || undefined);
+    const res = await bulkUploadBancoDocentes(bulkFile, false, true, filterPeriodo || undefined);
     setBulkLoading(false);
     if (res.success && res.data) {
       setBulkResult(res.data);
       showToast(`Carga completada: ${res.data.created} creados, ${res.data.updated} actualizados`);
       loadData(1);
+      void cargarAlertasPrueba();
     } else {
       showToast(res.error || 'Error en la carga masiva');
     }
@@ -505,7 +531,7 @@ export function BancoDocentesPTA() {
     flexShrink: 0,
   });
 
-  if(notificationDocente)return <RundExtractionNotificationDetail docenteId={notificationDocente} onClose={()=>{
+  if (canRead && notificationDocente) return <RundExtractionNotificationDetail docenteId={notificationDocente} onClose={()=>{
     const url=new URL(window.location.href);url.searchParams.delete('rundDocenteId');
     window.history.replaceState(window.history.state,'',url);setNotificationDocente(null);
   }}/>;
@@ -541,9 +567,9 @@ export function BancoDocentesPTA() {
             </div>
             <div>
               <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800, color: '#0f172a', letterSpacing: '-0.025em' }}>Banco de Docentes ESAP</h2>
-              <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
+              {canRead && <p style={{ margin: '4px 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
                 {total} docentes oficiales sincronizados desde el listado maestro y almacenados en Personas
-              </p>
+              </p>}
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap', minWidth: 0 }}>
@@ -620,39 +646,45 @@ export function BancoDocentesPTA() {
 
         {/* Tabs */}
         <div style={{ display: 'flex', gap: '12px', borderBottom: '1px solid #e2e8f0', overflowX: 'auto', overflowY: 'hidden' }}>
-          <button style={TAB_STYLES(tab === 'listado')} onClick={() => setTab('listado')}>
+          {availableTabs.listado && <button style={TAB_STYLES(tab === 'listado')} onClick={() => setTab('listado')}>
             <Users size={14} /> Listado de Docentes
-          </button>
-          <button style={TAB_STYLES(tab === 'estadisticas')} onClick={() => setTab('estadisticas')}>
+          </button>}
+          {availableTabs.estadisticas && <button style={TAB_STYLES(tab === 'estadisticas')} onClick={() => setTab('estadisticas')}>
             <BarChart2 size={14} /> Estadísticas
-          </button>
-          {(hasPermission('banco-docentes.rund.import') || hasPermission('banco-docentes.rund.manage')) && (
+          </button>}
+          {availableTabs['carga-masiva'] && (
             <button style={TAB_STYLES(tab === 'carga-masiva')} onClick={() => setTab('carga-masiva')}>
               <Upload size={14} /> Carga Masiva
             </button>
           )}
-          {(hasPermission('banco-docentes.rund.invite') || hasPermission('banco-docentes.rund.manage')) && (
+          {availableTabs.invitaciones && (
             <button style={TAB_STYLES(tab === 'invitaciones')} onClick={() => setTab('invitaciones')}>
               <MailPlus size={14} /> Invitaciones
             </button>
           )}
-          {!readOnly && (hasPermission('banco-docentes.rund.view') || hasPermission('banco-docentes.rund.manage')) && (
+          {availableTabs.trazabilidad && (
             <button style={TAB_STYLES(tab === 'trazabilidad')} onClick={() => setTab('trazabilidad')}>
               <History size={14} /> Trazabilidad
             </button>
           )}
-          {hasPermission(RUND_CONFIGURE_PERMISSION) && (
+          {availableTabs.configuracion && (
             <button style={TAB_STYLES(tab === 'configuracion')} onClick={() => setTab('configuracion')}>
               <Settings size={14} /> Configuración
             </button>
           )}
+          {availableTabs['carga-fotos'] && <button style={TAB_STYLES(tab === 'carga-fotos')} onClick={() => setTab('carga-fotos')}>
+            <Upload size={14} /> Carga de fotos
+          </button>}
+          {availableTabs['revision-fotos'] && <button style={TAB_STYLES(tab === 'revision-fotos')} onClick={() => setTab('revision-fotos')}>
+            <CheckCircle size={14} /> Validación de fotos
+          </button>}
         </div>
       </div>
 
       {/* ── Tab: Listado ─────────────────────────────────────────────────── */}
       {tab === 'listado' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, padding: '20px 24px' }}>
-          {alertasPrueba && alertasPrueba.total > 0 && (
+          {canDecidirPrueba && alertasPrueba && alertasPrueba.periodo === filterPeriodo && alertasPrueba.total > 0 && (
             <div role="alert" data-testid="alerta-periodo-prueba" style={{ display: 'flex', gap: 12, alignItems: 'flex-start', padding: '12px 16px', borderRadius: 10, border: '1px solid #FCD34D', background: '#FFFBEB', color: '#92400E' }}>
               <AlertTriangle size={20} style={{ flexShrink: 0, marginTop: 1 }} />
               <div style={{ flex: 1, minWidth: 0, fontSize: '0.8rem', lineHeight: 1.5 }}>
@@ -775,7 +807,7 @@ export function BancoDocentesPTA() {
                 <button type="button" onClick={clearMarked}>Limpiar selección</button>
                 <button type="button" className="rund-delete-action" disabled={loading || !markedCount} onClick={() => setDeleteTarget(allFiltered ? {
                   todosFiltrados: true, excluirIds: [...markedIds], filters: { search, territorial: filterTerritorial, dedicacion: filterDedicacion,
-                    vinculacion: filterVinculacion, estado: filterEstado, periodoCarga: filterPeriodo, periodoPrueba: filterPrueba },
+                    vinculacion: filterVinculacion, estado: filterEstado, periodoCarga: filterPeriodo || '', periodoPrueba: filterPrueba },
                 } : { ids: [...markedIds] })}><Trash2 size={15} />Eliminar seleccionados ({markedCount})</button>
               </>}
             </div>}
@@ -1157,7 +1189,7 @@ export function BancoDocentesPTA() {
               {/* Periodo */}
               <select
                 aria-label="Periodo de estadísticas"
-                value={filterPeriodo}
+                value={filterPeriodo || ''}
                 onChange={(e) => setFilterPeriodo(e.target.value)}
                 style={{
                   padding: '7px 12px', borderRadius: 8, border: '1px solid #E5E7EB', fontSize: '13px',
@@ -1578,8 +1610,8 @@ export function BancoDocentesPTA() {
           <BancoDocentesBulkUpload 
             onSuccess={() => {
               loadData(1);
+              void cargarAlertasPrueba();
               setTab('listado');
-              showToast('Importación completada correctamente');
             }} 
             onBack={() => setTab('listado')}
             periodos={periodos}
@@ -1597,6 +1629,9 @@ export function BancoDocentesPTA() {
 
       {tab === 'configuracion' && hasPermission(RUND_CONFIGURE_PERMISSION) && <RundConfiguracionCarpetas />}
 
+      {tab === 'carga-fotos' && <RundPhotoBulkUpload />}
+      {tab === 'revision-fotos' && <RundPhotoInbox />}
+
       {tab === 'invitaciones' && (
         <div style={{ padding: '20px 24px' }}>
           <TableroInvitacionesRUND />
@@ -1607,14 +1642,15 @@ export function BancoDocentesPTA() {
       {canDelete && deleteTarget && <RundDeleteModal selection={deleteTarget} onClose={() => setDeleteTarget(null)} onDeleted={count => {
         setDeleteTarget(null); clearMarked(); setSelectedDocente(null);
         const nextPage = Math.max(1, Math.min(page, Math.ceil(Math.max(0, total - count) / 50)));
-        setPage(nextPage); loadData(nextPage); showToast(`${count} ${count === 1 ? 'registro eliminado' : 'registros eliminados'} de RUND`);
+        setPage(nextPage); loadData(nextPage); void cargarAlertasPrueba();
+        showToast(`${count} ${count === 1 ? 'registro eliminado' : 'registros eliminados'} de RUND`);
       }} />}
       {editDocente !== null && (
         <BancoDocenteEditModal
           docente={editDocente?.id ? editDocente : null}
           periodoSeleccionado={filterPeriodo || undefined}
           onClose={() => setEditDocente(null)}
-          onSaved={() => { setEditDocente(null); loadData(); showToast('Docente guardado correctamente'); }}
+          onSaved={() => { setEditDocente(null); loadData(); void cargarAlertasPrueba(); showToast('Docente guardado correctamente'); }}
         />
       )}
 
@@ -1658,6 +1694,7 @@ export function BancoDocentesPTA() {
           onSaved={(estado) => {
             setEstadoDocente(null);
             loadData();
+            void cargarAlertasPrueba();
             showToast(estado === 'ACTIVO' ? 'Perfil docente activado correctamente' : 'Perfil docente inactivado correctamente');
           }}
         />

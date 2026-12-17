@@ -132,3 +132,33 @@ export function fijarPlazoEnDias(
     fechaFin: contrato.plazoFechaFin,
   });
 }
+
+/**
+ * El último día de ejecución que se propone al registrar el inicio (170):
+ * el del plazo pactado, o el de los días si solo se conocen los días.
+ */
+export function finPropuesto(
+  inicio: string,
+  contrato: {
+    plazoDias: number | null;
+    plazoUnidad: UnidadPlazo | null;
+    plazoCantidad: number | null;
+    plazoFechaFin: string | null;
+  },
+): string | null {
+  const pactado = ultimoDiaDelPlazo(inicio, {
+    unidad: contrato.plazoUnidad,
+    cantidad: contrato.plazoCantidad,
+    fechaFin: contrato.plazoFechaFin,
+  });
+  if (pactado) return pactado;
+  if (!contrato.plazoDias || contrato.plazoDias <= 0) return null;
+  const d = deFecha(inicio);
+  d.setUTCDate(d.getUTCDate() + contrato.plazoDias - 1);
+  return aFecha(d);
+}
+
+/** Los días de ejecución entre el inicio y el último día, ambos incluidos. */
+export function diasDeEjecucion(inicio: string, fin: string): number {
+  return Math.round((deFecha(fin).getTime() - deFecha(inicio).getTime()) / 86_400_000) + 1;
+}

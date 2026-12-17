@@ -7,6 +7,8 @@ describe('Gateway: la auditoría general no duplica datos sensibles RUND', () =>
     '/pta/api/v1/pta/fotos-perfil/docentes/1020304050/versiones/photo/decision?documento=1020304050',
     '/pta/api/v1/pta/fotos-perfil/masiva',
     '/auth/api/v1/portal/foto-perfil?personaId=1020304050',
+    '/pta/api/v1/rund/docente/1020304050/sync-documents',
+    '/pta/uploads/rund-documentos/1020304050/identidad.pdf',
   ])('protege fotos, observaciones e identidades en la auditoría de %s',async url=>{
     const audit={logRequest:jest.fn().mockResolvedValue(undefined)};
     const interceptor=new AuditInterceptor(audit as any);

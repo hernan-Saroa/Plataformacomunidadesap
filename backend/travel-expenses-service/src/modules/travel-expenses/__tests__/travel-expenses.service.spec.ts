@@ -601,6 +601,42 @@ describe('TravelExpensesService', () => {
       expect(res.alertaDependencia).toContain('está registrado con dependencia 2');
     });
 
+    it('debe enriquecer nomDependencia y codDependencia del comisionado e incluirla en alertaDependencia', async () => {
+      const comisionadoDep1 = {
+        ...mockComisionado,
+        id: 'com-dep-1-roberto',
+        numeroDocumento: '222222',
+        idDependencia: 1,
+      };
+      const comisionadoRepo = {
+        findOne: jest.fn().mockResolvedValue(comisionadoDep1),
+        save: jest.fn(),
+        create: jest.fn((x) => x),
+      };
+      const dataSource = {
+        query: jest.fn().mockImplementation(async (sql: string, params?: any[]) => {
+          if (sql.includes('auth.dependencias') && params?.[0] === 5) {
+            return [{ nom_dependencia: 'Subdirección Administrativa y Financiera', cod_dependencia: 'SAF' }];
+          }
+          if (sql.includes('auth.dependencias') && params?.[0] === 1) {
+            return [{ nom_dependencia: 'Dirección Nacional', cod_dependencia: 'DIR-001' }];
+          }
+          return [];
+        }),
+        transaction: jest.fn(),
+      };
+
+      const module = await createMockModule({ comisionadoRepo, dataSource });
+      const svc = module.get<TravelExpensesService>(TravelExpensesService);
+
+      const res = await svc.consultarComisionado('222222', 5);
+      expect(res.idDependencia).toBe(1);
+      expect(res.nomDependencia).toBe('Dirección Nacional');
+      expect(res.codDependencia).toBe('DIR-001');
+      expect(res.alertaDependencia).toContain('dependencia 1 (Dirección Nacional)');
+      expect(res.alertaDependencia).toContain('Subdirección Administrativa y Financiera');
+    });
+
     it('debe permitir consultar comisionado cuando coincide con la dependencia solicitada', async () => {
       const comisionadoMismaDep = {
         ...mockComisionado,

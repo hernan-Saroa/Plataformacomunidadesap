@@ -55,27 +55,35 @@ describe('Carpeta Digital: integración de la política RUND', () => {
   });
 
   it('protege originales RUND cargados en auth y permite otros adjuntos', async () => {
-    const db = { query: jest.fn(async (sql: string, params: string[]) => sql.startsWith('SELECT')
-      ? (params[0].endsWith('/rund.pdf') ? [{ id_documento: 'doc-1' }] : []) : []) };
+    const db = { query: jest.fn(async (sql: string, params: string[]) => {
+      if (sql.includes('auth.user_roles')) {
+        if (params[0] === 'admin') return [{ role_code: 'SUPER_ADMIN' }];
+        if (params[0] === 'consulta') return [{ role_code: 'GESTION_PROFESORAL', permission_code: 'banco-docentes.rund.consulta' }];
+        return [];
+      }
+      return sql.startsWith('SELECT') && params[0].endsWith('/rund.pdf') ? [{ id_documento: 'doc-1' }] : [];
+    }) };
     const app = express(); app.use(rundFolderStaticAccess(db, jwt));
     app.get('/uploads/{*path}', (_req, res) => res.send('original'));
     const path = '/uploads/carpeta-digital/persona/rund.pdf';
     await request(app).get(path).expect(401);
     await request(app).get(path).set('Cookie', `esap_access_token=${jwt.sign({ sub: 'user', roles: ['DOCENTE'] })}`).expect(403);
-    await request(app).get(path).set('Authorization', `Bearer ${jwt.sign({ sub: 'user', roles: ['SUPER_ADMIN'] })}`).expect(200, 'original');
+    await request(app).get(path).set('Authorization', `Bearer ${jwt.sign({ sub: 'user', roles: ['SUPER_ADMIN'] })}`).expect(403);
+    await request(app).get(path).set('Authorization', `Bearer ${jwt.sign({ sub: 'consulta', roles: ['GESTION_PROFESORAL'] })}`).expect(403);
+    await request(app).get(path).set('Authorization', `Bearer ${jwt.sign({ sub: 'admin', roles: ['SUPER_ADMIN'] })}`).expect(200, 'original');
     await request(app).get('/uploads/carpeta-digital/persona/general.pdf').expect(200, 'original');
-    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(3);
+    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(5);
   });
 
   it('el portal conserva acceso general y solo eleva visibilidad con JWT válido', async () => {
     const db = { query: jest.fn() };
     const app = express(); app.use(rundFolderStaticAccess(db, jwt));
-    app.get('/portal/carpeta-digital/persona/documentos', (req, res) => res.json(protectRundFolderDocument(original, (req as any).user)));
+    app.get('/portal/carpeta-digital/persona/documentos', (_req, res) => res.json({ id: 'general' }));
     const url = '/portal/carpeta-digital/persona/documentos';
     const anon = await request(app).get(url).expect(200);
-    expect(anon.body.url_archivo).toBeNull();
+    expect(anon.body).toEqual({ id: 'general' });
     const ggp = await request(app).get(url).set('Authorization', `Bearer ${jwt.sign({ sub: 'ggp', roles: ['GESTION_PROFESORAL'] })}`).expect(200);
-    expect(ggp.body.url_archivo).toBe(original.url_archivo);
+    expect(ggp.body).toEqual({ id: 'general' });
     expect(db.query).not.toHaveBeenCalled();
   });
 
@@ -88,6 +96,30 @@ describe('Carpeta Digital: integración de la política RUND', () => {
     expect(doc.tipoDocumentoId).toBe('tipo-2');
     expect(result.categoria).toBe(rund ? 'rund' : 'FORMACION');
     expect(result.url_archivo).toBe(rund ? null : '/original.pdf');
-    expect(service.dataSource.query).toHaveBeenCalledTimes(rund ? 1 : 0);
+    expect(service.dataSource.query).toHaveBeenCalledTimes(rund ? 2 : 0);
+  });
+
+  it('conserva adjuntos generales y limita documentos RUND al propio docente o al lector autorizado', async () => {
+    const general = { id: 'general', categoria: 'otros' };
+    const db = { query: jest.fn(async (sql: string, [userId]: string[]) => {
+      if (!sql.includes('auth.user_roles')) return [];
+      if (userId === 'docente') return [{ role_code: 'DOCENTE', persona_id: 'persona' }];
+      if (userId === 'lector') return [{ role_code: 'CONSULTOR', permission_code: 'banco-docentes.rund.view' }];
+      return [{ role_code: 'ADMIN', permission_code: null }];
+    }) };
+    const service = Object.assign(Object.create(CarpetaDigitalService.prototype), {
+      ensureCarpetaForPersona: jest.fn().mockResolvedValue({ id: 'carpeta', personaId: 'persona' }),
+      toDocumentoDto: (doc: object) => doc,
+      documentoRepo: { find: jest.fn().mockResolvedValue([original, general]) },
+      dataSource: db,
+    });
+    await expect(service.listDocumentosByPersona('persona')).resolves.toEqual([general]);
+    await expect(service.listDocumentosByPersona('persona', { sub: 'admin', roles: ['SUPER_ADMIN'] })).resolves.toEqual([general]);
+    await expect(service.listDocumentosByPersona('ajena', { sub: 'docente' })).resolves.toEqual([general]);
+    for (const sub of ['docente', 'lector']) {
+      const docs = await service.listDocumentosByPersona('persona', { sub });
+      expect(docs).toEqual([expect.objectContaining({ id: 'doc-1', url_archivo: null, contenido_restringido: true }), general]);
+    }
+    expect(db.query.mock.calls.filter(([sql]) => sql.startsWith('INSERT'))).toHaveLength(2);
   });
 });

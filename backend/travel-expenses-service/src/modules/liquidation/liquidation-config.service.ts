@@ -2,6 +2,8 @@ import {
   Injectable,
   BadRequestException,
   NotFoundException,
+  Logger,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -28,7 +30,9 @@ import { UpdateLiquidationParamsDto } from '../../dto/liquidation/liquidation-pa
 import { LiquidationService } from './liquidation.service';
 
 @Injectable()
-export class LiquidationConfigService {
+export class LiquidationConfigService implements OnModuleInit {
+  private readonly logger = new Logger(LiquidationConfigService.name);
+
   constructor(
     @InjectRepository(EscalaViaticoEntity)
     private readonly escalaRepo: Repository<EscalaViaticoEntity>,
@@ -46,6 +50,58 @@ export class LiquidationConfigService {
     @Optional()
     private readonly notificationClient?: NotificationClientService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID !== undefined) {
+      return;
+    }
+    await this.asegurarColumnasVigenciaYAuditoriaEscalas().catch((err) =>
+      this.logger.warn(
+        `[onModuleInit] No se pudieron asegurar columnas de vigencia/auditoría en escalas_viaticos: ${err?.message}`,
+      ),
+    );
+  }
+
+  private async asegurarColumnasVigenciaYAuditoriaEscalas(): Promise<void> {
+    if (typeof this.dataSource?.query !== 'function') {
+      return;
+    }
+    await this.dataSource.query(`
+      ALTER TABLE travel_expenses.escalas_viaticos
+        ADD COLUMN IF NOT EXISTS vigencia_desde DATE NULL,
+        ADD COLUMN IF NOT EXISTS vigencia_hasta DATE NULL,
+        ADD COLUMN IF NOT EXISTS creado_por VARCHAR(150) NULL,
+        ADD COLUMN IF NOT EXISTS actualizado_por VARCHAR(150) NULL,
+        ADD COLUMN IF NOT EXISTS actualizado_en TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;
+
+      UPDATE travel_expenses.escalas_viaticos
+      SET
+        vigencia_desde = COALESCE(vigencia_desde, make_date(ano_vigencia, 1, 1)),
+        vigencia_hasta = COALESCE(vigencia_hasta, make_date(ano_vigencia, 12, 31)),
+        creado_por = COALESCE(creado_por, 'Sistema'),
+        actualizado_en = COALESCE(actualizado_en, creado_en, CURRENT_TIMESTAMP)
+      WHERE vigencia_desde IS NULL
+         OR creado_por IS NULL
+         OR actualizado_en IS NULL;
+
+      CREATE INDEX IF NOT EXISTS idx_escalas_vigencia_fechas
+        ON travel_expenses.escalas_viaticos (vigencia_desde, vigencia_hasta);
+
+      CREATE TABLE IF NOT EXISTS travel_expenses.escalas_viaticos_auditoria (
+        id SERIAL PRIMARY KEY,
+        escala_id INT NOT NULL REFERENCES travel_expenses.escalas_viaticos(id) ON DELETE CASCADE,
+        accion VARCHAR(30) NOT NULL,
+        usuario_modificador VARCHAR(150) NOT NULL,
+        fecha_cambio TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        datos_anteriores JSONB NULL,
+        datos_nuevos JSONB NULL,
+        descripcion TEXT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_escalas_auditoria_escala_fecha
+        ON travel_expenses.escalas_viaticos_auditoria (escala_id, fecha_cambio DESC);
+    `);
+  }
 
   private notificarCambioParametro(params: {
     tipoConfiguracion: string;
@@ -67,10 +123,160 @@ export class LiquidationConfigService {
 
   // ==================== ESCALAS ====================
 
+  private normalizarFechaEscala(valor?: string | Date | null): string | null {
+    if (valor === undefined || valor === null || valor === '') return null;
+    if (valor instanceof Date) {
+      if (Number.isNaN(valor.getTime())) return null;
+      return valor.toISOString().slice(0, 10);
+    }
+    const str = String(valor).trim();
+    if (!str) return null;
+    const match = str.match(/^(\d{4}-\d{2}-\d{2})/);
+    return match ? match[1] : null;
+  }
+
+  private resolverVentanaVigencia(escala: {
+    anoVigencia: number;
+    vigenciaDesde?: string | Date | null;
+    vigenciaHasta?: string | Date | null;
+  }): { desde: string; hasta: string } {
+    const desde =
+      this.normalizarFechaEscala(escala.vigenciaDesde) ||
+      `${escala.anoVigencia}-01-01`;
+    const hasta =
+      this.normalizarFechaEscala(escala.vigenciaHasta) ||
+      (escala.vigenciaDesde ? '9999-12-31' : `${escala.anoVigencia}-12-31`);
+    return { desde, hasta };
+  }
+
+  private validarEscalaYSolapamiento(
+    candidata: {
+      id?: number;
+      anoVigencia: number;
+      vigenciaDesde: string | null;
+      vigenciaHasta: string | null;
+      rangoMinimo: number;
+      rangoMaximo: number;
+    },
+    activas: EscalaViaticoEntity[],
+  ): void {
+    const min = Number(candidata.rangoMinimo);
+    const max = Number(candidata.rangoMaximo);
+    if (max < min) {
+      throw new BadRequestException(
+        'El rango máximo salarial no puede ser menor al rango mínimo.',
+      );
+    }
+
+    if (
+      candidata.vigenciaDesde &&
+      candidata.vigenciaHasta &&
+      candidata.vigenciaHasta < candidata.vigenciaDesde
+    ) {
+      throw new BadRequestException(
+        'La fecha de vigencia hasta no puede ser anterior a la fecha de vigencia desde.',
+      );
+    }
+
+    const ventanaNueva = this.resolverVentanaVigencia(candidata);
+    for (const otra of activas) {
+      if (candidata.id !== undefined && otra.id === candidata.id) continue;
+
+      const otraMin = Number(otra.rangoMinimo);
+      const otraMax = Number(otra.rangoMaximo);
+      const rangosSolapan = min <= otraMax && max >= otraMin;
+      if (!rangosSolapan) continue;
+
+      const ventanaOtra = this.resolverVentanaVigencia(otra);
+      const fechasSolapan =
+        ventanaNueva.desde <= ventanaOtra.hasta &&
+        ventanaOtra.desde <= ventanaNueva.hasta;
+
+      if (fechasSolapan) {
+        const textoVigenciaOtra = `${ventanaOtra.desde} a ${otra.vigenciaHasta ? ventanaOtra.hasta : 'Indefinida'}`;
+        throw new BadRequestException(
+          `Ya existe una escala activa (${otra.decretoVigente}, vigencia ${textoVigenciaOtra}) cuyo rango salarial ($${otraMin} - $${otraMax}) se solapa con las fechas ingresadas.`,
+        );
+      }
+    }
+  }
+
+  private snapshotEscala(e: EscalaViaticoEntity): Record<string, any> {
+    return {
+      id: e.id,
+      decretoVigente: e.decretoVigente,
+      anoVigencia: e.anoVigencia,
+      vigenciaDesde: this.normalizarFechaEscala(e.vigenciaDesde),
+      vigenciaHasta: this.normalizarFechaEscala(e.vigenciaHasta),
+      rangoMinimo: Number(e.rangoMinimo),
+      rangoMaximo: Number(e.rangoMaximo),
+      tarifaDiaria: Number(e.tarifaDiaria),
+      activo: e.activo,
+    };
+  }
+
+  private async registrarAuditoriaEscala(params: {
+    escalaId: number;
+    accion: 'CREACION' | 'ACTUALIZACION' | 'ELIMINACION';
+    usuarioModificador: string;
+    datosAnteriores?: Record<string, any> | null;
+    datosNuevos?: Record<string, any> | null;
+    descripcion?: string;
+  }): Promise<void> {
+    if (typeof this.dataSource?.query !== 'function') return;
+    try {
+      await this.dataSource.query(
+        `INSERT INTO travel_expenses.escalas_viaticos_auditoria
+          (escala_id, accion, usuario_modificador, fecha_cambio, datos_anteriores, datos_nuevos, descripcion)
+         VALUES ($1, $2, $3, NOW(), $4::jsonb, $5::jsonb, $6)`,
+        [
+          params.escalaId,
+          params.accion,
+          params.usuarioModificador,
+          params.datosAnteriores ? JSON.stringify(params.datosAnteriores) : null,
+          params.datosNuevos ? JSON.stringify(params.datosNuevos) : null,
+          params.descripcion || null,
+        ],
+      );
+    } catch (err: any) {
+      this.logger.warn(
+        `[registrarAuditoriaEscala] No se pudo registrar auditoría para escala #${params.escalaId}: ${err?.message}`,
+      );
+    }
+  }
+
+  async obtenerAuditoriaEscalas(escalaId?: number): Promise<any[]> {
+    if (typeof this.dataSource?.query !== 'function') return [];
+    const params: any[] = [];
+    const whereClause = escalaId ? 'WHERE a.escala_id = $1' : '';
+    if (escalaId) params.push(escalaId);
+
+    const rows: any[] = await this.dataSource.query(
+      `SELECT
+          a.id,
+          a.escala_id AS "escalaId",
+          a.accion,
+          a.usuario_modificador AS "usuarioModificador",
+          a.fecha_cambio AS "fechaCambio",
+          a.datos_anteriores AS "datosAnteriores",
+          a.datos_nuevos AS "datosNuevos",
+          a.descripcion,
+          e.decreto_vigente AS "decretoVigente",
+          e.ano_vigencia AS "anoVigencia"
+       FROM travel_expenses.escalas_viaticos_auditoria a
+       LEFT JOIN travel_expenses.escalas_viaticos e ON e.id = a.escala_id
+       ${whereClause}
+       ORDER BY a.fecha_cambio DESC, a.id DESC
+       LIMIT 100`,
+      params,
+    );
+    return rows || [];
+  }
+
   async obtenerEscalas(): Promise<EscalaViaticoEntity[]> {
     return this.escalaRepo.find({
       where: { activo: true },
-      order: { anoVigencia: 'DESC', rangoMinimo: 'ASC' },
+      order: { anoVigencia: 'DESC', vigenciaDesde: 'DESC', rangoMinimo: 'ASC' },
     });
   }
 
@@ -82,33 +288,69 @@ export class LiquidationConfigService {
     dto: CreateEscalaViaticoDto,
     usuarioModificador?: string,
   ): Promise<EscalaViaticoEntity> {
-    const solapada = await this.escalaRepo.findOne({
-      where: { anoVigencia: dto.anoVigencia, activo: true },
-    });
-    if (solapada) {
-      throw new BadRequestException(
-        `Ya existe una escala activa para el año ${dto.anoVigencia}.`,
-      );
-    }
+    const usuario = usuarioModificador || 'Administrador del Sistema';
+    const vigenciaDesde =
+      dto.vigenciaDesde !== undefined
+        ? this.normalizarFechaEscala(dto.vigenciaDesde)
+        : `${dto.anoVigencia}-01-01`;
+    const vigenciaHasta =
+      dto.vigenciaHasta !== undefined
+        ? this.normalizarFechaEscala(dto.vigenciaHasta)
+        : `${dto.anoVigencia}-12-31`;
 
+    const activas = (await this.escalaRepo.find({ where: { activo: true } })) || [];
+    this.validarEscalaYSolapamiento(
+      {
+        anoVigencia: dto.anoVigencia,
+        vigenciaDesde,
+        vigenciaHasta,
+        rangoMinimo: dto.rangoMinimo,
+        rangoMaximo: dto.rangoMaximo,
+      },
+      activas,
+    );
+
+    const ahora = new Date();
     const entity = this.escalaRepo.create({
       ...dto,
+      vigenciaDesde,
+      vigenciaHasta,
       activo: true,
+      creadoPor: usuario,
+      actualizadoPor: usuario,
+      actualizadoEn: ahora,
     });
     const guardada = await this.escalaRepo.save(entity);
+    await this.liquidationService?.invalidarCache?.();
+
+    const etiquetaVigencia = `${vigenciaDesde || 'Inicio'} a ${vigenciaHasta || 'Indefinida'}`;
+    const descripcion = `Se configuró una nueva escala de viáticos (${guardada.decretoVigente}, vigencia ${etiquetaVigencia}). Rango: $${guardada.rangoMinimo} - $${guardada.rangoMaximo}, Tarifa diaria: $${guardada.tarifaDiaria}. Modificado por: ${usuario}.`;
+
+    await this.registrarAuditoriaEscala({
+      escalaId: guardada.id,
+      accion: 'CREACION',
+      usuarioModificador: usuario,
+      datosAnteriores: null,
+      datosNuevos: this.snapshotEscala(guardada),
+      descripcion,
+    });
 
     this.notificarCambioParametro({
       tipoConfiguracion: 'Escala de Viáticos (Decreto 314)',
       operacion: 'Creación de Escala',
-      descripcionAjuste: `Se configuró una nueva escala de viáticos para el año de vigencia ${guardada.anoVigencia}. Rango: $${guardada.rangoMinimo} - $${guardada.rangoMaximo}, Tarifa diaria: $${guardada.tarifaDiaria}.`,
+      descripcionAjuste: descripcion,
       detalle: {
         id: guardada.id,
+        decretoVigente: guardada.decretoVigente,
         anoVigencia: guardada.anoVigencia,
+        vigenciaDesde: guardada.vigenciaDesde,
+        vigenciaHasta: guardada.vigenciaHasta,
         rangoMinimo: guardada.rangoMinimo,
         rangoMaximo: guardada.rangoMaximo,
         tarifaDiaria: guardada.tarifaDiaria,
+        modificadoPor: usuario,
       },
-      usuarioModificador,
+      usuarioModificador: usuario,
     });
 
     return guardada;
@@ -124,33 +366,73 @@ export class LiquidationConfigService {
       throw new NotFoundException(`Escala con id ${id} no encontrada`);
     }
 
-    if (dto.anoVigencia && dto.anoVigencia !== entity.anoVigencia) {
-      const existe = await this.escalaRepo.findOne({
-        where: { anoVigencia: dto.anoVigencia, activo: true },
-      });
-      if (existe) {
-        throw new BadRequestException(
-          `Ya existe una escala activa para el año ${dto.anoVigencia}.`,
-        );
-      }
-    }
+    const usuario = usuarioModificador || 'Administrador del Sistema';
+    const datosAnteriores = this.snapshotEscala(entity);
 
-    Object.assign(entity, dto);
+    const nuevoAno = dto.anoVigencia ?? entity.anoVigencia;
+    const nuevaVigenciaDesde =
+      dto.vigenciaDesde !== undefined
+        ? this.normalizarFechaEscala(dto.vigenciaDesde)
+        : this.normalizarFechaEscala(entity.vigenciaDesde);
+    const nuevaVigenciaHasta =
+      dto.vigenciaHasta !== undefined
+        ? this.normalizarFechaEscala(dto.vigenciaHasta)
+        : this.normalizarFechaEscala(entity.vigenciaHasta);
+    const nuevoMin = dto.rangoMinimo ?? Number(entity.rangoMinimo);
+    const nuevoMax = dto.rangoMaximo ?? Number(entity.rangoMaximo);
+
+    const activas = (await this.escalaRepo.find({ where: { activo: true } })) || [];
+    this.validarEscalaYSolapamiento(
+      {
+        id,
+        anoVigencia: nuevoAno,
+        vigenciaDesde: nuevaVigenciaDesde,
+        vigenciaHasta: nuevaVigenciaHasta,
+        rangoMinimo: nuevoMin,
+        rangoMaximo: nuevoMax,
+      },
+      activas,
+    );
+
+    Object.assign(entity, dto, {
+      vigenciaDesde: nuevaVigenciaDesde,
+      vigenciaHasta: nuevaVigenciaHasta,
+      actualizadoPor: usuario,
+      actualizadoEn: new Date(),
+    });
     const guardada = await this.escalaRepo.save(entity);
+    await this.liquidationService?.invalidarCache?.();
+
+    const etiquetaVigencia = `${nuevaVigenciaDesde || `${guardada.anoVigencia}-01-01`} a ${nuevaVigenciaHasta || 'Indefinida'}`;
+    const descripcion = `Se actualizó la escala de viáticos ID #${id} (${guardada.decretoVigente}, vigencia ${etiquetaVigencia}). Tarifa diaria: $${datosAnteriores.tarifaDiaria} → $${guardada.tarifaDiaria}, Rango: $${guardada.rangoMinimo} - $${guardada.rangoMaximo}. Modificado por: ${usuario}.`;
+
+    await this.registrarAuditoriaEscala({
+      escalaId: id,
+      accion: 'ACTUALIZACION',
+      usuarioModificador: usuario,
+      datosAnteriores,
+      datosNuevos: this.snapshotEscala(guardada),
+      descripcion,
+    });
 
     this.notificarCambioParametro({
       tipoConfiguracion: 'Escala de Viáticos (Decreto 314)',
       operacion: 'Actualización de Escala',
-      descripcionAjuste: `Se actualizó la escala de viáticos ID #${id} (Vigencia: ${guardada.anoVigencia}). Tarifa diaria: $${guardada.tarifaDiaria}, Rango: $${guardada.rangoMinimo} - $${guardada.rangoMaximo}.`,
+      descripcionAjuste: descripcion,
       detalle: {
         id,
+        decretoVigente: guardada.decretoVigente,
         anoVigencia: guardada.anoVigencia,
+        vigenciaDesde: guardada.vigenciaDesde,
+        vigenciaHasta: guardada.vigenciaHasta,
         rangoMinimo: guardada.rangoMinimo,
         rangoMaximo: guardada.rangoMaximo,
+        tarifaAnterior: datosAnteriores.tarifaDiaria,
         tarifaDiaria: guardada.tarifaDiaria,
+        modificadoPor: usuario,
         activo: guardada.activo,
       },
-      usuarioModificador,
+      usuarioModificador: usuario,
     });
 
     return guardada;
@@ -164,15 +446,37 @@ export class LiquidationConfigService {
     if (!entity) {
       throw new NotFoundException(`Escala con id ${id} no encontrada`);
     }
+    const usuario = usuarioModificador || 'Administrador del Sistema';
+    const datosAnteriores = this.snapshotEscala(entity);
+
     entity.activo = false;
+    entity.actualizadoPor = usuario;
+    entity.actualizadoEn = new Date();
     await this.escalaRepo.save(entity);
+    await this.liquidationService?.invalidarCache?.();
+
+    const descripcion = `Se desactivó la escala de viáticos ID #${id} (${entity.decretoVigente}, año ${entity.anoVigencia}). Modificado por: ${usuario}.`;
+    await this.registrarAuditoriaEscala({
+      escalaId: id,
+      accion: 'ELIMINACION',
+      usuarioModificador: usuario,
+      datosAnteriores,
+      datosNuevos: { ...datosAnteriores, activo: false },
+      descripcion,
+    });
 
     this.notificarCambioParametro({
       tipoConfiguracion: 'Escala de Viáticos (Decreto 314)',
       operacion: 'Desactivación/Eliminación de Escala',
-      descripcionAjuste: `Se desactivó la escala de viáticos ID #${id} correspondiente al año de vigencia ${entity.anoVigencia}.`,
-      detalle: { id, anoVigencia: entity.anoVigencia, activo: false },
-      usuarioModificador,
+      descripcionAjuste: descripcion,
+      detalle: {
+        id,
+        decretoVigente: entity.decretoVigente,
+        anoVigencia: entity.anoVigencia,
+        modificadoPor: usuario,
+        activo: false,
+      },
+      usuarioModificador: usuario,
     });
 
     return { message: 'Escala eliminada correctamente' };

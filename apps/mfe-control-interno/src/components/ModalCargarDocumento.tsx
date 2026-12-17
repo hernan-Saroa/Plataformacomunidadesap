@@ -14,7 +14,7 @@
 import { useState, useRef } from 'react';
 import { motion } from 'motion/react';
 import {
-  X, Upload, FileText, Clock, FileSearch, ClipboardCheck
+  X, Upload, FileText, Clock, FileSearch, ClipboardCheck, FolderArchive
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ButtonSIGL } from '../gestion-legal/design-system/ButtonSIGL';
@@ -24,10 +24,32 @@ import { ButtonSIGL } from '../gestion-legal/design-system/ButtonSIGL';
 interface DocumentoExpediente {
   nombre: string;
   tipo: 'Oficio' | 'Carta' | 'Acta' | 'Informe' | 'Evidencia' | 'Lista-Chequeo' | 'Otro';
-  fase: 'planeacion' | 'ejecucion' | 'comunicacion';
+  fase: 'planeacion' | 'ejecucion' | 'comunicacion' | 'documentos_trabajo';
   size: string;
   descripcion?: string;
 }
+
+// «Documentos de trabajo»: soportes de la auditoría que la OCI entrega a Gestión Documental en un .zip (EFDS-2508)
+const FASES_DOCUMENTO: Array<{
+  value: DocumentoExpediente['fase'];
+  label: string;
+  icon: typeof FileText;
+  borde: string;
+  fondo: string;
+  icono: string;
+  texto: string;
+}> = [
+  { value: 'planeacion', label: 'Planeación', icon: FileSearch, borde: '#8B5CF6', fondo: '#F3E8FF', icono: '#7C3AED', texto: '#4C1D95' },
+  { value: 'ejecucion', label: 'Ejecución', icon: ClipboardCheck, borde: '#F59E0B', fondo: '#FEF3C7', icono: '#D97706', texto: '#78350F' },
+  { value: 'comunicacion', label: 'Comunicación', icon: FileText, borde: '#10B981', fondo: '#D1FAE5', icono: '#059669', texto: '#064E3B' },
+  { value: 'documentos_trabajo', label: 'Documentos de trabajo', icon: FolderArchive, borde: '#64748B', fondo: '#F1F5F9', icono: '#475569', texto: '#1E293B' },
+];
+
+const MB = 1024 * 1024;
+/** Un .zip de documentos de trabajo puede pesar más: se permite hasta el límite del backend (50 MB). */
+const LIMITE_ZIP = 50 * MB;
+const LIMITE_GENERAL = 10 * MB;
+const esZip = (file: File) => /\.zip$/i.test(file.name);
 
 // ✅ Tipo extendido que incluye el archivo
 export interface DocumentoConArchivo extends Partial<DocumentoExpediente> {
@@ -56,15 +78,18 @@ export function ModalCargarDocumento({ onClose, onGuardar, loading }: ModalCarga
   const handleSeleccionarArchivo = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      // Validar tamaño (máx 10 MB)
-      if (file.size > 10 * 1024 * 1024) {
+      // Validar tamaño (máx 10 MB; un .zip hasta 50 MB)
+      const zip = esZip(file);
+      if (file.size > (zip ? LIMITE_ZIP : LIMITE_GENERAL)) {
         toast.error('Archivo demasiado grande', {
-          description: 'El tamaño máximo permitido es 10 MB',
+          description: `El tamaño máximo permitido es ${zip ? 50 : 10} MB`,
         });
         return;
       }
 
       setArchivoSeleccionado(file);
+      // Un .zip son los documentos de trabajo de la auditoría (EFDS-2508)
+      if (zip) setFaseDocumento('documentos_trabajo');
       if (!nombreDocumento) {
         // Auto-completar nombre del documento sin extensión
         setNombreDocumento(file.name.replace(/\.[^/.]+$/, ''));
@@ -178,7 +203,7 @@ export function ModalCargarDocumento({ onClose, onGuardar, loading }: ModalCarga
               type="file"
               ref={fileInputRef}
               onChange={handleSeleccionarArchivo}
-              accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png"
+              accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.zip"
               className="hidden"
               disabled={cargando}
             />
@@ -236,7 +261,7 @@ export function ModalCargarDocumento({ onClose, onGuardar, loading }: ModalCarga
                     Haz clic para seleccionar o arrastra el archivo aquí
                   </p>
                   <p className="text-xs text-gray-500">
-                    PDF, Word, Excel, Imágenes (Máx. 10 MB)
+                    PDF, Word, Excel, Imágenes (Máx. 10 MB) · ZIP de documentos de trabajo (Máx. 50 MB)
                   </p>
                 </div>
               )}
@@ -302,46 +327,28 @@ export function ModalCargarDocumento({ onClose, onGuardar, loading }: ModalCarga
             <label className="block text-sm text-gray-700 mb-2">
               Fase de auditoría <span className="text-red-500">*</span>
             </label>
-            <div className="grid grid-cols-3 gap-3">
-              {[
-                { value: 'planeacion', label: 'Planeación', icon: FileSearch, color: 'purple' },
-                { value: 'ejecucion', label: 'Ejecución', icon: ClipboardCheck, color: 'amber' },
-                { value: 'comunicacion', label: 'Comunicación', icon: FileText, color: 'green' },
-              ].map((fase) => {
+            <div className="grid grid-cols-2 gap-3">
+              {FASES_DOCUMENTO.map((fase) => {
                 const Icon = fase.icon;
                 const isSelected = faseDocumento === fase.value;
                 return (
                   <button
                     key={fase.value}
-                    onClick={() => setFaseDocumento(fase.value as DocumentoExpediente['fase'])}
+                    type="button"
+                    onClick={() => setFaseDocumento(fase.value)}
                     disabled={cargando}
                     className={`p-3 rounded-lg border-2 transition-all text-center disabled:opacity-50 ${
-                      isSelected
-                        ? `border-${fase.color}-500 bg-${fase.color}-50`
-                        : 'border-gray-200 bg-white hover:border-gray-300'
+                      isSelected ? '' : 'border-gray-200 bg-white hover:border-gray-300'
                     }`}
-                    style={
-                      isSelected
-                        ? {
-                            borderColor: fase.color === 'purple' ? '#8B5CF6' : fase.color === 'amber' ? '#F59E0B' : '#10B981',
-                            backgroundColor: fase.color === 'purple' ? '#F3E8FF' : fase.color === 'amber' ? '#FEF3C7' : '#D1FAE5',
-                          }
-                        : {}
-                    }
+                    style={isSelected ? { borderColor: fase.borde, backgroundColor: fase.fondo } : {}}
                   >
                     <Icon
-                      className={`w-5 h-5 mx-auto mb-1 ${
-                        isSelected 
-                          ? (fase.color === 'purple' ? 'text-purple-600' : fase.color === 'amber' ? 'text-amber-600' : 'text-green-600')
-                          : 'text-gray-400'
-                      }`}
+                      className="w-5 h-5 mx-auto mb-1"
+                      style={{ color: isSelected ? fase.icono : '#9CA3AF' }}
                     />
                     <p
-                      className={`text-xs ${
-                        isSelected 
-                          ? (fase.color === 'purple' ? 'text-purple-900' : fase.color === 'amber' ? 'text-amber-900' : 'text-green-900')
-                          : 'text-gray-600'
-                      }`}
+                      className="text-xs"
+                      style={{ color: isSelected ? fase.texto : '#4B5563' }}
                     >
                       {fase.label}
                     </p>

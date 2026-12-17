@@ -169,8 +169,83 @@ describe('ListaDeDocumentos', () => {
     await userEvent.upload(input, archivo);
 
     await waitFor(() =>
-      expect(cargar).toHaveBeenCalledWith('p-1', '3.1', archivo, 'MEMORANDO'),
+      expect(cargar).toHaveBeenCalledWith('p-1', '3.1', archivo, 'MEMORANDO', undefined),
     );
+  });
+
+  it('con vigencia pide la fecha de expedición antes de cargar y la envía (169)', async () => {
+    pintar(estado([documento({ vigencia: { dias: 30, tipo: 'CALENDARIO' } })]));
+    const cargar = vi
+      .spyOn(contratacionService, 'cargarDocumentoDeActividad')
+      .mockResolvedValue({ id: 'd-9', nombre: 'Memorando de solicitud' });
+
+    expect(await screen.findByText(/Vale 30 días calendario/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Cargar documento/ })).toBeDisabled();
+
+    await userEvent.type(screen.getByLabelText('Fecha de expedición'), '2026-12-01');
+    expect(screen.getByRole('button', { name: /Cargar documento/ })).toBeEnabled();
+    const archivo = new File(['x'], 'antecedentes.pdf', { type: 'application/pdf' });
+    const input = document.querySelector('input[type="file"]:not([multiple])') as HTMLInputElement;
+    await userEvent.upload(input, archivo);
+
+    await waitFor(() =>
+      expect(cargar).toHaveBeenCalledWith('p-1', '3.1', archivo, 'MEMORANDO', '2026-12-01'),
+    );
+  });
+
+  it('avisa del cargado que ya venció', async () => {
+    pintar(
+      estado([
+        documento({
+          estado: 'CARGADO',
+          vigencia: { dias: 30, tipo: 'CALENDARIO' },
+          cargado: { ...cargado, fechaExpedicion: '2026-10-01', venceEl: '2026-10-31', vencido: true },
+        }),
+      ], { faltantes: [{ codigo: 'MEMORANDO', nombre: 'Memorando', motivo: 'VENCIDO' }] }),
+    );
+
+    expect(await screen.findByText('Vencido')).toBeInTheDocument();
+    expect(screen.getByText(/venció el 2026-10-31/)).toBeInTheDocument();
+    expect(screen.getByText('1 vencido')).toBeInTheDocument();
+  });
+
+  it('un opcional se marca «No aplica» con su justificación (169)', async () => {
+    pintar(
+      estado([documento({ codigo: 'ANEXO', nombre: 'Autorización de objetos iguales', obligatorio: false })], {
+        faltantes: [{ codigo: 'ANEXO', nombre: 'Autorización', motivo: 'SIN_RESOLVER' }],
+      }),
+    );
+    const marcar = vi.spyOn(contratacionService, 'marcarNoAplica').mockResolvedValue({ id: 'n-1' });
+
+    expect(await screen.findByText('1 opcional por resolver')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /No aplica/ }));
+    const guardar = screen.getByRole('button', { name: /Guardar «No aplica»/ });
+    await userEvent.type(screen.getByLabelText('Por qué no aplica'), 'corto');
+    expect(guardar).toBeDisabled();
+    await userEvent.type(screen.getByLabelText('Por qué no aplica'), ': el contratista no tiene otro contrato');
+    await userEvent.click(guardar);
+
+    await waitFor(() =>
+      expect(marcar).toHaveBeenCalledWith('p-1', '3.1', 'ANEXO', 'corto: el contratista no tiene otro contrato'),
+    );
+  });
+
+  it('muestra la justificación y deja quitar el «No aplica»', async () => {
+    pintar(
+      estado([
+        documento({
+          codigo: 'ANEXO',
+          obligatorio: false,
+          estado: 'NO_APLICA',
+          noAplica: { justificacion: 'No tiene contratos vigentes', marcadoPor: null, marcadoAt: '2026-12-09T10:00:00Z' },
+        }),
+      ]),
+    );
+    const quitar = vi.spyOn(contratacionService, 'quitarNoAplica').mockResolvedValue({ quitado: true });
+
+    expect(await screen.findByText(/No tiene contratos vigentes/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Quitar «No aplica»/ }));
+    await waitFor(() => expect(quitar).toHaveBeenCalledWith('p-1', '3.1', 'ANEXO'));
   });
 
   it('sustituir anula la entrega vigente antes de cargar la nueva', async () => {

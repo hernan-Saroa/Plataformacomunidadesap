@@ -53,6 +53,7 @@ import { MesaConcertacion } from './MesaConcertacion';
 import { esAdjuntoEvidencia, agruparEvidenciasPorJustificacion } from './shared/evidenciasJustificacion';
 import { resolvePtaFileUrl } from './shared/ptaFiles';
 import { PermisosPTAProvider, SelectorRolPTA, usePermisosPTA, usePermisosPTAGranulares } from './PermisosPTAContext';
+import { canOpenRund } from '../../../../shared/rund-permissions';
 import { useAuth } from '../../contexts/AuthContext';
 import { FirmaDigitalPTA } from './FirmaDigitalPTA';
 import type { FirmaData } from './FirmaDigitalPTA';
@@ -1493,6 +1494,15 @@ function SeguimientoDocumentosAdmin({
 }
 
 export function PtaBackofficeModule({ initialView }: { initialView?: string } = {}) {
+  const auth = useAuth();
+  if (initialView === 'banco_docentes') {
+    if (!canOpenRund(auth.session?.permisos, auth.isSuperUser)) {
+      return <p role="alert">No tienes permiso para acceder a RUND.</p>;
+    }
+    return <React.Suspense fallback={<ESAPLogoLoader size={48} text="Cargando RUND…" />}>
+      <BancoDocentesPTA />
+    </React.Suspense>;
+  }
   return (
     <PermisosPTAProvider>
       <PtaBackofficeModuleInner initialView={initialView} />
@@ -3951,7 +3961,7 @@ function PtaBackofficeModuleInner({ initialView }: { initialView?: string } = {}
       ) : moduleView === 'verificacion_qr' ? (
         <VerificacionQRPublicaPTA embedded />
       ) : moduleView === 'banco_docentes' ? (
-        <BancoDocentesPTA />
+        tieneVista('banco_docentes') && <BancoDocentesPTA />
       ) : (
         /* ═══ GESTIÓN — Vista principal ═══ */
         <div className="py-6 px-2 max-w-none mx-auto flex flex-col gap-6 w-full">

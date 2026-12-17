@@ -336,6 +336,7 @@ export interface GraduationCertificateTemplateTexts {
   documentLabel: string;
   issuePlaceDateLabel: string;
   registryLabel: string;
+  authenticityClause: string;
   closingText: string;
   signerTitle: string;
   validationMessage: string;

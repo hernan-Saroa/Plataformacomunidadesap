@@ -9,6 +9,7 @@ import { Repository, DataSource } from 'typeorm';
 import { OnEvent } from '@nestjs/event-emitter';
 import { SolicitudComisionEntity } from '../../entities/solicitud-comision.entity';
 import { SolicitudHistorialEstadoEntity } from '../../entities/solicitud-historial-estado.entity';
+import { EstadoSolicitud } from '../../entities/estado-solicitud.enum';
 import { NotificationClientService } from '../../common/notification-client.service';
 
 /**
@@ -75,19 +76,27 @@ export class SstNotificationService {
   ) {}
 
   /**
-   * Listener reactivo al evento de desembolso / compromiso financiero.
-   * Se ejecuta de manera 100% automática y asíncrona.
+   * Listener reactivo al evento de desembolso financiero (EFDS-1306 / RF-PAG-002).
+   * Se dispara de manera 100% automática y asíncrona al procesar el desembolso (PAGADA).
    */
   @OnEvent('commission.disbursement_ready')
   async handleDisbursementReady(event: CommissionDisbursementReadyEvent): Promise<void> {
+    if (event.estadoNuevo && event.estadoNuevo !== EstadoSolicitud.PAGADA) {
+      this.logger.log(
+        `[RF-PAG-002] Evento 'commission.disbursement_ready' en estado ${event.estadoNuevo} para solicitud ${event.solicitudId}; se espera el procesamiento del desembolso (PAGADA) para notificar a SST.`,
+      );
+      return;
+    }
+
     this.logger.log(
-      `[RF-PAG-002] Evento 'commission.disbursement_ready' recibido para solicitud ${event.solicitudId} (Estado: ${event.estadoNuevo || 'N/A'}).`,
+      `[RF-PAG-002] Evento 'commission.disbursement_ready' recibido para solicitud ${event.solicitudId} (Estado: ${event.estadoNuevo || 'PAGADA'}).`,
     );
 
     try {
       await this.notificarComisionSst(event.solicitudId, {
         forzar: false,
         usuarioId: event.usuarioId,
+        estadoReferencia: event.estadoNuevo,
       });
     } catch (err: any) {
       this.logger.error(
@@ -164,9 +173,9 @@ export class SstNotificationService {
    */
   async notificarComisionSst(
     solicitudId: string,
-    opciones: { forzar?: boolean; usuarioId?: string } = {},
+    opciones: { forzar?: boolean; usuarioId?: string; estadoReferencia?: string } = {},
   ): Promise<ResultadoNotificacionSst> {
-    const { forzar = false, usuarioId } = opciones;
+    const { forzar = false, usuarioId, estadoReferencia } = opciones;
 
     // 1. Cargar solicitud con relación de comisionado
     const solicitud = await this.solicitudRepo.findOne({
@@ -180,8 +189,12 @@ export class SstNotificationService {
       );
     }
 
+    const estadoActual = estadoReferencia || solicitud.estadoSolicitud;
     const payload = this.construirPayloadSst(solicitud);
+    payload.estado_actual = estadoActual;
     const consecutivo = solicitud.consecutivoUnico || solicitud.id;
+    const objetoComisionTexto =
+      (payload.objeto_comision || '').trim() || 'Comisión de servicios institucionales';
 
     // 2. Control de idempotencia: Si ya fue notificada y no se fuerza, omitir
     if (solicitud.notificadoSst && !forzar) {
@@ -206,8 +219,8 @@ export class SstNotificationService {
       const notifPayload = {
         tipo_notificacion: 'NOTIFICACION_SST',
         titulo: `Desplazamiento en Comisión: ${consecutivo}`,
-        mensaje: `Desplazamiento oficial de ${payload.nombre_completo_comisionado} a ${payload.ciudad_destino} del ${payload.fecha_inicio_viaje} al ${payload.fecha_fin_viaje}.`,
-        descripcion_corta: `Comisión ${consecutivo} a ${payload.ciudad_destino}`,
+        mensaje: `Desplazamiento oficial de ${payload.nombre_completo_comisionado} a ${payload.ciudad_destino} del ${payload.fecha_inicio_viaje} al ${payload.fecha_fin_viaje}. Objeto de la comisión: ${objetoComisionTexto}.`,
+        descripcion_corta: `Comisión ${consecutivo} a ${payload.ciudad_destino} · ${objetoComisionTexto.slice(0, 80)}`,
         icono: 'HeartPulse',
         color: '#10B981',
         prioridad: 'Media' as const,
@@ -263,7 +276,7 @@ export class SstNotificationService {
         <div style="padding: 24px;">
           <p style="font-size: 14px; margin-top: 0;">Estimado equipo de <strong>Seguridad y Salud en el Trabajo (SST)</strong>,</p>
           <p style="font-size: 13px; line-height: 1.6;">
-            Se informa que la comisión de servicio identificada con radicado <strong>${consecutivo}</strong> ha avanzado a la fase de desembolso (${solicitud.estadoSolicitud}), formalizando el desplazamiento con los siguientes datos:
+            Se informa que la comisión de servicio identificada con radicado <strong>${consecutivo}</strong> ha avanzado a la fase de desembolso (${estadoActual}), formalizando el desplazamiento con los siguientes datos:
           </p>
           <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 13px;">
             <tr style="background-color: #f8fafc;">
@@ -288,7 +301,7 @@ export class SstNotificationService {
             </tr>
             <tr>
               <td style="padding: 10px; border: 1px solid #cbd5e1; font-weight: bold;">Estado del Expediente:</td>
-              <td style="padding: 10px; border: 1px solid #cbd5e1;"><span style="background-color: #dcfce7; color: #166534; font-weight: bold; padding: 2px 8px; border-radius: 4px;">${solicitud.estadoSolicitud}</span></td>
+              <td style="padding: 10px; border: 1px solid #cbd5e1;"><span style="background-color: #dcfce7; color: #166534; font-weight: bold; padding: 2px 8px; border-radius: 4px;">${estadoActual}</span></td>
             </tr>
           </table>
           <p style="font-size: 12px; color: #64748b; line-height: 1.5;">
@@ -309,6 +322,7 @@ export class SstNotificationService {
             to: correo,
             subject: `[SST] Notificación de Desplazamiento en Comisión: ${consecutivo} - ${payload.nombre_completo_comisionado}`,
             html: cuerpoHtml,
+            text: `Notificación SST — Comisión ${consecutivo}: ${payload.nombre_completo_comisionado} (${payload.documento_identidad}) viaja a ${payload.ciudad_destino} del ${payload.fecha_inicio_viaje} al ${payload.fecha_fin_viaje}. Objeto de la comisión: ${objetoComisionTexto}. Estado: ${estadoActual}.`,
           });
         }
       }
@@ -329,8 +343,8 @@ export class SstNotificationService {
 
       await manager.getRepository(SolicitudHistorialEstadoEntity).save({
         solicitudId: solicitud.id,
-        estadoAnterior: solicitud.estadoSolicitud,
-        estadoNuevo: solicitud.estadoSolicitud,
+        estadoAnterior: estadoActual,
+        estadoNuevo: estadoActual,
         usuarioId: usuarioId || solicitud.creadoPorUsuarioId || '00000000-0000-0000-0000-000000000000',
         comentarios: comentarioAudit.slice(0, 255),
       });

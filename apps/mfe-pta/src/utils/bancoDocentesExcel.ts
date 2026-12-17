@@ -4,6 +4,8 @@ import { ETIQUETA_INFORMACION_ADICIONAL, ETIQUETA_INFORMACION_PRECARGADA, NIVELE
 import { OFFICIAL_TERRITORIALES_ESAP } from '../../shared/territoriales-cetaps-esap';
 import {
   BANCO_DOCENTES_COLUMNS,
+  BANCO_DOCENTES_EXAMPLE_IDENTITIES,
+  BANCO_DOCENTES_EXAMPLE_MARKER,
   buildBancoDocentesWorkbook,
   bancoDocentesWorkbookToBlob,
   currentBancoDocentesPeriodo,
@@ -248,22 +250,21 @@ function findBancoDocentesHeaderIndex(matrix: unknown[][]): number {
   });
 }
 
-function sheetToBancoDocenteRows(sheet: XLSX.WorkSheet): { rows: Record<string, unknown>[]; firstDataRowNumber: number } {
+function sheetToBancoDocenteRows(sheet: XLSX.WorkSheet) {
   const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: null, raw: true });
   const headerIndex = findBancoDocentesHeaderIndex(matrix);
   if (headerIndex < 0) {
-    return {
-      rows: XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: null, raw: true }),
-      firstDataRowNumber: 2,
-    };
+    return XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: null, raw: true })
+      .map((values, index) => ({ values, fila: (Number(values.__rowNum__) || index + 1) + 1 }));
   }
 
+  const firstRow = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']).s.r : 0;
   const headers = (matrix[headerIndex] || []).map((header) => toCleanString(header) || '');
-  const rows = matrix.slice(headerIndex + 1)
-    .filter((row) => (row || []).some((cell) => cell !== null && cell !== undefined && String(cell).trim() !== ''))
-    .map((row) => Object.fromEntries(headers.map((header, index) => [header, row?.[index] ?? null]).filter(([header]) => header)));
-
-  return { rows, firstDataRowNumber: headerIndex + 2 };
+  return matrix.slice(headerIndex + 1).flatMap((row, index) => {
+    if (!row?.some((cell) => cell !== null && cell !== undefined && String(cell).trim() !== '')) return [];
+    const values = Object.fromEntries(headers.map((header, col) => [header, row[col] ?? null]).filter(([header]) => header));
+    return [{ values, fila: firstRow + headerIndex + index + 2 }];
+  });
 }
 
 function joinNameParts(parts: Array<string | null>): string | null {
@@ -306,6 +307,7 @@ function normalizeDedicacionLabel(value: string | null): string | null {
   if (!lookup) return null;
   if (lookup === 'tc' || lookup.includes('tiempocompleto')) return 'Tiempo Completo';
   if (lookup === 'mt' || lookup.includes('mediotiempo')) return 'Medio Tiempo';
+  if (lookup === 'hc' || lookup.includes('catedra')) return 'Hora Cátedra';
   return null;
 }
 
@@ -348,13 +350,6 @@ function computeRangoEdad(edad: number | null, fallback?: string | null): string
   if (edad <= 65) return 'De 56 a 65 a\u00f1os';
   return 'Mayor de 65 a\u00f1os';
 }
-function deriveHorasAsignables(dedicacion: string | null, explicitValue: number | null): number | null {
-  if (explicitValue !== null && explicitValue >= 0) return Math.trunc(explicitValue);
-  if (dedicacion === 'Medio Tiempo') return 400;
-  if (dedicacion === 'Tiempo Completo') return 800;
-  return null;
-}
-
 function normalizeExcelDocenteRow(rawRow: Record<string, unknown>) {
   const row = buildNormalizedHeaderRow(rawRow);
   const primerNombre = toCleanString(getRowValue(row, HEADER_ALIASES.primerNombre));
@@ -376,7 +371,12 @@ function normalizeExcelDocenteRow(rawRow: Record<string, unknown>) {
 
   const fechaNacimiento = parseExcelDate(fechaNacimientoRaw);
   const edad = computeEdad(fechaNacimiento, parseNumeric(getRowValue(row, HEADER_ALIASES.edad)));
-  const dedicacion = normalizeDedicacionLabel(dedicacionRaw) || dedicacionRaw;
+  const horasPtaRaw = toCleanString(getRowValue(row, HEADER_ALIASES.horasAsignables));
+  const horasAsignables = horasPtaRaw === null ? 0
+    : /^\d+(?:[.,]0+)?$/.test(horasPtaRaw) ? Number(horasPtaRaw.replace(',', '.')) : NaN;
+  const dedicacion = dedicacionRaw
+    ? normalizeDedicacionLabel(dedicacionRaw) || dedicacionRaw
+    : [720, 800].includes(horasAsignables) ? 'Tiempo Completo' : 'Hora Cátedra';
 
   return {
     ordenListado: parseNumeric(getRowValue(row, HEADER_ALIASES.orderIndex)),
@@ -420,7 +420,7 @@ function normalizeExcelDocenteRow(rawRow: Record<string, unknown>) {
     fechaNacimiento,
     edad,
     rangoEdad: toCleanString(getRowValue(row, HEADER_ALIASES.rangoEdad)) || computeRangoEdad(edad),
-    horasAsignables: deriveHorasAsignables(dedicacion, parseNumeric(getRowValue(row, HEADER_ALIASES.horasAsignables))),
+    horasAsignables,
     periodoAplicacion: toCleanString(getRowValue(row, HEADER_ALIASES.periodoAplicacion)),
     estadoRegistro: toCleanString(getRowValue(row, HEADER_ALIASES.estadoRegistro)),
     observaciones: toCleanString(getRowValue(row, HEADER_ALIASES.observaciones)),
@@ -477,7 +477,10 @@ function buildPreviewMessages(
   }
 
   if (docente.dedicacion && !normalizeDedicacionLabel(docente.dedicacion)) {
-    errors.push('La dedicación debe ser Tiempo Completo o Medio Tiempo.');
+    errors.push('La dedicación debe ser Tiempo Completo, Medio Tiempo u Hora Cátedra.');
+  }
+  if (!Number.isInteger(docente.horasAsignables) || docente.horasAsignables > 2000) {
+    errors.push('Las horas PTA deben ser un número entero entre 0 y 2000.');
   }
 
   if (docente.correoInstitucional) {
@@ -666,13 +669,13 @@ export async function parseBancoDocentesFile(
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
-  const { rows, firstDataRowNumber } = sheetToBancoDocenteRows(sheet);
+  const rows = sheetToBancoDocenteRows(sheet);
 
   if (!rows.length) {
     throw new Error('El archivo no contiene registros.');
   }
 
-  const firstRowHeaders = Object.keys(rows[0] || {});
+  const firstRowHeaders = Object.keys(rows[0].values);
   const normalizedHeaders = new Set(firstRowHeaders.map((header) => normalizeHeaderKey(header)));
   const hasAnyRecognizedHeader = Array.from(normalizedHeaders).some((header) => HEADER_KEYS.has(header));
   if (!hasAnyRecognizedHeader) {
@@ -680,11 +683,17 @@ export async function parseBancoDocentesFile(
   }
 
   const unknownHeaders = firstRowHeaders.filter((header) => !HEADER_KEYS.has(normalizeHeaderKey(header)));
-  const normalizedRows = rows.map((row) => normalizeExcelDocenteRow(row));
+  const ejemplos = BANCO_DOCENTES_EXAMPLE_IDENTITIES.map(({ documento, correo }) => ({
+    documento: normalizeDocumentNumber(documento), correo,
+  }));
+  const normalizedRows = rows.map(({ values, fila }) => ({ docente: normalizeExcelDocenteRow(values), fila }))
+    .filter(({ docente }) => !ejemplos.some(ejemplo => docente.correoInstitucional === ejemplo.correo
+      || (docente.documentNumber === ejemplo.documento && docente.observaciones === BANCO_DOCENTES_EXAMPLE_MARKER)));
+  if (!normalizedRows.length) throw new Error('El archivo no contiene registros.');
   const documentCounts = new Map<string, number>();
   const institutionalEmailCounts = new Map<string, number>();
 
-  for (const docente of normalizedRows) {
+  for (const { docente } of normalizedRows) {
     if (docente.documentNumber) {
       documentCounts.set(docente.documentNumber, (documentCounts.get(docente.documentNumber) || 0) + 1);
     }
@@ -693,7 +702,7 @@ export async function parseBancoDocentesFile(
     }
   }
 
-  const previewRows: BancoDocentePreviewRow[] = normalizedRows.map((docente, index) => {
+  const previewRows: BancoDocentePreviewRow[] = normalizedRows.map(({ docente, fila }, index) => {
     const { errors, warnings } = buildPreviewMessages(
       docente,
       context.existingDocuments || new Set<string>(),
@@ -714,15 +723,15 @@ export async function parseBancoDocentesFile(
 
     return {
       id: rowId,
-      fila: firstDataRowNumber + index,
-      identificador: docente.documentNumber || `fila-${firstDataRowNumber + index}`,
+      fila,
+      identificador: docente.documentNumber || `fila-${fila}`,
       nombre: docente.nombreCompleto || 'Sin nombre',
       estado,
       mensajes: [...errors, ...warnings],
       errores: errors,
       advertencias: warnings,
       accion,
-      datos: errors.length > 0 ? null : { ...payload, __previewId: rowId, __sourceRowNumber: firstDataRowNumber + index },
+      datos: errors.length > 0 ? null : { ...payload, __previewId: rowId, __sourceRowNumber: fila },
       resultadoAplicacion: errors.length > 0 ? 'omitido' : 'pendiente',
       mensajeAplicacion: null,
     };

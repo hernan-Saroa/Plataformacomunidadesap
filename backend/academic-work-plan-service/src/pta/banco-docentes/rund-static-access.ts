@@ -3,8 +3,10 @@ import { createHash } from 'crypto';
 import { posix } from 'path';
 import type { Request, Response, NextFunction } from 'express';
 import { recordRundAccess, rundRequestActor } from './rund-access-audit';
-import { RUND_SENSITIVE_FIELDS, canViewRundSensitiveData, getRequestRoleCodes } from './banco-docentes-sensitive-data';
-import { expandRundPermissions, RUND_PROFILE_PERMISSIONS } from './rund-permission-policy';
+import { RUND_SENSITIVE_FIELDS } from './banco-docentes-sensitive-data';
+import { isRundReadOnly } from './rund-permission-policy';
+import { resolveCurrentRundAccess } from './rund-current-access';
+import { RUND_PERMISSIONS as P } from './rund-permissions';
 
 export function normalizedUploadPath(rawPath: string): string {
   return posix.normalize(decodeURIComponent(rawPath.split('?')[0]).replace(/\\/g, '/'));
@@ -18,7 +20,7 @@ export function isProtectedRundUpload(path: string): boolean {
 /** Conserva URLs históricas y adjuntos ajenos al RUND; autentica/audita antes del servidor estático. */
 export function rundStaticAccess(db: Parameters<typeof recordRundAccess>[0], jwt: JwtService) {
   return async (req: Request, res: Response, next: NextFunction) => {
-    if (/\/(banco-docentes|macro-docente)(\/|$)/i.test(req.path)) {
+    if (/\/(banco-docentes|macro-docente|rund\/(?:docente|resumen|interoperabilidad))(\/|$)/i.test(req.path)) {
       res.setHeader('Cache-Control', 'private, no-store');
     }
     let path: string;
@@ -32,28 +34,31 @@ export function rundStaticAccess(db: Parameters<typeof recordRundAccess>[0], jwt
     let authenticated = false;
     try {
       const payload = jwt.verify(bearer || cookie || '');
-      if (payload.sub) { (req as any).user = { ...payload, userId: payload.sub }; authenticated = true; }
+      if (payload.sub) { (req as any).user = { userId: payload.sub, roles: [] }; authenticated = true; }
     } catch { /* La decisión denegada también queda auditada. */ }
-    if (authenticated && !canViewRundSensitiveData((req as any).user)) {
+    let readOnly = false;
+    let canRead = false;
+    if (authenticated) {
       try {
-        const rows = await db.query(`SELECT DISTINCT p.code FROM auth.role_permissions rp
-          JOIN auth.role r ON r.id=rp.id_rol AND COALESCE(r.is_active,true)
-          JOIN auth.permission p ON p.id_permission=rp.id_permission AND COALESCE(p.is_active,true)
-          WHERE COALESCE(rp.is_active,true) AND UPPER(r.code)=ANY($1::text[])
-            AND p.code=ANY($2::text[])`, [getRequestRoleCodes((req as any).user),
-              ['banco-docentes.rund.sensitive.view', ...Object.values(RUND_PROFILE_PERMISSIONS)]]);
-        (req as any).rundPermissions = expandRundPermissions(rows.map((row: any) => row.code));
-      } catch { (req as any).rundPermissions = new Set(); }
+        const access = await resolveCurrentRundAccess(db, String((req as any).user.userId));
+        (req as any).user.roles = access.roles;
+        (req as any).rundPermissions = access.permissions;
+        const isSuperAdmin = access.roles.includes('SUPER_ADMIN');
+        readOnly = !isSuperAdmin && isRundReadOnly(access.permissions);
+        canRead = isSuperAdmin || [P.VIEW, P.MANAGE, P.DOCUMENTS_MANAGE, P.SENSITIVE_VIEW]
+          .some(permission => access.permissions.has(permission));
+      } catch { /* Sin roles vigentes se deniega y se audita el intento. */ }
     }
     const actor = rundRequestActor(req);
+    const allowed = canRead && actor.fullAccess && !readOnly;
     try {
       await recordRundAccess(db, { ...actor, fields: RUND_SENSITIVE_FIELDS,
         endpoint: 'CONSULTAR_ARCHIVO_RUND_HISTORICO',
         resourceId: createHash('sha256').update(path).digest('hex'),
-        result: authenticated && actor.fullAccess ? 'COMPLETO' : 'DENEGADO',
+        result: allowed ? 'COMPLETO' : 'DENEGADO',
       });
     } catch { res.status(503).json({ message: 'No fue posible registrar el acceso al archivo.' }); return; }
-    if (!authenticated || !actor.fullAccess) {
+    if (!allowed) {
       res.status(authenticated ? 403 : 401).json({ message: 'El archivo original requiere un rol autorizado para datos sensibles.' });
       return;
     }

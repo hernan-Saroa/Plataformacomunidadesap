@@ -62,6 +62,9 @@ Los endpoints también aceptan el UUID técnico para compatibilidad interna.
    formación. Si se indicó periodo, la coincidencia es exacta.
 3. Si no existe, el operador puede crear el perfil. La creación registra actor,
    canal, campos y periodo dentro de la misma transacción.
+   El formulario muestra la clase según la dedicación y las horas PTA. Al
+   seleccionar Hora Cátedra se sugieren 0 horas. Cambiar la vinculación conserva
+   las horas ingresadas manualmente o ya guardadas.
 4. Para editar, primero se carga un soporte de tipo
    `soporte_edicion_perfil`; se exige una justificación.
 5. La API verifica que el soporte exista, tenga archivo y pertenezca al mismo
@@ -73,7 +76,8 @@ Los endpoints también aceptan el UUID técnico para compatibilidad interna.
 ## Flujo de carga masiva
 
 1. Se recibe XLSX, XLS o CSV, con máximo 15 MB.
-2. `dry_run=true` valida en una transacción que siempre se revierte.
+2. `dry_run=true` valida en una transacción que siempre se revierte. La vista
+   previa muestra la dedicación, la clase y las horas PTA que se importarían.
 3. Se rechazan cédulas repetidas dentro del mismo archivo y filas inválidas.
 4. En la ejecución definitiva se conserva el archivo original en
    `RundCargaMasiva`, incluyendo SHA-256, actor, IP, tamaño y justificación.
@@ -83,8 +87,15 @@ Los endpoints también aceptan el UUID técnico para compatibilidad interna.
 6. Cada fila creada o actualizada genera auditoría con el ID del archivo fuente,
    número de fila y campos modificados. Las filas sin cambios no generan una
    mutación ficticia.
-7. El lote finaliza como `COMPLETADA` o `COMPLETADA_CON_ERRORES` y conserva su
-   resumen. El contenido del soporte no puede modificarse ni eliminarse.
+7. Un lote con errores solo aplica las filas válidas cuando se solicita la
+   importación parcial. El resultado y los errores conservan la hoja y fila
+   de origen. El contenido del soporte no puede modificarse ni eliminarse.
+
+Planta requiere Tiempo Completo y 720 u 800 horas PTA. Las demás combinaciones
+son Cátedra. Si la dedicación está vacía, el importador registra Tiempo Completo
+con 720 u 800 horas y Hora Cátedra para las demás filas. Las horas vacías
+equivalen a 0. Las horas ingresadas deben ser un entero entre 0 y 2000.
+La vinculación se conserva como un campo independiente.
 
 ## Auditoría
 

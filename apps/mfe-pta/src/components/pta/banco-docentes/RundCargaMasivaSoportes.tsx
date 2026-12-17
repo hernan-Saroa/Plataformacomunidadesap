@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FolderUp } from 'lucide-react';
 import type { RundSupportGroup } from './RundSupportList';
-import { esSoporteDeTitulo, nomenclaturaSoporte } from '../../../utils/rundSoportesTabla';
+import { motivoCargaSoporte, nomenclaturaSoporte } from '../../../utils/rundSoportesTabla';
 import {
   CARPETAS_SIN_NOMENCLATURA_OBLIGATORIA, descripcionCargaMasiva, planificarCarga, resumenPlan, type GrupoCarga,
 } from '../../../utils/rundCargaMasivaSoportes';
 import { RUND_MAX_ARCHIVO_MB } from '../../../utils/rundEvidenceRules';
+import { rundCarpeta } from '../../../utils/rundCarpetas';
 import './RundSoportesCodificacion.css';
 import './RundCargaMasivaSoportes.css';
 
@@ -38,12 +39,13 @@ export function RundCargaMasivaSoportes({ bloque, etiquetaCarpeta, grupos, disab
   const [resultados, setResultados] = useState<Record<string, Resultado>>({});
   const boton = useRef<HTMLButtonElement>(null);
   const cerrarRef = useRef<() => void>(() => undefined);
+  const nombreCarpeta = rundCarpeta(bloque)?.nombre ?? etiquetaCarpeta;
 
   const gruposCarga: GrupoCarga[] = useMemo(() => grupos.map(grupo => ({
     tipoSoporte: grupo.field.tipoSoporte,
     nombresArchivo: grupo.evidences.map(nombreDe).filter(Boolean),
     titulos: grupo.titulos,
-    puedeCargar: grupo.canManage && (esSoporteDeTitulo(grupo.field.tipoSoporte) || grupo.canUpload),
+    motivoBloqueo: motivoCargaSoporte(grupo),
   })), [grupos]);
 
   const planActual = useMemo(() => planificarCarga(bloque, archivos, gruposCarga), [bloque, archivos, gruposCarga]);
@@ -135,9 +137,9 @@ export function RundCargaMasivaSoportes({ bloque, etiquetaCarpeta, grupos, disab
         <FolderUp size={15} aria-hidden="true" /> Carga masiva
       </button>
       {abierto && createPortal(
-        <div className="rund-soportes-modal" role="dialog" aria-modal="true" aria-label={`Carga masiva de ${etiquetaCarpeta}`}>
+        <div className="rund-soportes-modal" role="dialog" aria-modal="true" aria-label={`Carga masiva de ${nombreCarpeta}`}>
           <div className="rund-soportes-modal__caja rund-carga-masiva">
-            <h3>Carga masiva · {etiquetaCarpeta}</h3>
+            <h3>Carga masiva · {nombreCarpeta}</h3>
             <p>
               Elija varios PDF de esta carpeta. Antes de cargar verá qué hará el sistema con cada archivo; nada se carga hasta que confirme.
               {nomenclaturaObligatoria
@@ -167,7 +169,7 @@ export function RundCargaMasivaSoportes({ bloque, etiquetaCarpeta, grupos, disab
                       return (
                         <tr key={item.nombre} data-estado={estado.clase}>
                           <td className="rund-carga-masiva__archivo">{item.nombre}</td>
-                          <td>{destino(item)}</td>
+                          <td>{destino(item)}{item.notaDestino && <small>{item.notaDestino}</small>}</td>
                           <td>
                             {item.tituloExistente && <span>Título: {item.tituloExistente}</span>}
                             {item.tituloNuevo && <span>Se registrará el título «{item.tituloNuevo}». Puede editarlo luego desde la tabla.</span>}

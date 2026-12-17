@@ -48,6 +48,10 @@ export class RecepcionOfertas {
   @Column({ name: 'cerrada_por', length: 200, nullable: true })
   cerradaPor: string | null;
 
+  /** Por qué se cerró sin ninguna oferta (161, AJU-008); vacía si hubo ofertas. */
+  @Column({ name: 'justificacion_cierre', type: 'text', nullable: true })
+  justificacionCierre: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 }

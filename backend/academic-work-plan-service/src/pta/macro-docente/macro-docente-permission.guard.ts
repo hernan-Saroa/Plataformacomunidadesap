@@ -1,7 +1,6 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { PtaPermissionsService } from '../auth/pta-permissions.service';
-import { getRequestRoleCodes } from '../banco-docentes/banco-docentes-sensitive-data';
 import { MACRO_DOCENTE_PERMISSION_KEY } from './macro-docente-permission.decorator';
 
 /**
@@ -26,11 +25,14 @@ export class MacroDocentePermissionGuard implements CanActivate {
     if (!requiredPermission) return true;
 
     const req = context.switchToHttp().getRequest();
-    if (!req?.user) throw new UnauthorizedException('Usuario no autenticado.');
+    const userId = String(req?.user?.userId || req?.user?.sub || '').trim();
+    if (!userId) throw new UnauthorizedException('Usuario no autenticado.');
 
-    const roles = getRequestRoleCodes(req.user);
-    const ctx = await this.ptaPermissions.resolveForRoles(roles);
-    if (ctx.isSuperUser || ctx.permissions.has(requiredPermission)) return true;
+    const ctx = await this.ptaPermissions.resolveForUser(userId);
+    if (ctx.isSuperUser || ctx.permissions.has(requiredPermission)) {
+      req.user = { ...req.user, roles: ctx.roles };
+      return true;
+    }
 
     throw new ForbiddenException(
       `No tienes el permiso requerido (${requiredPermission}) para esta acción del Macro Docente.`,

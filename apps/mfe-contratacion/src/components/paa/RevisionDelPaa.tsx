@@ -6,6 +6,7 @@ import { contratacionService } from '../../services/contratacionService';
 import { DecisionRevisionPaa, DetalleRevisionPaa, LineaEncontradaPaa } from '../../types';
 import { useDialogo } from '../shared/useDialogo';
 import { DECISION, TIPO_REVISION, fechaCorta, pesos, valorPaa } from './formato';
+import { ConFaltantes, faltantes, minimoCaracteres } from '../shared/InfoAyuda';
 
 interface Props {
   revisionId: string;
@@ -265,14 +266,16 @@ export function RevisionDelPaa({ revisionId, volverA, onVolver, onVerProceso }: 
           </div>
 
           <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={decidir}
-              disabled={!listo || enviando}
-              className="px-3.5 py-2 text-xs font-extrabold rounded-lg text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm disabled:opacity-50"
-            >
-              {enviando ? 'Registrando…' : 'Registrar la decisión'}
-            </button>
+            <ConFaltantes falta={faltantes([decision !== null, 'Elegir una decisión'], minimoCaracteres('Escribir la justificación', justificacion, MINIMO_JUSTIFICACION), [decision !== 'MIGRAR' || destino !== null, 'Elegir la línea de destino'])}>
+              <button
+                type="button"
+                onClick={decidir}
+                disabled={!listo || enviando}
+                className="px-3.5 py-2 text-xs font-extrabold rounded-lg text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm disabled:opacity-50"
+              >
+                {enviando ? 'Registrando…' : 'Registrar la decisión'}
+              </button>
+            </ConFaltantes>
           </div>
         </section>
       )}

@@ -266,7 +266,9 @@ export default function ExpedirRpModal({
                   <span className="font-bold">~{proyeccionModalidad.diasHabiles}</span>{' '}
                   {proyeccionModalidad.diasHabiles === 1 ? 'día hábil previo' : 'días hábiles previos'}
                   <div className="text-[10px] opacity-75">
-                    {proyeccionModalidad.modalidad === 'AVANCE' ? '≥ 5 días hábiles' : '< 5 días hábiles'}
+                    {proyeccionModalidad.modalidad === 'AVANCE'
+                      ? `≥ ${DIAS_HABILES_UMBRAL_AVANCE_RP} días hábiles`
+                      : `< ${DIAS_HABILES_UMBRAL_AVANCE_RP} días hábiles`}
                   </div>
                 </div>
               </div>

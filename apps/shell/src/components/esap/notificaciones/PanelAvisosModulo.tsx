@@ -119,7 +119,8 @@ export function PanelAvisosModulo({ modulo, onModulo, onRecargar }: Props) {
   const guardarEvento = async (clave: string, cambios: CambiosEvento) => {
     try {
       const guardado = await notificacionesConfigService.actualizarEvento(codigo, clave, cambios);
-      recibirEventos((eventos ?? []).map((e) => (e.clave === clave ? guardado : e)));
+      // Si la respuesta llega vacía, el aviso se queda con lo que se pidió en vez de romper la lista
+      recibirEventos((eventos ?? []).map((e) => (e.clave === clave ? (guardado ?? { ...e, ...cambios }) : e)));
       toast.success('Guardado');
     } catch {
       // apiClient ya muestra el mensaje del servidor

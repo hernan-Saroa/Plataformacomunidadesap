@@ -9,12 +9,15 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 import { PtaPermissionsService, PtaAuthContext } from './pta-permissions.service';
+import type { RolConPermisos } from './rol-autorizado';
 
 export interface PtaAuthenticatedUser extends PtaAuthContext {
   userId: string | null;
   name: string | null;
   email: string | null;
   roles: string[];
+  /** EFDS-2485: roles activos con sus permisos PTA, para registrar el rol que autorizó cada decisión. */
+  rolesDetalle?: RolConPermisos[];
   /**
    * Territorial (auth.seccionales.id_seccional) de la cuenta, tomada de
    * auth.personas.id_seccional. Acota exclusivamente las decisiones de Docencia;

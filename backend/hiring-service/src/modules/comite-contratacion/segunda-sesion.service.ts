@@ -6,12 +6,15 @@ import {
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
-import { DataSource, EntityManager, IsNull } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 
 import { Proceso } from '../../entities/proceso.entity';
 import { SesionComiteContratacion } from '../../entities/comite-contratacion.entity';
 import { ProcesoActividad } from '../../entities/proceso-actividad.entity';
 import { DocumentoProceso } from '../../entities/documento-proceso.entity';
+import { DocumentoPliegoDefinitivo } from '../../entities/documento-pliego-definitivo.entity';
+import { Documento } from '../../entities/documento.entity';
+import { exigirExpedienteAbierto } from '../archivo-expediente/expediente-archivado';
 import { Revision } from '../../entities/revision.entity';
 import { AccionTraza, Trazabilidad } from '../../entities/trazabilidad.entity';
 import { HiringAccess } from '../../auth/hiring-access';
@@ -22,6 +25,7 @@ import { CierreActividadService } from '../cierre-actividad/cierre-actividad.ser
 import {
   ArchivoRecibido,
   DocumentosActividadService,
+  rutaDeDescarga,
 } from '../documentos-actividad/documentos-actividad.service';
 import { ComiteContratacionService, exigeObservaciones } from './comite-contratacion.service';
 import { RegistrarSegundaSesionDto } from './dto/comite-contratacion.dto';
@@ -36,6 +40,15 @@ import {
 
 /** Los documentos del proceso son los de la 5.1; la 5.6.1 les sube versión. */
 const NUMERAL_DOCUMENTOS = '5.1';
+
+/**
+ * Los del estudio previo, que el pliego definitivo puede reutilizar o llevar en
+ * versión nueva sin tocar la 3.1 aprobada (162, AJU-007).
+ */
+const NUMERAL_ESTUDIO_PREVIO = '3.1';
+
+/** Lo mínimo que explica qué cambió en una versión nueva (AJU-007). */
+const MINIMO_OBSERVACION_VERSION = 10;
 
 /** Estados en los que el abogado todavía puede ajustar el pliego definitivo. */
 const EDITABLE = ['BORRADOR', 'DEVUELTO'];
@@ -126,6 +139,11 @@ export class SegundaSesionService implements OnModuleInit {
           anteriores: d.anteriores,
           nuevaVersion: cambiaronTrasElProyecto(d.cargado?.cargadoAt ?? null, publicadoEl),
         })),
+      /**
+       * Los del estudio previo (AJU-007): cada uno se incorpora tal cual o con
+       * una versión nueva enlazada al original, y conserva su historial.
+       */
+      documentosEstudioPrevio: aplica ? await this.documentosDelEstudioPrevio(em, procesoId) : [],
       /** Si quien mira puede subir versiones: le toca y la actividad está abierta. */
       puedeAjustar: aplica && motivo === null && EDITABLE.includes(estadoActual),
       /** Y retirarlo de revisión para corregir (el trámite exige que sea quien lo envió). */
@@ -176,17 +194,7 @@ export class SegundaSesionService implements OnModuleInit {
     await this.exigirQueLeToque(procesoId, acceso);
 
     await this.dataSource.transaction(async (em) => {
-      const actividad = await this.actividad(em, procesoId, true);
-      if (!actividad || actividad.estado === 'NO_APLICA') {
-        throw new ConflictException('Esta modalidad no tiene segunda sesión del comité');
-      }
-      if (!EDITABLE.includes(actividad.estado)) {
-        throw new ConflictException(
-          actividad.estado === 'EN_REVISION'
-            ? 'El pliego definitivo está en revisión: retíralo de revisión para cambiar un documento'
-            : 'El pliego definitivo ya fue aprobado: si el comité lo observa, vuelve a quedar abierto',
-        );
-      }
+      const actividad = await this.actividadEditable(em, procesoId);
 
       const vigente = await em.getRepository(DocumentoProceso).findOne({
         where: { procesoId, numeral: NUMERAL_DOCUMENTOS, codigo, anuladoAt: IsNull() },
@@ -223,6 +231,152 @@ export class SegundaSesionService implements OnModuleInit {
   async retirar(procesoId: string, acceso: HiringAccess) {
     await this.exigirQueLeToque(procesoId, acceso);
     await this.aprobacion.retirar(procesoId, NUMERAL_SEGUNDA_SESION, acceso);
+    return this.estado(procesoId, acceso);
+  }
+
+  // ------------------------------------- documentos del estudio previo --
+
+  /**
+   * Incorpora tal cual un documento del estudio previo al pliego definitivo.
+   *
+   * No se copia: la fila apunta al mismo documento de la 3.1, y así no queda
+   * un duplicado suelto en el expediente (AJU-007).
+   */
+  async incorporarDelEstudioPrevio(procesoId: string, codigo: string, acceso: HiringAccess) {
+    await this.exigirQueLeToque(procesoId, acceso);
+
+    await this.dataSource.transaction(async (em) => {
+      const actividad = await this.actividadEditable(em, procesoId);
+      const origen = await this.documentoDelEstudio(procesoId, codigo);
+      if (await this.vigenteDelPliego(em, procesoId, codigo)) {
+        throw new ConflictException(`${origen.nombre} ya va en el pliego definitivo`);
+      }
+
+      const fila = await em.save(
+        em.create(DocumentoPliegoDefinitivo, {
+          procesoId,
+          codigo,
+          documentoOrigenId: origen.documentoId,
+          documentoId: origen.documentoId,
+          nuevaVersion: false,
+          registradoPor: acceso.userName,
+          registradoPorId: acceso.userId ?? null,
+        }),
+      );
+      await this.traza(em, procesoId, actividad.id, 'GUARDAR', acceso, {
+        actividad: NUMERAL_SEGUNDA_SESION,
+        incorporaDelEstudioPrevio: codigo,
+        documento: origen.documentoId,
+        fila: fila.id,
+      });
+    });
+
+    return this.estado(procesoId, acceso);
+  }
+
+  /**
+   * Carga una versión nueva de un documento del estudio previo para el pliego
+   * definitivo.
+   *
+   * Queda enlazada al documento original de la 3.1, que no cambia: el estudio
+   * previo aprobado sigue siendo el que se aprobó. Si el pliego ya llevaba otra
+   * versión, esa se retira y queda en el historial con quién y cuándo.
+   */
+  async versionDelEstudioPrevio(
+    procesoId: string,
+    codigo: string,
+    archivo: ArchivoRecibido,
+    hash: string,
+    observacion: string | undefined,
+    acceso: HiringAccess,
+  ) {
+    await this.exigirQueLeToque(procesoId, acceso);
+
+    const queCambio = observacion?.trim() ?? '';
+    if (queCambio.length < MINIMO_OBSERVACION_VERSION) {
+      throw new BadRequestException(
+        'Explica qué cambió en esta versión (al menos 10 caracteres): queda en el historial del documento',
+      );
+    }
+
+    await this.dataSource.transaction(async (em) => {
+      const actividad = await this.actividadEditable(em, procesoId);
+      const origen = await this.documentoDelEstudio(procesoId, codigo);
+
+      const expediente = await exigirExpedienteAbierto(em, procesoId);
+      if (!expediente) {
+        throw new NotFoundException(
+          'El proceso no tiene expediente, y debería tenerlo desde que se creó: avisa a quien administra la plataforma',
+        );
+      }
+
+      const anterior = await this.vigenteDelPliego(em, procesoId, codigo);
+      if (anterior) await this.retirarFila(em, anterior, acceso);
+
+      const documento = await em.save(
+        em.create(Documento, {
+          expedienteId: expediente.id,
+          numeral: NUMERAL_SEGUNDA_SESION,
+          tipo: 'ADJUNTO',
+          nombre: `${origen.nombre} (pliego definitivo)`,
+          archivoUrl: `hiring/files/${archivo.filename}`,
+          archivoNombreOriginal: archivo.originalname,
+          archivoMimeType: archivo.mimetype,
+          archivoTamano: archivo.size,
+          hashSha256: hash,
+          subidoPor: acceso.userName,
+        } as Partial<Documento>),
+      );
+
+      await em.save(
+        em.create(DocumentoPliegoDefinitivo, {
+          procesoId,
+          codigo,
+          documentoOrigenId: origen.documentoId,
+          documentoId: documento.id,
+          nuevaVersion: true,
+          observacion: queCambio,
+          registradoPor: acceso.userName,
+          registradoPorId: acceso.userId ?? null,
+        }),
+      );
+
+      await this.traza(em, procesoId, actividad.id, 'ADJUNTAR', acceso, {
+        actividad: NUMERAL_SEGUNDA_SESION,
+        versionDelEstudioPrevio: codigo,
+        origen: origen.documentoId,
+        documento: documento.id,
+        sustituye: anterior?.documentoId ?? null,
+        observacion: queCambio,
+      });
+    });
+
+    return this.estado(procesoId, acceso);
+  }
+
+  /**
+   * Saca del pliego definitivo un documento del estudio previo.
+   *
+   * No borra nada: la fila se retira y queda en el historial, y el documento
+   * de la 3.1 sigue donde estaba.
+   */
+  async quitarDelEstudioPrevio(procesoId: string, codigo: string, acceso: HiringAccess) {
+    await this.exigirQueLeToque(procesoId, acceso);
+
+    await this.dataSource.transaction(async (em) => {
+      const actividad = await this.actividadEditable(em, procesoId);
+      const vigente = await this.vigenteDelPliego(em, procesoId, codigo);
+      if (!vigente) {
+        throw new NotFoundException('Ese documento del estudio previo no va en el pliego definitivo');
+      }
+      await this.retirarFila(em, vigente, acceso);
+      await this.traza(em, procesoId, actividad.id, 'ANULAR', acceso, {
+        actividad: NUMERAL_SEGUNDA_SESION,
+        quitaDelEstudioPrevio: codigo,
+        documento: vigente.documentoId,
+      });
+    });
+
     return this.estado(procesoId, acceso);
   }
 
@@ -365,6 +519,97 @@ export class SegundaSesionService implements OnModuleInit {
   }
 
   // ----------------------------------------------------------- auxiliares --
+
+  /** La 5.6.1 abierta para ajustar el pliego: ni en revisión ni aprobada. */
+  private async actividadEditable(em: EntityManager, procesoId: string) {
+    const actividad = await this.actividad(em, procesoId, true);
+    if (!actividad || actividad.estado === 'NO_APLICA') {
+      throw new ConflictException('Esta modalidad no tiene segunda sesión del comité');
+    }
+    if (!EDITABLE.includes(actividad.estado)) {
+      throw new ConflictException(
+        actividad.estado === 'EN_REVISION'
+          ? 'El pliego definitivo está en revisión: retíralo de revisión para cambiar un documento'
+          : 'El pliego definitivo ya fue aprobado: si el comité lo observa, vuelve a quedar abierto',
+      );
+    }
+    return actividad;
+  }
+
+  /** El documento vigente de la 3.1 con ese código: el que se reutiliza o se versiona. */
+  private async documentoDelEstudio(procesoId: string, codigo: string) {
+    const lista = await this.catalogo.estado(procesoId, NUMERAL_ESTUDIO_PREVIO);
+    const requisito = lista.documentos.find((d) => d.codigo === codigo && !d.informativo);
+    if (!requisito?.cargado) {
+      throw new NotFoundException('El estudio previo no tiene cargado ese documento');
+    }
+    return { nombre: requisito.nombre, documentoId: requisito.cargado.documentoId };
+  }
+
+  private vigenteDelPliego(em: EntityManager, procesoId: string, codigo: string) {
+    return em
+      .getRepository(DocumentoPliegoDefinitivo)
+      .findOne({ where: { procesoId, codigo, retiradoAt: IsNull() } });
+  }
+
+  private async retirarFila(em: EntityManager, fila: DocumentoPliegoDefinitivo, acceso: HiringAccess) {
+    fila.retiradoAt = new Date();
+    fila.retiradoPor = acceso.userName;
+    await em.save(fila);
+  }
+
+  /**
+   * Los documentos cargados del estudio previo, con lo que el pliego definitivo
+   * lleva de cada uno: nada, el mismo o una versión nueva, y el historial.
+   */
+  private async documentosDelEstudioPrevio(em: EntityManager, procesoId: string) {
+    const lista = await this.catalogo.estado(procesoId, NUMERAL_ESTUDIO_PREVIO);
+    const filas = await em
+      .getRepository(DocumentoPliegoDefinitivo)
+      .find({ where: { procesoId }, order: { createdAt: 'DESC' } });
+    const versiones = filas.filter((f) => f.nuevaVersion).map((f) => f.documentoId);
+    const archivos = versiones.length
+      ? await em.getRepository(Documento).find({ where: { id: In(versiones) } })
+      : [];
+    const porId = new Map(archivos.map((d) => [d.id, d]));
+
+    return lista.documentos
+      .filter((d) => !d.informativo && d.cargado)
+      .map((d) => {
+        const original = d.cargado!;
+        const propias = filas.filter((f) => f.codigo === d.codigo);
+        const presentar = (f: DocumentoPliegoDefinitivo) => {
+          const archivo = f.nuevaVersion ? porId.get(f.documentoId) : undefined;
+          return {
+            id: f.id,
+            nuevaVersion: f.nuevaVersion,
+            nombre: archivo ? (archivo.archivoNombreOriginal ?? archivo.nombre) : original.nombre,
+            descargaUrl: archivo ? rutaDeDescarga(archivo.archivoUrl) : original.descargaUrl,
+            mimeType: archivo ? (archivo.archivoMimeType ?? null) : original.mimeType,
+            observacion: f.observacion,
+            registradoPor: f.registradoPor,
+            registradoAt: f.createdAt.toISOString(),
+            retiradoAt: f.retiradoAt?.toISOString() ?? null,
+            retiradoPor: f.retiradoPor,
+          };
+        };
+        const vigente = propias.find((f) => !f.retiradoAt);
+        return {
+          codigo: d.codigo,
+          nombre: d.nombre,
+          original: {
+            nombre: original.nombre,
+            descargaUrl: original.descargaUrl,
+            mimeType: original.mimeType,
+            subidoPor: original.subidoPor,
+            cargadoAt: original.cargadoAt,
+          },
+          incorporado: !!vigente,
+          vigente: vigente ? presentar(vigente) : null,
+          historial: propias.filter((f) => f.retiradoAt).map(presentar),
+        };
+      });
+  }
 
   /** El CDP por el lado de la segunda sesión: el mismo respaldo que pide la apertura. */
   private async requisitoCdp(procesoId: string, em: EntityManager) {

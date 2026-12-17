@@ -16,6 +16,7 @@ import {
 } from '../shared/PiezasPanel';
 import { fechaLarga, hoyEnBogota } from '../shared/fechas';
 import { useFirma } from '../shared/useFirma';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -256,6 +257,7 @@ export function PanelRegistroPresupuestal({ procesoId, onCambio }: Props) {
           <Boton
             icono={guardando ? <Check className="w-3.5 h-3.5" /> : <Upload className="w-3.5 h-3.5" />}
             disabled={guardando || !completo}
+            falta={faltantes([!!datos.numero.trim(), 'Escribir el número del RP'], [Number(datos.valor) > 0, 'Escribir el valor (mayor que cero)'], [!!datos.fechaExpedicion, 'Indicar la fecha de expedición'], [!!soporte, 'Adjuntar el PDF del RP expedido'])}
             onClick={() => firma.conFirma(cargar)}
           >
             Cargar el RP

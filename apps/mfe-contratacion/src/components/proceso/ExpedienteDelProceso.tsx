@@ -12,6 +12,7 @@ import {
   ListChecks,
   Paperclip,
 } from 'lucide-react';
+import { DescargarTodoZip } from '../shared/DescargarTodoZip';
 import { contratacionService } from '../../services/contratacionService';
 import { DocumentoExpediente, Expediente } from '../../types';
 import { DocumentoVisible, VisorDocumento, sePuedeVer } from '../shared/VisorDocumento';
@@ -387,6 +388,9 @@ export function ExpedienteDelProceso({ procesoId, editable, actividades, recarga
             </span>
           </p>
         </div>
+
+        {/* Todo el expediente de una vez, una carpeta por categoría (168, MEJ-014). */}
+        {total > 0 && <DescargarTodoZip procesoId={procesoId} />}
 
         <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-slate-500">
           <Search className="w-3.5 h-3.5" />

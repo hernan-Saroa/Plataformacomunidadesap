@@ -25,6 +25,8 @@ export type Momento =
   | 'ejecucion'
   | 'terminado'
   | 'negado'
+  // Declarado desierto en la etapa 7: terminó sin adjudicación.
+  | 'desierto'
   // Plan Anual de Adquisiciones (migración 097): una revisión por cambio del
   // PAA lo detiene, o lo canceló.
   | 'detenido'
@@ -76,6 +78,8 @@ export interface EntradaSituacion {
   estadoProceso?: EstadoDelProceso;
   /** Una revisión por cambio del PAA lo tiene detenido. */
   detenidoPorPaa?: boolean;
+  /** La etapa 10 se abre al radicar la liquidación o el cierre (151). */
+  etapa10Abierta?: boolean;
 }
 
 export interface Situacion {
@@ -105,6 +109,8 @@ const REVISION = '3.4';
 /** El papel del backend con el nombre que lleva en la participación. */
 /** La reunión de inicio: desde ahí el contrato está en ejecución. */
 const INICIO_EJECUCION = '9.1';
+/** El archivo del expediente: lo último que le pasa a un proceso (ver VistaExpedientes). */
+const NUMERAL_ARCHIVO = '10.4';
 
 /** La fecha más reciente entre las de los pasos. */
 function ultimaFecha(pasos: PasoConDatos[]): string | null {
@@ -237,6 +243,19 @@ export function situacionDelProceso(entrada: EntradaSituacion): Situacion {
       espera: 'Se canceló por un cambio del Plan Anual de Adquisiciones',
     };
   }
+  // Declarado desierto, la etapa 7 queda en «No aplica» y el riel la cuenta
+  // como terminada: sin esto, lo siguiente sería la 8.1 y le diría «te toca»
+  // a quien genera contratos, para un contrato que el servidor no deja hacer.
+  if (entrada.estadoProceso === 'DESIERTO') {
+    return {
+      ...base(null),
+      momento: 'desierto',
+      titulo: 'Proceso declarado desierto',
+      quien: null,
+      teToca: false,
+      espera: 'Terminó sin adjudicación: no hay contrato que suscribir ni ejecutar',
+    };
+  }
   if (entrada.detenidoPorPaa) {
     return {
       ...base(null),
@@ -340,7 +359,7 @@ export function situacionDelProceso(entrada: EntradaSituacion): Situacion {
   }
 
   // -------------------------------------------------------- lo que sigue --
-  const disponibles = actividadesDisponibles(pasos);
+  const disponibles = actividadesDisponibles(pasos, { etapa10Abierta: entrada.etapa10Abierta });
   const pendientes = pasos.filter(
     (p) =>
       p.numeral !== ESTUDIO_PREVIO &&
@@ -387,7 +406,7 @@ export function situacionDelProceso(entrada: EntradaSituacion): Situacion {
       titulo: primera.nombre,
       quien: r.quien,
       teToca: false,
-      espera: motivoDelBloqueo(primera.numeral, pasos) ?? 'Esperando un paso anterior',
+      espera: motivoDelBloqueo(primera.numeral, pasos, { etapa10Abierta: entrada.etapa10Abierta }) ?? 'Esperando un paso anterior',
     };
   }
 
@@ -396,7 +415,15 @@ export function situacionDelProceso(entrada: EntradaSituacion): Situacion {
    * reasignación, modificaciones—: el proceso no está detenido, se ejecuta.
    */
   const inicio = pasos.find((p) => p.numeral === INICIO_EJECUCION);
-  const enEjecucion = pasos.some(
+  /*
+   * Con el expediente archivado (10.4) el proceso terminó, aunque el
+   * seguimiento de la 9.2 nunca se haya cerrado: es el mismo criterio con el
+   * que Expedientes lo da por cerrado, y sin él la lista seguía diciendo
+   * «Contrato en ejecución» y «te toca» de un contrato ya liquidado.
+   */
+  const archivo = pasos.find((p) => p.numeral === NUMERAL_ARCHIVO);
+  const archivado = !!archivo && estaTerminada(archivo);
+  const enEjecucion = !archivado && pasos.some(
     (p) => noDetiene(p) && p.aplica && p.construida && !estaTerminada(p),
   );
   if (inicio && estaTerminada(inicio) && enEjecucion) {
@@ -474,6 +501,8 @@ export function situacionTrasAprobar(entrada: EntradaSituacion, numeral: string)
 /** «Verificar disponibilidad presupuestal · Dirección Financiera», o el fin. */
 export function destinoDeLaSituacion(s: Situacion): string {
   if (s.momento === 'terminado') return 'El proceso queda sin pasos pendientes';
-  if (s.momento === 'negado' || s.momento === 'cancelado') return 'El proceso termina';
+  if (s.momento === 'negado' || s.momento === 'cancelado' || s.momento === 'desierto') {
+    return 'El proceso termina';
+  }
   return s.quien ? `${s.titulo} · ${s.quien}` : s.titulo;
 }

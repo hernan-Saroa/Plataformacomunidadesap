@@ -94,6 +94,24 @@ export function sePuedeVer(
   return true;
 }
 
+/** Si el visor pinta el documento: por su tipo, su nombre o la extensión de su ruta. */
+export function documentoSePuedeVer(documento: Pick<DocumentoVisible, 'mimeType' | 'nombre' | 'descargaUrl'>): boolean {
+  return sePuedeVer(documento.mimeType, documento.nombre, documento.descargaUrl);
+}
+
+/**
+ * Abre el documento en el visor si lo puede pintar; si no —un Excel, un Word
+ * antiguo, un .zip—, lo descarga de una vez. El visor solo servía para decir
+ * que no podía mostrarlo (BUG-009 de QA, 03/12).
+ */
+export function verODescargar(documento: DocumentoVisible, ver: (documento: DocumentoVisible) => void): void {
+  if (documentoSePuedeVer(documento)) {
+    ver(documento);
+    return;
+  }
+  window.open(contratacionService.urlDescarga(documento.descargaUrl), '_blank', 'noopener,noreferrer');
+}
+
 /**
  * El documento del expediente, abierto sin salir de la actividad (EFDS-1183).
  *

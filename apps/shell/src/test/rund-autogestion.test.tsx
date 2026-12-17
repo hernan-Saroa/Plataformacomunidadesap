@@ -10,6 +10,13 @@ vi.mock('../../../mfe-pta/src/services/api/ptaApi', () => ({ vincularRundSoporte
 vi.mock('../components/assets/ESAPLogo', () => ({ ESAPLogo: () => <span>ESAP</span> }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
+function supportFileInput(name: RegExp) {
+  const row = screen.getByText(name).parentElement?.parentElement?.parentElement;
+  const input = row?.querySelector('input[type="file"]');
+  if (!input) throw new Error(`No se encontró el selector de archivo para ${name}`);
+  return input;
+}
+
 describe('Autogestión RUND con respuestas reales del cliente API', () => {
   it('conserva el perfil y reintenta solo los archivos fallidos sin mostrar éxito prematuro', async () => {
     vi.mocked(apiClient.post).mockImplementation(async url => url.endsWith('/validate')
@@ -28,10 +35,12 @@ describe('Autogestión RUND con respuestas reales del cliente API', () => {
     [...container.querySelectorAll('input[maxlength="1"]')].forEach((input, index) => fireEvent.change(input, { target: { value: String(index + 1) } }));
     fireEvent.click(screen.getByRole('button', { name: /Confirmar Código/ }));
     await screen.findByDisplayValue('DOCENTE PRUEBA');
-    fireEvent.click(screen.getByRole('button', { name: /Continuar a Documentos/ }));
-    const inputs = container.querySelectorAll('input[type="file"]');
-    fireEvent.change(inputs[0], { target: { files: [new File(['%PDF-1.7'], 'identidad.pdf', { type: 'application/pdf' })] } });
-    fireEvent.change(inputs[1], { target: { files: [new File(['%PDF-1.7'], 'diploma.pdf', { type: 'application/pdf' })] } });
+    const continueToDocuments = screen.getByRole('button', { name: /Continuar a Documentos/ });
+    expect(continueToDocuments).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(continueToDocuments);
+    fireEvent.change(supportFileInput(/Documento de identidad \(cédula\)/), { target: { files: [new File(['%PDF-1.7'], 'identidad.pdf', { type: 'application/pdf' })] } });
+    fireEvent.change(supportFileInput(/Diploma o acta de grado de pregrado/), { target: { files: [new File(['%PDF-1.7'], 'diploma.pdf', { type: 'application/pdf' })] } });
     fireEvent.click(screen.getByRole('button', { name: /Enviar mi Información/ }));
     await screen.findByText(/Sus datos quedaron guardados, pero 1 archivo/);
     expect(screen.queryByText('¡Registro Completado!')).toBeNull();
@@ -89,6 +98,7 @@ describe('Autogestión RUND con respuestas reales del cliente API', () => {
     [...container.querySelectorAll('input[maxlength="1"]')].forEach((input, index) => fireEvent.change(input, { target: { value: String(index + 1) } }));
     fireEvent.click(screen.getByRole('button', { name: /Confirmar Código/ }));
     await screen.findByDisplayValue('PERFIL GUARDADO');
+    fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: /Continuar a Documentos/ }));
     expect(await screen.findByText('✓ Aprobado: identidad-guardada.pdf')).toBeInTheDocument();
     expect(screen.getByText('✓ Espacio aprobado')).toBeInTheDocument();

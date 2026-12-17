@@ -5,11 +5,11 @@ import { GlobalChatbotProvider, ChatbotFullPageScope } from '../../../shell/src/
 
 const mounts = vi.fn();
 let remoteFailure = false;
-vi.mock('chatbot/Module', () => ({ default: ({ mode, userId }: { mode?: string; userId?: string }) => {
+vi.mock('chatbot/Module', () => ({ default: ({ mode, userId, messages }: { mode?: string; userId?: string; messages?: Record<string, string> }) => {
   if (remoteFailure) throw new Error('Synthetic remote failure');
   const [draft, setDraft] = useState('');
   useEffect(() => { mounts(mode, userId); }, []);
-  return <input aria-label="Borrador global" data-mode={mode} data-user={userId} value={draft} onChange={(event) => setDraft(event.target.value)} />;
+  return <input aria-label="Borrador global" data-mode={mode} data-user={userId} data-greeting={messages?.saludo} value={draft} onChange={(event) => setDraft(event.target.value)} />;
 } }));
 const alice = { id: 'alice', name: 'Alice', email: 'alice@example.invalid' };
 const bob = { id: 'bob', name: 'Bob', email: 'bob@example.invalid' };
@@ -28,7 +28,7 @@ it('cubre vistas públicas, portal y backoffice con la misma instancia y conserv
     expect(screen.getAllByTitle('Minimizar chat')).toHaveLength(1);
   }
   expect(mounts).toHaveBeenCalledTimes(1);
-  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
   expect(fetchMock.mock.calls[0][0]).toBe('/services/chatbot/api/v1/public/config');
   expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'omit', cache: 'no-store' });
 });
@@ -91,6 +91,66 @@ it('actualiza la activación al cambiar configuración y al recuperar el foco', 
   act(() => window.dispatchEvent(new Event('focus')));
   expect(await screen.findByRole('button', { name: 'Asistente ESAP' })).toBeTruthy();
   expect((await open()).value).toBe('');
+});
+
+it('comparte los mensajes publicados entre el widget y el módulo completo conservando el borrador', async () => {
+  const view = render(provider(<p>Portal</p>, alice));
+  const input = await open();
+  fireEvent.change(input, { target: { value: 'Pendiente' } });
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ activo: true, mensajes: { saludo: 'Nuevo saludo' } }) });
+  act(() => window.dispatchEvent(new Event('esap:chatbot-config-changed')));
+  await waitFor(() => expect(input.getAttribute('data-greeting')).toBe('Nuevo saludo'));
+  expect(input.value).toBe('Pendiente');
+  view.rerender(provider(<ChatbotFullPageScope>{messages => <p>{messages?.saludo}</p>}</ChatbotFullPageScope>, alice));
+  expect(screen.getByText('Nuevo saludo')).toBeTruthy();
+});
+
+it('aplica de inmediato los originales publicados y descarta una lectura o publicación anterior', async () => {
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ activo: true, versionMensajes: 3, mensajes: { saludo: 'Personalizado' } }) });
+  let resolve!: (value: unknown) => void;
+  fetchMock.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  render(provider(<p>Portal</p>, alice));
+  const input = await open();
+  fireEvent.change(input, { target: { value: 'Pendiente' } });
+  expect(input.getAttribute('data-greeting')).toBe('Personalizado');
+
+  function publish(gateway: string, version: number, mensajes: Record<string, string>) {
+    act(() => window.dispatchEvent(new CustomEvent('esap:chatbot-config-changed', { detail: { gateway, version, mensajes } })));
+  }
+  publish('/qa-services', 50, { saludo: 'Otro entorno' });
+  expect(input.getAttribute('data-greeting')).toBe('Personalizado');
+  publish('/services', 4, {});
+  expect(input.getAttribute('data-greeting')).toBeNull();
+  await act(async () => resolve({ ok: true, json: async () => ({ activo: true, versionMensajes: 3, mensajes: { saludo: 'Anterior' } }) }));
+  publish('/services', 3, { saludo: 'Anterior' });
+  expect(input.getAttribute('data-greeting')).toBeNull();
+  expect(input.value).toBe('Pendiente');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+it('actualiza una vista abierta periódicamente y conserva el borrador si falla una lectura', async () => {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  render(provider(<p>Portal</p>));
+  const input = await open();
+  fireEvent.change(input, { target: { value: 'Borrador activo' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Minimizar chat' }));
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole('button', { name: 'Asistente ESAP' }));
+  await act(async () => {});
+
+  fetchMock.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => { vi.advanceTimersByTime(15_000); });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(input.value).toBe('Borrador activo');
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ activo: true, versionMensajes: 2, mensajes: { saludo: 'Publicado desde otro navegador' } }) });
+  await act(async () => { vi.advanceTimersByTime(15_000); });
+  expect(input.getAttribute('data-greeting')).toBe('Publicado desde otro navegador');
+  expect(input.value).toBe('Borrador activo');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Minimizar chat' }));
+  const callsAfterClosing = fetchMock.mock.calls.length;
+  await act(async () => { vi.advanceTimersByTime(15_000); });
+  expect(fetchMock).toHaveBeenCalledTimes(callsAfterClosing);
 });
 
 it('descarta respuestas de configuración de un gateway anterior', async () => {

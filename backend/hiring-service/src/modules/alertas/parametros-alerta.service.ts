@@ -1,7 +1,8 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import { HiringAccess } from '../../auth/hiring-access';
+import { PERMISO_PLAZO_TERMINAR, tienePermiso } from '../../auth/permisos';
 
 export type ClaveParametroAlerta =
   | 'anticipacion_amparo'
@@ -13,7 +14,10 @@ export type ClaveParametroAlerta =
   | 'plazo_memorando_comite'
   | 'anticipacion_cronograma'
   | 'hora_aviso'
-  | 'cuantia_minima_comite';
+  | 'cuantia_minima_comite'
+  | 'meses_aviso_liquidacion'
+  | 'meses_fin_aviso_liquidacion'
+  | 'exigir_fin_plazo_para_liquidar';
 
 export interface ParametroAlerta {
   clave: ClaveParametroAlerta;
@@ -40,7 +44,17 @@ export const PARAMETROS_POR_DEFECTO: ParametroAlerta[] = [
   { clave: 'anticipacion_cronograma', valor: 5, minimo: 1, maximo: 60, descripcion: 'Días antes del fin de una etapa del cronograma en que se empieza a alertar' },
   { clave: 'hora_aviso', valor: 7, minimo: 0, maximo: 23, descripcion: 'Hora de Bogotá a la que sale el aviso diario de vencimientos' },
   { clave: 'cuantia_minima_comite', valor: 1000, minimo: 1, maximo: 100000, descripcion: 'SMMLV que debe superar el valor del proceso para pasar por el Comité de Contratación, en las modalidades sin umbral propio' },
+  { clave: 'meses_aviso_liquidacion', valor: 1, minimo: 1, maximo: 24, descripcion: 'Cada cuántos meses, desde la terminación del contrato, se le recuerda al supervisor que inicie la liquidación (el primer aviso sale el día de la terminación)' },
+  { clave: 'meses_fin_aviso_liquidacion', valor: 30, minimo: 1, maximo: 60, descripcion: 'Hasta cuántos meses después de la terminación se le sigue recordando al supervisor la liquidación' },
+  { clave: 'exigir_fin_plazo_para_liquidar', valor: 1, minimo: 0, maximo: 1, descripcion: 'Opción de desarrollo: 1 exige que el plazo de ejecución haya terminado para radicar la liquidación o el cierre; 0 deja radicarla con el contrato en curso' },
 ];
+
+/**
+ * Las opciones de desarrollo (164): no son plazos de alerta, pero viven en la
+ * misma tabla porque ya tiene quién las lea y quién las guarde. Las cambia solo
+ * quien tiene la llave de pruebas (`contratacion.plazo.terminar`).
+ */
+export const OPCIONES_DE_DESARROLLO: ClaveParametroAlerta[] = ['exigir_fin_plazo_para_liquidar'];
 
 /**
  * Los plazos que gobiernan las alertas (EFDS-1183).
@@ -87,6 +101,9 @@ export class ParametrosAlertaService {
     for (const [clave, valor] of Object.entries(cambios ?? {})) {
       const parametro = actuales.find((p) => p.clave === clave);
       if (!parametro) throw new BadRequestException(`No existe el parámetro ${clave}`);
+      if (OPCIONES_DE_DESARROLLO.includes(parametro.clave) && !tienePermiso(acceso, PERMISO_PLAZO_TERMINAR)) {
+        throw new ForbiddenException('Las opciones de desarrollo solo las cambia quien tiene la llave de pruebas');
+      }
       if (!Number.isInteger(valor) || valor < parametro.minimo || valor > parametro.maximo) {
         throw new BadRequestException(
           `${parametro.descripcion}: debe ser un número entero entre ${parametro.minimo} y ${parametro.maximo}`,

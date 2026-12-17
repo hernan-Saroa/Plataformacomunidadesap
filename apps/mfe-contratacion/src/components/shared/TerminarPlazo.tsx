@@ -3,6 +3,8 @@ import { FastForward } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { BotonSecundario } from './PiezasPanel';
+import { useDialogo } from './useDialogo';
+import { confirmarTerminarPlazo } from './confirmacionesDeDecision';
 
 interface Props<T> {
   /**
@@ -47,10 +49,13 @@ export function TerminarPlazo<T>({
   disabled,
 }: Props<T>) {
   const [terminando, setTerminando] = useState(false);
+  const dialogo = useDialogo();
 
   if (!visible) return null;
 
   const hacer = async () => {
+    // No tiene vuelta atrás: se pregunta antes (AJU-009 de QA, 01/12).
+    if (!(await dialogo.confirmar(confirmarTerminarPlazo(termino)))) return;
     setTerminando(true);
     try {
       onTerminado(await terminar());
@@ -78,6 +83,7 @@ export function TerminarPlazo<T>({
       >
         {terminando ? 'Terminando…' : 'Terminar el plazo ahora'}
       </BotonSecundario>
+      {dialogo.elemento}
     </div>
   );
 }

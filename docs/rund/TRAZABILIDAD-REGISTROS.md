@@ -17,3 +17,10 @@ En las cargas nuevas el responsable se toma del usuario autenticado en el servid
 Rutas de lectura: `GET /pta/banco-docentes/trazabilidad` y `GET /pta/banco-docentes/trazabilidad/:tipo/:operationId`, también disponibles bajo `/banco-docentes`. Admiten periodo, tipo, búsqueda y paginación. Los identificadores se usan internamente para consultar las operaciones y no se imprimen como nombres de responsables.
 
 Verificación: `node scripts/verify-rund-registration-history.cjs` usa PostgreSQL con tablas temporales y rollback, una carga de 100 personas y un Excel histórico sintético. `node scripts/verify-rund-registration-history-browser.mjs` utiliza el listado, los componentes y el adaptador API reales con respuestas sintéticas para verificar la pestaña, las personas paginadas, búsquedas, cambio de periodo y regreso al listado; guarda capturas en `.local/rund-registration-history`.
+
+## Validación de EFDS-1365
+
+- El historial del perfil muestra la hora de Colombia y los valores anterior y nuevo de cada cambio. El acceso al puntaje salarial sigue sujeto a los permisos de datos sensibles. Las migraciones 426 y 680 protegen la bitácora del perfil ante actualización, eliminación y vaciado.
+- Un PTA nuevo toma la dedicación del perfil RUND oficial de su periodo, incluso cuando el formulario envía un valor anterior. Si el perfil de ese periodo está inactivo, el servidor rechaza la creación. La validación documental informativa de una aprobación se consulta después de guardar el PTA, sin retrasar la respuesta.
+- Macro Docente pagina la consulta nacional por periodo en PostgreSQL y obtiene los nombres y documentos de los docentes de cada página. La consulta puntual conserva su filtro por docente. `node scripts/verify-rund-auditoria-y-escala.cjs` comprueba las protecciones y pagina 72.003 asignaturas de 2.001 docentes sintéticos en tablas temporales de PostgreSQL local.
+- La disponibilidad y los tiempos objetivo de QA se validan con OTIC. La prueba local mide la consulta por periodo y la tolerancia a fallas de la validación documental. RUND y PTA comparten el servicio académico y su base de datos.

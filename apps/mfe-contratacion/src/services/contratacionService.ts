@@ -19,6 +19,7 @@ import {
   EstadoDocumentos,
   EstadoDocumentosActividad,
   DocumentoRequeridoConfig,
+  CategoriaDocumento,
   DatosDocumentoRequerido,
   EstadoMipyme,
   EstadoComite,
@@ -36,12 +37,14 @@ import {
   EstadoContratoProceso,
   DatosContrato,
   DatosFirma,
+  DatosFirmas,
   DatosGarantia,
   AmparoDeGarantia,
   DatosArl,
   EstadoLegalizacion,
   EstadoSupervision,
   DatosSupervisor,
+  ApoyoSupervision,
   CuentaCandidata,
   EstadoParticipacion,
   DecisionComite,
@@ -105,6 +108,9 @@ import {
   DatosCitacion,
   DatosAudienciaCelebrada,
   DatosNotificacion,
+  CampoContratoPasadoConfig,
+  ParaRadicarLiquidacionPasado,
+  ContratoBuscadoLiquidacion,
   EstadoRegistroPresupuestal,
   DatosExpedicionRp,
   EstadoPublicacionContrato,
@@ -143,11 +149,8 @@ import {
   PlazosPublicacion,
   ProcesoResumen,
   RevisionEstudioPrevio,
+  SalariosMinimos,
   SmmlvAnual,
-  SugerenciaModalidad,
-  UmbralesVigentes,
-  UmbralVigente,
-  UnidadUmbral,
   AfectadosPaa,
   AfectadosPorCambioDeVigencia,
   BusquedaLineasPaa,
@@ -181,9 +184,27 @@ import {
   ProblemaDePuestos,
   Puesto,
   PuestosDelProceso,
+  AlCorregir,
+  CambioDeCorreccion,
   EscalonConfigurado,
   PapelEscalon,
   RondaDeAprobacion,
+  ConfiguracionDeTramites,
+  ContratoBuscado,
+  ContratoModificable,
+  ParaAsignarTramite,
+  GuardarTipoModificacion,
+  ParaRadicarModificacion,
+  RadicarModificacion,
+  TipoModificacionConfigurable,
+  TramiteModificacionDetalle,
+  TramiteLiquidacionDetalle,
+  TramiteLiquidacionResumen,
+  ProcesoPorLiquidar,
+  SituacionTramiteLiquidacion,
+  EvidenciaSecop,
+  TramiteModificacionResumen,
+  ActividadReabrible,
 } from '../types';
 
 const SERVICE_PREFIX = '/hiring/api/v1';
@@ -208,6 +229,37 @@ export function textoDelError(mensaje: unknown): string | null {
     return null;
   }
   return texto;
+}
+
+/**
+ * La decisión de un escalón en un trámite: JSON, o multipart si lleva los
+ * soportes de la devolución o de la negativa (163).
+ */
+/**
+ * Dar por recibida la notificación de un contrato pasado: JSON, o multipart si
+ * lleva evidencias de lo tramitado por fuera (opcionales).
+ */
+function cuerpoDeRecibido(nota: string | undefined, evidencias: File[]): string | FormData {
+  if (!evidencias.length) return JSON.stringify({ nota });
+  const cuerpo = new FormData();
+  if (nota) cuerpo.append('nota', nota);
+  evidencias.forEach((archivo) => cuerpo.append('files', archivo));
+  return cuerpo;
+}
+
+function cuerpoDeDecision(
+  accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR',
+  observaciones: string | undefined,
+  devolverA: number | null | undefined,
+  soportes: File[],
+): string | FormData {
+  if (!soportes.length) return JSON.stringify({ accion, observaciones, devolverA: devolverA ?? undefined });
+  const cuerpo = new FormData();
+  cuerpo.append('accion', accion);
+  if (observaciones) cuerpo.append('observaciones', observaciones);
+  if (devolverA != null) cuerpo.append('devolverA', String(devolverA));
+  soportes.forEach((archivo) => cuerpo.append('files', archivo));
+  return cuerpo;
 }
 
 async function pedir<T>(ruta: string, init?: RequestInit): Promise<T> {
@@ -413,12 +465,11 @@ export const contratacionService = {
         (cargo ? `&cargo=${encodeURIComponent(cargo)}` : ''),
     ),
 
-  /**
-   * Modalidad que corresponde a una cuantía. Se consulta mientras se digita el
-   * valor, antes de que el proceso exista.
-   */
-  sugerenciaModalidad: (valorEstimado: number, signal?: AbortSignal) =>
-    pedir<SugerenciaModalidad>(`/umbrales/sugerencia?valorEstimado=${valorEstimado}`, { signal }),
+  /** El nombre de cada cuenta a partir de su correo; ver `NombrePersona`. */
+  personasPorCorreo: (correos: string[]) =>
+    pedir<{ correo: string; nombre: string }[]>(
+      `/personas/por-correo?correos=${encodeURIComponent(correos.join(','))}`,
+    ),
 
   // ------------------------------------------------------ etapa 4 · CDP ----
 
@@ -444,7 +495,12 @@ export const contratacionService = {
       numero: string;
       valor: number;
       fechaExpedicion: string;
+      /** Solo si el prefijo del rubro no es C ni A (AJU-004). */
+      tipoRubro?: string;
+      justificacionTipoRubro?: string;
       firma?: EvidenciaFirmaOtp;
+      /** En falso queda cargado sin enviar la 4.2, para agregar otros (152). */
+      enviar?: boolean;
     },
     archivo: File,
   ) => {
@@ -454,19 +510,30 @@ export const contratacionService = {
     cuerpo.append('numero', datos.numero);
     cuerpo.append('valor', String(datos.valor));
     cuerpo.append('fechaExpedicion', datos.fechaExpedicion);
+    if (datos.tipoRubro) cuerpo.append('tipoRubro', datos.tipoRubro);
+    if (datos.justificacionTipoRubro) cuerpo.append('justificacionTipoRubro', datos.justificacionTipoRubro);
+    if (datos.enviar !== undefined) cuerpo.append('enviar', String(datos.enviar));
     if (datos.firma) cuerpo.append('firma', JSON.stringify(datos.firma));
     return pedir<Cdp>(`/procesos/${procesoId}/cdp/cargue`, { method: 'POST', body: cuerpo });
   },
 
-  /** Corrige el CDP de la 4.2 retirada o devuelta y la vuelve a enviar (BUG-001). El certificado es opcional. */
+  /**
+   * Corrige uno de los CDP de la 4.2 abierta (BUG-001, 152). El certificado es
+   * opcional; con `enviar` en falso no vuelve a enviar la 4.2.
+   */
   corregirCdp: (
     procesoId: string,
+    cdpId: string,
     datos: {
       rubro: string;
       numero: string;
       valor: number;
       fechaExpedicion: string;
+      /** Solo si el prefijo del rubro no es C ni A (AJU-004). */
+      tipoRubro?: string;
+      justificacionTipoRubro?: string;
       firma?: EvidenciaFirmaOtp;
+      enviar?: boolean;
     },
     archivo: File | null,
   ) => {
@@ -476,37 +543,68 @@ export const contratacionService = {
     cuerpo.append('numero', datos.numero);
     cuerpo.append('valor', String(datos.valor));
     cuerpo.append('fechaExpedicion', datos.fechaExpedicion);
+    if (datos.tipoRubro) cuerpo.append('tipoRubro', datos.tipoRubro);
+    if (datos.justificacionTipoRubro) cuerpo.append('justificacionTipoRubro', datos.justificacionTipoRubro);
+    if (datos.enviar !== undefined) cuerpo.append('enviar', String(datos.enviar));
     if (datos.firma) cuerpo.append('firma', JSON.stringify(datos.firma));
-    return pedir<Cdp>(`/procesos/${procesoId}/cdp/cargue`, { method: 'PUT', body: cuerpo });
+    return pedir<Cdp>(`/procesos/${procesoId}/cdp/cargue/${cdpId}`, { method: 'PUT', body: cuerpo });
   },
+
+  /** Quita uno de los CDP de la 4.2 abierta (152). */
+  quitarCdp: (procesoId: string, cdpId: string, motivo?: string) =>
+    pedir<EstadoRespaldo>(`/procesos/${procesoId}/cdp/cargue/${cdpId}/retiro`, {
+      method: 'POST',
+      body: JSON.stringify({ motivo }),
+    }),
+
+  /** Envía la 4.2 con los CDP que ya se cargaron (152). */
+  enviarCargueCdp: (procesoId: string, firma?: EvidenciaFirmaOtp) =>
+    pedir<EstadoRespaldo>(`/procesos/${procesoId}/cdp/envio`, {
+      method: 'POST',
+      body: JSON.stringify({ firma }),
+    }),
 
   // ---------------------------------- el CDP desde el estudio previo (100) --
 
   cdpDelEstudioPrevio: (procesoId: string) =>
     pedir<CdpDelEstudioPrevio>(`/procesos/${procesoId}/estudio-previo/cdp`),
 
-  /** Carga (o corrige) el CDP desde el estudio previo. El soporte es obligatorio al cargarlo. */
+  /**
+   * Carga un CDP desde el estudio previo, o corrige el de `cdpId` (152). El
+   * soporte es obligatorio al cargarlo.
+   */
   registrarCdpDesdeElEstudioPrevio: (
     procesoId: string,
-    datos: { numero: string; valor: number; rubro: string; fechaExpedicion: string },
+    datos: {
+      numero: string;
+      valor: number;
+      rubro: string;
+      fechaExpedicion: string;
+      cdpId?: string;
+      tipoRubro?: string;
+      justificacionTipoRubro?: string;
+    },
     archivo: File | null,
   ) => {
     const cuerpo = new FormData();
     if (archivo) cuerpo.append('file', archivo);
+    if (datos.cdpId) cuerpo.append('cdpId', datos.cdpId);
     cuerpo.append('numero', datos.numero);
     cuerpo.append('valor', String(datos.valor));
     cuerpo.append('rubro', datos.rubro);
     cuerpo.append('fechaExpedicion', datos.fechaExpedicion);
+    if (datos.tipoRubro) cuerpo.append('tipoRubro', datos.tipoRubro);
+    if (datos.justificacionTipoRubro) cuerpo.append('justificacionTipoRubro', datos.justificacionTipoRubro);
     return pedir<CdpDelEstudioPrevio>(`/procesos/${procesoId}/estudio-previo/cdp/registro`, {
       method: 'POST',
       body: cuerpo,
     });
   },
 
-  retirarCdpDesdeElEstudioPrevio: (procesoId: string, motivo?: string) =>
+  retirarCdpDesdeElEstudioPrevio: (procesoId: string, cdpId: string, motivo?: string) =>
     pedir<CdpDelEstudioPrevio>(`/procesos/${procesoId}/estudio-previo/cdp/retiro`, {
       method: 'POST',
-      body: JSON.stringify({ motivo }),
+      body: JSON.stringify({ motivo, cdpId }),
     }),
 
   cdpAntesDeRadicar: () => pedir<CdpAntesDeRadicar[]>('/configuracion/cdp-antes-de-radicar'),
@@ -524,9 +622,10 @@ export const contratacionService = {
     }),
 
   /** Soporte de un CDP que quedó cargado sin él. */
-  adjuntarCdp: (procesoId: string, archivo: File) => {
+  adjuntarCdp: (procesoId: string, archivo: File, cdpId?: string) => {
     const cuerpo = new FormData();
     cuerpo.append('file', archivo);
+    if (cdpId) cuerpo.append('cdpId', cdpId);
     return pedir<Cdp>(`/procesos/${procesoId}/cdp/documento`, { method: 'POST', body: cuerpo });
   },
 
@@ -672,8 +771,12 @@ export const contratacionService = {
     pedir<EstadoOfertas>(`/procesos/${procesoId}/ofertas/${oferenteId}`, { method: 'DELETE' }),
 
   /** Cierra la recepción al vencimiento y con ello publica la lista. */
-  cerrarRecepcion: (procesoId: string) =>
-    pedir<EstadoOfertas>(`/procesos/${procesoId}/ofertas/cerrar`, { method: 'POST' }),
+  /** Sin ofertas exige la justificación (AJU-008); con ofertas no hace falta. */
+  cerrarRecepcion: (procesoId: string, justificacion?: string) =>
+    pedir<EstadoOfertas>(`/procesos/${procesoId}/ofertas/cerrar`, {
+      method: 'POST',
+      body: JSON.stringify(justificacion ? { justificacion } : {}),
+    }),
 
   // -------------------------- etapa 6 · comité evaluador (6.2) --------------
 
@@ -789,6 +892,28 @@ export const contratacionService = {
     if (firma) cuerpo.append('firma', JSON.stringify(firma));
 
     return pedir<EstadoContratoProceso>(`/procesos/${procesoId}/contrato/firmar`, {
+      method: 'POST',
+      body: cuerpo,
+    });
+  },
+
+  /** Registra una o las dos firmas con una sola evidencia (AJU-001). */
+  firmarContratoVarias: (
+    procesoId: string,
+    datos: DatosFirmas,
+    evidencia: File,
+    firma?: EvidenciaFirmaOtp,
+  ) => {
+    const cuerpo = new FormData();
+    cuerpo.append('file', evidencia);
+    for (const [clave, valor] of Object.entries(datos)) {
+      if (valor !== undefined && valor !== null && valor !== '') {
+        cuerpo.append(clave, String(valor));
+      }
+    }
+    if (firma) cuerpo.append('firma', JSON.stringify(firma));
+
+    return pedir<EstadoContratoProceso>(`/procesos/${procesoId}/contrato/firmar-varias`, {
       method: 'POST',
       body: cuerpo,
     });
@@ -1023,6 +1148,27 @@ export const contratacionService = {
       { method: 'POST', body: conArchivo({}, archivo) },
     ),
 
+  /** Lleva tal cual al pliego definitivo un documento del estudio previo (AJU-007). */
+  incorporarDelEstudioPrevio: (procesoId: string, codigo: string) =>
+    pedir<EstadoSegundaSesion>(
+      `/procesos/${procesoId}/segunda-sesion-comite/estudio-previo/${encodeURIComponent(codigo)}/incorporar`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
+  /** Versión nueva de un documento del estudio previo, enlazada al original (AJU-007). */
+  versionDelEstudioPrevio: (procesoId: string, codigo: string, archivo: File, observacion: string) =>
+    pedir<EstadoSegundaSesion>(
+      `/procesos/${procesoId}/segunda-sesion-comite/estudio-previo/${encodeURIComponent(codigo)}/version`,
+      { method: 'POST', body: conArchivo({ observacion }, archivo) },
+    ),
+
+  /** Saca del pliego definitivo un documento del estudio previo; queda en el historial. */
+  quitarDelEstudioPrevio: (procesoId: string, codigo: string) =>
+    pedir<EstadoSegundaSesion>(
+      `/procesos/${procesoId}/segunda-sesion-comite/estudio-previo/${encodeURIComponent(codigo)}/quitar`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
   /** Envía el pliego definitivo a su cadena: lo hace quien ocupa el puesto de la 5.6.1. */
   enviarPliegoDefinitivo: (procesoId: string) =>
     pedir<EstadoSegundaSesion>(`/procesos/${procesoId}/segunda-sesion-comite/enviar`, {
@@ -1050,6 +1196,13 @@ export const contratacionService = {
     pedir<EstadoSegundaSesion>(`/procesos/${procesoId}/segunda-sesion-comite/sesiones`, {
       method: 'POST',
       body: conArchivo({ ...datos, firma: datos.firma ? JSON.stringify(datos.firma) : undefined }, acta),
+    }),
+
+  /** Da por atendidos los ajustes a los que el Comité sujetó su recomendación (155). */
+  atenderAjustesComite: (procesoId: string, nota?: string) =>
+    pedir<EstadoComiteContratacion>(`/procesos/${procesoId}/comite-contratacion/ajustes-atendidos`, {
+      method: 'POST',
+      body: JSON.stringify({ nota }),
     }),
 
   /** Deja constancia de que el proceso no pasó por comité, por cuantía. */
@@ -1141,6 +1294,16 @@ export const contratacionService = {
       body: cuerpo,
     });
   },
+
+  /**
+   * Registra los apoyos a la supervisión vigente (171). Se mandan todos: los
+   * que no van se quitan.
+   */
+  apoyosSupervision: (procesoId: string, apoyos: ApoyoSupervision[]) =>
+    pedir<EstadoSupervision>(`/procesos/${procesoId}/supervision/apoyos`, {
+      method: 'PUT',
+      body: JSON.stringify({ apoyos }),
+    }),
 
   /** Releva al supervisor vigente; el anterior se conserva en el expediente. */
   relevarSupervisor: (procesoId: string, motivo: string) =>
@@ -1858,10 +2021,13 @@ export const contratacionService = {
     numeral: string,
     archivo: File,
     codigo?: string,
+    /** `YYYY-MM-DD`; la pide el servidor si el documento controla vigencia (169). */
+    fechaExpedicion?: string,
   ) => {
     const cuerpo = new FormData();
     cuerpo.append('file', archivo);
     if (codigo) cuerpo.append('codigo', codigo);
+    if (fechaExpedicion) cuerpo.append('fechaExpedicion', fechaExpedicion);
 
     return pedir<{ id: string; nombre: string }>(
       `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/documentos`,
@@ -1877,6 +2043,20 @@ export const contratacionService = {
     pedir<{ anulado: boolean }>(
       `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/documentos/${entregaId}/anular`,
       { method: 'POST', body: '{}' },
+    ),
+
+  /** Marca un documento opcional «No aplica», con su justificación (169). */
+  marcarNoAplica: (procesoId: string, numeral: string, codigo: string, justificacion: string) =>
+    pedir<{ id: string }>(
+      `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/documentos/no-aplica/${encodeURIComponent(codigo)}`,
+      { method: 'POST', body: JSON.stringify({ justificacion }) },
+    ),
+
+  /** Quita el «No aplica»: la marca se anula y queda la traza (169). */
+  quitarNoAplica: (procesoId: string, numeral: string, codigo: string) =>
+    pedir<{ quitado: boolean }>(
+      `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/documentos/no-aplica/${encodeURIComponent(codigo)}`,
+      { method: 'DELETE' },
     ),
 
   /** Retira un anexo adicional de la actividad; la traza queda. */
@@ -2150,31 +2330,14 @@ export const contratacionService = {
       body: JSON.stringify(datos),
     }),
 
-  // ------------------------------------------- administración de umbrales ---
+  // ----------------------------------------------------- salario mínimo ---
 
-  umbrales: () => pedir<UmbralesVigentes>('/umbrales'),
-
-  smmlv: () => pedir<SmmlvAnual[]>('/umbrales/smmlv'),
+  salariosMinimos: () => pedir<SalariosMinimos>('/salario-minimo'),
 
   guardarSmmlv: (anio: number, valor: number) =>
-    pedir<SmmlvAnual>('/umbrales/smmlv', {
+    pedir<SmmlvAnual>('/salario-minimo', {
       method: 'PUT',
       body: JSON.stringify({ anio, valor }),
-    }),
-
-  /** Cierra el umbral vigente de la modalidad y abre el nuevo. */
-  guardarUmbral: (
-    modalidad: string,
-    cambio: {
-      limiteInferior: number | null;
-      limiteSuperior: number | null;
-      unidad: UnidadUmbral;
-      vigenciaDesde?: string;
-    },
-  ) =>
-    pedir<UmbralVigente>(`/umbrales/${modalidad}`, {
-      method: 'PUT',
-      body: JSON.stringify(cambio),
     }),
 
   /**
@@ -2313,6 +2476,22 @@ export const contratacionService = {
       body: JSON.stringify({ radicado, motivo }),
     }),
 
+  /** Reabrir actividades ya cerradas (153). */
+  reaperturas: (procesoId: string) =>
+    pedir<ActividadReabrible[]>(`/procesos/${procesoId}/reaperturas`),
+
+  reabrirActividades: (procesoId: string, numerales: string[], motivo: string) =>
+    pedir<{ reabiertas: string[] }>(`/procesos/${procesoId}/reaperturas`, {
+      method: 'POST',
+      body: JSON.stringify({ numerales, motivo }),
+    }),
+
+  deshacerReapertura: (procesoId: string, numeral: string) =>
+    pedir<{ numeral: string; estado: string }>(
+      `/procesos/${procesoId}/reaperturas/${encodeURIComponent(numeral)}`,
+      { method: 'DELETE' },
+    ),
+
   guardarBorrador: (procesoId: string, datos: Record<string, any>, version: number) =>
     pedir<{ estado: string; version: number; datos: Record<string, any> }>(
       `/procesos/${procesoId}/estudio-previo`,
@@ -2337,11 +2516,14 @@ export const contratacionService = {
       { method: 'POST', body: JSON.stringify({ observaciones, firma }) },
     ),
 
-  /** Numeral 3.4: devuelve al gestor con observaciones (obligatorias). */
-  devolver: (procesoId: string, observaciones: string) =>
-    pedir<{ estado: string; decision: string; revisadoPor: string }>(
+  /**
+   * Numeral 3.4: devuelve al gestor con observaciones (obligatorias), o a un
+   * escalón anterior de la cadena con `devolverA` (149).
+   */
+  devolver: (procesoId: string, observaciones: string, devolverA?: number | null) =>
+    pedir<{ estado: string; decision: string; revisadoPor: string; devueltoA?: number | null }>(
       `/procesos/${procesoId}/estudio-previo/devolver`,
-      { method: 'POST', body: JSON.stringify({ observaciones }) },
+      { method: 'POST', body: JSON.stringify({ observaciones, devolverA: devolverA ?? undefined }) },
     ),
 
   /**
@@ -2422,6 +2604,308 @@ export const contratacionService = {
     pedir<TipologiaConfigurable>(`/configuracion/tipologias/${codigo}/retirar`, {
       method: 'PUT',
       body: JSON.stringify({}),
+    }),
+
+  // ------------------------------- módulo de Modificaciones (fuera del proceso, 150) --
+
+  /** La bandeja: Contratación ve todas; el área, las suyas. */
+  bandejaModificaciones: () => pedir<TramiteModificacionResumen[]>('/modificaciones'),
+
+  /** Tipos activos y documentos que se piden, para el formulario de radicación. */
+  paraRadicarModificacion: () => pedir<ParaRadicarModificacion>('/modificaciones/para-radicar'),
+
+  /** Contratos que se pueden modificar; `q` filtra por número, radicado, contratista u objeto. */
+  contratosModificables: (q: string) =>
+    pedir<ContratoModificable[]>(`/modificaciones/contratos${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+
+  /** El contrato de la plataforma con ese número, si lo hay; si no, es una notificación. */
+  buscarContratoParaModificar: (numero: string) =>
+    pedir<ContratoBuscado>(`/modificaciones/contrato?numero=${encodeURIComponent(numero)}`),
+
+  /** Los puestos que pide la asignación y quiénes pueden ocuparlos (157). */
+  candidatosModificacion: () => pedir<ParaAsignarTramite>('/modificaciones/candidatos'),
+
+  tramiteModificacion: (id: string) => pedir<TramiteModificacionDetalle>(`/modificaciones/${id}`),
+
+  /** Radica: los datos como JSON y un archivo por documento, con el id del requisito como campo. */
+  /** Los adicionales (MEJ-006) van en el campo `adicional`, sin requisito. */
+  radicarModificacion: (datos: RadicarModificacion, documentos: Record<string, File>, adicionales: File[] = []) => {
+    const cuerpo = new FormData();
+    cuerpo.append('datos', JSON.stringify(datos));
+    for (const [requisitoId, archivo] of Object.entries(documentos)) cuerpo.append(requisitoId, archivo);
+    adicionales.forEach((archivo) => cuerpo.append('adicional', archivo));
+    return pedir<TramiteModificacionDetalle>('/modificaciones', { method: 'POST', body: cuerpo });
+  },
+
+  /** Documentos que ninguna fila pide, durante el trámite (MEJ-006). */
+  adjuntarAdicionalesModificacion: (id: string, archivos: File[]) => {
+    const cuerpo = new FormData();
+    archivos.forEach((archivo) => cuerpo.append('files', archivo));
+    return pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/adicionales`, { method: 'POST', body: cuerpo });
+  },
+
+  retirarAdicionalModificacion: (id: string, documentoId: string) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/adicionales/${documentoId}`, { method: 'DELETE' }),
+
+  subirDocumentoModificacion: (id: string, requisitoId: string, archivo: File) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/documentos/${requisitoId}`, {
+      method: 'POST',
+      body: conArchivo({}, archivo),
+    }),
+
+  recibirModificacion: (id: string, nota?: string, evidencias: File[] = []) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/recibir`, {
+      method: 'POST',
+      body: cuerpoDeRecibido(nota, evidencias),
+    }),
+
+  /** Rechaza la notificación de un contrato pasado: proceso no válido (156). */
+  rechazarNotificacionModificacion: (id: string, motivo: string) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/no-valida`, {
+      method: 'POST',
+      body: JSON.stringify({ motivo }),
+    }),
+
+  asignarModificacion: (id: string, asignaciones: { puestoId: string; usuarioId: string }[]) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/asignar`, {
+      method: 'POST',
+      body: JSON.stringify({ asignaciones }),
+    }),
+
+  /** Sin `devolverA`, devolver va a quien envió; con él, a ese escalón anterior (157). */
+  decidirModificacion: (
+    id: string,
+    accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR',
+    observaciones?: string,
+    devolverA?: number | null,
+    soportes: File[] = [],
+  ) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/decidir`, {
+      method: 'POST',
+      body: cuerpoDeDecision(accion, observaciones, devolverA, soportes),
+    }),
+
+  /** El escalón que revisa corrige un documento; sin requisito, la minuta (157). */
+  corregirModificacion: (id: string, nota: string, archivo: File, requisitoId?: string | null) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/correccion`, {
+      method: 'POST',
+      body: conArchivo(requisitoId ? { nota, requisitoId } : { nota }, archivo),
+    }),
+
+  reenviarModificacion: (id: string, observaciones?: string) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/reenviar`, {
+      method: 'POST',
+      body: JSON.stringify({ observaciones }),
+    }),
+
+  enviarMinutaModificacion: (id: string, archivo: File, observaciones?: string) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/minuta`, {
+      method: 'POST',
+      body: conArchivo({ observaciones }, archivo),
+    }),
+
+  perfeccionarModificacion: (
+    id: string,
+    datos: { numero: string; fechaSuscripcion: string; rpNumero?: string; rpFechaExpedicion?: string },
+    archivo: File,
+  ) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/perfeccionar`, {
+      method: 'POST',
+      body: conArchivo(datos, archivo),
+    }),
+
+  publicarModificacionTramite: (
+    id: string,
+    datos: { fechaPublicacion: string; secopNumero?: string; secopUrl?: string },
+    archivo: File,
+  ) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/publicar`, {
+      method: 'POST',
+      body: conArchivo(datos, archivo),
+    }),
+
+  desistirModificacion: (id: string, motivo: string) =>
+    pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/desistir`, {
+      method: 'POST',
+      body: JSON.stringify({ motivo }),
+    }),
+
+  // ------------------------------- liquidación y cierre del contrato (151) --
+
+  /** Qué trámite le toca al contrato, si ya se puede radicar y el que está vivo. */
+  situacionTramiteLiquidacion: (procesoId: string) =>
+    pedir<SituacionTramiteLiquidacion>(`/procesos/${procesoId}/tramite-liquidacion`),
+
+  /** Radica: un archivo por documento, con el id del requisito como campo. Abre la etapa 10. */
+  radicarTramiteLiquidacion: (procesoId: string, documentos: Record<string, File>, observaciones?: string) => {
+    const cuerpo = new FormData();
+    if (observaciones) cuerpo.append('observaciones', observaciones);
+    for (const [requisitoId, archivo] of Object.entries(documentos)) cuerpo.append(requisitoId, archivo);
+    return pedir<TramiteLiquidacionDetalle>(`/procesos/${procesoId}/tramite-liquidacion`, { method: 'POST', body: cuerpo });
+  },
+
+  bandejaLiquidaciones: () => pedir<TramiteLiquidacionResumen[]>('/tramites-liquidacion'),
+
+  /** Procesos en la etapa 9 sin liquidación ni cierre radicados: se radican desde la bandeja. */
+  procesosPorLiquidar: () => pedir<ProcesoPorLiquidar[]>('/tramites-liquidacion/por-radicar'),
+  /** Un contrato de la plataforma por número, para radicar su liquidación o su cierre desde la bandeja. */
+  buscarContratoParaLiquidar: (numero: string) =>
+    pedir<ContratoBuscadoLiquidacion>(`/tramites-liquidacion/contrato?numero=${encodeURIComponent(numero)}`),
+
+  /** Datos y documentos que se piden para la liquidación o el cierre de un contrato pasado (156). */
+  paraRadicarLiquidacionPasado: (clase: 'LIQUIDACION' | 'CIERRE') =>
+    pedir<ParaRadicarLiquidacionPasado>(`/tramites-liquidacion/contrato-pasado?clase=${clase}`),
+
+  radicarLiquidacionPasado: (
+    datos: {
+      clase: 'LIQUIDACION' | 'CIERRE';
+      contratoNumero: string;
+      observaciones?: string;
+      datosContrato: Record<string, string | number>;
+    },
+    documentos: Record<string, File>,
+  ) => {
+    const cuerpo = new FormData();
+    cuerpo.append('datos', JSON.stringify(datos));
+    for (const [requisitoId, archivo] of Object.entries(documentos)) cuerpo.append(requisitoId, archivo);
+    return pedir<TramiteLiquidacionDetalle>('/tramites-liquidacion/contrato-pasado', { method: 'POST', body: cuerpo });
+  },
+
+  recibirLiquidacionPasado: (id: string, nota?: string, evidencias: File[] = []) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/recibir`, {
+      method: 'POST',
+      body: cuerpoDeRecibido(nota, evidencias),
+    }),
+
+  rechazarLiquidacionPasado: (id: string, motivo: string) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/no-valida`, {
+      method: 'POST',
+      body: JSON.stringify({ motivo }),
+    }),
+
+  /** Configuración › Contratos pasados: los datos que se piden (156). */
+  camposContratoPasado: () => pedir<CampoContratoPasadoConfig[]>('/configuracion/campos-contrato-pasado'),
+
+  guardarCampoContratoPasado: (datos: Partial<CampoContratoPasadoConfig> & { etiqueta: string; tipo: string }) =>
+    pedir<CampoContratoPasadoConfig>('/configuracion/campos-contrato-pasado', {
+      method: 'POST',
+      body: JSON.stringify(datos),
+    }),
+
+  tramiteLiquidacion: (id: string) => pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}`),
+
+  candidatosLiquidacion: (clase: 'LIQUIDACION' | 'CIERRE') =>
+    pedir<ParaAsignarTramite>(`/tramites-liquidacion/candidatos?clase=${clase}`),
+
+  subirDocumentoLiquidacion: (id: string, requisitoId: string, archivo: File) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/documentos/${requisitoId}`, {
+      method: 'POST',
+      body: conArchivo({}, archivo),
+    }),
+
+  asignarLiquidacion: (id: string, asignaciones: { puestoId: string; usuarioId: string }[]) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/asignar`, {
+      method: 'POST',
+      body: JSON.stringify({ asignaciones }),
+    }),
+
+  devolverLiquidacionAlArea: (id: string, observaciones: string) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/devolver`, {
+      method: 'POST',
+      body: JSON.stringify({ observaciones }),
+    }),
+
+  decidirLiquidacion: (
+    id: string,
+    accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR',
+    observaciones?: string,
+    devolverA?: number | null,
+    soportes: File[] = [],
+  ) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/decidir`, {
+      method: 'POST',
+      body: cuerpoDeDecision(accion, observaciones, devolverA, soportes),
+    }),
+
+  /** El escalón que revisa corrige un documento; sin requisito, el acta (157). */
+  corregirLiquidacion: (id: string, nota: string, archivo: File, requisitoId?: string | null) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/correccion`, {
+      method: 'POST',
+      body: conArchivo(requisitoId ? { nota, requisitoId } : { nota }, archivo),
+    }),
+
+  reenviarLiquidacion: (id: string, observaciones?: string) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/reenviar`, {
+      method: 'POST',
+      body: JSON.stringify({ observaciones }),
+    }),
+
+  enviarActaLiquidacion: (id: string, archivo: File, observaciones?: string) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/acta`, {
+      method: 'POST',
+      body: conArchivo({ observaciones }, archivo),
+    }),
+
+  perfeccionarLiquidacion: (
+    id: string,
+    datos: { tipo: 'BILATERAL' | 'UNILATERAL'; fechaActa: string; pazYSalvo: boolean; observaciones?: string },
+    acta: File,
+    pazYSalvo: File | null,
+  ) => {
+    const cuerpo = new FormData();
+    cuerpo.append('tipo', datos.tipo);
+    cuerpo.append('fechaActa', datos.fechaActa);
+    cuerpo.append('pazYSalvo', String(datos.pazYSalvo));
+    if (datos.observaciones) cuerpo.append('observaciones', datos.observaciones);
+    cuerpo.append('acta', acta);
+    if (pazYSalvo) cuerpo.append('soportePazYSalvo', pazYSalvo);
+    return pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/perfeccionar`, { method: 'POST', body: cuerpo });
+  },
+
+  publicarLiquidacion: (id: string, datos: EvidenciaSecop, archivo: File) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/publicar`, {
+      method: 'POST',
+      body: conArchivo(datos, archivo),
+    }),
+
+  cerrarEnSecop: (id: string, datos: EvidenciaSecop, archivo: File) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/cerrar`, {
+      method: 'POST',
+      body: conArchivo(datos, archivo),
+    }),
+
+  desistirLiquidacion: (id: string, motivo: string) =>
+    pedir<TramiteLiquidacionDetalle>(`/tramites-liquidacion/${id}/desistir`, {
+      method: 'POST',
+      body: JSON.stringify({ motivo }),
+    }),
+
+  // ------------------------------- configuración · tipos de modificación y cadenas (150) --
+
+  tiposModificacion: () => pedir<TipoModificacionConfigurable[]>('/configuracion/tipos-modificacion'),
+
+  guardarTipoModificacion: (datos: GuardarTipoModificacion) =>
+    pedir<TipoModificacionConfigurable>('/configuracion/tipos-modificacion', {
+      method: 'POST',
+      body: JSON.stringify(datos),
+    }),
+
+  retirarTipoModificacion: (codigo: string) =>
+    pedir<TipoModificacionConfigurable>(`/configuracion/tipos-modificacion/${encodeURIComponent(codigo)}/retirar`, {
+      method: 'PUT',
+      body: JSON.stringify({}),
+    }),
+
+  /** Configuración › Trámites: cadenas y puesto que elabora (157). */
+  configuracionTramites: () => pedir<ConfiguracionDeTramites>('/configuracion/tramites'),
+
+  guardarConfiguracionTramite: (
+    tramite: string,
+    datos: { cadenaRevisionId: string | null; cadenaVistoBuenoId: string | null; puestoElaboraId: string },
+  ) =>
+    pedir<ConfiguracionDeTramites>(`/configuracion/tramites/${tramite}`, {
+      method: 'PUT',
+      body: JSON.stringify(datos),
     }),
 
   // ------------- configuración · tipos de póliza y de amparo (8.4, 145) -----
@@ -2583,6 +3067,44 @@ export const contratacionService = {
       method: 'PUT',
       body: JSON.stringify(datos),
     }),
+
+  /** Las categorías de documentos (168), activas y retiradas: las carpetas del .ZIP. */
+  categoriasDocumento: () => pedir<CategoriaDocumento[]>('/configuracion/categorias-documento'),
+
+  crearCategoriaDocumento: (datos: { nombre: string; orden?: number }) =>
+    pedir<CategoriaDocumento>('/configuracion/categorias-documento', {
+      method: 'POST',
+      body: JSON.stringify(datos),
+    }),
+
+  /** Renombra, reordena o retira una categoría. */
+  actualizarCategoriaDocumento: (id: string, datos: { nombre?: string; orden?: number; activa?: boolean }) =>
+    pedir<CategoriaDocumento>(`/configuracion/categorias-documento/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(datos),
+    }),
+
+  /**
+   * Todos los documentos vigentes del expediente en un .ZIP, por categoría
+   * (168). Con `numeral`, solo los de esa actividad. Por `fetch` con la cookie,
+   * como el resto de descargas, y se entrega con el nombre que manda el servidor.
+   */
+  descargarExpedienteZip: async (procesoId: string, numeral?: string): Promise<{ blob: Blob; nombre: string }> => {
+    const consulta = numeral ? `?numeral=${encodeURIComponent(numeral)}` : '';
+    const res = await fetch(`${getApiGatewayBaseUrl()}${SERVICE_PREFIX}/procesos/${procesoId}/expediente/zip${consulta}`, {
+      credentials: 'include',
+    });
+    if (res.status === 401) throw new Error('Tu sesión expiró. Vuelve a iniciar sesión.');
+    if (!res.ok) {
+      const cuerpo = await res.json().catch(() => ({}));
+      throw new Error(cuerpo?.message ?? `No se pudo armar el .ZIP (error ${res.status})`);
+    }
+    const disposicion = res.headers.get('Content-Disposition') ?? '';
+    const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(disposicion)?.[1];
+    const plano = /filename="([^"]+)"/i.exec(disposicion)?.[1];
+    const nombre = utf8 ? decodeURIComponent(utf8) : (plano ?? 'expediente.zip');
+    return { blob: await res.blob(), nombre };
+  },
 
   /** Pide el mismo documento, con su plantilla y su alcance, en otra actividad. */
   copiarDocumentoRequerido: (id: string, numeral: string) =>
@@ -3460,12 +3982,22 @@ export const contratacionService = {
     obligatorio?: boolean;
     orden?: number;
     rolId?: string | null;
+    enProcesos?: boolean;
+    enTramites?: boolean;
   }) =>
     pedir<Puesto>('/configuracion/puestos', { method: 'POST', body: JSON.stringify(datos) }),
 
   actualizarPuesto: (
     id: string,
-    datos: { nombre?: string; descripcion?: string | null; obligatorio?: boolean; orden?: number; rolId?: string | null },
+    datos: {
+      nombre?: string;
+      descripcion?: string | null;
+      obligatorio?: boolean;
+      orden?: number;
+      rolId?: string | null;
+      enProcesos?: boolean;
+      enTramites?: boolean;
+    },
   ) => pedir<Puesto>(`/configuracion/puestos/${id}`, { method: 'PUT', body: JSON.stringify(datos) }),
 
   /** Le da al rol del puesto los permisos por etapa que le faltan (143). */
@@ -3488,6 +4020,7 @@ export const contratacionService = {
       descripcion?: string;
       escalones: EscalonConfigurado[];
       permiteMismoAprobador: boolean;
+      alCorregir?: AlCorregir;
     },
   ) =>
     pedir<{ id: string }>(`/configuracion/cadenas-aprobacion${id ? `/${id}` : ''}`, {
@@ -3560,11 +4093,25 @@ export const contratacionService = {
       { method: 'POST', body: conArchivo({}, archivo) },
     ),
 
-  devolverActividad: (procesoId: string, numeral: string, observaciones: string) =>
+  /**
+   * Sin `devolverA` vuelve a quien la envió; con él, al escalón de la cadena
+   * con ese orden (149), y la revisión sigue.
+   */
+  devolverActividad: (procesoId: string, numeral: string, observaciones: string, devolverA?: number | null) =>
     pedir(`/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/devolver`, {
       method: 'POST',
-      body: JSON.stringify({ observaciones }),
+      body: JSON.stringify({ observaciones, devolverA: devolverA ?? undefined }),
     }),
+
+  /**
+   * Quien revisa empieza a corregir lo enviado (149): la nota le llega a quien
+   * envió, y los cambios que siguen quedan anotados en ella. También para la 3.1.
+   */
+  abrirCorreccion: (procesoId: string, numeral: string, nota: string) =>
+    pedir<{ id: string; nota: string; cambios: CambioDeCorreccion[] }>(
+      `/procesos/${procesoId}/actividades/${encodeURIComponent(numeral)}/correccion`,
+      { method: 'POST', body: JSON.stringify({ nota }) },
+    ),
 
   /** Solo en un escalón configurado para negar: termina el proceso (migración 101). */
   negarActividad: (procesoId: string, numeral: string, observaciones: string) =>

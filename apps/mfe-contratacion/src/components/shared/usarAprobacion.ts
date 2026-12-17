@@ -89,8 +89,11 @@ export interface Aprobacion {
   retirar: () => Promise<void>;
   /** Con observaciones y archivos opcionales: la traza de por qué se aprobó. */
   aprobar: (firma?: EvidenciaFirmaOtp, observaciones?: string, soportes?: File[]) => Promise<void>;
-  /** Con archivos, los adjunta como soportes de la devolución. */
-  devolver: (observaciones: string, soportes?: File[]) => Promise<void>;
+  /**
+   * Con archivos, los adjunta como soportes de la devolución. Con `devolverA`,
+   * a ese escalón de la cadena en vez de a quien la envió (149).
+   */
+  devolver: (observaciones: string, soportes?: File[], devolverA?: number | null) => Promise<void>;
   /** Solo donde el escalón puede negar: termina el proceso. */
   negar: (observaciones: string, soportes?: File[]) => Promise<void>;
 }
@@ -223,7 +226,11 @@ export function usarAprobacion(
     aprobar: (firma?: EvidenciaFirmaOtp, observaciones?: string, soportes: File[] = []) => {
       // Una aprobación intermedia no aprueba la actividad: la pasa al
       // siguiente escalón, y decirle «aprobada» a quien la dio confunde.
-      const siguiente = ronda?.escalones.find((e) => e.orden > (ronda.escalonActual ?? 0));
+      // Tras una devolución interna (149) sigue quien la devolvió: lo dice el servidor.
+      const siguiente =
+        ronda?.siguiente !== undefined
+          ? ronda.siguiente
+          : ronda?.escalones.find((e) => e.orden > (ronda.escalonActual ?? 0));
       return accion(
         // Lo que dijo y adjuntó quien aprueba queda en su decisión, como en una
         // devolución: es la traza de por qué aprobó (113).
@@ -239,11 +246,16 @@ export function usarAprobacion(
         siguiente ? `Aprobada en tu escalón: pasa a ${siguiente.nombre}` : 'Actividad aprobada',
       );
     },
-    devolver: (observaciones: string, soportes: File[] = []) =>
-      accion(async () => {
-        await contratacionService.devolverActividad(procesoId, numeral, observaciones);
-        await adjuntarSoportes(procesoId, numeral, soportes);
-      }, 'Devuelta con tus observaciones'),
+    devolver: (observaciones: string, soportes: File[] = [], devolverA: number | null = null) =>
+      accion(
+        async () => {
+          await contratacionService.devolverActividad(procesoId, numeral, observaciones, devolverA);
+          await adjuntarSoportes(procesoId, numeral, soportes);
+        },
+        devolverA !== null
+          ? `Devuelta a ${ronda?.escalones.find((e) => e.orden === devolverA)?.nombre ?? `el escalón ${devolverA}`}: la revisión sigue`
+          : 'Devuelta con tus observaciones',
+      ),
     negar: (observaciones: string, soportes: File[] = []) =>
       accion(async () => {
         await contratacionService.negarActividad(procesoId, numeral, observaciones);

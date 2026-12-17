@@ -1546,7 +1546,7 @@ describe('[EFDS-1733-bis] RF-INF-004 parámetro tiempo POR CATEGORÍA 47..54 cla
       ...overrides,
     } as any;
   };
-  it('listarParametrosTiempoPorCategoria sin seed previo → crea 8 on-the-fly con metadata default (min1/max3/default2/actual2)', async () => {
+  it('listarParametrosTiempoPorCategoria sin seed previo → crea 8 on-the-fly con metadata default (min1/max3/default3/actual3)', async () => {
     const s = servicio({
       catalogoRepo: catRepoFull(),
     });
@@ -1559,8 +1559,8 @@ describe('[EFDS-1733-bis] RF-INF-004 parámetro tiempo POR CATEGORÍA 47..54 cla
       const md = (fila as any).metadata || {};
       expect(Number(md.min)).toBe(1);
       expect(Number(md.max)).toBe(3);
-      expect(Number(md.default)).toBe(2);
-      expect(Number(md.actual)).toBe(2);
+      expect(Number(md.default)).toBe(3);
+      expect(Number(md.actual)).toBe(3);
       expect(String(md.unidad)).toBe('DIAS_NATURALES');
     }
   });
@@ -1582,13 +1582,13 @@ describe('[EFDS-1733-bis] RF-INF-004 parámetro tiempo POR CATEGORÍA 47..54 cla
     expect(mapaCod.get(53)).toBe('CS_007');
     expect(mapaCod.get(54)).toBe('CS_008');
   });
-  it('obtenerParametroTiempoRespuesta(48) Eléctricas → retorna metadata.idCategoria=48 actual=2 default cuando seed está vacío', async () => {
+  it('obtenerParametroTiempoRespuesta(48) Eléctricas → retorna metadata.idCategoria=48 actual=3 default cuando seed está vacío', async () => {
     const s = servicio({
       catalogoRepo: catRepoFull(),
     });
     const r: any = await s.obtenerParametroTiempoRespuesta(48);
     expect(Number(r.metadata?.idCategoria)).toBe(48);
-    expect(Number(r.metadata?.actual)).toBe(2);
+    expect(Number(r.metadata?.actual)).toBe(3);
   });
   it('listarParametrosTiempoPorCategoria (equivalente a obtenerParametroTiempoRespuesta sin idCategoria) → retorna array 8 filas', async () => {
     const s = servicio({
@@ -2698,7 +2698,7 @@ describe('[EFDS-1737] Conformidad Área Solicitante (confirmar/rechazar/batch)',
         find,
       } as any,
     } as any);
-    const r = await s.ejecutarCierresSinRespuestaVencidos(userSuper);
+    const r = await s.ejecutarCierresSinRespuestaVencidos(userSuper, true);
     expect(r.actualizadas).toBe(2);
     expect(r.ids).toHaveLength(2);
     expect(r.ids).toContain('V-1');
@@ -2757,7 +2757,7 @@ describe('[EFDS-1737] Conformidad Área Solicitante (confirmar/rechazar/batch)',
         }),
       } as any,
     } as any);
-    await r3.ejecutarCierresSinRespuestaVencidos(userSuper);
+    await r3.ejecutarCierresSinRespuestaVencidos(userSuper, true);
     expect(accionesVistas).toContain('CONFORMIDAD_CONFIRMADA');
     expect(accionesVistas).toContain('CONFORMIDAD_RECHAZADA_Y_REABIERTA');
     expect(accionesVistas).toContain('CONFORMIDAD_SIN_RESPUESTA');
@@ -2924,7 +2924,7 @@ describe('[EFDS-1737-ST09] Notificaciones conformidad automáticas (campanita IN
       mantenimientoRepo: repo,
       notificationClient: notif.cliente,
     } as any);
-    const r = await s.ejecutarCierresSinRespuestaVencidos(userSuper);
+    const r = await s.ejecutarCierresSinRespuestaVencidos(userSuper, true);
     expect(r.actualizadas).toBe(2);
     await notif.esperarDisparos();
     const countSinRespuesta = notif.inapp.filter((x) => x.tipo === 'UMI_CONFORMIDAD_SIN_RESPUESTA_SOLICITANTE').length;
@@ -2961,7 +2961,7 @@ describe('[EFDS-1737-ST09] Notificaciones conformidad automáticas (campanita IN
     const a = await s.cerrarTecnicamente('SOL-LEGACY-1', { trabajoRealizado: 'abcdef 15 chars mínimos ok', evidencias: [{ id: 'x' }], costoFinalEfectivoCop: 0 }, userTecnico);
     const b = await s.confirmarConformidad('SOL-LEGACY-2', {}, userSolicitante);
     const c = await s.rechazarConformidadYReabrir('SOL-LEGACY-3', { observacionesConformidad: 'obs de rechazo con 20 caracteres OK 12345' }, userSolicitante);
-    const d = await s.ejecutarCierresSinRespuestaVencidos(userSuper);
+    const d = await s.ejecutarCierresSinRespuestaVencidos(userSuper, true);
     expect(a.estado).toBe('COMPLETADA');
     expect(b.estado).toBe('CERRADA');
     expect(c.estado).toBe('EN_PROGRESO');
@@ -3038,7 +3038,7 @@ describe('[EFDS-1737-ST09] Notificaciones conformidad automáticas (campanita IN
     mapa['FULL-1'].estado = 'COMPLETADA';
     mapa['FULL-1'].fechaLimiteConformidad = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
     await s.confirmarConformidad('FULL-1', {}, userSolicitante);
-    await s.ejecutarCierresSinRespuestaVencidos(userSuper);
+    await s.ejecutarCierresSinRespuestaVencidos(userSuper, true);
     await notif.esperarDisparos();
     const tipos = new Set(notif.inapp.map((x) => x.tipo));
     const esperados = [
@@ -3142,6 +3142,225 @@ describe('[EFDS-1737-ST09] Notificaciones conformidad automáticas (campanita IN
       await expect(
         s.registrarRecepcionInsumosTecnico('SOL-INS-3', { resultado: 'COMPLETA' }, userTec),
       ).rejects.toBeInstanceOf(ConflictException);
+    });
+  });
+
+  describe('[OLA-1] Parametrización UMI v1: VoBo, Cierre Automático y SLA 72h', () => {
+    it('evaluarSiRequiereVoBo con montoMinimoInsumosVoBoCop = 0 exige VoBo para cualquier valor > 0 y NO cuando no hay insumos', async () => {
+      const s = servicio({
+        catalogoRepo: {
+          findOne: jest.fn().mockImplementation((w: any) => {
+            if (w?.where?.codigo === 'PARAM_VOBO_VALORACION_CONFIG') {
+              return Promise.resolve({
+                catalogo: 'PARAMETRO_UMI',
+                codigo: 'PARAM_VOBO_VALORACION_CONFIG',
+                metadata: {
+                  requiereVoBoGlobal: false,
+                  requiereVoBoMantenimientoMayor: false,
+                  requiereVoBoContratacion: true,
+                  requiereVoBoInsumos: true,
+                  montoMinimoInsumosVoBoCop: 0,
+                  categoriasVoBoObligatorio: [25, 31],
+                  categoriasCodigosVoBoObligatorio: ['CS_002', 'CS_008'],
+                  modalidadVoBo: 'UN_ACTOR',
+                },
+              });
+            }
+            if (w?.where?.catalogo === 'CATEGORIA_SERVICIO') {
+              return Promise.resolve({ idCatalogo: 24, catalogo: 'CATEGORIA_SERVICIO', codigo: 'CS_001' });
+            }
+            return Promise.resolve(null);
+          }),
+        } as any,
+      });
+
+      const sinInsumos = await s.evaluarSiRequiereVoBo(
+        { idCategoria: 24, clasificacionMantenimiento: 'MENOR', requiereContratacion: false },
+        { totalEstimadoInsumos: 0, hayInsumosNoDisponibles: false },
+      );
+      expect(sinInsumos).toBe(false);
+
+      const conInsumosMinimos = await s.evaluarSiRequiereVoBo(
+        { idCategoria: 24, clasificacionMantenimiento: 'MENOR', requiereContratacion: false },
+        { totalEstimadoInsumos: 1500, hayInsumosNoDisponibles: false },
+      );
+      expect(conInsumosMinimos).toBe(true);
+    });
+
+    it('evaluarSiRequiereVoBo con requiereVoBoMantenimientoMayor = false no dispara VoBo solo por ser MAYOR, pero sí por contratación o CS_002/CS_008', async () => {
+      const s = servicio({
+        catalogoRepo: {
+          findOne: jest.fn().mockImplementation((w: any) => {
+            if (w?.where?.codigo === 'PARAM_VOBO_VALORACION_CONFIG') {
+              return Promise.resolve({
+                catalogo: 'PARAMETRO_UMI',
+                codigo: 'PARAM_VOBO_VALORACION_CONFIG',
+                metadata: {
+                  requiereVoBoGlobal: false,
+                  requiereVoBoMantenimientoMayor: false,
+                  requiereVoBoContratacion: true,
+                  requiereVoBoInsumos: true,
+                  montoMinimoInsumosVoBoCop: 0,
+                  categoriasVoBoObligatorio: [25, 31],
+                  categoriasCodigosVoBoObligatorio: ['CS_002', 'CS_008'],
+                  modalidadVoBo: 'UN_ACTOR',
+                },
+              });
+            }
+            if (w?.where?.catalogo === 'CATEGORIA_SERVICIO' && w?.where?.idCatalogo === 24) {
+              return Promise.resolve({ idCatalogo: 24, catalogo: 'CATEGORIA_SERVICIO', codigo: 'CS_001' });
+            }
+            if (w?.where?.catalogo === 'CATEGORIA_SERVICIO' && w?.where?.idCatalogo === 25) {
+              return Promise.resolve({ idCatalogo: 25, catalogo: 'CATEGORIA_SERVICIO', codigo: 'CS_002' });
+            }
+            return Promise.resolve(null);
+          }),
+        } as any,
+      });
+
+      const soloMayor = await s.evaluarSiRequiereVoBo(
+        { idCategoria: 24, clasificacionMantenimiento: 'MAYOR', requiereContratacion: false },
+        { totalEstimadoInsumos: 0, hayInsumosNoDisponibles: false },
+      );
+      expect(soloMayor).toBe(false);
+
+      const conContratacion = await s.evaluarSiRequiereVoBo(
+        { idCategoria: 24, clasificacionMantenimiento: 'MAYOR', requiereContratacion: true },
+        { totalEstimadoInsumos: 0, hayInsumosNoDisponibles: false },
+      );
+      expect(conContratacion).toBe(true);
+
+      const categoriaElectrica = await s.evaluarSiRequiereVoBo(
+        { idCategoria: 25, clasificacionMantenimiento: 'MENOR', requiereContratacion: false },
+        { totalEstimadoInsumos: 0, hayInsumosNoDisponibles: false },
+      );
+      expect(categoriaElectrica).toBe(true);
+    });
+
+    it('ejecutarCierresSinRespuestaVencidos en modo worker (forceBatch=false) respeta cierreAutomaticoActivo = false', async () => {
+      const find = jest.fn().mockResolvedValue([
+        {
+          idSolicitud: 'SOL-VENC-1',
+          estado: 'COMPLETADA',
+          fechaLimiteConformidad: new Date(Date.now() - 48 * 3600 * 1000),
+          asignaciones: [],
+        },
+      ]);
+      const save = jest.fn();
+      const s = servicio({
+        mantenimientoRepo: { find, save } as any,
+      });
+
+      const res = await s.ejecutarCierresSinRespuestaVencidos(null, false);
+      expect(res.actualizadas).toBe(0);
+      expect(res.configUsada.cierreAutomaticoActivo).toBe(false);
+      expect(find).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('[HOJA-8] Planes de Mantenimiento Preventivo Recurrente', () => {
+    it('calcularSiguienteFechaPreventivo suma 7 días para SEMANAL y 15 días para QUINCENAL', () => {
+      const s = servicio({});
+      expect(s.calcularSiguienteFechaPreventivo('2026-12-01', 'SEMANAL')).toBe('2026-12-08');
+      expect(s.calcularSiguienteFechaPreventivo('2026-12-01', 'QUINCENAL')).toBe('2026-12-16');
+      expect(s.calcularSiguienteFechaPreventivo('2026-12-01', 'MENSUAL')).toBe('2027-01-01');
+    });
+
+    it('actualizarPlanPreventivo marca requiereConfirmacionUmi=false al definir fechaInicio y responsable real', async () => {
+      const planBase: any = {
+        idPlan: '11111111-1111-4111-8111-111111111111',
+        codigo: 'PRV-UMI-002',
+        nombre: 'Revisión de planta eléctrica',
+        idSede: sedeValida.idSede,
+        ubicacionEquipo: 'Sótano',
+        codigoCategoria: 'CS_008',
+        actividad: 'Revisión de niveles y funcionamiento',
+        periodicidad: 'SEMANAL',
+        responsableNombre: 'Por confirmar',
+        fechaInicio: null,
+        proximaEjecucion: null,
+        requiereConfirmacionUmi: true,
+        isActivo: true,
+      };
+      const planRepo = {
+        findOne: jest.fn().mockImplementation(() => Promise.resolve(planBase)),
+        save: jest.fn().mockImplementation((p: any) => Promise.resolve(Object.assign(planBase, p))),
+      };
+      const s = servicio({
+        dataSource: {
+          getRepository: jest.fn().mockReturnValue(planRepo),
+          query: jest.fn().mockResolvedValue([]),
+        } as any,
+      });
+
+      const updated = await s.actualizarPlanPreventivo(
+        planBase.idPlan,
+        { fechaInicio: '2026-12-15', responsableNombre: 'Yimmy Orlando Riaño Ruiz' },
+        { userId: 'u-admin', email: 'jimmy.restrepo@esap.edu.co', roles: ['ANALISTA_ASIGNADOR_UMI'] } as any,
+      );
+
+      expect(updated.fechaInicio).toBe('2026-12-15');
+      expect(updated.proximaEjecucion).toBe('2026-12-15');
+      expect(updated.requiereConfirmacionUmi).toBe(false);
+    });
+
+    it('generarSolicitudDesdePlanPreventivo crea solicitud PREVENTIVO y avanza proximaEjecucion', async () => {
+      const manana = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const planBase: any = {
+        idPlan: '22222222-2222-4222-8222-222222222222',
+        codigo: 'PRV-UMI-003',
+        nombre: 'Revisión de UPS',
+        idSede: sedeValida.idSede,
+        ubicacionEquipo: 'OTIC y planta eléctrica',
+        codigoCategoria: 'CS_008',
+        actividad: 'Verificación de variables técnicas',
+        periodicidad: 'SEMANAL',
+        responsableNombre: 'Yimmy Orlando Riaño Ruiz',
+        fechaInicio: null,
+        proximaEjecucion: manana,
+        requiereConfirmacionUmi: true,
+        isActivo: true,
+      };
+      const planRepo = {
+        findOne: jest.fn().mockImplementation(() => Promise.resolve(planBase)),
+        save: jest.fn().mockImplementation((p: any) => Promise.resolve(Object.assign(planBase, p))),
+      };
+      const saveSol = jest.fn().mockImplementation((d: any) =>
+        Promise.resolve({ ...d, idSolicitud: '33333333-3333-4333-8333-333333333333', consecutivo: 'MNT-2026-0999' }),
+      );
+      const s = servicio({
+        sedeRepo: { findOne: jest.fn().mockResolvedValue(sedeValida) },
+        mantenimientoRepo: { count: jest.fn().mockResolvedValue(0), save: saveSol },
+        catalogoRepo: {
+          findOne: jest.fn().mockImplementation((w: any) => {
+            if (w?.where?.catalogo === 'CATEGORIA_SERVICIO') {
+              return Promise.resolve({ idCatalogo: 31, catalogo: 'CATEGORIA_SERVICIO', codigo: 'CS_008', nombre: 'Equipos Críticos' });
+            }
+            return Promise.resolve(null);
+          }),
+          createQueryBuilder: jest.fn(() => ({
+            where: jest.fn().mockReturnThis(),
+            select: jest.fn().mockReturnThis(),
+            getRawOne: jest.fn().mockResolvedValue({ m: '0' }),
+          })),
+        } as any,
+        dataSource: {
+          getRepository: jest.fn().mockReturnValue(planRepo),
+          query: jest.fn().mockResolvedValue([]),
+        } as any,
+      });
+
+      const res = await s.generarSolicitudDesdePlanPreventivo(
+        planBase.idPlan,
+        { fechaProgramada: manana },
+        { userId: 'u-admin', email: 'jimmy.restrepo@esap.edu.co', roles: ['ANALISTA_ASIGNADOR_UMI'] } as any,
+      );
+
+      expect(res.solicitud.tipoMantenimiento).toBe('PREVENTIVO');
+      expect(res.plan.ultimaSolicitudId).toBe('33333333-3333-4333-8333-333333333333');
+      expect(res.plan.proximaEjecucion).toBe(s.calcularSiguienteFechaPreventivo(manana, 'SEMANAL'));
+      expect(res.plan.requiereConfirmacionUmi).toBe(false);
     });
   });
 });

@@ -25,6 +25,13 @@ export class ActaInicio {
   @Column({ name: 'fecha_inicio', type: 'date' })
   fechaInicio: string;
 
+  /**
+   * El último día de ejecución, registrado con la reunión (170, MEJ-016).
+   * Las prórrogas que vengan después mueven `contratos.plazo_dias`, no esto.
+   */
+  @Column({ name: 'fecha_fin_ejecucion', type: 'date', nullable: true })
+  fechaFinEjecucion: string | null;
+
   /** Alcance, cronograma y entregables: lo que la matriz pide socializar. */
   @Column({ name: 'temas_tratados', type: 'text' })
   temasTratados: string;

@@ -11,6 +11,7 @@ import {
 } from '../../types';
 import { Modal } from '../shared/Modal';
 import { pesos, valorPaa } from './formato';
+import { ConFaltantes } from '../shared/InfoAyuda';
 
 interface Props {
   isOpen: boolean;
@@ -132,14 +133,16 @@ export function CrearProcesoDesdePaa({ isOpen, onClose, onCreado }: Props) {
       footer={
         elegida ? (
           <>
-            <button
-              type="button"
-              onClick={crear}
-              disabled={creando || !!elegida.enUso}
-              className="px-3.5 py-2 text-xs font-extrabold rounded-lg text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 transition-all"
-            >
-              {creando ? 'Creando…' : 'Crear y abrir estudio previo'}
-            </button>
+            <ConFaltantes falta={elegida.enUso ? [`Esta línea ya originó el proceso ${elegida.enUso.radicado}`] : null}>
+              <button
+                type="button"
+                onClick={crear}
+                disabled={creando || !!elegida.enUso}
+                className="px-3.5 py-2 text-xs font-extrabold rounded-lg text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 transition-all"
+              >
+                {creando ? 'Creando…' : 'Crear y abrir estudio previo'}
+              </button>
+            </ConFaltantes>
             <button
               type="button"
               onClick={() => setElegida(null)}

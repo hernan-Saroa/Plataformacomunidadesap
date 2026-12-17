@@ -35,6 +35,17 @@ export class PuestoProceso {
   @Column({ name: 'rol_id', type: 'uuid', nullable: true })
   rolId: string | null;
 
+  /** Si se ocupa en los procesos, en la 3.3 (157). */
+  @Column({ name: 'en_procesos', default: true })
+  enProcesos: boolean;
+
+  /**
+   * Si se ocupa en los trámites de modificación, liquidación y cierre (157):
+   * el asignador dice quién lo ocupa en cada uno.
+   */
+  @Column({ name: 'en_tramites', default: false })
+  enTramites: boolean;
+
   /** Archivado y no borrado: los procesos viejos lo nombran. */
   @Column({ default: true })
   activo: boolean;

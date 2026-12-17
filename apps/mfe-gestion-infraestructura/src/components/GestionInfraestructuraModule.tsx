@@ -48,6 +48,7 @@ export const GestionInfraestructuraModule: React.FC = () => {
   const [remitidasTI, setRemitidasTI] = useState<SolicitudMantenimiento[]>([]);
   const [catalogoCS, setCatalogoCS] = useState<CatalogoItem[]>([]);
   const [vistaMantenimiento, setVistaMantenimiento] = useState<VistaMantenimiento>('todas');
+  const [refreshNonce, setRefreshNonce] = useState<number>(0);
   const [mostrarFormulario, setMostrarFormulario] = useState<boolean>(false);
   const [toast, setToast] = useState<Toast | null>(null);
 
@@ -191,12 +192,17 @@ export const GestionInfraestructuraModule: React.FC = () => {
       const remitidasTIData = extraer(remitidasTIRes, [] as any[]);
       const statsData = extraer<any>(statsRes, {});
       const csData = extraer(csRes, [] as any[]);
+      const mantenimientosArr = Array.isArray(mantenimientosData) ? mantenimientosData : [];
+      const remitidasTIArr = (Array.isArray(remitidasTIData) ? remitidasTIData : []).filter(
+        (s: any) => s.areaResponsableActual === 'TI' || s.tipoAtencion === 'TECNOLOGICA',
+      );
       setSedes(Array.isArray(sedesData) ? sedesData : []);
       setEspacios(Array.isArray(espaciosData) ? espaciosData : []);
-      setMantenimientos(Array.isArray(mantenimientosData) ? mantenimientosData : []);
-      setRemitidasTI((Array.isArray(remitidasTIData) ? remitidasTIData : []).filter((s: any) => s.areaResponsableActual === 'TI'));
+      setMantenimientos(mantenimientosArr);
+      setRemitidasTI(remitidasTIArr);
       setStats(statsData && typeof statsData === 'object' ? statsData : {});
       setCatalogoCS(Array.isArray(csData) ? csData : []);
+      setRefreshNonce((n) => n + 1);
       const fallidos = ([
         ['sedes', sedesRes],
         ['espacios', espaciosRes],
@@ -210,8 +216,10 @@ export const GestionInfraestructuraModule: React.FC = () => {
       if (fallidos.length > 0) {
         console.warn('[GIM] fetchData endpoints fallidos (no bloquean resto):', fallidos.join(' | '));
       }
+      return { mantenimientos: mantenimientosArr, remitidasTI: remitidasTIArr };
     } catch (err) {
       console.error('Error crítico al cargar datos de infraestructura:', err);
+      return { mantenimientos: [] as SolicitudMantenimiento[], remitidasTI: [] as SolicitudMantenimiento[] };
     } finally {
       setLoading(false);
     }
@@ -253,9 +261,22 @@ export const GestionInfraestructuraModule: React.FC = () => {
         ? `Su solicitud ${nueva.consecutivo} fue clasificada como TECNOLÓGICA y remitida automáticamente a la Oficina de Tecnologías de la Información.`
         : `Su solicitud ${nueva.consecutivo} quedó en estado RECIBIDA y será analizada por el equipo UMI.`,
     });
-    setVistaMantenimiento(esTI ? 'remitidasTI' : 'todas');
     setActiveTab('mantenimiento');
-    await fetchData();
+    const recargado = await fetchData();
+
+    // Elegir la pestaña donde efectivamente es visible la solicitud recién radicada
+    // para evitar dejar al usuario en una vista vacía (sin necesidad de presionar F5).
+    if (vistaMantenimiento === 'misSolicitudes') {
+      setVistaMantenimiento('misSolicitudes');
+      return;
+    }
+    if (esTI) {
+      const visibleEnTI = recargado.remitidasTI.some((s) => s.idSolicitud === nueva.idSolicitud);
+      setVistaMantenimiento(visibleEnTI ? 'remitidasTI' : 'misSolicitudes');
+    } else {
+      const visibleEnBandeja = recargado.mantenimientos.some((s) => s.idSolicitud === nueva.idSolicitud);
+      setVistaMantenimiento(visibleEnBandeja ? 'todas' : 'misSolicitudes');
+    }
   };
 
   const manejarGestionar = (idSolicitud: string) => {
@@ -526,6 +547,7 @@ export const GestionInfraestructuraModule: React.FC = () => {
             onGestionar={manejarGestionar}
             loading={loading}
             onRefresh={fetchData}
+            refreshKey={refreshNonce}
             catalogoCS={catalogoCS}
           />
         )}

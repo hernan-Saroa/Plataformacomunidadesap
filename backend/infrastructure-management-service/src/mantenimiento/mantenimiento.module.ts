@@ -10,6 +10,7 @@ import { SolicitudValoracion } from './solicitud-valoracion.entity.js';
 import { SolicitudValoracionInsumo } from './solicitud-valoracion-insumo.entity.js';
 import { SolicitudEjecucionTerritorial } from './solicitud-ejecucion-territorial.entity.js';
 import { MantenimientoHistorico } from './mantenimiento-historico.entity.js';
+import { PlanMantenimientoPreventivo } from './plan-preventivo.entity.js';
 import { StorageService } from './storage.service.js';
 import { NotificationClientService } from '../common/notification-client.service.js';
 
@@ -24,6 +25,7 @@ import { NotificationClientService } from '../common/notification-client.service
       SolicitudValoracionInsumo,
       SolicitudEjecucionTerritorial,
       MantenimientoHistorico,
+      PlanMantenimientoPreventivo,
     ]),
   ],
   controllers: [MantenimientoController],

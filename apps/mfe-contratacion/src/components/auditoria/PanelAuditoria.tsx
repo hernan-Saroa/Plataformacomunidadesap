@@ -21,6 +21,7 @@ import { ExpedienteAuditoria } from '../../types';
 import { Ayuda, Cargando, Titulo } from '../shared/PiezasPanel';
 import { fechaLarga, momento, momentoConHora } from '../shared/fechas';
 import { CicloContrato } from '../shared/CicloContrato';
+import { useOrdenDelHistorial } from '../shared/OrdenDelHistorial';
 import { ETAPAS } from '../proceso/Etapas';
 
 interface Props {
@@ -363,6 +364,12 @@ export function PanelAuditoria({ procesoId }: Props) {
     return mapa;
   }, [datos]);
 
+  // Lo más reciente primero, con botón para invertirlo (MEJ-009): el servidor
+  // los manda de lo más antiguo a lo más reciente.
+  const ordenRevisiones = useOrdenDelHistorial(revisiones);
+  const ordenModificaciones = useOrdenDelHistorial(datos?.modificaciones ?? []);
+  const ordenTrazabilidad = useOrdenDelHistorial(datos?.trazabilidad ?? []);
+
   const carpetas = useMemo(() => {
     const docs = datos?.documentos ?? [];
     const porEtapa = ETAPAS.map((e) => ({
@@ -507,8 +514,9 @@ export function PanelAuditoria({ procesoId }: Props) {
           titulo="Historial de aprobaciones"
           cuantos={revisiones.length}
         >
+          {ordenRevisiones.boton}
           <ul className="m-0 p-0 list-none space-y-2.5">
-            {revisiones.map((r, i) => (
+            {ordenRevisiones.lista.map((r, i) => (
               <li key={i} className="flex items-start gap-2">
                 <span
                   className={`text-[10px] font-bold rounded px-1.5 py-0.5 flex-shrink-0 mt-0.5 ${
@@ -571,8 +579,9 @@ export function PanelAuditoria({ procesoId }: Props) {
         titulo="Modificaciones contractuales"
         cuantos={datos.modificaciones.length}
       >
+        {ordenModificaciones.boton}
         <ul className="m-0 p-0 list-none space-y-1.5">
-          {datos.modificaciones.map((m, i) => (
+          {ordenModificaciones.lista.map((m, i) => (
             <li key={i} className="text-[11.5px]">
               <div className="flex items-baseline gap-2">
                 <span className="font-bold text-slate-700">{m.tipo}</span>
@@ -613,8 +622,9 @@ export function PanelAuditoria({ procesoId }: Props) {
         {/* Los anchos fijos (13rem para la fecha, w-24, w-48) abrían huecos de
             media pantalla entre columnas. Ahora cada celda ocupa lo suyo y el
             usuario, que es lo más largo y menos consultado, se lleva el resto. */}
+        {ordenTrazabilidad.boton}
         <ul className="m-0 p-0 list-none divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white overflow-hidden">
-          {datos.trazabilidad.map((t, i) => (
+          {ordenTrazabilidad.lista.map((t, i) => (
             <li
               key={i}
               className="flex items-baseline gap-2.5 px-2.5 py-1 text-[11px] text-slate-500 hover:bg-slate-50"

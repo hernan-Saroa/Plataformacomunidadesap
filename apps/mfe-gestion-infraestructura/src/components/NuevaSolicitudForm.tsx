@@ -132,15 +132,6 @@ export const NuevaSolicitudForm: React.FC<NuevaSolicitudFormProps> = ({ onClose,
   const [errorMensaje, setErrorMensaje] = useState<string>('');
   const [errores, setErrores] = useState<Record<string, string>>({});
 
-  const dependenciasFiltradas = useMemo(() => {
-    if (!idSede) return dependencias;
-    return dependencias.filter(
-      (d) =>
-        d.sedeUmiId === idSede ||
-        (d.sedeUmiId == null && (d.idSede == null || String(d.idSede) === '1')),
-    );
-  }, [dependencias, idSede]);
-
   const inputFileRef = useRef<HTMLInputElement>(null);
   const tipoAtencionRef = useRef<HTMLButtonElement>(null);
   const territorialRef = useRef<HTMLSelectElement>(null);
@@ -268,6 +259,136 @@ export const NuevaSolicitudForm: React.FC<NuevaSolicitudFormProps> = ({ onClose,
     () => espaciosDelBloque.find((e) => e.idEspacio === idEspacio),
     [espaciosDelBloque, idEspacio],
   );
+
+  // Catálogo de dependencias según ámbito geográfico (EFDS-2438 / RF-INF-013):
+  // - En Bogotá (CENTRAL): se muestran las áreas de Sede Central y sedes alternas metropolitanas.
+  // - En Regiones (TERRITORIAL): se muestran las dependencias orgánicas de la Dirección Territorial
+  //   seleccionada (Dirección, Coordinación Administrativa y Financiera, Coordinación Académica,
+  //   Capacitación, Bienestar, Infraestructura) y la Coordinación del CETAP respectivo.
+  const dependenciasFiltradas = useMemo<DependenciaCatalogo[]>(() => {
+    if (ambitoUbicacion === 'CENTRAL') {
+      const centrales = dependencias.filter(
+        (d) => !d.sedeCodigo || !d.sedeCodigo.toUpperCase().startsWith('TERR-'),
+      );
+      if (!idSede) {
+        return centrales.length > 0 ? centrales : dependencias;
+      }
+      const porSede = centrales.filter(
+        (d) =>
+          d.sedeUmiId === idSede ||
+          (d.sedeUmiId == null && (d.idSede == null || String(d.idSede) === '1')),
+      );
+      return porSede.length > 0 ? porSede : centrales;
+    }
+
+    // Ámbito TERRITORIAL
+    if (!idDireccionTerritorial) {
+      return [];
+    }
+
+    const dt = territorialSeleccionada;
+    const nombreDT = dt?.nombre ? dt.nombre.trim() : `Territorial ${idDireccionTerritorial}`;
+    const codigoDT = dt?.codigo ? dt.codigo.trim() : `DT-${idDireccionTerritorial}`;
+
+    // 1. Filtrar si en el catálogo general ya existen dependencias que correspondan a esta territorial
+    const correspondientesEnCatalogo = dependencias.filter((d) => {
+      const nom = (d.nomDependencia || '').toLowerCase();
+      const cod = (d.codDependencia || '').toLowerCase();
+      const dtNom = nombreDT.toLowerCase();
+      const dtCod = codigoDT.toLowerCase();
+      return (
+        nom.includes(dtNom) ||
+        (dtCod.length > 2 && cod.includes(dtCod)) ||
+        (d.sedeNombre && d.sedeNombre.toLowerCase().includes(dtNom))
+      );
+    });
+
+    if (correspondientesEnCatalogo.length > 0) {
+      return correspondientesEnCatalogo;
+    }
+
+    // 2. Si no existen registradas en auth.dependencias, generar las dependencias orgánicas oficiales
+    // de la Dirección Territorial y del CETAP seleccionado (según Decreto 540 de 2020 / estructura ESAP):
+    const depsTerritoriales: DependenciaCatalogo[] = [
+      {
+        idDependencia: 900000 + Number(idDireccionTerritorial) * 10 + 1,
+        codDependencia: `DEP-${codigoDT}-DIR`,
+        nomDependencia: `Dirección Territorial ${nombreDT}`,
+        idSede: null,
+        sedeUmiId: null,
+        sedeCodigo: codigoDT,
+        sedeNombre: `Territorial ${nombreDT}`,
+      },
+      {
+        idDependencia: 900000 + Number(idDireccionTerritorial) * 10 + 2,
+        codDependencia: `DEP-${codigoDT}-ADM`,
+        nomDependencia: `Coordinación Administrativa y Financiera - ${nombreDT}`,
+        idSede: null,
+        sedeUmiId: null,
+        sedeCodigo: codigoDT,
+        sedeNombre: `Territorial ${nombreDT}`,
+      },
+      {
+        idDependencia: 900000 + Number(idDireccionTerritorial) * 10 + 3,
+        codDependencia: `DEP-${codigoDT}-ACAD`,
+        nomDependencia: `Coordinación Académica - ${nombreDT}`,
+        idSede: null,
+        sedeUmiId: null,
+        sedeCodigo: codigoDT,
+        sedeNombre: `Territorial ${nombreDT}`,
+      },
+      {
+        idDependencia: 900000 + Number(idDireccionTerritorial) * 10 + 4,
+        codDependencia: `DEP-${codigoDT}-CAP`,
+        nomDependencia: `Coordinación de Capacitación - ${nombreDT}`,
+        idSede: null,
+        sedeUmiId: null,
+        sedeCodigo: codigoDT,
+        sedeNombre: `Territorial ${nombreDT}`,
+      },
+      {
+        idDependencia: 900000 + Number(idDireccionTerritorial) * 10 + 5,
+        codDependencia: `DEP-${codigoDT}-BIE`,
+        nomDependencia: `Bienestar Institucional - ${nombreDT}`,
+        idSede: null,
+        sedeUmiId: null,
+        sedeCodigo: codigoDT,
+        sedeNombre: `Territorial ${nombreDT}`,
+      },
+      {
+        idDependencia: 900000 + Number(idDireccionTerritorial) * 10 + 6,
+        codDependencia: `DEP-${codigoDT}-INF`,
+        nomDependencia: `Servicios Generales e Infraestructura - ${nombreDT}`,
+        idSede: null,
+        sedeUmiId: null,
+        sedeCodigo: codigoDT,
+        sedeNombre: `Territorial ${nombreDT}`,
+      },
+    ];
+
+    // Si se ha seleccionado un CETAP específico (ej. Medellín o Apartadó), añadir la Coordinación de ese CETAP al inicio
+    if (cetapSeleccionado) {
+      const cetapCod = cetapSeleccionado.codigo || `CETAP-${cetapSeleccionado.id}`;
+      depsTerritoriales.unshift({
+        idDependencia: 950000 + Number(cetapSeleccionado.id),
+        codDependencia: `DEP-${cetapCod}`,
+        nomDependencia: `Coordinación CETAP ${cetapSeleccionado.nombre} - ${nombreDT}`,
+        idSede: null,
+        sedeUmiId: null,
+        sedeCodigo: codigoDT,
+        sedeNombre: `CETAP ${cetapSeleccionado.nombre}`,
+      });
+    }
+
+    return depsTerritoriales;
+  }, [
+    ambitoUbicacion,
+    idSede,
+    dependencias,
+    idDireccionTerritorial,
+    territorialSeleccionada,
+    cetapSeleccionado,
+  ]);
 
   // Cargar bloques de CETAP o activar Fallback al cambiar CETAP
   useEffect(() => {
@@ -831,6 +952,7 @@ export const NuevaSolicitudForm: React.FC<NuevaSolicitudFormProps> = ({ onClose,
                     setBloquesCetap([]);
                     setIdBloque('');
                     setIdEspacio('');
+                    setNombreAreaSolicitante('');
                   }}
                   className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-2 ${
                     ambitoUbicacion === 'CENTRAL'
@@ -848,6 +970,7 @@ export const NuevaSolicitudForm: React.FC<NuevaSolicitudFormProps> = ({ onClose,
                     setIdSede('');
                     setIdBloque('');
                     setIdEspacio('');
+                    setNombreAreaSolicitante('');
                   }}
                   className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-2 ${
                     ambitoUbicacion === 'TERRITORIAL'
@@ -918,6 +1041,7 @@ export const NuevaSolicitudForm: React.FC<NuevaSolicitudFormProps> = ({ onClose,
                         setIdBloque('');
                         setIdEspacio('');
                         setBloquesCetap([]);
+                        setNombreAreaSolicitante('');
                       }}
                       className={inputClase('idDireccionTerritorial')}
                       aria-invalid={!!errores.idDireccionTerritorial}
@@ -978,13 +1102,15 @@ export const NuevaSolicitudForm: React.FC<NuevaSolicitudFormProps> = ({ onClose,
                   ref={areaSolicitanteRef}
                   value={nombreAreaSolicitante}
                   onChange={(e) => setNombreAreaSolicitante(e.target.value)}
-                  disabled={cargandoDependencias}
+                  disabled={cargandoDependencias || (ambitoUbicacion === 'TERRITORIAL' && !idDireccionTerritorial)}
                   className={inputClase('nombreAreaSolicitante')}
                   aria-invalid={!!errores.nombreAreaSolicitante}
                 >
                   <option value="">
                     {cargandoDependencias
                       ? 'Cargando catálogo de dependencias...'
+                      : ambitoUbicacion === 'TERRITORIAL' && !idDireccionTerritorial
+                      ? 'Primero seleccione la Dirección Territorial'
                       : dependenciasFiltradas.length === 0
                       ? idSede
                         ? 'La sede seleccionada no tiene dependencias asociadas aún'
@@ -994,7 +1120,7 @@ export const NuevaSolicitudForm: React.FC<NuevaSolicitudFormProps> = ({ onClose,
                   {dependenciasFiltradas.map((d) => (
                     <option key={`dep-${d.idDependencia}`} value={d.nomDependencia}>
                       [{d.codDependencia}] {d.nomDependencia}
-                      {d.sedeNombre ? ` · ${d.sedeNombre}` : ''}
+                      {d.sedeNombre && ambitoUbicacion === 'CENTRAL' ? ` · ${d.sedeNombre}` : ''}
                     </option>
                   ))}
                 </select>

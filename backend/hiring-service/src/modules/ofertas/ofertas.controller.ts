@@ -20,7 +20,7 @@ import { unlink } from 'fs/promises';
 import { OfertasService } from './ofertas.service';
 import { CargasService } from '../cargas/cargas.service';
 import { revisarZip } from '../cargas/zip';
-import { FijarPlazoOfertasDto, RegistrarOferenteDto } from './dto/ofertas.dto';
+import { CerrarRecepcionDto, FijarPlazoOfertasDto, RegistrarOferenteDto } from './dto/ofertas.dto';
 import { RolesGuard } from '../../auth/roles.guard';
 
 import { getHiringAccess } from '../../auth/hiring-access';
@@ -135,10 +135,14 @@ export class OfertasController {
   @ApiOperation({
     summary: 'Actividad 6.1 · Cerrar la recepción y publicar la lista',
     description:
-      'Solo con el plazo vencido. El cierre congela la lista de oferentes y la publica; una recepción sin ofertas también se cierra.',
+      'Solo con el plazo vencido. El cierre congela la lista de oferentes y la publica; una recepción sin ofertas también se cierra, pero exige justificar por qué no hay ninguna (AJU-008).',
   })
-  cerrar(@Param('id', ParseUUIDPipe) procesoId: string, @Req() req: any) {
-    return this.service.cerrar(procesoId, getHiringAccess(req));
+  cerrar(
+    @Param('id', ParseUUIDPipe) procesoId: string,
+    @Body() dto: CerrarRecepcionDto,
+    @Req() req: any,
+  ) {
+    return this.service.cerrar(procesoId, getHiringAccess(req), dto.justificacion);
   }
 
   @Delete(':oferenteId')

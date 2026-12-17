@@ -1,6 +1,7 @@
 import {
   admiteSupervisor,
   MAX_BYTES_CORREO,
+  normalizarApoyos,
   repartirEnElCorreo,
   textoDelCorreo,
 } from './supervision.service';
@@ -128,5 +129,46 @@ describe('textoDelCorreo', () => {
     const { mensaje } = textoDelCorreo({ ...base, fuera: ['planos.pdf'] });
     expect(mensaje).toContain('No cupieron en el correo');
     expect(mensaje).toContain('planos.pdf');
+  });
+});
+
+/**
+ * Apoyos a la supervisión (171, validación de QA del 14/12): jurídico, técnico
+ * y financiero, cada uno asociado a una persona, y opcionales.
+ */
+describe('normalizarApoyos', () => {
+  it('limpia espacios y correo, y ordena jurídico, técnico, financiero', () => {
+    expect(
+      normalizarApoyos([
+        { tipo: 'FINANCIERO', nombre: '  Ana   Ruiz ', email: ' Ana@ESAP.edu.co ' },
+        { tipo: 'JURIDICO', nombre: 'Luis Gómez', cargo: ' Abogado ' },
+      ]),
+    ).toEqual([
+      { tipo: 'JURIDICO', nombre: 'Luis Gómez', cargo: 'Abogado', email: null },
+      { tipo: 'FINANCIERO', nombre: 'Ana Ruiz', cargo: null, email: 'ana@esap.edu.co' },
+    ]);
+  });
+
+  it('descarta los vacíos y la misma persona repetida en el mismo frente', () => {
+    expect(
+      normalizarApoyos([
+        { tipo: 'TECNICO', nombre: 'Pedro' },
+        { tipo: 'TECNICO', nombre: ' pedro ' },
+        { tipo: 'JURIDICO', nombre: '   ' },
+      ]),
+    ).toHaveLength(1);
+  });
+
+  it('la misma persona puede apoyar en dos frentes', () => {
+    expect(
+      normalizarApoyos([
+        { tipo: 'TECNICO', nombre: 'Pedro' },
+        { tipo: 'FINANCIERO', nombre: 'Pedro' },
+      ]),
+    ).toHaveLength(2);
+  });
+
+  it('sin apoyos queda la lista vacía: son opcionales', () => {
+    expect(normalizarApoyos([])).toEqual([]);
   });
 });

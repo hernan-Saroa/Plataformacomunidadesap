@@ -123,10 +123,29 @@ export interface EscalaViatico {
   id: number;
   decretoVigente: string;
   anoVigencia: number;
+  vigenciaDesde?: string | null;
+  vigenciaHasta?: string | null;
   rangoMinimo: number;
   rangoMaximo: number;
   tarifaDiaria: number;
+  activo?: boolean;
+  creadoPor?: string | null;
+  actualizadoPor?: string | null;
   creadoEn: string;
+  actualizadoEn?: string | null;
+}
+
+export interface EscalaViaticoAuditoria {
+  id: number;
+  escalaId: number;
+  accion: 'CREACION' | 'ACTUALIZACION' | 'ELIMINACION' | string;
+  usuarioModificador: string;
+  fechaCambio: string;
+  datosAnteriores?: Record<string, any> | null;
+  datosNuevos?: Record<string, any> | null;
+  descripcion?: string | null;
+  decretoVigente?: string | null;
+  anoVigencia?: number | null;
 }
 
 export interface TarifaInvestigador {

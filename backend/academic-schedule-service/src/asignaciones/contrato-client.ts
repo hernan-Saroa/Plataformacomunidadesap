@@ -38,6 +38,7 @@ export class ContratoClient {
    */
   private readonly recientes = new Map<string, { valor: CalculoHoras; hasta: number }>();
   private static readonly VIDA_MS = 30_000;
+  private static readonly ESPERA_MS = 10_000;
 
   async calcularImpacto(
     codigoAsignatura: string,
@@ -63,6 +64,8 @@ export class ContratoClient {
     try {
       res = await fetch(url, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
+        // Sin límite, un PTA colgado dejaría la operación esperando (EFDS-2515).
+        signal: AbortSignal.timeout(ContratoClient.ESPERA_MS),
       });
     } catch {
       throw new ServiceUnavailableException(

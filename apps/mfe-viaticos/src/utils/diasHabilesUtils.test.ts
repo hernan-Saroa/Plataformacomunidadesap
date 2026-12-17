@@ -122,18 +122,26 @@ describe('diasHabilesUtils — Cómputo estándar de Días Hábiles y Tiempo Lí
       expect(dias).toBe(2);
     });
 
-    it('aplica correctamente el umbral de 5 días hábiles previos para modalidad de pago RP (RF-PRE-003)', () => {
-      // Si RP se expide el 2026-09-14 para viaje el 2026-09-22:
-      // Intermedios hábiles: Mar 15, Mié 16, Jue 17, Vie 18, Lun 21 = 5 días hábiles previos
-      const dias5 = calcularDiasHabilesPrevios('2026-09-14', '2026-09-22', FESTIVOS_COLOMBIA_2026);
-      expect(dias5).toBe(5);
-      expect(dias5 >= DIAS_HABILES_UMBRAL_AVANCE_RP).toBe(true); // AVANCE
+    it('aplica correctamente el umbral de 2 días hábiles previos para modalidad de pago RP (RF-PRE-003 / EFDS-1304)', () => {
+      expect(DIAS_HABILES_UMBRAL_AVANCE_RP).toBe(2);
 
       // Si RP se expide el 2026-09-15 para viaje el 2026-09-22:
-      // Intermedios hábiles: Mié 16, Jue 17, Vie 18, Lun 21 = 4 días hábiles previos
+      // Intermedios hábiles: Mié 16, Jue 17, Vie 18, Lun 21 = 4 días hábiles previos -> AVANCE
       const dias4 = calcularDiasHabilesPrevios('2026-09-15', '2026-09-22', FESTIVOS_COLOMBIA_2026);
       expect(dias4).toBe(4);
-      expect(dias4 >= DIAS_HABILES_UMBRAL_AVANCE_RP).toBe(false); // RECONOCIMIENTO_POSTERIOR
+      expect(dias4 >= DIAS_HABILES_UMBRAL_AVANCE_RP).toBe(true); // AVANCE
+
+      // Si RP se expide el 2026-09-17 para viaje el 2026-09-22:
+      // Intermedios hábiles: Vie 18, Lun 21 = 2 días hábiles previos -> AVANCE
+      const dias2 = calcularDiasHabilesPrevios('2026-09-17', '2026-09-22', FESTIVOS_COLOMBIA_2026);
+      expect(dias2).toBe(2);
+      expect(dias2 >= DIAS_HABILES_UMBRAL_AVANCE_RP).toBe(true); // AVANCE
+
+      // Si RP se expide el 2026-09-18 para viaje el 2026-09-22:
+      // Intermedios hábiles: Lun 21 = 1 día hábil previo -> RECONOCIMIENTO_POSTERIOR
+      const dias1 = calcularDiasHabilesPrevios('2026-09-18', '2026-09-22', FESTIVOS_COLOMBIA_2026);
+      expect(dias1).toBe(1);
+      expect(dias1 >= DIAS_HABILES_UMBRAL_AVANCE_RP).toBe(false); // RECONOCIMIENTO_POSTERIOR
     });
   });
 

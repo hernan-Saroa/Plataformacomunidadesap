@@ -1,10 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Archive,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Clock,
   FileText,
   Folder,
   FolderOpen,
@@ -16,6 +13,7 @@ import { Cargando } from '../shared/PiezasPanel';
 import { ProcesoResumen } from '../../types';
 import { PanelAuditoria } from '../auditoria/PanelAuditoria';
 import { etapaEnCurso } from '../procesos/etapaEnCurso';
+import { ModuleHeader } from '../shared/ModuleHeader';
 
 const formatoPesos = new Intl.NumberFormat('es-CO', {
   style: 'currency',
@@ -32,7 +30,7 @@ const formatoPesos = new Intl.NumberFormat('es-CO', {
  * botón lo escondía. Es el mismo lugar que ocupa en control interno y en
  * gestión legal.
  *
- * La forma —cabecera con conteos, filtros por estado y tarjeta que se despliega—
+ * La forma —filtros por estado con su conteo y tarjeta que se despliega—
  * es la de los expedientes de esos dos módulos: quien audita contratación audita
  * también auditoría y gestión legal, y encontrarse tres lecturas distintas del
  * mismo objeto obliga a reaprender la pantalla cada vez.
@@ -96,7 +94,6 @@ export function VistaExpedientes() {
       abiertos: conEstado.filter((e) => e === 'ABIERTO').length,
       enProceso: conEstado.filter((e) => e === 'EN_PROCESO').length,
       cerrados: conEstado.filter((e) => e === 'CERRADO').length,
-      conExpediente: procesos.filter((p) => p.expediente).length,
     };
   }, [procesos]);
 
@@ -115,65 +112,13 @@ export function VistaExpedientes() {
 
   return (
     <div className="space-y-4">
-      {/* Cabecera con los conteos */}
-      <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
-        <div className="flex items-start gap-3 mb-3">
-          <span
-            className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0"
-            style={{ backgroundColor: '#0891B215' }}
-          >
-            <FolderOpen className="w-5 h-5" style={{ color: '#0891B2' }} aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="text-base font-bold m-0" style={{ color: '#0891B2' }}>
-              Expedientes electrónicos
-            </h2>
-            <p className="text-[12.5px] text-slate-600 m-0 mt-0.5 leading-relaxed">
-              El expediente de cada proceso, completo y sin editar. Trae las actividades
-              trabajadas, los documentos con su huella de integridad, el historial de
-              supervisión, las modificaciones y toda la trazabilidad.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-          <Conteo
-            icono={<Folder className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />}
-            fondo="bg-blue-50"
-            valor={estadisticas.total}
-            tono="text-gray-900"
-            etiqueta="Total expedientes"
-          />
-          <Conteo
-            icono={<FolderOpen className="w-3.5 h-3.5 text-green-600" aria-hidden="true" />}
-            fondo="bg-green-50"
-            valor={estadisticas.abiertos}
-            tono="text-green-700"
-            etiqueta="Abiertos"
-          />
-          <Conteo
-            icono={<Clock className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />}
-            fondo="bg-amber-50"
-            valor={estadisticas.enProceso}
-            tono="text-amber-700"
-            etiqueta="En proceso"
-          />
-          <Conteo
-            icono={<CheckCircle2 className="w-3.5 h-3.5 text-gray-600" aria-hidden="true" />}
-            fondo="bg-gray-100"
-            valor={estadisticas.cerrados}
-            tono="text-gray-700"
-            etiqueta="Cerrados"
-          />
-          <Conteo
-            icono={<Archive className="w-3.5 h-3.5 text-purple-600" aria-hidden="true" />}
-            fondo="bg-purple-50"
-            valor={estadisticas.conExpediente}
-            tono="text-purple-700"
-            etiqueta="Con expediente"
-          />
-        </div>
-      </div>
+      {/* Sin fila de conteos: repetía, uno por uno, los números que ya llevan
+          los filtros de abajo. */}
+      <ModuleHeader
+        title="Expedientes electrónicos"
+        subtitle="El expediente de cada proceso, completo y sin editar: actividades, documentos con su huella de integridad, supervisión, modificaciones y trazabilidad"
+        icon={<FolderOpen className="w-5 h-5" />}
+      />
 
       {/* Búsqueda y filtros */}
       <div className="bg-white border border-gray-200 rounded-xl p-3 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
@@ -191,7 +136,7 @@ export function VistaExpedientes() {
               aria-label="Buscar expedientes"
               className="w-full text-[12.5px] rounded-lg border border-gray-200 bg-white
                 pl-9 pr-3 py-2 text-slate-700 placeholder:text-slate-400
-                focus:outline-none focus:border-[#0891B2] focus:ring-2 focus:ring-[#0891B2]/20"
+                focus:outline-none focus:border-[#003DA5] focus:ring-2 focus:ring-[#003DA5]/20"
             />
           </label>
 
@@ -259,32 +204,6 @@ export function VistaExpedientes() {
   );
 }
 
-function Conteo({
-  icono,
-  fondo,
-  valor,
-  tono,
-  etiqueta,
-}: {
-  icono: React.ReactNode;
-  fondo: string;
-  valor: number;
-  tono: string;
-  etiqueta: string;
-}) {
-  return (
-    <div className="bg-white border border-gray-200 rounded-lg px-3 py-2.5 flex items-center gap-2">
-      <span className={`w-7 h-7 rounded-lg ${fondo} flex items-center justify-center flex-shrink-0`}>
-        {icono}
-      </span>
-      <div className="min-w-0">
-        <p className={`text-lg font-black ${tono} leading-none m-0 tabular-nums`}>{valor}</p>
-        <p className="text-[10px] text-gray-500 m-0 mt-0.5 truncate">{etiqueta}</p>
-      </div>
-    </div>
-  );
-}
-
 function BotonFiltro({
   activo,
   onClick,
@@ -302,10 +221,10 @@ function BotonFiltro({
       onClick={onClick}
       aria-pressed={activo}
       className={`px-3 py-2 rounded-lg text-[11.5px] font-bold border transition-colors
-        focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0891B2]/40 ${
+        focus:outline-none focus-visible:ring-2 focus-visible:ring-[#003DA5] ${
           activo
-            ? 'bg-[#0891B2]/10 border-[#0891B2]/30 text-[#0891B2]'
-            : 'bg-white border-gray-200 text-slate-600 hover:border-[#0891B2]/30 hover:text-[#0891B2]'
+            ? 'bg-[#003DA5]/10 border-[#003DA5]/20 text-[#003DA5]'
+            : 'bg-white border-gray-200 text-slate-600 hover:border-[#003DA5] hover:text-[#003DA5]'
         }`}
     >
       {label} ({conteo})
@@ -338,7 +257,7 @@ function TarjetaExpediente({
           <div className="flex items-start gap-3 flex-1 min-w-0">
             <span
               className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0"
-              style={{ background: 'linear-gradient(135deg, #0891B2, #0891B2dd)' }}
+              style={{ background: 'linear-gradient(135deg, #003DA5, #003DA5dd)' }}
             >
               <FolderOpen className="w-5 h-5 text-white" aria-hidden="true" />
             </span>
@@ -383,8 +302,8 @@ function TarjetaExpediente({
             }}
             aria-expanded={expandido}
             className="px-3.5 py-2 rounded-lg text-[11.5px] font-bold text-white flex items-center
-              gap-1.5 flex-shrink-0 transition-colors bg-[#0891B2] hover:bg-[#0e7490]
-              focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0891B2]/40"
+              gap-1.5 flex-shrink-0 transition-colors bg-[#003DA5] hover:opacity-90
+              focus:outline-none focus-visible:ring-2 focus-visible:ring-[#003DA5]"
           >
             {expandido ? (
               <>

@@ -115,7 +115,7 @@ describe('HU EFDS-1156 · comité evaluador (actividad 6.2)', () => {
       'o'.repeat(64),
       gestor,
     );
-    await ofertas.cerrar(proceso.id, gestor);
+    await ofertas.cerrar(proceso.id, gestor, 'No se recibió ninguna oferta dentro del plazo');
     return proceso;
   };
 
@@ -201,7 +201,7 @@ describe('HU EFDS-1156 · comité evaluador (actividad 6.2)', () => {
       const proceso = await crear();
       await abrir(proceso.id);
       await ofertas.fijarPlazo(proceso.id, { vencimiento: haceHoras(3) }, gestor);
-      await ofertas.cerrar(proceso.id, gestor);
+      await ofertas.cerrar(proceso.id, gestor, 'No se recibió ninguna oferta dentro del plazo');
 
       // Cerrada sí, pero no hay nada que evaluar.
       await expect(designar(proceso.id)).rejects.toThrow(/sin ofertas/i);

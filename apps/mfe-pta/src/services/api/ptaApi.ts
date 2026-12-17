@@ -2311,9 +2311,10 @@ export async function decidirRecategorizacionDocente(id: string, recategorizacio
 }
 
 /** HU 2424 — Docentes con el año de prueba cumplido y sin decisión del comité (alerta del GGP). */
-export async function getAlertasPeriodoPrueba() {
+export async function getAlertasPeriodoPrueba(periodoCarga?: string) {
   try {
-    const raw = await apiClient.get<any>(`${BD_BASE}/periodo-prueba/alertas`, undefined, { cache: 'no-store' });
+    const query = periodoCarga ? `?periodoCarga=${encodeURIComponent(periodoCarga)}` : '';
+    const raw = await apiClient.get<any>(`${BD_BASE}/periodo-prueba/alertas${query}`, undefined, { cache: 'no-store' });
     return normalizeResult<{ total: number; items: Array<{ docente_id: string; nombre_completo: string; periodo_carga: string | null; inicio: string | null; cumplimiento: string | null; dias_vencido: number | null }> }>(raw, null);
   } catch (error) {
     return { success: false, data: null, message: getApiErrorMessage(error, 'No fue posible consultar las alertas de periodo de prueba.') };

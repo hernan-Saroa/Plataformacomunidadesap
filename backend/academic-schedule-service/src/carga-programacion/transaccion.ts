@@ -9,6 +9,7 @@ import { GrupoEntity } from '../grupos/grupo.entity.js';
 import { GruposService } from '../grupos/grupos.service.js';
 import { FranjaHorariaEntity } from '../horarios/franja-horaria.entity.js';
 import { HorariosService } from '../horarios/horarios.service.js';
+import { dataSourceDe } from '../comun/en-transaccion.js';
 
 /**
  * Los MISMOS servicios de siempre (grupos, sesiones, asignación de docentes), pero
@@ -22,11 +23,7 @@ import { HorariosService } from '../horarios/horarios.service.js';
  * van a la misma conexión).
  */
 export function serviciosEnTransaccion(m: EntityManager, contrato: ContratoClient) {
-  const ds = {
-    manager: m,
-    query: (sql: string, params?: unknown[]) => m.query(sql, params as any[]),
-    transaction: (a: unknown, b?: unknown) => (typeof a === 'function' ? (a as any)(m) : (b as any)(m)),
-  } as unknown as DataSource;
+  const ds = dataSourceDe(m);
   return {
     grupos: new GruposService(m.getRepository(GrupoEntity), m.getRepository(AsignaturaCatalogoEntity)),
     horarios: new HorariosService(m.getRepository(FranjaHorariaEntity), m.getRepository(GrupoEntity)),

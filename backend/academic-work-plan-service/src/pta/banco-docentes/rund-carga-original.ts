@@ -12,6 +12,12 @@ export const RUND_COLUMNAS_CARGA = [
   'ULTIMA_EVALUACION', 'OBSERVACIONES', 'ID_RUND',
 ] as const;
 
+/** Recibe la clave de la columna en mayúsculas, sin acentos ni separadores. */
+export function esColumnaHorasPta(clave: string): boolean {
+  return !clave.includes('SEMANA') && clave.includes('HORAS')
+    && (clave.includes('PTA') || clave.includes('PROGRAMABLE') || clave.includes('ASIGNABLE'));
+}
+
 export function capturarDatosCarga(raw: Record<string, unknown>): Record<string, string | number | null> {
   const canonical = (key: string) => sanitizeText(key).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toUpperCase().replace(/[_-]+/g, ' ').replace(/\b(DE|DEL|LA)\b/g, '').replace(/[^A-Z0-9]/g, '');

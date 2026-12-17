@@ -16,7 +16,7 @@ describe('RBAC RUND por HTTP con el guard real y permisos resueltos', () => {
     persona_id: 'persona-1', documento_identidad: '1020304050', puntaje_salarial: 145.5,
   };
   const service = {
-    getById: jest.fn().mockResolvedValue(profile),
+    getById: jest.fn(async (id: string) => id === 'docente-sin-permiso' ? { persona_id: 'otra-persona' } : profile),
     getPerfilCabezote: jest.fn().mockResolvedValue(buildRundPerfilCabezote(profile)),
     list: jest.fn().mockResolvedValue({ data: [profile], total: 1, page: 1, pages: 1, limit: 50 }),
     logSensitiveDataAccess: jest.fn().mockResolvedValue(undefined),
@@ -29,8 +29,10 @@ describe('RBAC RUND por HTTP con el guard real y permisos resueltos', () => {
         { provide: BancoDocentesService, useValue: service },
         { provide: DocumentTypeValidatorService, useValue: {} },
         { provide: DataSource, useValue: {
-          query: jest.fn(async (_sql: string, [roles]: string[][]) =>
-            roles.includes('CONSULTOR_SIN_PERMISOS') ? [] : [{ code: RUND_PERMISSIONS.VIEW }, { code: RUND_PERMISSIONS.MANAGE }]),
+          query: jest.fn(async (_sql: string, [userId]: string[]) =>
+            authenticatedUser.roles.flatMap((role: string) => (
+              ['consultor-1', 'docente-sin-permiso'].includes(userId) ? [null] : [RUND_PERMISSIONS.VIEW, RUND_PERMISSIONS.MANAGE]
+            ).map(permission => ({ role_code: role, permission_code: permission })))),
         } },
       ],
     }).compile();
@@ -99,5 +101,13 @@ describe('RBAC RUND por HTTP con el guard real y permisos resueltos', () => {
     authenticatedUser = { userId: 'consultor-1', roles: ['CONSULTOR_SIN_PERMISOS'] };
     await request(app.getHttpServer()).get(`/banco-docentes/${profile.docente_id}/cabezote`).expect(403);
     expect(service.getPerfilCabezote).not.toHaveBeenCalled();
+  });
+
+  it('un docente con el rol general ADMIN sigue limitado a su propia ficha cuando carece de permisos RUND', async () => {
+    authenticatedUser = { userId: 'docente-sin-permiso', roles: ['DOCENTE', 'ADMIN'] };
+    for (const path of [profile.docente_id, `${profile.docente_id}/cabezote`]) {
+      await request(app.getHttpServer()).get(`/pta/banco-docentes/${path}`).expect(403);
+    }
+    expect(service.logSensitiveDataAccess).not.toHaveBeenCalled();
   });
 });

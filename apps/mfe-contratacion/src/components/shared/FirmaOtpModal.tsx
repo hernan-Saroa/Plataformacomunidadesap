@@ -227,6 +227,7 @@ export function FirmaOtpModal({ isOpen, onClose, onFirmado, accionDetalle }: Pro
               icono={null}
               onClick={enviarOtp}
               disabled={paso === 'verificando' || restanteSeg > 240}
+              falta={paso !== 'verificando' && restanteSeg > 240 ? [`Se puede pedir otro código en ${restanteSeg - 240} s`] : null}
             >
               Reenviar
             </BotonSecundario>
@@ -234,6 +235,7 @@ export function FirmaOtpModal({ isOpen, onClose, onFirmado, accionDetalle }: Pro
               icono={<ShieldCheck className="w-3.5 h-3.5" />}
               onClick={verificar}
               disabled={paso === 'verificando' || codigo.join('').length !== 6}
+              falta={paso !== 'verificando' && codigo.join('').length !== 6 ? [`Escribir los 6 dígitos del código (van ${codigo.join('').length})`] : null}
             >
               {paso === 'verificando' ? 'Verificando…' : 'Firmar'}
             </Boton>

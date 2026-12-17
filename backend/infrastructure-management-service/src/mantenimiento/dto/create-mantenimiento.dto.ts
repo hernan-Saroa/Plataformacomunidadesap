@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsOptional, IsNumber, IsUUID, MinLength, MaxLength, IsIn, ArrayMinSize, ValidateNested, IsBoolean } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, IsNumber, IsUUID, MinLength, MaxLength, IsIn, ArrayMinSize, ValidateNested, IsBoolean, IsEmail, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 
@@ -141,6 +141,39 @@ export class CreateMantenimientoDto {
   @IsOptional()
   @IsString()
   soporteBienAsignadoUrl?: string;
+}
+
+export class CreateMantenimientoPublicoDto extends CreateMantenimientoDto {
+  @ApiProperty({
+    example: 'Juan Carlos Pérez Gómez',
+    description: 'Nombre completo del solicitante institucional que radica sin inicio de sesión.',
+  })
+  @IsString()
+  @IsNotEmpty({ message: 'El nombre completo del solicitante es obligatorio.' })
+  @MinLength(5, { message: 'El nombre completo debe tener mínimo 5 caracteres.' })
+  @MaxLength(150, { message: 'El nombre completo no puede superar 150 caracteres.' })
+  solicitanteNombre: string;
+
+  @ApiProperty({
+    example: 'juan.perez@esap.edu.co',
+    description: 'Correo institucional ESAP (@esap.edu.co) del solicitante.',
+  })
+  @IsString()
+  @IsNotEmpty({ message: 'El correo institucional es obligatorio.' })
+  @IsEmail({}, { message: 'Ingrese un correo electrónico válido.' })
+  @MaxLength(150, { message: 'El correo institucional no puede superar 150 caracteres.' })
+  @Matches(/^[a-zA-Z0-9._%+-]+@esap\.edu\.co$/i, {
+    message: 'Debe ingresar un correo institucional ESAP válido (@esap.edu.co).',
+  })
+  solicitanteEmail: string;
+
+  @ApiPropertyOptional({
+    example: '',
+    description: 'Campo trampa anti-bot (honeypot). Debe llegar vacío.',
+  })
+  @IsOptional()
+  @IsString()
+  website?: string;
 }
 
 export class RemitirATIDto {

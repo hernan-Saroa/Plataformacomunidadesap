@@ -1,5 +1,6 @@
-import { IsString, Matches, MaxLength, IsOptional, IsObject } from 'class-validator';
+import { IsString, Matches, MaxLength, IsOptional, IsObject, IsIn } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { TRACE_CONSENT_VERSION } from '../trace-evidence';
 
 export class CreateMensajeDto {
   @ApiProperty({ description: 'Contenido del mensaje', example: '¿Cuáles son los requisitos de grado?' })
@@ -12,4 +13,8 @@ export class CreateMensajeDto {
   @IsOptional()
   @IsObject()
   metadatos?: Record<string, any>;
+
+  @IsOptional()
+  @IsIn([TRACE_CONSENT_VERSION])
+  consentimientoAuditoria?: string;
 }

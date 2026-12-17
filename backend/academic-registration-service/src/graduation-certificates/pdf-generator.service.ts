@@ -9,11 +9,14 @@ import { GraduationCertificate } from './graduation-certificate.entity';
 import { TemplateConfig } from './template-config.entity';
 import {
   DEFAULT_GRADUATION_CERTIFICATE_TEMPLATE_TEXTS,
+  GRADUATION_CERTIFICATE_CLAUSE_TOKENS,
   GraduationCertificateTemplateSnapshot,
   GraduationCertificateTemplateTexts,
   parseGraduationCertificateTemplateSnapshot,
   parseGraduationCertificateTemplateTexts,
 } from './certificate-template-texts';
+import { formatCertificateIssueDate } from './certificate-issue-date';
+import { certificateVerificationUrl, resolveCertificatePublicOrigin } from './certificate-verification-url';
 
 @Injectable()
 export class PdfGeneratorService {
@@ -53,32 +56,6 @@ export class PdfGeneratorService {
     return candidates[0];
   }
 
-  private normalizePublicBaseUrl(value?: string | null): string | null {
-    const raw = String(value || '').trim();
-    if (!raw) return null;
-
-    try {
-      return new URL(raw).origin.replace(/\/$/, '');
-    } catch (_) {
-      return raw.replace(/\/$/, '');
-    }
-  }
-
-  private resolveValidationBaseUrl(
-    snapshotBaseUrl?: string | null,
-    frontendBaseUrl?: string,
-  ): string {
-    return (
-      this.normalizePublicBaseUrl(frontendBaseUrl) ||
-      this.normalizePublicBaseUrl(process.env.PUBLIC_FRONTEND_URL) ||
-      this.normalizePublicBaseUrl(process.env.FRONTEND_PUBLIC_URL) ||
-      this.normalizePublicBaseUrl(process.env.VITE_PUBLIC_FRONTEND_URL) ||
-      this.normalizePublicBaseUrl(process.env.FRONTEND_URL) ||
-      this.normalizePublicBaseUrl(snapshotBaseUrl) ||
-      'http://localhost:3000'
-    );
-  }
-
   /**
    * Generar PDF del certificado de graduado
    */
@@ -98,16 +75,14 @@ export class PdfGeneratorService {
     const { headerLogoDataUrl, footerLogoDataUrl } =
       await this.resolveLogoSettings(templateSnapshot);
 
-    const baseUrl = this.resolveValidationBaseUrl(
-      templateSnapshot?.validationBaseUrl,
+    const baseUrl = resolveCertificatePublicOrigin(
       frontendBaseUrl,
+      templateSnapshot?.validationBaseUrl,
     );
-    const validationUrl = `${baseUrl}/verificar-certificado/${certificate.verificationCode}`;
+    const validationUrl = certificateVerificationUrl(baseUrl, certificate.verificationCode);
 
     const qrCodeDataUrl = await this.generateQRCode(validationUrl);
-    const fechaExpedicion = this.formatDate(
-      certificate.issueDate || new Date(),
-    );
+    const issueDate = formatCertificateIssueDate(certificate.issueDate || certificate.createdAt || new Date());
     const lugarFechaExpedicion = `${certificate.campus || 'Bogotá'} (${certificate.campus?.toUpperCase() || 'BOGOTÁ'}) ${this.formatDateLong(certificate.graduationDate)}`;
 
     const htmlContent = templateHtml
@@ -116,7 +91,7 @@ export class PdfGeneratorService {
         /{{CITY_DATE_PREFIX}}/g,
         this.escapeHtml(templateTexts.cityDatePrefix),
       )
-      .replace(/{{FECHA_EXPEDICION}}/g, fechaExpedicion)
+      .replace(/{{FECHA_EXPEDICION}}/g, () => issueDate.heading)
       .replace(
         /{{INSTITUTION_TITLE}}/g,
         this.escapeHtml(templateTexts.institutionTitle),
@@ -171,11 +146,6 @@ export class PdfGeneratorService {
       )
       .replace(/{{SIGNATURE_BLOCK}}/g, signatureBlock)
       .replace(/{{QR_CODE_URL}}/g, qrCodeDataUrl)
-      .replace(
-        /{{VALIDATION_MESSAGE}}/g,
-        this.formatMultilineText(templateTexts.validationMessage),
-      )
-      .replace(/{{URL_VALIDACION}}/g, validationUrl)
       .replace(/{{HEADER_IMG}}/g, headerLogoDataUrl)
       .replace(
         /{{FOOTER_ADDRESS}}/g,
@@ -185,6 +155,9 @@ export class PdfGeneratorService {
         footerLogoDataUrl
           ? `<img class="pie-logo" src="${footerLogoDataUrl}" alt="Logo ESAP" />`
           : '',
+      )
+      .replace(/{{AUTHENTICITY_CLAUSE}}/g, () =>
+        this.formatAuthenticityClause(templateTexts.authenticityClause, issueDate.clause, validationUrl),
       );
 
     const executablePath =
@@ -195,23 +168,23 @@ export class PdfGeneratorService {
       ...(executablePath ? { executablePath } : {}),
     });
 
-    const page = await browser.newPage();
-    await page.setContent(htmlContent, { waitUntil: 'load', timeout: 60000 });
-
-    const pdfOutput = await page.pdf({
-      format: 'Letter',
-      printBackground: true,
-      margin: {
-        top: '0.5cm',
-        right: '0.5cm',
-        bottom: '0.5cm',
-        left: '0.5cm',
-      },
-    });
-
-    await browser.close();
-
-    return Buffer.from(pdfOutput);
+    try {
+      const page = await browser.newPage();
+      await page.setContent(htmlContent, { waitUntil: 'load', timeout: 60000 });
+      const pdfOutput = await page.pdf({
+        format: 'Letter',
+        printBackground: true,
+        margin: {
+          top: '0.5cm',
+          right: '0.5cm',
+          bottom: '0.5cm',
+          left: '0.5cm',
+        },
+      });
+      return Buffer.from(pdfOutput);
+    } finally {
+      await browser.close();
+    }
   }
 
   /**
@@ -220,8 +193,8 @@ export class PdfGeneratorService {
   private async generateQRCode(data: string): Promise<string> {
     try {
       return await QRCode.toDataURL(data, {
-        width: 200,
-        margin: 1,
+        width: 300,
+        margin: 4,
         color: {
           dark: '#000000',
           light: '#FFFFFF',
@@ -343,6 +316,7 @@ export class PdfGeneratorService {
 
     return `
                 <div class="firma-seccion">
+                    <div class="firma-espacio" aria-hidden="true"></div>
                     <div class="firma-nombre">${this.formatMultilineText(templateTexts.signerTitle)}</div>
                 </div>`;
   }
@@ -467,18 +441,17 @@ export class PdfGeneratorService {
     return this.escapeHtml(value).replace(/\r?\n/g, '<br/>');
   }
 
-  /**
-   * Formatear fecha en formato espanol
-   * Ejemplo: "24 de Diciembre de 2025"
-   */
-  private formatDate(date: Date | string): string {
-    const d = this.toSafeDate(date);
-    return new Intl.DateTimeFormat('es-CO', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      timeZone: 'America/Bogota',
-    }).format(d);
+  private formatAuthenticityClause(value: string, issueDate: string, verificationUrl: string): string {
+    const { issueDate: dateToken, verificationLink: linkToken } = GRADUATION_CERTIFICATE_CLAUSE_TOKENS;
+    const safeUrl = this.escapeHtml(verificationUrl);
+    return this.escapeHtml(value)
+      .replace(/\*\*([^*\r\n]+)\*\*/g, '<strong>$1</strong>')
+      .replaceAll(dateToken, () => this.escapeHtml(issueDate))
+      .replaceAll(linkToken, () => `<a href="${safeUrl}">${safeUrl}</a>`)
+      .replace(/\r\n?/g, '\n')
+      .split(/\n[ \t]*\n+/)
+      .map(paragraph => `<p>${paragraph.replace(/\n/g, '<br/>')}</p>`)
+      .join('');
   }
 
   /**

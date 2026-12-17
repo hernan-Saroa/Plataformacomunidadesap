@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { FileText, Loader2, ShieldCheck, ToggleLeft, ToggleRight, X } from 'lucide-react';
 import { useAuth } from '../../../contexts/AuthContext';
 import { toggleBancoDocenteEstado, vincularRundSoporte } from '../../../services/api/ptaApi';
+import { RUND_MAX_ARCHIVO_BYTES, RUND_MAX_ARCHIVO_MB } from '../../../utils/rundEvidenceRules';
 
 interface Props {
   docente: any;
@@ -9,7 +10,6 @@ interface Props {
   onSaved: (estado: 'ACTIVO' | 'INACTIVO') => void;
 }
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ALLOWED_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
 
 export function BancoDocenteEstadoModal({ docente, onClose, onSaved }: Props) {
@@ -36,9 +36,9 @@ export function BancoDocenteEstadoModal({ docente, onClose, onSaved }: Props) {
       setErrors((current) => ({ ...current, soporte: 'Adjunte el soporte documental del cambio de estado.' }));
       return;
     }
-    if (!ALLOWED_FILE_TYPES.includes(file.type) || file.size > MAX_FILE_SIZE) {
+    if (!ALLOWED_FILE_TYPES.includes(file.type) || file.size > RUND_MAX_ARCHIVO_BYTES) {
       setSupportFile(null);
-      setErrors((current) => ({ ...current, soporte: 'Use un archivo PDF, JPG o PNG de máximo 10 MB.' }));
+      setErrors((current) => ({ ...current, soporte: `Use un archivo PDF, JPG o PNG de máximo ${RUND_MAX_ARCHIVO_MB} MB.` }));
       return;
     }
     setSupportFile(file);
@@ -164,7 +164,7 @@ export function BancoDocenteEstadoModal({ docente, onClose, onSaved }: Props) {
             <label htmlFor="estado-soporte" style={{ minHeight: 58, padding: '10px 12px', borderRadius: 9, border: `1px dashed ${errors.soporte ? '#ef4444' : '#94a3b8'}`, background: '#f8fafc', cursor: saving ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: 10 }}>
               <FileText size={20} color={supportFile ? '#059669' : '#64748b'} />
               <span style={{ fontSize: 12, color: supportFile ? '#065f46' : '#475569', wordBreak: 'break-word' }}>
-                {supportFile ? supportFile.name : 'Seleccione un PDF, JPG o PNG de máximo 10 MB'}
+                {supportFile ? supportFile.name : `Seleccione un PDF, JPG o PNG de máximo ${RUND_MAX_ARCHIVO_MB} MB`}
               </span>
             </label>
             <input id="estado-soporte" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" disabled={saving} onChange={(event) => handleFile(event.target.files?.[0] || null)} style={{ display: 'none' }} />

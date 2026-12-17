@@ -42,10 +42,10 @@ it('con títulos reconocidos y algunas filas sin títulos, lo menciona sin repet
   expect(nota()).not.toContain('no hay títulos que registrar');
 });
 
-it('todas las filas con errores: avisa que no se analizaron y qué hacer (el caso del reporte de errores)', () => {
+it('indica que las filas con errores no se analizaron y que el detalle está en el reporte', () => {
   render(<AvisoTitulosDeducidos filasConError={1} />);
   expect(nota()).toContain('1 fila con errores no se analizó');
-  expect(nota()).toContain('corrige el reporte de errores y vuelve a cargar');
+  expect(nota()).toContain('El detalle está en el reporte de errores.');
 });
 
 it('mezcla de filas válidas y con error: informa ambas cosas', () => {

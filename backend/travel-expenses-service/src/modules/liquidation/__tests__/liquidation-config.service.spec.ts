@@ -38,6 +38,7 @@ describe('LiquidationConfigService', () => {
   };
   const mockDataSource = {
     transaction: jest.fn(),
+    query: jest.fn().mockResolvedValue([]),
   };
   const mockLiquidationService = {
     recargarParametros: jest.fn(),
@@ -79,15 +80,18 @@ describe('LiquidationConfigService', () => {
   });
 
   describe('obtenerEscalas', () => {
-    it('debe retornar escalas activas ordenadas', async () => {
+    it('debe retornar escalas activas ordenadas por año, vigencia desde y rango mínimo', async () => {
       const mockEscalas = [
         {
           id: 1,
           anoVigencia: 2026,
+          vigenciaDesde: '2026-01-01',
+          vigenciaHasta: '2026-12-31',
           rangoMinimo: 1000,
           rangoMaximo: 2000,
           tarifaDiaria: 500,
           activo: true,
+          actualizadoPor: 'coordinador.qa.viaticos@esap.edu.co',
         },
       ];
       mockEscalaRepo.find.mockResolvedValue(mockEscalas);
@@ -96,39 +100,114 @@ describe('LiquidationConfigService', () => {
       expect(result).toEqual(mockEscalas);
       expect(mockEscalaRepo.find).toHaveBeenCalledWith({
         where: { activo: true },
-        order: { anoVigencia: 'DESC', rangoMinimo: 'ASC' },
+        order: { anoVigencia: 'DESC', vigenciaDesde: 'DESC', rangoMinimo: 'ASC' },
       });
     });
   });
 
   describe('crearEscala', () => {
-    it('debe crear una escala exitosamente', async () => {
+    it('debe crear una escala con vigencia por fecha, auditoría de usuario e invalidar caché', async () => {
       const dto = {
-        decretoVigente: 'Decreto 314',
+        decretoVigente: 'Decreto 314 de 2026',
         anoVigencia: 2026,
+        vigenciaDesde: '2026-01-01',
+        vigenciaHasta: '2026-06-30',
         rangoMinimo: 1000,
         rangoMaximo: 2000,
         tarifaDiaria: 500,
       };
-      mockEscalaRepo.findOne.mockResolvedValue(null);
-      const savedEntity = { id: 1, ...dto, activo: true };
-      mockEscalaRepo.create.mockReturnValue(savedEntity);
-      mockEscalaRepo.save.mockResolvedValue(savedEntity);
+      mockEscalaRepo.find.mockResolvedValue([]);
+      mockEscalaRepo.create.mockImplementation((ent) => ({ id: 1, ...ent }));
+      mockEscalaRepo.save.mockImplementation(async (ent) => ent);
 
-      const result = await service.crearEscala(dto);
-      expect(result).toEqual(savedEntity);
-      expect(mockEscalaRepo.save).toHaveBeenCalledWith(savedEntity);
+      const result = await service.crearEscala(
+        dto,
+        'coordinador.qa.viaticos@esap.edu.co',
+      );
+      expect(result.vigenciaDesde).toBe('2026-01-01');
+      expect(result.vigenciaHasta).toBe('2026-06-30');
+      expect(result.creadoPor).toBe('coordinador.qa.viaticos@esap.edu.co');
+      expect(result.actualizadoPor).toBe('coordinador.qa.viaticos@esap.edu.co');
+      expect(mockLiquidationService.invalidarCache).toHaveBeenCalled();
+      expect(mockDataSource.query).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO travel_expenses.escalas_viaticos_auditoria'),
+        expect.arrayContaining([1, 'CREACION', 'coordinador.qa.viaticos@esap.edu.co']),
+      );
     });
 
-    it('debe lanzar BadRequestException si ya existe escala activa para el año', async () => {
+    it('debe permitir crear otra escala en el mismo año si la vigencia por fecha no se solapa', async () => {
+      const dto = {
+        decretoVigente: 'Decreto 999 de 2026',
+        anoVigencia: 2026,
+        vigenciaDesde: '2026-07-01',
+        vigenciaHasta: '2026-12-31',
+        rangoMinimo: 1000,
+        rangoMaximo: 2000,
+        tarifaDiaria: 550,
+      };
+      mockEscalaRepo.find.mockResolvedValue([
+        {
+          id: 1,
+          decretoVigente: 'Decreto 314 de 2026',
+          anoVigencia: 2026,
+          vigenciaDesde: '2026-01-01',
+          vigenciaHasta: '2026-06-30',
+          rangoMinimo: 1000,
+          rangoMaximo: 2000,
+          tarifaDiaria: 500,
+          activo: true,
+        },
+      ]);
+      mockEscalaRepo.create.mockImplementation((ent) => ({ id: 2, ...ent }));
+      mockEscalaRepo.save.mockImplementation(async (ent) => ent);
+
+      const result = await service.crearEscala(
+        dto,
+        'coordinador.qa.viaticos@esap.edu.co',
+      );
+      expect(result.id).toBe(2);
+      expect(result.vigenciaDesde).toBe('2026-07-01');
+    });
+
+    it('debe lanzar BadRequestException si se solapan rango salarial y fechas de vigencia', async () => {
       const dto = {
         decretoVigente: 'Decreto 314',
         anoVigencia: 2026,
+        vigenciaDesde: '2026-03-01',
+        vigenciaHasta: '2026-09-30',
         rangoMinimo: 1000,
         rangoMaximo: 2000,
         tarifaDiaria: 500,
       };
-      mockEscalaRepo.findOne.mockResolvedValue({ id: 1, anoVigencia: 2026 });
+      mockEscalaRepo.find.mockResolvedValue([
+        {
+          id: 1,
+          decretoVigente: 'Decreto 314',
+          anoVigencia: 2026,
+          vigenciaDesde: '2026-01-01',
+          vigenciaHasta: '2026-06-30',
+          rangoMinimo: 1000,
+          rangoMaximo: 2000,
+          activo: true,
+        },
+      ]);
+
+      await expect(service.crearEscala(dto)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+
+    it('debe lanzar BadRequestException si vigenciaHasta es anterior a vigenciaDesde', async () => {
+      const dto = {
+        decretoVigente: 'Decreto 314',
+        anoVigencia: 2026,
+        vigenciaDesde: '2026-06-30',
+        vigenciaHasta: '2026-01-01',
+        rangoMinimo: 1000,
+        rangoMaximo: 2000,
+        tarifaDiaria: 500,
+      };
+      mockEscalaRepo.find.mockResolvedValue([]);
 
       await expect(service.crearEscala(dto)).rejects.toThrow(
         BadRequestException,
@@ -137,22 +216,36 @@ describe('LiquidationConfigService', () => {
   });
 
   describe('actualizarEscala', () => {
-    it('debe actualizar una escala existente', async () => {
+    it('debe actualizar una escala registrando usuario, fecha, vigencia y auditoría', async () => {
       const existing = {
         id: 1,
         decretoVigente: 'Decreto 314',
         anoVigencia: 2026,
+        vigenciaDesde: '2026-01-01',
+        vigenciaHasta: '2026-12-31',
         rangoMinimo: 1000,
         rangoMaximo: 2000,
         tarifaDiaria: 500,
         activo: true,
       };
       mockEscalaRepo.findOne.mockResolvedValue(existing);
-      const updated = { ...existing, tarifaDiaria: 600 };
-      mockEscalaRepo.save.mockResolvedValue(updated);
+      mockEscalaRepo.find.mockResolvedValue([existing]);
+      mockEscalaRepo.save.mockImplementation(async (ent) => ent);
 
-      const result = await service.actualizarEscala(1, { tarifaDiaria: 600 });
+      const result = await service.actualizarEscala(
+        1,
+        { tarifaDiaria: 600, vigenciaHasta: '2026-06-30' },
+        'coordinador.qa.viaticos@esap.edu.co',
+      );
       expect(result.tarifaDiaria).toBe(600);
+      expect(result.vigenciaHasta).toBe('2026-06-30');
+      expect(result.actualizadoPor).toBe('coordinador.qa.viaticos@esap.edu.co');
+      expect(result.actualizadoEn).toBeInstanceOf(Date);
+      expect(mockLiquidationService.invalidarCache).toHaveBeenCalled();
+      expect(mockDataSource.query).toHaveBeenCalledWith(
+        expect.stringContaining('INSERT INTO travel_expenses.escalas_viaticos_auditoria'),
+        expect.arrayContaining([1, 'ACTUALIZACION', 'coordinador.qa.viaticos@esap.edu.co']),
+      );
     });
 
     it('debe lanzar NotFoundException si la escala no existe', async () => {
@@ -164,17 +257,21 @@ describe('LiquidationConfigService', () => {
   });
 
   describe('eliminarEscala', () => {
-    it('debe hacer soft-delete de la escala', async () => {
-      const existing = { id: 1, activo: true };
+    it('debe hacer soft-delete de la escala registrando usuario modificador', async () => {
+      const existing = { id: 1, decretoVigente: 'Decreto 314', anoVigencia: 2026, activo: true };
       mockEscalaRepo.findOne.mockResolvedValue(existing);
-      mockEscalaRepo.save.mockResolvedValue({ ...existing, activo: false });
+      mockEscalaRepo.save.mockImplementation(async (ent) => ent);
 
-      const result = await service.eliminarEscala(1);
+      const result = await service.eliminarEscala(1, 'coordinador.qa.viaticos@esap.edu.co');
       expect(result.message).toBe('Escala eliminada correctamente');
-      expect(mockEscalaRepo.save).toHaveBeenCalledWith({
-        ...existing,
-        activo: false,
-      });
+      expect(mockEscalaRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 1,
+          activo: false,
+          actualizadoPor: 'coordinador.qa.viaticos@esap.edu.co',
+        }),
+      );
+      expect(mockLiquidationService.invalidarCache).toHaveBeenCalled();
     });
   });
 

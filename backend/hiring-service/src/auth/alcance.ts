@@ -55,8 +55,11 @@ const LA_SATISFACEN: Record<Accion, readonly Accion[]> = {
  * vigencias, versiones, campos— y `PAA.R` las revisiones que abre un cambio del
  * PAA en los procesos. Van separados porque quien carga el Excel (Planeación,
  * la Dirección) no es quien decide si un proceso sigue (el abogado).
+ *
+ * `MOD` es el módulo de Modificaciones (150), que vive fuera del proceso: sirve
+ * también para contratos que nunca se cargaron en la plataforma.
  */
-export const TRAMITES = ['INC.1', 'INC.2', 'PAA', 'PAA.R'] as const;
+export const TRAMITES = ['INC.1', 'INC.2', 'PAA', 'PAA.R', 'MOD', 'LIQ', 'CIE'] as const;
 export type Tramite = (typeof TRAMITES)[number];
 
 /**
@@ -171,7 +174,7 @@ export function lugarDe(alcance: Pick<Alcance, 'etapa' | 'numeral' | 'tramite'>)
 /** La fila de alcance que corresponde a un lugar escrito como texto. */
 export function alcanceDeLugar(accion: Accion, lugar: string): Alcance {
   if (!esDestinoValido(lugar)) {
-    throw new Error(`«${lugar}» no es un lugar: se espera TODO, E3, 7.2 o INC.1`);
+    throw new Error(`«${lugar}» no es un lugar: se espera TODO, E3, 7.2 o un trámite (${TRAMITES.join(', ')})`);
   }
   const etapa = PATRON_ETAPA.exec(lugar);
   return {

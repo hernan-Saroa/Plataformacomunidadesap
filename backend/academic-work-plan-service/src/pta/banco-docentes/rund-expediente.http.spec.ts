@@ -31,8 +31,10 @@ describe('API del expediente con el guard RBAC real', () => {
         { provide: BancoDocentesService, useValue: {} },
         { provide: RundDocumentosService, useValue: documents },
         { provide: DocumentTypeValidatorService, useValue: { validate: jest.fn().mockResolvedValue({ validated: false }) } },
-        { provide: DataSource, useValue: { query: jest.fn(async (_sql, [roles]) => roles.some(role => ['GESTOR_CUSTOM', 'GESTION_PROFESORAL'].includes(role))
-          ? [{ code: 'banco-docentes.rund.documents.manage' }] : []) } },
+        { provide: DataSource, useValue: { query: jest.fn(async () => user.roles.map((role: string) => ({
+          role_code: role,
+          permission_code: ['GESTOR_CUSTOM', 'GESTION_PROFESORAL'].includes(role) ? 'banco-docentes.rund.documents.manage' : null,
+        }))) } },
       ],
     }).compile();
     app = module.createNestApplication();

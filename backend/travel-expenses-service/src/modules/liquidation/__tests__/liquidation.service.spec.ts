@@ -828,4 +828,90 @@ describe('LiquidationService - unit by process', () => {
       expect(res.data.totalViaticosYDesplazamientos).toBe(336581); // 173947 + 162634
     });
   });
+
+  describe('EFDS-1313 — Vigencia por fecha (vigenciaDesde / vigenciaHasta)', () => {
+    it('aplica la escala vigente correspondiente a la fecha de inicio de la comisión y refleja su decreto', async () => {
+      const svc = await buildSvc({
+        escalaRepo: {
+          find: jest.fn().mockResolvedValue([
+            {
+              id: 1,
+              decretoVigente: 'Decreto 314 de 2026',
+              anoVigencia: 2026,
+              vigenciaDesde: '2026-01-01',
+              vigenciaHasta: '2026-06-30',
+              rangoMinimo: 4022983,
+              rangoMaximo: 5102609,
+              tarifaDiaria: 335520,
+              activo: true,
+            },
+            {
+              id: 2,
+              decretoVigente: 'Decreto 999 de 2026',
+              anoVigencia: 2026,
+              vigenciaDesde: '2026-07-01',
+              vigenciaHasta: '2026-12-31',
+              rangoMinimo: 4022983,
+              rangoMaximo: 5102609,
+              tarifaDiaria: 350000,
+              activo: true,
+            },
+          ]),
+        },
+      });
+
+      const resSemestre1 = await svc.calcularLiquidacion({
+        tipoComisionado: TipoComisionadoLiquidacion.FUNCIONARIO,
+        asignacionesBasicas: [4500000],
+        fechaInicio: '2026-05-10',
+        fechaFin: '2026-05-11',
+        pernocta: true,
+        destinoCiudad: 'Bogotá',
+      });
+      expect(resSemestre1.data.tarifaDiariaBase).toBe(335520);
+      expect(resSemestre1.data.decretoAplicado).toBe('Decreto 314 de 2026');
+
+      const resSemestre2 = await svc.calcularLiquidacion({
+        tipoComisionado: TipoComisionadoLiquidacion.FUNCIONARIO,
+        asignacionesBasicas: [4500000],
+        fechaInicio: '2026-08-15',
+        fechaFin: '2026-08-16',
+        pernocta: true,
+        destinoCiudad: 'Bogotá',
+      });
+      expect(resSemestre2.data.tarifaDiariaBase).toBe(350000);
+      expect(resSemestre2.data.decretoAplicado).toBe('Decreto 999 de 2026');
+    });
+
+    it('rechaza el cálculo cuando la fecha de comisión está fuera de la vigencia configurada', async () => {
+      const svc = await buildSvc({
+        escalaRepo: {
+          find: jest.fn().mockResolvedValue([
+            {
+              id: 1,
+              decretoVigente: 'Decreto 314 de 2026',
+              anoVigencia: 2026,
+              vigenciaDesde: '2026-01-01',
+              vigenciaHasta: '2026-12-31',
+              rangoMinimo: 4022983,
+              rangoMaximo: 5102609,
+              tarifaDiaria: 335520,
+              activo: true,
+            },
+          ]),
+        },
+      });
+
+      await expect(
+        svc.calcularLiquidacion({
+          tipoComisionado: TipoComisionadoLiquidacion.FUNCIONARIO,
+          asignacionesBasicas: [4500000],
+          fechaInicio: '2027-02-01',
+          fechaFin: '2027-02-02',
+          pernocta: true,
+          destinoCiudad: 'Bogotá',
+        }),
+      ).rejects.toThrow(/No se encontró una escala de viáticos vigente para la fecha 2027-02-01/);
+    });
+  });
 });

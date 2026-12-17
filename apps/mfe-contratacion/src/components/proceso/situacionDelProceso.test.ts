@@ -272,12 +272,54 @@ describe('situación del proceso · lo que sigue', () => {
     expect(situacionDelProceso({ pasos }).momento).toBe('ejecucion');
   });
 
+  it('con el expediente archivado está terminado aunque el seguimiento siga abierto', () => {
+    // Era CTO-2026-19137: «Cerrado» en Expedientes y «Contrato en ejecución» en Procesos.
+    const pasos = [
+      paso('3.1', { estado: 'APROBADO' }),
+      paso('9.1', { estado: 'APROBADO' }),
+      paso('9.2', { estado: 'BORRADOR' }),
+      paso('10.4', { estado: 'APROBADO' }),
+    ];
+
+    const s = situacionDelProceso({ pasos });
+    expect(s.momento).toBe('terminado');
+    expect(s.teToca).toBe(false);
+  });
+
   it('el último movimiento es la fecha más reciente del flujo', () => {
     const pasos = flujo({ '3.1': 'APROBADO' });
     pasos[0] = { ...pasos[0], actualizadoEn: '2026-09-01T10:00:00Z' };
     pasos[1] = { ...pasos[1], actualizadoEn: '2026-09-20T10:00:00Z' };
 
     expect(situacionDelProceso({ pasos }).ultimoMovimiento).toBe('2026-09-20T10:00:00Z');
+  });
+});
+
+/**
+ * Declarado desierto, la etapa 7 queda en «No aplica» y eso cuenta como
+ * terminado: lo siguiente en el riel sería la 8.1, que el servidor no deja
+ * hacer sin acto de adjudicación.
+ */
+describe('situacionDelProceso · declarado desierto', () => {
+  const pasos = [
+    paso('3.1', { estado: 'APROBADO' }),
+    paso('7.1', { estado: 'NO_APLICA' }),
+    paso('7.2', { estado: 'NO_APLICA' }),
+    paso('7.3', { estado: 'NO_APLICA' }),
+    paso('8.1'),
+  ];
+
+  it('sin el desenlace, el riel ofrecería la 8.1', () => {
+    expect(situacionDelProceso({ pasos, puedo: () => true })).toMatchObject({
+      numeral: '8.1',
+      teToca: true,
+    });
+  });
+
+  it('desierto, terminó y no le toca a nadie aunque la 8.1 esté libre', () => {
+    const s = situacionDelProceso({ pasos, estadoProceso: 'DESIERTO', puedo: () => true });
+    expect(s).toMatchObject({ momento: 'desierto', numeral: null, quien: null, teToca: false });
+    expect(destinoDeLaSituacion(s)).toBe('El proceso termina');
   });
 });
 

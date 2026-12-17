@@ -55,7 +55,7 @@ export function RundDeleteModal({ selection, onClose, onDeleted }: {
         {loading && <p role="status"><Loader2 size={18} /> Consultando registros seleccionados…</p>}
         {preview && <>
           <p className="rund-delete-count">Se {preview.total === 1 ? 'eliminará 1 registro' : `eliminarán ${preview.total} registros`} del banco de docentes.</p>
-          <p>Dejarán de aparecer en el listado y las estadísticas de sus periodos. Se conservarán las personas, sus cuentas, los soportes y el historial de RUND y PTA.</p>
+          <p>Dejarán de aparecer en el listado, las alertas y las estadísticas de sus periodos. Se conservarán las personas, sus cuentas, los soportes y el historial de RUND y PTA. Una nueva inscripción en el mismo periodo abrirá un expediente independiente.</p>
           <ul className="rund-delete-records" aria-label="Registros que se eliminarán" tabIndex={0}>
             {preview.registros.map(row => <li key={row.id}><strong>{row.nombre_completo || 'Docente sin nombre registrado'}</strong><span>{row.documento_identidad} · Periodo {row.periodo_carga || 'sin asignar'}</span></li>)}
           </ul>

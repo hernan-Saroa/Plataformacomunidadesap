@@ -7,6 +7,7 @@ import { EstadoApertura } from '../../types';
 import { Aviso, Ayuda, Boton, campo, Marco, Pendiente, Titulo } from '../shared/PiezasPanel';
 import { Permitido } from '../shared/Permitido';
 import { fechaLarga, hoyEnBogota } from '../shared/fechas';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -278,6 +279,7 @@ export function PanelApertura({ procesoId, onCambio }: Props) {
         <Boton
           icono={<Gavel className="w-3.5 h-3.5" />}
           disabled={!listo || guardando}
+          falta={faltantes([!!numero.trim(), 'Escribir el número de la resolución'], [!!fecha, 'Indicar la fecha'], [!!resolucion, 'Adjuntar la resolución de apertura'], [!!pliego, 'Adjuntar el pliego definitivo'], [!!evidencia, 'Adjuntar la evidencia de la publicación'])}
           onClick={registrar}
         >
           {guardando ? 'Abriendo…' : 'Abrir el proceso'}

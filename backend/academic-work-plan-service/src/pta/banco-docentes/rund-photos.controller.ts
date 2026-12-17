@@ -8,6 +8,7 @@ import { BancoDocentesService } from './banco-docentes.service';
 import { RequireRundPermissions, RUND_PERMISSIONS } from './rund-permissions';
 import { RundPhotosService } from './rund-photos.service';
 import { PHOTO_MAX_BYTES } from './rund-photo-validation';
+import { RUND_MULTIPART_FILE_SIZE } from './rund-limites';
 
 const options = { storage: memoryStorage(), limits: { fileSize: PHOTO_MAX_BYTES, files: 1 } };
 const MANAGE = 'banco-docentes.rund.photos.manage';
@@ -84,7 +85,7 @@ export class RundPhotosController {
 
   @Post('docentes/:id')
   @RequireRundPermissions(MANAGE)
-  @UseInterceptors(FileInterceptor('file',options))
+  @UseInterceptors(FileInterceptor('file', { ...options, limits: { ...options.limits, fileSize: RUND_MULTIPART_FILE_SIZE } }))
   async upload(@Param('id') id: string, @UploadedFile() file: Express.Multer.File, @Req() req: any) {
     return this.photos.upload(await this.person(id),file,this.actor(req),'RUND');
   }

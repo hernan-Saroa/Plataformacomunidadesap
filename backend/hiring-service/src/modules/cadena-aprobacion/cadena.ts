@@ -10,6 +10,8 @@
 
 import type {
   AccionEscalon,
+  AlCorregir,
+  EdicionEscalon,
   EscalonConfigurado,
   EstadoEscalon,
   EstadoRonda,
@@ -21,6 +23,8 @@ import type { EstadoActividad } from '../../entities/proceso-actividad.entity';
 export const ACCIONES: AccionEscalon[] = ['APROBAR', 'DEVOLVER', 'NEGAR'];
 export const PAPELES_ESCALON: PapelEscalon[] = ['CONTRATACION', 'SUPERVISOR'];
 const REGLAS: ReglaDecision[] = ['UNO', 'TODOS'];
+export const EDICIONES: EdicionEscalon[] = ['NO', 'DOCUMENTOS', 'DOCUMENTOS_Y_DATOS'];
+export const MODOS_AL_CORREGIR: AlCorregir[] = ['DIRECTO', 'EN_ORDEN'];
 
 /** Lo que un escalón puede hacer si nadie dice otra cosa: lo que hacía el aprobador único. */
 export const ACCIONES_POR_DEFECTO: AccionEscalon[] = ['APROBAR', 'DEVOLVER'];
@@ -34,6 +38,8 @@ export interface CadenaResuelta {
   cadenaId: string | null;
   nombre: string;
   permiteMismoAprobador: boolean;
+  /** Tras corregir lo devuelto dentro de la cadena (149). */
+  alCorregir?: AlCorregir;
   escalones: EscalonConfigurado[];
 }
 
@@ -70,8 +76,16 @@ export function leerConfigDeRegla(
       puestos,
       reglaDecision: 'UNO',
       acciones: [...ACCIONES_POR_DEFECTO],
+      edicion: 'NO',
+      devuelveAlArea: true,
+      devuelveAEscalones: [],
     },
   };
+}
+
+/** El modo de volver tras corregir, con lo de siempre si no se dice (149). */
+export function leerAlCorregir(valor: unknown): AlCorregir {
+  return MODOS_AL_CORREGIR.includes(valor as AlCorregir) ? (valor as AlCorregir) : 'DIRECTO';
 }
 
 /**
@@ -95,6 +109,29 @@ export function validarEscalones(entrada: unknown): { escalones: EscalonConfigur
     const puestos = lista(bruto?.puestos);
     const reglaDecision: ReglaDecision = REGLAS.includes(bruto?.reglaDecision) ? bruto.reglaDecision : 'UNO';
     const acciones = (lista(bruto?.acciones).length ? lista(bruto?.acciones) : ACCIONES_POR_DEFECTO) as AccionEscalon[];
+    const edicion: EdicionEscalon = EDICIONES.includes(bruto?.edicion) ? bruto.edicion : 'NO';
+    if (bruto?.edicion !== undefined && bruto?.edicion !== null && !EDICIONES.includes(bruto.edicion)) {
+      problemas.push(`El escalón ${n} dice que corrige algo que no existe: ${bruto.edicion}`);
+    }
+    // A quién devuelve (149). Sin dato, al área: es lo que hacía siempre.
+    const devuelve = acciones.includes('DEVOLVER');
+    const devuelveAlArea = devuelve ? bruto?.devuelveAlArea !== false : true;
+    const destinos: number[] = Array.isArray(bruto?.devuelveAEscalones)
+      ? [...new Set<number>(bruto.devuelveAEscalones.filter((x: unknown) => Number.isInteger(x)))].sort(
+          (a, b) => a - b,
+        )
+      : [];
+    const devuelveAEscalones = devuelve ? destinos : [];
+    if (devuelve && !devuelveAlArea && !devuelveAEscalones.length) {
+      problemas.push(`El escalón ${n} puede devolver pero no dice a quién: elige el área o un escalón anterior`);
+    }
+    if (devuelveAEscalones.some((d) => d < 1 || d >= n)) {
+      problemas.push(
+        n === 1
+          ? 'El escalón 1 solo puede devolver al área: no tiene escalones antes'
+          : `El escalón ${n} solo puede devolver a escalones anteriores a él (del 1 al ${n - 1})`,
+      );
+    }
 
     if (!nombre) problemas.push(`El escalón ${n} necesita un nombre`);
     if (nombre.length > 120) problemas.push(`El nombre del escalón ${n} es demasiado largo`);
@@ -125,6 +162,9 @@ export function validarEscalones(entrada: unknown): { escalones: EscalonConfigur
       puestos,
       reglaDecision,
       acciones: ACCIONES.filter((a) => acciones.includes(a)),
+      edicion,
+      devuelveAlArea,
+      devuelveAEscalones,
     };
   });
 
@@ -164,6 +204,18 @@ export interface DecisionPrevia {
   decision: 'APROBADO' | 'DEVUELTO' | 'NEGADO';
   personaId: string | null;
   usuarioId: string | null;
+  /** En qué vuelta de su escalón se tomó (149); sin dato, la primera. */
+  vuelta?: number | null;
+}
+
+/**
+ * Las decisiones que siguen valiendo: las de la vuelta en curso de cada
+ * escalón (149). Cuando una devolución interna reactiva un escalón, lo que ese
+ * escalón decidió antes ya no cuenta —ni para «todos aprobaron» ni para «ya
+ * aprobaste otro escalón»—; lo de los escalones que no se reactivaron, sí.
+ */
+export function vigentes(previas: DecisionPrevia[], vueltas: Map<number, number>): DecisionPrevia[] {
+  return previas.filter((d) => (d.vuelta ?? 1) === (vueltas.get(d.escalon) ?? 1));
 }
 
 /** La misma persona, por su id del directorio o, si no lo tiene, por su cuenta. */
@@ -181,15 +233,18 @@ function esLaMisma(d: DecisionPrevia, personaId: string | null, usuarioId: strin
  */
 export function motivoParaNoDecidir(args: {
   escalon: Responsables &
-    Pick<EscalonConfigurado, 'acciones' | 'reglaDecision'> & {
+    Pick<EscalonConfigurado, 'acciones' | 'reglaDecision' | 'devuelveAlArea' | 'devuelveAEscalones'> & {
       orden: number;
       estado: EstadoEscalon;
     };
   accion: AccionEscalon;
   quien: Quien;
   usuarioId: string | null;
+  /** Solo las vigentes: ver `vigentes`. */
   previas: DecisionPrevia[];
   permiteMismoAprobador: boolean;
+  /** Al devolver, a qué escalón (149). `null` o sin dato: a quien envió. */
+  devolverA?: number | null;
 }): string | null {
   const { escalon, accion, quien, usuarioId, previas, permiteMismoAprobador } = args;
 
@@ -203,10 +258,23 @@ export function motivoParaNoDecidir(args: {
         : 'Este escalón no puede aprobar la actividad';
   }
 
+  if (accion === 'DEVOLVER') {
+    const destino = args.devolverA ?? null;
+    if (destino === null && escalon.devuelveAlArea === false) {
+      return 'Este escalón no devuelve al área: elige a qué escalón de la cadena se lo devuelves';
+    }
+    if (destino !== null && !(escalon.devuelveAEscalones ?? []).includes(destino)) {
+      return `Este escalón no puede devolver al escalón ${destino}`;
+    }
+  }
+
   const mias = previas.filter((d) => esLaMisma(d, quien.personaId, usuarioId));
 
   // Con TODOS, cada persona aprueba una vez: dos aprobaciones suyas no son dos personas.
-  if (accion === 'APROBAR' && mias.some((d) => d.escalon === escalon.orden && d.decision === 'APROBADO')) {
+  // Y quien ya aprobó su escalón tampoco devuelve ni niega en la misma ronda:
+  // su decisión ya está tomada y contradecirla la dejaría con dos votos
+  // (BUG-005 de QA, 17/11). Los demás del escalón siguen con sus acciones.
+  if (mias.some((d) => d.escalon === escalon.orden && d.decision === 'APROBADO')) {
     // Informativo, no un error: su aprobación sí quedó (AJU-003 de QA, 14/11).
     return 'Tu aprobación ya fue registrada correctamente. El proceso continuará una vez los demás responsables del escalón completen sus aprobaciones.';
   }
@@ -258,6 +326,21 @@ export interface TrasDecision {
   aprobacionDefinitiva: boolean;
   /** El escalón que se acaba de activar, si alguno. */
   activado: number | null;
+  /** Escalones que empiezan una vuelta nueva: lo que decidieron antes ya no cuenta (149). */
+  reactivados: number[];
+  /** La pila de escalones que esperan a que se les regrese, como queda (149). */
+  vuelveA: number[];
+  /** Si fue una devolución dentro de la cadena, a qué escalón: la ronda sigue (149). */
+  devueltoA: number | null;
+}
+
+/** Cómo sigue la ronda en lo que agregó la 149. */
+export interface OpcionesTrasDecision {
+  /** Al devolver: a qué escalón; `null` o sin dato, al área. */
+  devolverA?: number | null;
+  alCorregir?: AlCorregir;
+  /** La pila actual de la ronda. */
+  vuelveA?: number[];
 }
 
 /**
@@ -276,9 +359,11 @@ export function trasDecision(
   actual: number,
   decision: 'APROBADO' | 'DEVUELTO' | 'NEGADO',
   completo: boolean,
+  opciones: OpcionesTrasDecision = {},
 ): TrasDecision {
   const ordenados = [...ordenes].sort((a, b) => a - b);
   const escalones = new Map<number, EstadoEscalon>();
+  const pila = [...(opciones.vuelveA ?? [])];
 
   if (decision === 'APROBADO') {
     if (!completo) {
@@ -289,11 +374,20 @@ export function trasDecision(
         actividad: 'EN_REVISION',
         aprobacionDefinitiva: false,
         activado: null,
+        reactivados: [],
+        vuelveA: pila,
+        devueltoA: null,
       };
     }
 
     escalones.set(actual, 'APROBADO');
-    const siguiente = ordenados.find((o) => o > actual) ?? null;
+    /*
+     * Si este escalón corrigió lo que otro le devolvió, vuelve directo a ese
+     * otro (149): los de en medio ya habían aprobado y sus aprobaciones siguen.
+     * Con EN_ORDEN la pila está vacía y se sigue por orden.
+     */
+    const esperaba = pila.length && pila[pila.length - 1] > actual ? (pila.pop() as number) : null;
+    const siguiente = esperaba ?? ordenados.find((o) => o > actual) ?? null;
     if (siguiente !== null) {
       escalones.set(siguiente, 'PENDIENTE');
       return {
@@ -303,6 +397,9 @@ export function trasDecision(
         actividad: 'EN_REVISION',
         aprobacionDefinitiva: false,
         activado: siguiente,
+        reactivados: [],
+        vuelveA: pila,
+        devueltoA: null,
       };
     }
     return {
@@ -312,6 +409,41 @@ export function trasDecision(
       actividad: 'APROBADO',
       aprobacionDefinitiva: true,
       activado: null,
+      reactivados: [],
+      vuelveA: [],
+      devueltoA: null,
+    };
+  }
+
+  /*
+   * Devolver a un escalón anterior (149): la ronda sigue y la actividad sigue
+   * en revisión. El destino decide otra vez, en una vuelta nueva, y quien
+   * devolvió queda esperando, también para una vuelta nueva. Directo: se apila
+   * para que se le regrese, y los de en medio conservan su aprobación. En
+   * orden: los de en medio vuelven a esperar y decidirán otra vez.
+   */
+  const destino = decision === 'DEVUELTO' ? (opciones.devolverA ?? null) : null;
+  if (destino !== null && destino < actual && ordenados.includes(destino)) {
+    const enOrden = opciones.alCorregir === 'EN_ORDEN';
+    escalones.set(destino, 'PENDIENTE');
+    const reactivados = [destino];
+    for (const o of ordenados) {
+      if (o <= destino || o > actual) continue;
+      if (o === actual || enOrden) {
+        escalones.set(o, 'BLOQUEADO');
+        reactivados.push(o);
+      }
+    }
+    return {
+      escalones,
+      ronda: 'EN_CURSO',
+      escalonActual: destino,
+      actividad: 'EN_REVISION',
+      aprobacionDefinitiva: false,
+      activado: destino,
+      reactivados,
+      vuelveA: enOrden ? [] : [...pila, actual],
+      devueltoA: destino,
     };
   }
 
@@ -325,7 +457,42 @@ export function trasDecision(
     actividad: decision === 'DEVUELTO' ? 'DEVUELTO' : 'NEGADO',
     aprobacionDefinitiva: false,
     activado: null,
+    reactivados: [],
+    vuelveA: [],
+    devueltoA: null,
   };
+}
+
+/**
+ * Por qué quien mira no puede corregir lo enviado mientras revisa, o `null`
+ * si puede (149).
+ *
+ * Corrige quien decide el escalón que espera, solo mientras le toca y solo lo
+ * que su escalón permite. Si ya aprobó en esta vuelta, no: su aprobación fue
+ * sobre lo que había, y cambiarlo después la dejaría diciendo otra cosa.
+ */
+export function motivoParaNoCorregir(args: {
+  escalon: Responsables & { orden: number; estado: EstadoEscalon; edicion?: EdicionEscalon | null };
+  quien: Quien;
+  usuarioId: string | null;
+  /** Solo las vigentes. */
+  previas: DecisionPrevia[];
+  /** Qué se quiere corregir. */
+  que: 'DOCUMENTOS' | 'DATOS';
+}): string | null {
+  const { escalon, quien, usuarioId, previas, que } = args;
+  const edicion = escalon.edicion ?? 'NO';
+  if (escalon.estado !== 'PENDIENTE') return 'Solo corrige el escalón que está revisando ahora';
+  if (!esResponsable(escalon, quien)) return 'No estás entre quienes deciden el escalón que está revisando';
+  if (edicion === 'NO') return 'Este escalón no corrige: si hay que cambiar algo, devuélvelo';
+  if (que === 'DATOS' && edicion !== 'DOCUMENTOS_Y_DATOS') {
+    return 'Este escalón corrige solo los documentos: para cambiar los datos, devuélvelo';
+  }
+  const yaAprobo = previas.some(
+    (d) => d.escalon === escalon.orden && d.decision === 'APROBADO' && esLaMisma(d, quien.personaId, usuarioId),
+  );
+  if (yaAprobo) return 'Ya aprobaste en esta revisión: lo que aprobaste no se cambia';
+  return null;
 }
 
 /** La decisión que corresponde a cada acción. */

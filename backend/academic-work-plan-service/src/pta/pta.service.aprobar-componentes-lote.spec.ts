@@ -221,12 +221,11 @@ describe('PtaService.aprobarComponentesLote', () => {
     expect(result.resumen).toEqual({ total: 2, aprobados: 1, devueltos: 0, omitidos: 0, fallidos: 1 });
   });
 
-  it('propaga aprobadorRol al body de aprobarComponente, igual que la aprobación individual', async () => {
-    // La identidad (aprobadorId/aprobadorNombre) la impone siempre `auth` server-side,
-    // pero aprobadorRol sí se toma del body — sin este passthrough, un componente
-    // aprobado en lote mostraría el rol crudo del token en el historial/panel de
-    // detalle en vez del mismo rótulo ("Gestión Profesoral", "Jefatura Territorial X",
-    // etc.) que deja la aprobación individual desde PTADetallePanelBackoffice.tsx.
+  it('EFDS-2485: el lote NO reenvía el rol del cliente; aprobarComponente lo resuelve en el servidor', async () => {
+    // Antes el lote reenviaba aprobadorRol del body para igualar el rótulo de la pantalla, y
+    // ese rótulo era el defecto (EFDS-2485: «Docente» u otro rol en la tarjeta territorial).
+    // Ahora el lote y la acción individual dejan el MISMO rol porque los dos lo resuelven
+    // en aprobarComponente con los permisos reales de la cuenta (rolAutorizado).
     const service = createService();
     service.getComponentesAprobacion = jest.fn().mockResolvedValue([
       { componente: 'investigacion', estado: 'pendiente' },
@@ -252,10 +251,10 @@ describe('PtaService.aprobarComponentesLote', () => {
         estado: 'aprobado',
         aprobadorId: 'ignorado-por-auth',
         aprobadorNombre: 'ignorado-por-auth',
-        aprobadorRol: 'Gestión Profesoral',
       }),
       authInvestigacion,
     );
+    expect((service.aprobarComponente as jest.Mock).mock.calls[0][1]).not.toHaveProperty('aprobadorRol');
   });
 
   it('con estado "devuelto" devuelve en lote en vez de aprobar, y omite lo que ya estaba devuelto', async () => {

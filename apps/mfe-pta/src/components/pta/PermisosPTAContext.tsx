@@ -21,6 +21,7 @@
 import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from '../../contexts/AuthContext';
+import { canOpenRund } from '../../../../shared/rund-permissions';
 import { ShieldAlert, ChevronDown, Eye, RefreshCw } from 'lucide-react';
 import {
   PTA_COMPONENT_KEYS,
@@ -139,7 +140,6 @@ const PERMISO_TO_VISTA: Record<string, string> = {
   'pta.backoffice.cronograma': 'cronograma',
   'pta.backoffice.notificaciones_config': 'preferencias_notificaciones',
   'pta.backoffice.pre_aprobacion_sni_snpi': 'pre_aprobacion_sni_snpi',
-  'pta.backoffice.banco_docentes': 'banco_docentes', // ✅ Nuevo permiso
   [PTA_MANAGE_CONFIGURATION_PERMISSION]: 'configuracion',
   'pta.approve.academica': 'gestion', // legacy, deprecado por la migración 388 — se conserva por compatibilidad de sesiones cacheadas.
   'pta.approve.academica.pregrado': 'gestion',
@@ -166,7 +166,8 @@ export function deriveFromGranular(
   const ptaPerms = allPermisos.filter(p => p.startsWith('pta.'));
   
   // Una respuesta vigente vacía revoca accesos; no habilita permisos históricos.
-  if (ptaPerms.length === 0 && !authoritative) return null;
+  const canAccessRund = canOpenRund(allPermisos);
+  if (ptaPerms.length === 0 && !authoritative && !canAccessRund) return null;
   
   // Wildcard check
   const hasWildcard = allPermisos.includes('*');
@@ -204,7 +205,7 @@ export function deriveFromGranular(
 
   // Derivar vistas
   const vistasSet = new Set<string>();
-  if (authoritative && allPermisos.includes('banco-docentes.rund.view')) {
+  if (canAccessRund) {
     vistasSet.add('banco_docentes');
   }
   for (const perm of ptaPerms) {
@@ -617,7 +618,7 @@ export function PermisosPTAProvider({ children }: { children: ReactNode }) {
     const hardcoded = PERMISOS_POR_ROL[perfil.rol](perfil);
     return {
       ...hardcoded,
-      vistasPerm: hardcoded.vistasPerm.filter(vista => vista !== 'configuracion' && vista !== 'config_reglas'),
+      vistasPerm: hardcoded.vistasPerm.filter(vista => !['configuracion', 'config_reglas', 'banco_docentes'].includes(vista)),
       puedeAprobar: false,
       puedeRevisar: false,
       nivelAprobacion: 0,

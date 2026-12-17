@@ -42,6 +42,12 @@ export interface PeticionDialogo {
   confirmar: string;
   /** `peligro` para lo que deshace algo ya hecho o no tiene vuelta atrás. */
   tono?: 'normal' | 'peligro';
+  /**
+   * Una advertencia destacada dentro del diálogo, encima de los campos: lo que
+   * no puede pasar desapercibido en un párrafo, como cerrar la recepción sin
+   * ninguna oferta (AJU-008).
+   */
+  alerta?: { titulo: string; texto: string };
 }
 
 /** Lo que pide el caso corriente: un motivo y nada más. */
@@ -198,10 +204,24 @@ export function useDialogo() {
         </div>
       }
     >
+      {peticion?.alerta && (
+        <div
+          role="alert"
+          className="mb-3 flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2.5"
+        >
+          <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0 text-red-700" aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-red-800 m-0">{peticion.alerta.titulo}</p>
+            <p className="text-xs text-red-800 m-0 mt-0.5 leading-relaxed">{peticion.alerta.texto}</p>
+          </div>
+        </div>
+      )}
       {campos.length === 0 ? (
-        <p className="text-sm text-slate-700 m-0 leading-relaxed">
-          {peticion?.descripcion ? '' : 'Confirma para continuar.'}
-        </p>
+        peticion?.alerta ? null : (
+          <p className="text-sm text-slate-700 m-0 leading-relaxed">
+            {peticion?.descripcion ? '' : 'Confirma para continuar.'}
+          </p>
+        )
       ) : (
         <div className="space-y-3">
           {campos.map((c) => {

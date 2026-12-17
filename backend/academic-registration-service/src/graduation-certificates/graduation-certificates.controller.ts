@@ -67,6 +67,7 @@ const APPROVE_REQUEST_PERMISSION =
   'graduates-certificates.solicitude.aprobar';
 const REJECT_REQUEST_PERMISSION =
   'graduates-certificates.solicitude.rechazar';
+const EDIT_CERTIFICATE_PERMISSION = 'graduates-certificates.certificates.edit';
 
 const normalizeRoleCode = (value: string): string =>
   value
@@ -1017,7 +1018,8 @@ export class GraduationCertificatesController {
    * Obtiene la configuracion editable de textos para el certificado academico
    */
   @Get('template-config')
-  async obtenerConfiguracionPlantilla() {
+  async obtenerConfiguracionPlantilla(@Req() req: AuthenticatedRequest) {
+    assertHasPermission(req, EDIT_CERTIFICATE_PERMISSION, 'Se requiere permiso para editar la plantilla del certificado.');
     return await this.service.obtenerConfiguracionPlantillaCertificado();
   }
 
@@ -1029,7 +1031,9 @@ export class GraduationCertificatesController {
   @HttpCode(HttpStatus.OK)
   async actualizarTextosPlantilla(
     @Body() payload: UpdateTemplateTextsDto,
+    @Req() req: AuthenticatedRequest,
   ) {
+    assertHasPermission(req, EDIT_CERTIFICATE_PERMISSION, 'Se requiere permiso para editar la plantilla del certificado.');
     return await this.service.actualizarTextosPlantillaCertificado(payload);
   }
 
@@ -1041,7 +1045,9 @@ export class GraduationCertificatesController {
   @HttpCode(HttpStatus.OK)
   async restablecerTextosPlantilla(
     @Body() body: { updatedBy?: string },
+    @Req() req: AuthenticatedRequest,
   ) {
+    assertHasPermission(req, EDIT_CERTIFICATE_PERMISSION, 'Se requiere permiso para editar la plantilla del certificado.');
     return await this.service.restablecerTextosPlantillaCertificado(
       body?.updatedBy,
     );

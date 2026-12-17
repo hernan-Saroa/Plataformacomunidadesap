@@ -114,6 +114,20 @@ export class SesionComiteContratacion {
   @Column({ name: 'registrado_por_id', length: 120, nullable: true })
   registradoPorId: string | null;
 
+  /**
+   * Cuándo se dieron por atendidos los ajustes de una recomendación «sujeta a
+   * los ajustes solicitados» (155). Mientras sea NULL, los documentos de la
+   * 3.1 se pueden ajustar sin devolver el proceso.
+   */
+  @Column({ name: 'ajustes_atendidos_at', type: 'timestamptz', nullable: true })
+  ajustesAtendidosAt: Date | null;
+
+  @Column({ name: 'ajustes_atendidos_por', length: 200, nullable: true })
+  ajustesAtendidosPor: string | null;
+
+  @Column({ name: 'ajustes_nota', type: 'text', nullable: true })
+  ajustesNota: string | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 }

@@ -1,7 +1,7 @@
 import { ConflictException } from '@nestjs/common';
-import { habilitadaLocal, leerInteroperabilidad } from './interoperabilidad';
+import { habilitadaLocal, leerInteroperabilidad, periodoEnCorte } from './interoperabilidad';
 
-export { habilitadaLocal };
+export { habilitadaLocal, periodoEnCorte };
 
 /**
  * Docencia concertada en Programación Académica — EFDS-2315 (lado del PTA).
@@ -33,11 +33,6 @@ export const ESTADO_CONFLICTO_MANUAL = 'pendiente_conflicto_docencia_manual';
 
 export type Regimen = 'actual' | 'programacion';
 
-export function periodoEnCorte(periodo: unknown, desde: string | null): boolean {
-  const p = String(periodo ?? '').trim();
-  return !!desde && /^\d{4}-[12]$/.test(p) && p >= desde;
-}
-
 export function asignaturasDe(ds: any): any[] {
   return Array.isArray(ds?.asignaturas) ? ds.asignaturas : [];
 }
@@ -60,7 +55,7 @@ export function tieneDocenciaManual(ds: any): boolean {
 export async function regimenDocencia(pta: { periodo?: unknown; estado?: unknown; datosEstructurados?: any } | null): Promise<Regimen> {
   if (!pta) return 'actual';
   const cfg = await leerInteroperabilidad();
-  if (!cfg.habilitada || !periodoEnCorte(pta.periodo, cfg.desdePeriodo)) return 'actual';
+  if (!cfg.habilitada || !(await periodoEnCorte(pta.periodo, cfg.desdePeriodo))) return 'actual';
   if (tieneDocenciaDeProgramacion(pta.datosEstructurados)) return 'programacion';
   if (tieneDocenciaManual(pta.datosEstructurados)) return 'actual';
   // Sin docencia de programación: solo un PTA aún en borrador entra al régimen
@@ -208,7 +203,7 @@ export async function aplicarDecision(q: Queryable, idConcertacion: string): Pro
   // EFDS-2435: docencia cargada a mano (p. ej. mientras la integración estuvo apagada) NO se pisa:
   // la decisión queda pendiente por conflicto hasta que alguien la resuelva.
   if (ESTADOS_EDITABLES.test(estado) && tieneDocenciaManual(vigente.ds) && !tieneDocenciaDeProgramacion(vigente.ds)
-      && periodoEnCorte(vigente.periodo, (await leerInteroperabilidad()).desdePeriodo)) {
+      && await periodoEnCorte(vigente.periodo, (await leerInteroperabilidad()).desdePeriodo, q)) {
     return marcar(ESTADO_CONFLICTO_MANUAL,
       'El PTA tiene docencia cargada a mano: no se pisa. Revísela y reaplique la decisión.', vigente.id);
   }

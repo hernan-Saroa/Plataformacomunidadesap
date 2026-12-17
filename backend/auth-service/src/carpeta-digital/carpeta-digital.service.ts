@@ -5,7 +5,7 @@ import { Person } from '../users/person.entity';
 import { CarpetaDigital } from './carpeta-digital.entity';
 import { TipoDocumento } from './tipo-documento.entity';
 import { DocumentoCarpetaDigital } from './documento-carpeta-digital.entity';
-import { auditRundDocuments, protectRundFolderDocument, isRundFolderDocument, rundOriginalResourceId } from './rund-document-access';
+import { auditRundDocuments, protectRundFolderDocument, isRundFolderDocument, resolveRundFolderAccess, rundOriginalResourceId } from './rund-document-access';
 
 @Injectable()
 export class CarpetaDigitalService {
@@ -131,6 +131,8 @@ export class CarpetaDigitalService {
     });
 
     const docsDto: any[] = docs.map((d) => this.toDocumentoDto(d, carpeta.personaId));
+    const access = await resolveRundFolderAccess(this.dataSource, user, personaId);
+    if (!access.canRead) return docsDto.filter(doc => !isRundFolderDocument(doc));
     const seenRundSoporteIds = new Set(docs.filter((d) => d.rundSoporteId).map((d) => d.rundSoporteId));
 
     // 2) Soportes RUND cross-schema (los que aún no tienen su fila en auth.documento_carpeta_digital)
@@ -172,9 +174,9 @@ export class CarpetaDigitalService {
     }
 
     if (docsDto.some(isRundFolderDocument)) {
-      await auditRundDocuments(this.dataSource, user, 'CARPETA_DIGITAL_LISTADO_RUND', personaId);
+      await auditRundDocuments(this.dataSource, access.user, 'CARPETA_DIGITAL_LISTADO_RUND', personaId);
     }
-    return docsDto.map((doc) => protectRundFolderDocument(doc, user));
+    return docsDto.map((doc) => protectRundFolderDocument(doc, access.user));
   }
 
   /**
@@ -213,6 +215,7 @@ export class CarpetaDigitalService {
       fechaSubida: new Date(),
     });
     if (isRundFolderDocument(doc)) {
+      user = (await resolveRundFolderAccess(this.dataSource, user)).user;
       await auditRundDocuments(this.dataSource, user, 'CARPETA_DIGITAL_CARGAR_RUND', rundOriginalResourceId(doc.urlArchivo));
     }
     const saved = await this.documentoRepo.save(doc);
@@ -225,6 +228,7 @@ export class CarpetaDigitalService {
     if (!existing) throw new NotFoundException('Documento no encontrado');
     const isRund = isRundFolderDocument(existing);
     if (isRund || isRundFolderDocument(data)) {
+      user = (await resolveRundFolderAccess(this.dataSource, user)).user;
       await auditRundDocuments(this.dataSource, user, 'CARPETA_DIGITAL_RECLASIFICAR_RUND', rundOriginalResourceId(existing.urlArchivo));
     }
     if (data.tipoDocumentoId) existing.tipoDocumentoId = data.tipoDocumentoId;
@@ -241,6 +245,7 @@ export class CarpetaDigitalService {
       throw new BadRequestException('estado debe ser validado o rechazado');
     }
     if (isRundFolderDocument(existing)) {
+      user = (await resolveRundFolderAccess(this.dataSource, user)).user;
       await auditRundDocuments(this.dataSource, user, 'CARPETA_DIGITAL_VALIDAR_RUND', rundOriginalResourceId(existing.urlArchivo));
     }
     existing.estado = data.estado;

@@ -7,6 +7,7 @@ vi.mock('../services/api/viaticosService', () => ({
     verificarAuditoria: vi.fn(),
     exportarSIIF: vi.fn(),
     devolverAnalista: vi.fn(),
+    subirDocumento: vi.fn(),
     obtenerUrlArchivo: vi.fn((url: string) => url),
     solicitarOtpFirma: vi.fn().mockResolvedValue({
       verificationId: 'v-123',
@@ -465,5 +466,78 @@ describe('VerificacionSIIFModal', () => {
     expect(screen.getByText('BANCOLOMBIA')).toBeDefined();
     expect(screen.getByText('9876543210')).toBeDefined();
     expect(screen.getByText('Cuenta de Ahorros')).toBeDefined();
+  });
+
+  it('muestra error visible cuando falla la carga de Factura Electrónica y desbloquea SIIF cuando tiene éxito', async () => {
+    const onRefrescar = vi.fn();
+    (viaticosService.subirDocumento as any)
+      .mockRejectedValueOnce(new Error('No tiene permisos para acceder a este recurso.'))
+      .mockResolvedValueOnce({
+        id: 'doc-fac-1',
+        tipoDocumento: 'FACTURA',
+        nombreArchivoOriginal: 'factura_electronica_prueba.pdf',
+        urlRepositorio: '/uploads/sol-001/factura.pdf',
+        tipoMime: 'application/pdf',
+      });
+
+    renderModal({
+      abierta: true,
+      onRefrescar,
+      solicitud: solicitudMock({
+        comisionado: {
+          id: 'com-001',
+          numeroDocumento: '1004734004',
+          primerNombre: 'Juan',
+          primerApellido: 'Suárez',
+          tipoComisionado: 'CONTRATISTA',
+          esFacturadorElectronico: true,
+        },
+        documentosSoporte: [],
+      }),
+    });
+
+    // El botón de devolver para solicitar factura debe tener clase visible bg-amber-600
+    const btnDevolverFactura = screen.getByRole('button', {
+      name: /Devolver a Enlace para solicitar factura/i,
+    });
+    expect(btnDevolverFactura.className).toContain('bg-amber-600');
+
+    const fileInput = document.querySelector('input[type="file"][accept=".pdf"]') as HTMLInputElement;
+    const pdfFile = new File(['%PDF-1.4'], 'factura_electronica_prueba.pdf', { type: 'application/pdf' });
+
+    // 1. Intento fallido -> muestra error en role="alert"
+    fireEvent.change(fileInput, { target: { files: [pdfFile] } });
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain(
+        'No tiene permisos para acceder a este recurso.',
+      );
+    });
+
+    // 2. Intento exitoso -> agrega el documento y desbloquea Exportación SIIF
+    fireEvent.change(fileInput, { target: { files: [pdfFile] } });
+    await waitFor(() => {
+      expect(screen.queryByText(/Exportación SIIF Bloqueada: Falta Factura Electrónica/i)).toBeNull();
+      expect(screen.getByText('factura_electronica_prueba.pdf')).toBeDefined();
+      expect(onRefrescar).toHaveBeenCalled();
+    });
+  });
+
+  it('muestra tipo y responsable de Subdirección en el banner de devolución', async () => {
+    renderModal({
+      abierta: true,
+      solicitud: solicitudMock({
+        estadoSolicitud: 'EN_VERIFICACION',
+        revisorControlNombre: 'control.qa.viaticos@esap.edu.co',
+        observacionesSegundaRevision: 'Observación previa de control',
+        motivoDevolucion: 'Prueba QA Subdirección: corregir soporte.',
+        origenDevolucion: 'SUBDIRECCION',
+        tipoDevolucion: 'Devuelta por Subdirección de Gestión Corporativa',
+        responsableDevolucionNombre: 'subdireccion.qa@esap.edu.co',
+      }),
+    });
+
+    expect(screen.getByText(/Devuelta por Subdirección de Gestión Corporativa/i)).toBeDefined();
+    expect(screen.getByText(/Responsable: subdireccion\.qa@esap\.edu\.co/i)).toBeDefined();
+    expect(screen.getByText(/Prueba QA Subdirección: corregir soporte\./i)).toBeDefined();
   });
 });

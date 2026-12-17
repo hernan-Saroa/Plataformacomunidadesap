@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { PanelAdendas } from './PanelAdendas';
+import { PanelAdendas, motivoParaNoProrrogar } from './PanelAdendas';
 import { contratacionService } from '../../services/contratacionService';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -134,5 +134,27 @@ describe('PanelAdendas · fechas del cronograma', () => {
 
     expect(await screen.findByText('Movió en el cronograma:')).toBeInTheDocument();
     expect(screen.getByText(/6\.6 · Subsanaciones/)).toBeInTheDocument();
+  });
+});
+
+/** BUG-014 de QA (03/12): el nuevo cierre se compara con fecha y hora. */
+describe('motivoParaNoProrrogar', () => {
+  it('el mismo día a una hora posterior prorroga', () => {
+    expect(motivoParaNoProrrogar('2026-12-03', '18:00', '2026-12-03', '10:00:00')).toBeNull();
+  });
+
+  it('el mismo día a una hora anterior o igual no prorroga, y lo dice', () => {
+    expect(motivoParaNoProrrogar('2026-12-03', '09:00', '2026-12-03', '10:00:00')).toMatch(/El mismo día sirve, a una hora posterior/);
+    expect(motivoParaNoProrrogar('2026-12-03', '10:00', '2026-12-03', '10:00:00')).not.toBeNull();
+  });
+
+  it('sin hora nueva cuenta la del cierre vigente, como en el servidor', () => {
+    expect(motivoParaNoProrrogar('2026-12-03', '', '2026-12-03', '23:59:00')).not.toBeNull();
+    expect(motivoParaNoProrrogar('2026-12-04', '', '2026-12-03', '23:59:00')).toBeNull();
+  });
+
+  it('sin fecha elegida o sin cierre vigente no hay nada que comparar', () => {
+    expect(motivoParaNoProrrogar('', '18:00', '2026-12-03', '10:00:00')).toBeNull();
+    expect(motivoParaNoProrrogar('2026-12-03', '18:00', null, null)).toBeNull();
   });
 });

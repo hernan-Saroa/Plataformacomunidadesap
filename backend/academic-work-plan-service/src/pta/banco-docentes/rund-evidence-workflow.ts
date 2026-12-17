@@ -4,6 +4,7 @@ import { DataSource, QueryRunner } from 'typeorm';
 import { hasRundData, IDENTITY_TYPES, STANDALONE_SUPPORT_TYPES, isStandaloneSupport } from './rund-evidence-data';
 export { IDENTITY_TYPES, STANDALONE_SUPPORT_TYPES, isStandaloneSupport };
 import { dataApprovalProblem, dataReviewContext, loadDataReviewProfile, loadDataReviews, RUND_DATA_FIELDS } from './rund-data-review';
+import { hasHistoricalEnrollment } from './rund-convocatorias';
 
 export const EVIDENCE_TYPES: Record<string, string[]> = {
   IDENTIDAD: [...IDENTITY_TYPES, ...STANDALONE_SUPPORT_TYPES.IDENTIDAD],
@@ -250,7 +251,10 @@ export class RundEvidenceWorkflow {
     if (!['Aprobado', 'Rechazado'].includes(data.estado)) throw new BadRequestException('Decisión documental inválida.');
     if (data.alcance && data.alcance !== 'documento') throw new BadRequestException('Alcance de revisión inválido.');
     if (data.estado === 'Rechazado' && (typeof data.observacion !== 'string' || !data.observacion.trim())) throw new BadRequestException('Indique el motivo de devolución y la corrección requerida.');
-    return this.transaction(docenteId, async runner => {
+    return this.transaction(docenteId, async (runner, docente) => {
+      if (await hasHistoricalEnrollment(runner, docenteId, docente.periodoCarga)) {
+        throw new ConflictException('Los soportes del expediente histórico no requieren revisión individual.');
+      }
       const [support] = await runner.query('SELECT * FROM academic_work_plan."RundSoporteCampo" WHERE id = $1 AND docente_id::text = $2 AND bloque = $3 FOR UPDATE', [supportId, docenteId, block]);
       if (!support) throw new NotFoundException('Soporte no encontrado en este bloque.');
       validateEvidenceType(block, support.tipo_soporte);
@@ -302,6 +306,9 @@ export class RundEvidenceWorkflow {
     if (data.estado === 'Rechazado' && (typeof data.observacion !== 'string' || !data.observacion.trim())) throw new BadRequestException('Indique qué dato está incorrecto y la corrección requerida.');
     if (data.observacion && data.observacion.length > 2000) throw new BadRequestException('La observación admite máximo 2000 caracteres.');
     return this.transaction(docenteId, async (runner,docente) => {
+      if (await hasHistoricalEnrollment(runner, docenteId, docente.periodoCarga)) {
+        throw new ConflictException('Los datos del expediente histórico no requieren revisión individual.');
+      }
       const [current] = await runner.query('SELECT * FROM academic_work_plan."RundCampoEstado" WHERE docente_id::text=$1 AND bloque=$2 ORDER BY version DESC, "createdAt" ASC LIMIT 1 FOR UPDATE',[docenteId,block]);
       if (!current || !Number.isInteger(data.blockVersion) || data.blockVersion !== Number(current.version)) throw new ConflictException('La información cambió. Actualice antes de revisar el dato.');
       await runner.query('SELECT id_person FROM auth.personas WHERE id_person::text=$1 FOR SHARE',[docente.personaId]);
@@ -339,7 +346,8 @@ export class RundEvidenceWorkflow {
       if (returning && !canReturnEvidenceBlock(block, block === 'CONTACTO' ? [] : await withCurrentEvidenceDocuments(runner, docenteId, supports))) {
         throw new BadRequestException('Cargue al menos un soporte de este bloque antes de devolverlo.');
       }
-      if (!returning) {
+      const historical = !returning && await hasHistoricalEnrollment(runner, docenteId, docente.periodoCarga);
+      if (!returning && !historical) {
         // Supporting files remain independently reviewable; the final gate is the human data review.
         await runner.query('SELECT id_person FROM auth.personas WHERE id_person::text=$1 FOR SHARE',[docente.personaId]);
         const context = dataReviewContext(block,await loadDataReviewProfile(runner,docenteId),await withCurrentEvidenceDocuments(runner,docenteId,supports),await loadDataReviews(runner,docenteId),current.estado);
@@ -351,7 +359,8 @@ export class RundEvidenceWorkflow {
         fecha_revision = NOW(), observacion = $3, version = version + 1, "updatedAt" = NOW() WHERE docente_id::text = $4 AND bloque = $5`, [estado, actorId, observation?.trim() || null, docenteId, block]);
       // Returning a block requests correction of the data; individual decisions are preserved.
       await evidenceAudit(runner, docenteId, block, returning ? 'DEVOLVER' : 'APROBAR', actorId,
-        { estadoAnterior: current.estado, estadoNuevo: estado, soportes: supports.map((s: any) => ({ id: s.id, documentoVersionId: s.documento_perfil_id || s.documento_carpeta_id, estado: s.estado })) }, observation?.trim(), ip);
+        { estadoAnterior: current.estado, estadoNuevo: estado, ...(historical ? { criterioRevision: 'CONVOCATORIA_HISTORICA' } : {}),
+          soportes: supports.map((s: any) => ({ id: s.id, documentoVersionId: s.documento_perfil_id || s.documento_carpeta_id, estado: s.estado })) }, observation?.trim(), ip);
       await syncEvidenceSummary(runner, docenteId);
       return { success: true, bloque: block, estado };
     });

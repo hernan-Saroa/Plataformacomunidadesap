@@ -47,7 +47,7 @@ export function AsignacionDocente() {
 
   const refrescarAcumulado = async (doc: string) => {
     try {
-      setAcumulado(await getAcumulado(doc));
+      setAcumulado(await getAcumulado(doc, idGrupo.trim() || undefined));
     } catch {
       setAcumulado(null); // el acumulado es informativo; su fallo no rompe el panel
     }

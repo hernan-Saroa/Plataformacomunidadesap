@@ -1,4 +1,5 @@
 import { Column, Entity, PrimaryColumn, PrimaryGeneratedColumn } from 'typeorm';
+import type { TipoRubro } from '../modules/cdp/tipo-rubro';
 
 /**
  * SOLICITADO → VERIFICADO → EXPEDIDO
@@ -59,6 +60,16 @@ export class Cdp {
 
   @Column({ length: 160, nullable: true })
   rubro: string | null;
+
+  /**
+   * Tipo del rubro (160, AJU-004): por el prefijo del código —C inversión, A
+   * funcionamiento— o elegido y justificado cuando el prefijo es otro.
+   */
+  @Column({ name: 'tipo_rubro', type: 'varchar', length: 20, nullable: true })
+  tipoRubro: TipoRubro | null;
+
+  @Column({ name: 'tipo_rubro_justificacion', type: 'text', nullable: true })
+  tipoRubroJustificacion: string | null;
 
   @Column({ name: 'fecha_expedicion', type: 'date', nullable: true })
   fechaExpedicion: string | null;
@@ -147,4 +158,31 @@ export class CdpAntesDeRadicar {
 
   @Column({ name: 'updated_at', type: 'timestamptz', default: () => 'now()' })
   updatedAt: Date;
+}
+
+/**
+ * El respaldo que suman los CDP expedidos del proceso (migración 152).
+ *
+ * Desde la 152 un proceso puede tener más de un CDP —uno por rubro, por
+ * ejemplo—, y lo que respalda el gasto es la suma: la apertura, la
+ * adjudicación y el RP se comparan contra esto y no contra un certificado
+ * suelto. Función pura y exportada para poder fijarla sin base de datos.
+ *
+ * `rubro` solo sale cuando todos comparten uno: es el que se puede dar por
+ * omisión al RP sin adivinar.
+ */
+export function respaldoDeLosCdp(
+  cdps: Pick<Cdp, 'estado' | 'numero' | 'valor' | 'rubro'>[],
+): { numero: string | null; valor: number | null; rubro: string | null; rubros: string[]; cantidad: number } {
+  const expedidos = cdps.filter((c) => c.estado === 'EXPEDIDO');
+  const numeros = expedidos.map((c) => c.numero).filter((n): n is string => !!n);
+  const conValor = expedidos.filter((c) => c.valor !== null && c.valor !== undefined);
+  const rubros = [...new Set(expedidos.map((c) => c.rubro?.trim()).filter((r): r is string => !!r))];
+  return {
+    numero: numeros.length > 0 ? numeros.join(', ') : null,
+    valor: conValor.length > 0 ? conValor.reduce((suma, c) => suma + Number(c.valor), 0) : null,
+    rubro: rubros.length === 1 ? rubros[0] : null,
+    rubros,
+    cantidad: expedidos.length,
+  };
 }

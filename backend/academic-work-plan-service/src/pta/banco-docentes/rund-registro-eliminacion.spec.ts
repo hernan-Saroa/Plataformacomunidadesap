@@ -43,4 +43,23 @@ describe('Eliminación segura del registro RUND', () => {
     expect(service.dataSource.query).toHaveBeenCalledWith(expect.stringContaining('COALESCE(d."eliminadoRund", false) = false'), ['2026-2', '%prueba%']);
     expect(service.dataSource.query.mock.calls[0][0]).not.toContain('OFFSET');
   });
+  it('consulta alertas del período seleccionado sin incluir expedientes eliminados', async () => {
+    const service = Object.create(BancoDocentesService.prototype);
+    service.dataSource = { query: jest.fn().mockResolvedValue([]) };
+    await expect(service.getAlertasPeriodoPrueba('2026-2')).resolves.toEqual({ total: 0, items: [] });
+    const [sql, params] = service.dataSource.query.mock.calls[0];
+    expect(sql).toContain('COALESCE(d."eliminadoRund", false) = false');
+    expect(sql).toContain('periodo_carga = $2');
+    expect(params).toEqual(['PERIODO_DE_PRUEBA', '2026-2']);
+  });
+  it('consultar la tarjeta de una persona retirada no vuelve a aprovisionar el registro', async () => {
+    const service = Object.create(BancoDocentesService.prototype);
+    service.docenteRepo = { findOne: jest.fn().mockResolvedValue(null), existsBy: jest.fn().mockResolvedValue(true) };
+    service.upsertDocente = jest.fn();
+    await expect(service.getTarjetaRUNDByPersona(id, '2026-2')).resolves.toBeNull();
+    expect(service.docenteRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: { personaId: id, periodoCarga: '2026-2', eliminadoRund: false },
+    }));
+    expect(service.upsertDocente).not.toHaveBeenCalled();
+  });
 });

@@ -867,12 +867,38 @@ class ControlInternoService {
     return client.get<any>(`/auditorias/${auditoriaId}/comunicacion/estado`);
   }
 
-  async generarInformeFinal(auditoriaId: string) {
-    return client.post<any>(`/auditorias/${auditoriaId}/informe-final/generar`, {});
+  /**
+   * Recibe el informe final que terminó el auditor (Word o PDF, formato EM-FO-003): se guarda
+   * en los documentos y va adjunto al aviso del área auditada para formular el plan de mejoramiento.
+   */
+  async generarInformeFinal(
+    auditoriaId: string,
+    informe: File,
+    plazoDias?: number,
+  ): Promise<{ generado: boolean; informeAdjunto?: boolean; areaNotificada?: boolean; fechaLimitePlan?: string; mensaje: string }> {
+    const formData = new FormData();
+    formData.append('informe', informe);
+    // Días calendario para presentar el plan de mejoramiento; el servidor usa 30 si no llega
+    if (plazoDias) formData.append('plazoDias', String(plazoDias));
+    return client.upload<any>(`/auditorias/${auditoriaId}/informe-final/generar`, formData);
   }
 
-  async generarInformeEjecutivo(auditoriaId: string) {
-    return client.post<any>(`/auditorias/${auditoriaId}/informe-ejecutivo/generar`, {});
+  /**
+   * Sube el Informe Ejecutivo terminado (Word o PDF, formato EM-FO-003), registra la aprobación
+   * del Jefe OCI y notifica con el archivo adjunto (EFDS-2521). Requiere el permiso de aprobar.
+   */
+  async generarInformeEjecutivo(
+    auditoriaId: string,
+    informe: File,
+  ): Promise<{ generado: boolean; aprobado: boolean; notificados: number; mensaje: string }> {
+    const formData = new FormData();
+    formData.append('informe', informe);
+    return client.upload<any>(`/auditorias/${auditoriaId}/informe-ejecutivo/generar`, formData);
+  }
+
+  /** Deja en el historial que se generó el borrador del Informe Ejecutivo (no aprueba ni notifica). */
+  async registrarBorradorInformeEjecutivo(auditoriaId: string) {
+    return client.post<any>(`/auditorias/${auditoriaId}/informe-ejecutivo/borrador`, {});
   }
   
   // ==========================================================================

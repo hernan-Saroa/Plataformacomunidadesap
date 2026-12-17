@@ -23,6 +23,8 @@ test('detecta nombres obsoletos, rutas eliminadas y cambios de formulario', () =
     app: sources.app.replaceAll('/certificacion-titulos-graduados', '/ruta-nueva') }), /ya no abre/);
   assert.throws(() => verifyPlatformGuidance({ ...sources, pages: { ...sources.pages,
     PublicTitleVerification: sources.pages.PublicTitleVerification.replaceAll('id="graduateEmail"', 'id="nuevo-correo"') } }), /cambió el campo/);
+  assert.throws(() => verifyPlatformGuidance({ ...sources, pages: { ...sources.pages,
+    SolicitarCertificadoLaboral: sources.pages.SolicitarCertificadoLaboral.replace('id="numero-documento"', 'id="numero-documento" type="file"') } }), /admite archivos/);
 });
 
 test('la consulta exacta y los nombres antiguos llevan al servicio actual de verificación', () => {
@@ -39,7 +41,9 @@ test('la consulta exacta y los nombres antiguos llevan al servicio actual de ver
     assert(!answer.includes('Certificados de Graduados') && !answer.includes('[Certificación de títulos]'), question);
     assert(!answer.includes('iniciar sesión') && !answer.includes('instantáneamente'), question);
     assert(answer.includes('validación de los registros'), question);
-    assert.equal(institutionalGuidance(question, 'general'), answer, 'La alternativa sin IA debe dar las mismas instrucciones');
+    const fallback = institutionalGuidance(question, 'general');
+    for (const fact of ['Servicios → Verificación de títulos', '[Verificación de títulos](/certificacion-titulos-graduados)',
+      'datos del graduado', 'correo de recepción', 'validación de los registros']) assert(fallback.includes(fact), question);
   }
 });
 
@@ -51,6 +55,24 @@ test('las instrucciones de navegación no sustituyen contenido documental ni con
     '¿Cómo se aprueba un pago de viáticos?']) {
     assert.equal(platformGuidance(question), undefined);
   }
+});
+
+test('ubica el Manual de Contratación en la publicación oficial sin atribuir requisitos sin evidencia', () => {
+  const official = /https:\/\/www\.esap\.edu\.co\/esap\/organigrama\/direccion-nacional\/oficina-de-planeacion\/manual-de-contratacion-juridica\//;
+  for (const question of ['¿Dónde consulto el Manual de Contratación de la ESAP?', 'Manual de Contratación Jurídica', 'Enlace del Manual de Contratación']) {
+    const response = platformGuidance(question);
+    assert.match(response, official, question);
+    const fallback = institutionalGuidance(question, 'general');
+    assert.match(fallback, official);
+    assert.match(fallback, /resolución publicada/);
+  }
+  for (const question of ['¿Cuáles son los requisitos del Manual de Contratación?', '¿Dónde consulto el Manual de Contratación en Isolución?']) {
+    assert.equal(platformGuidance(question), undefined);
+    const response = institutionalGuidance(question, 'general');
+    assert.match(response, /No tengo un pasaje verificado/);
+    assert.match(response, official);
+  }
+  assert.doesNotMatch(institutionalGuidance('¿Dónde consulto el Manual de Contratación de otra alcaldía?', 'general'), official);
 });
 
 test('la alternativa sin IA aclara certificados ambiguos sin enviarlos al formulario laboral', () => {

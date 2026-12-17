@@ -16,6 +16,7 @@ import { fechaLarga, hoyEnBogota } from '../shared/fechas';
 import { SelectorPersona } from '../estudio-previo/SelectorPersona';
 import { useFirma } from '../shared/useFirma';
 import { useDialogo } from '../shared/useDialogo';
+import { faltantes } from '../shared/InfoAyuda';
 
 interface Props {
   procesoId: string;
@@ -286,6 +287,7 @@ export function PanelComite({ procesoId, onCambio }: Props) {
                   <Boton
                     icono={<FileText className="w-3.5 h-3.5" />}
                     disabled={guardando || !memorandoTardio || !fechaTardia}
+                    falta={faltantes([!!memorandoTardio, 'Adjuntar el memorando de designación'], [!!fechaTardia, 'Indicar la fecha del memorando'])}
                     onClick={cargarMemorando}
                   >
                     Cargar el memorando
@@ -436,6 +438,7 @@ export function PanelComite({ procesoId, onCambio }: Props) {
             <Boton
               icono={<UserPlus className="w-3.5 h-3.5" />}
               disabled={guardando || propuestos.length === 0 || (!!memorando && !fecha)}
+              falta={faltantes([propuestos.length > 0, 'Agregar al menos un integrante del comité'], [!memorando || !!fecha, 'Indicar la fecha del memorando'])}
               onClick={() => firma.conFirma(designar)}
             >
               {guardando ? 'Designando…' : 'Designar comité'}

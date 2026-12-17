@@ -3,6 +3,7 @@ import { FileText, Gavel, Loader2, ShieldCheck, X } from 'lucide-react';
 import { useAuth } from '../../../contexts/AuthContext';
 import { registrarDecisionComiteIncorporacion, vincularRundSoporte } from '../../../services/api/ptaApi';
 import { hoyColombiaISO } from '../../../utils/rundPeriodoPrueba';
+import { RUND_MAX_ARCHIVO_BYTES, RUND_MAX_ARCHIVO_MB } from '../../../utils/rundEvidenceRules';
 import { RESULTADOS_INCORPORACION_OPCIONES, cicloDeDocente, validarDecisionIncorporacionForm } from '../../../utils/rundCicloDocente';
 
 interface Props {
@@ -11,7 +12,6 @@ interface Props {
   onSaved: (resultado: 'FAVORABLE' | 'NO_FAVORABLE') => void;
 }
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ALLOWED_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
 
 /** HU 2349 — Decisión del Comité Docente: Validado – Cumple → Apto para incorporación / Activo (soporte obligatorio). */
@@ -41,9 +41,9 @@ export function BancoDocenteComiteIncorporacionModal({ docente, onClose, onSaved
   const handleFile = (file: File | null) => {
     setError(null);
     if (!file) { setSupportFile(null); return; }
-    if (!ALLOWED_FILE_TYPES.includes(file.type) || file.size > MAX_FILE_SIZE) {
+    if (!ALLOWED_FILE_TYPES.includes(file.type) || file.size > RUND_MAX_ARCHIVO_BYTES) {
       setSupportFile(null);
-      setErrors((current) => ({ ...current, soporte: 'Use un archivo PDF, JPG o PNG de máximo 10 MB.' }));
+      setErrors((current) => ({ ...current, soporte: `Use un archivo PDF, JPG o PNG de máximo ${RUND_MAX_ARCHIVO_MB} MB.` }));
       return;
     }
     setSupportFile(file);
@@ -176,7 +176,7 @@ export function BancoDocenteComiteIncorporacionModal({ docente, onClose, onSaved
             <label htmlFor="comite-soporte" style={{ minHeight: 58, padding: '10px 12px', borderRadius: 9, border: `1px dashed ${errors.soporte ? '#ef4444' : '#94a3b8'}`, background: '#f8fafc', cursor: saving ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: 10 }}>
               <FileText size={20} color={supportFile ? '#059669' : '#64748b'} />
               <span style={{ fontSize: 12, color: supportFile ? '#065f46' : '#475569', wordBreak: 'break-word' }}>
-                {supportFile ? supportFile.name : 'Seleccione un PDF, JPG o PNG de máximo 10 MB'}
+                {supportFile ? supportFile.name : `Seleccione un PDF, JPG o PNG de máximo ${RUND_MAX_ARCHIVO_MB} MB`}
               </span>
             </label>
             <input id="comite-soporte" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" disabled={saving}

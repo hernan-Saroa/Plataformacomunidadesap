@@ -25,7 +25,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { PendientesService } from '../legalizacion/pendientes.service';
 
-export const DIAS_HABILES_MINIMOS_AVANCE_DEFAULT = 5;
+export const DIAS_HABILES_MINIMOS_AVANCE_DEFAULT = 2;
 import { CreateSolicitudDto } from '../../dto/create-solicitud.dto';
 import { UpdateSolicitudDto } from '../../dto/update-solicitud.dto';
 import { UploadDocumentoDto } from '../../dto/upload-documento.dto';
@@ -219,6 +219,52 @@ export class TravelExpensesService implements OnModuleInit {
     await this.asegurarRolYPermisosComisionado().catch((err) =>
       this.logger.warn(`[onModuleInit] No se pudo asegurar rol COMISIONADO: ${err?.message}`),
     );
+    await this.asegurarRestriccionTipoDocumentoSoporte().catch((err) =>
+      this.logger.warn(
+        `[onModuleInit] No se pudo verificar/eliminar CHECK heredado en documentos_soporte.tipo_documento: ${err?.message}`,
+      ),
+    );
+  }
+
+  /**
+   * Elimina de forma idempotente el CHECK constraint heredado de `002_schema.sql`
+   * sobre `travel_expenses.documentos_soporte.tipo_documento`, que restringía
+   * los valores a ('CDP','RUT','CERT_BANCARIA','SEGURIDAD_SOCIAL','CONTRATO_SECOP')
+   * e impedía cargar FACTURA (Factura Electrónica) y demás tipos parametrizados.
+   */
+  private async asegurarRestriccionTipoDocumentoSoporte(): Promise<void> {
+    if (typeof this.dataSource?.query !== 'function') {
+      return;
+    }
+    await this.dataSource.query(`
+      DO $$
+      DECLARE
+        v_constraint_name TEXT;
+      BEGIN
+        IF EXISTS (
+          SELECT 1
+          FROM information_schema.tables
+          WHERE table_schema = 'travel_expenses'
+            AND table_name = 'documentos_soporte'
+        ) THEN
+          FOR v_constraint_name IN
+            SELECT c.conname
+            FROM pg_constraint c
+            JOIN pg_class t ON t.oid = c.conrelid
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            WHERE n.nspname = 'travel_expenses'
+              AND t.relname = 'documentos_soporte'
+              AND c.contype = 'c'
+              AND pg_get_constraintdef(c.oid) ILIKE '%tipo_documento%'
+          LOOP
+            EXECUTE format(
+              'ALTER TABLE travel_expenses.documentos_soporte DROP CONSTRAINT IF EXISTS %I',
+              v_constraint_name
+            );
+          END LOOP;
+        END IF;
+      END $$;
+    `);
   }
 
   private sincronizarItinerario(dto: {
@@ -1644,21 +1690,45 @@ export class TravelExpensesService implements OnModuleInit {
     let alertaDependencia: string | null = null;
     let nombreDepEnlace: string | null = null;
     let codDepEnlace: string | null = null;
-    if (depEsperada != null && !isNaN(depEsperada) && depEsperada > 0) {
+    const cacheDependencias = new Map<
+      number,
+      { nomDependencia: string | null; codDependencia: string | null }
+    >();
+    const obtenerInfoDependencia = async (
+      idDep: number | null | undefined,
+    ): Promise<{ nomDependencia: string | null; codDependencia: string | null }> => {
+      const idNum = idDep != null ? Number(idDep) : NaN;
+      if (isNaN(idNum) || idNum <= 0) {
+        return { nomDependencia: null, codDependencia: null };
+      }
+      if (cacheDependencias.has(idNum)) {
+        return cacheDependencias.get(idNum)!;
+      }
       try {
         const depRow = await this.dataSource.query(
           `SELECT nom_dependencia, cod_dependencia FROM auth.dependencias WHERE id_dependencia = $1 LIMIT 1`,
-          [depEsperada],
+          [idNum],
         );
-        if (depRow?.[0]) {
-          nombreDepEnlace = depRow[0].nom_dependencia || null;
-          codDepEnlace = depRow[0].cod_dependencia || null;
-        }
+        const info = {
+          nomDependencia: depRow?.[0]?.nom_dependencia || null,
+          codDependencia: depRow?.[0]?.cod_dependencia || null,
+        };
+        cacheDependencias.set(idNum, info);
+        return info;
       } catch (err: any) {
         this.logger.debug?.(
-          `[consultarComisionado] Error buscando dependencia ${depEsperada}: ${err?.message}`,
+          `[consultarComisionado] Error buscando dependencia ${idNum}: ${err?.message}`,
         );
+        const empty = { nomDependencia: null, codDependencia: null };
+        cacheDependencias.set(idNum, empty);
+        return empty;
       }
+    };
+
+    if (depEsperada != null && !isNaN(depEsperada) && depEsperada > 0) {
+      const infoDepEnlace = await obtenerInfoDependencia(depEsperada);
+      nombreDepEnlace = infoDepEnlace.nomDependencia;
+      codDepEnlace = infoDepEnlace.codDependencia;
     }
 
     const adjuntarSolicitudesPendientes = async (com: ComisionadoEntity) => {
@@ -1684,6 +1754,15 @@ export class TravelExpensesService implements OnModuleInit {
             esPrincipal: true,
           },
         ];
+      }
+      if (com.idDependencia != null && Number(com.idDependencia) > 0) {
+        const infoDepCom = await obtenerInfoDependencia(com.idDependencia);
+        if (infoDepCom.nomDependencia) {
+          com.nomDependencia = infoDepCom.nomDependencia;
+        }
+        if (infoDepCom.codDependencia) {
+          com.codDependencia = infoDepCom.codDependencia;
+        }
       }
       if (alertaDependencia) {
         (com as any).alertaDependencia = alertaDependencia;
@@ -1734,7 +1813,11 @@ export class TravelExpensesService implements OnModuleInit {
       if (!estaVencido) {
         if (depEsperada != null && !isNaN(depEsperada) && depEsperada > 0) {
           if (comisionadoLocal.idDependencia != null && Number(comisionadoLocal.idDependencia) !== depEsperada) {
-            alertaDependencia = `El comisionado con documento ${doc} está registrado con dependencia ${comisionadoLocal.idDependencia}, la cual difiere de la dependencia del enlace (${nombreDepEnlace || depEsperada}). Los aprobadores y validadores verificarán la pertinencia de la comisión.`;
+            const infoDepCom = await obtenerInfoDependencia(comisionadoLocal.idDependencia);
+            const etiquetaDepCom = infoDepCom.nomDependencia
+              ? `${comisionadoLocal.idDependencia} (${infoDepCom.nomDependencia})`
+              : `${comisionadoLocal.idDependencia}`;
+            alertaDependencia = `El comisionado con documento ${doc} está registrado con dependencia ${etiquetaDepCom}, la cual difiere de la dependencia del enlace (${nombreDepEnlace || depEsperada}). Los aprobadores y validadores verificarán la pertinencia de la comisión.`;
             this.logger.warn(`[consultarComisionado] ${alertaDependencia}`);
           } else if (comisionadoLocal.idDependencia == null) {
             comisionadoLocal.idDependencia = depEsperada;
@@ -1875,7 +1958,11 @@ export class TravelExpensesService implements OnModuleInit {
         idDepPersona != null &&
         Number(idDepPersona) !== depEsperada
       ) {
-        alertaDependencia = `El comisionado con documento ${doc} está asignado en auth.personas a la dependencia ${idDepPersona}, la cual difiere de la del enlace (${nombreDepEnlace || depEsperada}). Los aprobadores y validadores verificarán la pertinencia de la comisión.`;
+        const infoDepPersona = await obtenerInfoDependencia(idDepPersona);
+        const etiquetaDepPersona = infoDepPersona.nomDependencia
+          ? `${idDepPersona} (${infoDepPersona.nomDependencia})`
+          : `${idDepPersona}`;
+        alertaDependencia = `El comisionado con documento ${doc} está asignado en auth.personas a la dependencia ${etiquetaDepPersona}, la cual difiere de la del enlace (${nombreDepEnlace || depEsperada}). Los aprobadores y validadores verificarán la pertinencia de la comisión.`;
         this.logger.warn(`[consultarComisionado] ${alertaDependencia}`);
       }
 
@@ -3078,7 +3165,7 @@ export class TravelExpensesService implements OnModuleInit {
       }
     }
 
-    return {
+    const respuesta = {
       ...solicitud,
       documentosSoporte: documentos,
       resumenPresupuestal,
@@ -3090,6 +3177,8 @@ export class TravelExpensesService implements OnModuleInit {
       validacionTiquete,
       tarifaEstimada,
     };
+    await this.enriquecerTrazabilidadDevolucion([respuesta as any]);
+    return respuesta;
   }
 
   /**
@@ -4784,11 +4873,19 @@ if (dto.costoEstimadoTiquete !== undefined) {
       throw new BadRequestException('Solicitud no encontrada.');
     }
 
-    this.verificarExpedienteModificable(
-      solicitud,
-      'subir documentos de soporte',
-      dto?.isSuperAdmin ?? false,
-    );
+    const tipoDocUpper = String(dto.tipoDocumento || '').trim().toUpperCase();
+    const esFacturaEnVerificacion =
+      (tipoDocUpper === 'FACTURA' || tipoDocUpper === 'FACTURA_ELECTRONICA') &&
+      (solicitud.estadoSolicitud === EstadoSolicitud.SOLICITADO ||
+        solicitud.estadoSolicitud === EstadoSolicitud.EN_VERIFICACION);
+
+    if (!esFacturaEnVerificacion) {
+      this.verificarExpedienteModificable(
+        solicitud,
+        'subir documentos de soporte',
+        dto?.isSuperAdmin ?? false,
+      );
+    }
 
     const file = dto.file;
     const nombreArchivoOriginal =
@@ -4813,14 +4910,32 @@ if (dto.costoEstimadoTiquete !== undefined) {
 
     const entity = this.documentoRepo.create({
       solicitudId,
-      tipoDocumento: dto.tipoDocumento,
+      tipoDocumento: String(dto.tipoDocumento || '').trim(),
       nombreArchivoOriginal,
       nombreArchivoSeguro: nombreArchivoSeguro,
       urlRepositorio,
       tipoMime,
     });
 
-    const guardado = await this.documentoRepo.save(entity);
+    let guardado: DocumentoSoporteEntity;
+    try {
+      guardado = await this.documentoRepo.save(entity);
+    } catch (errSave: any) {
+      const pgCode = errSave?.driverError?.code || errSave?.code;
+      const errMsg = String(errSave?.message || '');
+      const esCheckTipoDocumento =
+        pgCode === '23514' ||
+        /documentos_soporte.*tipo_documento|tipo_documento.*check/i.test(errMsg);
+      if (esCheckTipoDocumento && typeof this.dataSource?.query === 'function') {
+        this.logger.warn(
+          `[subirDocumento] Detectado CHECK heredado en documentos_soporte.tipo_documento al guardar "${entity.tipoDocumento}". Eliminando restricción y reintentando.`,
+        );
+        await this.asegurarRestriccionTipoDocumentoSoporte();
+        guardado = await this.documentoRepo.save(entity);
+      } else {
+        throw errSave;
+      }
+    }
 
     // Si el documento cargado es certificación bancaria, asociar de inmediato
     // el soporte a la cuenta bancaria del comisionado (por número de cuenta)
@@ -9799,11 +9914,157 @@ if (itinerarioGeneral) {
       estadoSolicitud: In(estadosActivosAnalista),
     };
 
-    return this.solicitudRepo.find({
+    const solicitudes = await this.solicitudRepo.find({
       where: whereCondition,
       order: { creadoEn: 'DESC' },
       relations: ['comisionado', 'revisorControl', 'documentosSoporte'],
     });
+    await this.enriquecerTrazabilidadDevolucion(solicitudes);
+    return solicitudes;
+  }
+
+  /**
+   * Resuelve con trazabilidad exacta el origen, tipo, responsable y fecha de la
+   * última devolución registrada en `solicitudes_historial_estados` (Subdirección
+   * de Gestión Corporativa, Control Viáticos, Dirección Nacional o Analista -> Enlace),
+   * evitando atribuir erróneamente devoluciones de Subdirección al revisor previo de Control Viáticos.
+   */
+  private async enriquecerTrazabilidadDevolucion(
+    solicitudes: Array<SolicitudComisionEntity & Record<string, any>>,
+  ): Promise<void> {
+    if (!Array.isArray(solicitudes) || solicitudes.length === 0) return;
+
+    const devueltas = solicitudes.filter(
+      (s) =>
+        s &&
+        (s.estadoSolicitud === EstadoSolicitud.DEVUELTA ||
+          (s.estadoSolicitud === EstadoSolicitud.EN_VERIFICACION &&
+            Boolean(
+              s.motivoDevolucion ||
+                s.observacionesAutorizacion ||
+                s.observacionesSegundaRevision,
+            ))),
+    );
+    if (devueltas.length === 0) return;
+
+    const historialPorSolicitud = new Map<string, any>();
+    const ids = devueltas.map((s) => s.id).filter(Boolean);
+
+    if (ids.length > 0 && typeof this.dataSource?.query === 'function') {
+      try {
+        const rows: any[] = await this.dataSource.query(
+          `SELECT DISTINCT ON (h.solicitud_id)
+                  h.solicitud_id,
+                  h.estado_anterior,
+                  h.estado_nuevo,
+                  h.comentarios,
+                  h.creado_en,
+                  h.usuario_id::text AS usuario_id,
+                  COALESCE(
+                    NULLIF(p.nom_largo, ''),
+                    NULLIF(TRIM(CONCAT_WS(' ', p.nom_tercero, p.pri_apellido)), ''),
+                    NULLIF(u.email, ''),
+                    u.username
+                  ) AS usuario_nombre,
+                  u.email AS usuario_email,
+                  u.username AS usuario_username
+             FROM travel_expenses.solicitudes_historial_estados h
+             LEFT JOIN auth."user" u ON u.id_user = h.usuario_id
+             LEFT JOIN auth.personas p ON p.id_person = u.id_person
+            WHERE h.solicitud_id = ANY($1::uuid[])
+              AND h.estado_nuevo IN ('DEVUELTA', 'EN_VERIFICACION')
+            ORDER BY h.solicitud_id, h.creado_en DESC`,
+          [ids],
+        );
+        for (const r of rows || []) {
+          if (r?.solicitud_id) {
+            historialPorSolicitud.set(String(r.solicitud_id), r);
+          }
+        }
+      } catch (err: any) {
+        this.logger.debug?.(
+          `[enriquecerTrazabilidadDevolucion] No se pudo consultar historial de devoluciones: ${err?.message}`,
+        );
+      }
+    }
+
+    for (const s of devueltas) {
+      const hist = historialPorSolicitud.get(String(s.id));
+      const estadoAnt = String(hist?.estado_anterior || '').toUpperCase();
+      const comentariosHist = String(hist?.comentarios || '');
+
+      let origenDevolucion:
+        | 'ANALISTA'
+        | 'CONTROL_VIATICOS'
+        | 'SUBDIRECCION'
+        | 'DIRECCION_NACIONAL';
+      let tipoDevolucion: string;
+
+      if (s.estadoSolicitud === EstadoSolicitud.DEVUELTA) {
+        origenDevolucion = 'ANALISTA';
+        tipoDevolucion = 'Devuelta a Enlace';
+      } else if (
+        estadoAnt === EstadoSolicitud.EN_AUTORIZACION ||
+        estadoAnt === EstadoSolicitud.VERIFICADA ||
+        /subdirecci[oó]n/i.test(comentariosHist)
+      ) {
+        origenDevolucion = 'SUBDIRECCION';
+        tipoDevolucion = 'Devuelta por Subdirección de Gestión Corporativa';
+      } else if (
+        estadoAnt === EstadoSolicitud.AUTORIZACION_DIRECCION ||
+        /direcci[oó]n\s+nacional/i.test(comentariosHist)
+      ) {
+        origenDevolucion = 'DIRECCION_NACIONAL';
+        tipoDevolucion = 'Devuelta por Dirección Nacional';
+      } else if (hist) {
+        origenDevolucion = 'CONTROL_VIATICOS';
+        tipoDevolucion = 'Devuelta por Control Viáticos';
+      } else {
+        const tsAut = s.fechaAutorizacion ? new Date(s.fechaAutorizacion).getTime() : 0;
+        const tsRev = s.fechaSegundaRevision ? new Date(s.fechaSegundaRevision).getTime() : 0;
+        if (s.observacionesAutorizacion && (!tsRev || tsAut >= tsRev)) {
+          origenDevolucion = 'SUBDIRECCION';
+          tipoDevolucion = 'Devuelta por Subdirección de Gestión Corporativa';
+        } else {
+          origenDevolucion = 'CONTROL_VIATICOS';
+          tipoDevolucion = 'Devuelta por Control Viáticos';
+        }
+      }
+
+      const responsableHist =
+        (hist?.usuario_nombre && String(hist.usuario_nombre).trim()) ||
+        (hist?.usuario_email && String(hist.usuario_email).trim()) ||
+        (hist?.usuario_username && String(hist.usuario_username).trim()) ||
+        null;
+
+      let responsableDevolucionNombre = responsableHist;
+      if (!responsableDevolucionNombre) {
+        if (origenDevolucion === 'SUBDIRECCION') {
+          responsableDevolucionNombre = 'Subdirección de Gestión Corporativa';
+        } else if (origenDevolucion === 'DIRECCION_NACIONAL') {
+          responsableDevolucionNombre = 'Dirección Nacional';
+        } else if (origenDevolucion === 'ANALISTA') {
+          responsableDevolucionNombre = 'Analista de Viáticos';
+        } else {
+          responsableDevolucionNombre =
+            s.revisorControlNombre ||
+            s.revisorControl?.username ||
+            'Revisor de Control Viáticos';
+        }
+      }
+
+      const fechaDevolucion =
+        hist?.creado_en ||
+        (origenDevolucion === 'SUBDIRECCION' ? s.fechaAutorizacion : null) ||
+        s.fechaSegundaRevision ||
+        s.actualizadoEn ||
+        null;
+
+      s.origenDevolucion = origenDevolucion;
+      s.tipoDevolucion = tipoDevolucion;
+      s.responsableDevolucionNombre = responsableDevolucionNombre;
+      s.fechaDevolucion = fechaDevolucion;
+    }
   }
 
   /**
@@ -13962,8 +14223,8 @@ if (itinerarioGeneral) {
 
   /**
    * RF-PRE-003: Determinar modalidad de pago según los días hábiles previos disponibles.
-   * Regla de negocio institucional ESAP:
-   *   - Si diasHabiles >= umbral (por defecto 5 días hábiles): AVANCE (pago anticipado).
+   * Regla de negocio institucional ESAP (EFDS-1304):
+   *   - Si diasHabiles >= umbral (por defecto 2 días hábiles): AVANCE (pago anticipado).
    *   - Si diasHabiles < umbral: RECONOCIMIENTO_POSTERIOR (reembolso posterior a la comisión).
    */
   determinarModalidadPago(

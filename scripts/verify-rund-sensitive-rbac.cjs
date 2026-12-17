@@ -70,19 +70,35 @@ async function test(name, run) { await run(); results.push({ name, passed: true 
       const request = require(path.join(serviceRoot, 'node_modules/supertest'));
       const { JwtService } = require(path.join(serviceRoot, 'node_modules/@nestjs/jwt'));
       const { rundStaticAccess } = require(path.join(serviceRoot, 'dist/pta/banco-docentes/rund-static-access'));
+      await db.query(`CREATE SCHEMA auth;
+        CREATE TABLE auth."user" (id_user UUID PRIMARY KEY, is_active BOOLEAN);
+        CREATE TABLE auth.role (id UUID PRIMARY KEY, code TEXT, is_active BOOLEAN);
+        CREATE TABLE auth.user_roles (id_user UUID, id_rol UUID, is_active BOOLEAN);
+        CREATE TABLE auth.permission (id_permission UUID PRIMARY KEY, code TEXT, is_active BOOLEAN);
+        CREATE TABLE auth.role_permissions (id_rol UUID, id_permission UUID, is_active BOOLEAN);
+        INSERT INTO auth.role VALUES (gen_random_uuid(), 'DOCENTE', true), (gen_random_uuid(), 'GESTION_PROFESORAL', true);
+        INSERT INTO auth.permission VALUES (gen_random_uuid(), 'banco-docentes.rund.view', true);
+        INSERT INTO auth.role_permissions SELECT r.id, p.id_permission, true FROM auth.role r CROSS JOIN auth.permission p
+          WHERE r.code = 'GESTION_PROFESORAL'`);
+      const actor = '10000000-0000-4000-8000-000000000001';
+      await db.query('INSERT INTO auth."user" VALUES ($1, true)', [actor]);
+      await db.query("INSERT INTO auth.user_roles SELECT $1, id, true FROM auth.role WHERE code = 'DOCENTE'", [actor]);
       const jwt = new JwtService({ secret: 'isolated-integration-test-secret' });
       const app = express();
-      app.use(rundStaticAccess(adapter, jwt));
+      app.use(rundStaticAccess({ query: async (sql, params) => (await db.query(sql, params)).rows }, jwt));
       app.get('/uploads/{*file}', (_req, res) => res.type('text').send('contenido-original-ficticio'));
-      for (const [role, status] of [['DOCENTE', 403], ['GESTION_PROFESORAL', 200]]) {
-        await request(app).get('/uploads/rund-documentos/test.pdf')
-          .set('Cookie', `esap_access_token=${jwt.sign({ sub: 'http-test-actor', roles: [role] })}`).expect(status);
-      }
-      const { rows } = await db.query('SELECT resultado FROM academic_work_plan."RundAccesoDatosLog" WHERE actor_id=$1 ORDER BY "createdAt"', ['http-test-actor']);
-      assert.deepEqual(rows.map((r) => r.resultado), ['DENEGADO', 'COMPLETO']);
+      const cookie = `esap_access_token=${jwt.sign({ sub: actor, roles: ['DOCENTE'] })}`;
+      const download = () => request(app).get('/uploads/rund-documentos/test.pdf').set('Cookie', cookie);
+      await download().expect(403);
+      await db.query("INSERT INTO auth.user_roles SELECT $1, id, true FROM auth.role WHERE code = 'GESTION_PROFESORAL'", [actor]);
+      await download().expect(200, 'contenido-original-ficticio');
+      await db.query('UPDATE auth.user_roles SET is_active = false WHERE id_user = $1', [actor]);
+      await download().expect(403);
+      const { rows } = await db.query('SELECT resultado FROM academic_work_plan."RundAccesoDatosLog" WHERE actor_id=$1 ORDER BY "createdAt"', [actor]);
+      assert.deepEqual(rows.map((r) => r.resultado), ['DENEGADO', 'COMPLETO', 'DENEGADO']);
     });
     await test('URL histórica de Carpeta Digital sigue protegida después de retirar el registro documental', async () => {
-      await db.query(`CREATE SCHEMA auth; CREATE TABLE auth.documento_carpeta_digital
+      await db.query(`CREATE TABLE auth.documento_carpeta_digital
         (id_documento UUID, url_archivo TEXT, rund_soporte_id UUID, categoria TEXT);
         CREATE TABLE academic_work_plan."RundSoporteCampo" (id UUID, documento_carpeta_id TEXT);
         INSERT INTO auth.documento_carpeta_digital VALUES
@@ -92,16 +108,25 @@ async function test(name, run) { await run(); results.push({ name, passed: true 
       const { JwtService } = require(path.join(serviceRoot, 'node_modules/@nestjs/jwt'));
       const { rundFolderStaticAccess } = require(path.resolve(__dirname, '../backend/auth-service/dist/carpeta-digital/rund-document-access'));
       const app = express();
-      app.use(rundFolderStaticAccess({ query: async (sql, params) => (await db.query(sql, params)).rows }, new JwtService({ secret: 'isolated-test-secret' })));
+      const jwt = new JwtService({ secret: 'isolated-test-secret' });
+      app.use(rundFolderStaticAccess({ query: async (sql, params) => (await db.query(sql, params)).rows }, jwt));
       app.get('/uploads/{*path}', (_req, res) => res.send('original sensible ficticio'));
-      await request(app).get('/uploads/carpeta-digital/test/original.pdf').expect(401);
+      const url = '/uploads/carpeta-digital/test/original.pdf';
+      await request(app).get(url).expect(401);
       await db.query('DELETE FROM auth.documento_carpeta_digital');
-      await request(app).get('/uploads/carpeta-digital/test/original.pdf').expect(401);
+      await request(app).get(url).expect(401);
+      const actor = '10000000-0000-4000-8000-000000000001';
+      const token = jwt.sign({ sub: actor, roles: ['GESTION_PROFESORAL'] });
+      await request(app).get(url).auth(token, { type: 'bearer' }).expect(403);
+      await db.query(`UPDATE auth.user_roles ur SET is_active = true FROM auth.role r
+        WHERE r.id = ur.id_rol AND r.code = 'GESTION_PROFESORAL' AND ur.id_user = $1`, [actor]);
+      await request(app).get(url).auth(token, { type: 'bearer' }).expect(200, 'original sensible ficticio');
       await request(app).get('/uploads/carpeta-digital/test/general.pdf').expect(200, 'original sensible ficticio');
     });
     const report = { executedAt: new Date().toISOString(), database: 'PostgreSQL local, base temporal vacía',
       businessDataModified: false, results };
-    fs.writeFileSync(path.resolve(__dirname, '../docs/rund/validacion-rbac-integracion.json'), JSON.stringify(report, null, 2) + '\n');
+    const reportPath = process.argv[2] || path.resolve(__dirname, '../docs/rund/validacion-rbac-integracion.json');
+    fs.writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n');
   } finally {
     if (db) await db.end();
     if (created) {

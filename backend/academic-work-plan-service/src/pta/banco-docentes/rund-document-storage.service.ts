@@ -9,7 +9,18 @@ export type StoredRundDocument = {
   provider: 'OPENKM' | 'LOCAL';
   storageId: string | null;
   storagePath: string;
+  reused?: true;
 };
+
+class OpenKmRequestError extends ServiceUnavailableException {
+  constructor(readonly remoteStatus?: number, message = 'No fue posible completar la operación en OpenKM.') {
+    super(message);
+  }
+
+  get mayHaveStoredDocument(): boolean {
+    return this.remoteStatus === undefined || this.remoteStatus === 408 || this.remoteStatus === 409 || this.remoteStatus >= 500;
+  }
+}
 
 @Injectable()
 export class RundDocumentStorageService {
@@ -32,7 +43,7 @@ export class RundDocumentStorageService {
   configurationStatus() {
     const provider = this.provider;
     const pending = provider === 'OPENKM'
-      ? ['OPENKM_BASE_URL', 'OPENKM_USERNAME', 'OPENKM_PASSWORD'].filter(key => !process.env[key]?.trim())
+      ? this.openKmConfigurationIssues()
       : this.localStorageAllowed ? [] : ['RUND_DOCUMENT_ALLOW_LOCAL'];
     return { proveedor: provider, escrituraConfigurada: pending.length === 0, conexionVerificada: false,
       almacenamientoProvisional: provider === 'LOCAL', pendientes: pending };
@@ -99,13 +110,17 @@ export class RundDocumentStorageService {
     const form = new FormData();
     form.append('docPath', openKmPath);
     form.append('content', new Blob([new Uint8Array(input.content)], { type: mimeType }), fileName);
-    const response = await this.openKmRequest(
-      'POST',
-      '/services/rest/document/createSimple',
-      form,
-    );
-    await this.verifyReturnedPath(response, openKmPath);
-    return { provider: 'OPENKM', storageId: openKmPath, storagePath: openKmPath };
+    const stored: StoredRundDocument = { provider: 'OPENKM', storageId: openKmPath, storagePath: openKmPath };
+    try {
+      const response = await this.openKmRequest('POST', '/services/rest/document/createSimple', form);
+      await this.verifyReturnedPath(response, openKmPath);
+      return stored;
+    } catch (error) {
+      // La respuesta puede perderse después de que OpenKM haya escrito la versión.
+      if (!(error instanceof OpenKmRequestError) || !error.mayHaveStoredDocument) throw error;
+      if (!await this.verifyOpenKmContent(openKmPath, input.content)) throw error;
+      return { ...stored, reused: true };
+    }
   }
 
   /** Copia recuperable: nunca sobrescribe ni borra una fuente o un destino. */
@@ -116,25 +131,48 @@ export class RundDocumentStorageService {
     const extension = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' }[input.mimeType || 'application/pdf'];
     if (!extension || !Number.isSafeInteger(input.version) || input.version < 1) throw new BadRequestException('Documento no migrable.');
     const path = `/okm:root/RUND/expedientes/${this.requireSegment(input.expedienteId)}/${folder}/${this.requireSegment(input.logicalId)}/v${input.version}.${extension}`;
-    const digest = (buffer: Buffer) => createHash('sha256').update(buffer).digest('hex');
-    const verify = async (): Promise<boolean> => {
-      const response = await this.openKmRequest('GET', `/services/rest/document/getContent?docId=${encodeURIComponent(path)}`, undefined, undefined, false, true);
-      if (response.status === 404) return false;
-      const remote = Buffer.from(await response.arrayBuffer());
-      if (remote.length !== input.content.length || digest(remote) !== digest(input.content)) {
-        throw new ServiceUnavailableException('El destino existe con contenido diferente. Se conserva sin cambios.');
-      }
-      return true;
-    };
+    const verify = () => this.verifyOpenKmContent(path, input.content);
     if (!await verify()) {
-      try { await this.store(input); }
+      let verified: boolean;
+      try { verified = (await this.store(input)).reused === true; }
       catch (error) {
-        // Un timeout puede ocurrir después de que OpenKM persista el archivo.
-        if (!await verify()) throw error;
+        // La migración conserva la posibilidad de verificar una copia pese a una respuesta inválida.
+        verified = await verify();
+        if (!verified) throw error;
       }
-      if (!await verify()) throw new ServiceUnavailableException('No fue posible verificar la copia documental.');
+      if (!verified && !await verify()) throw new ServiceUnavailableException('No fue posible verificar la copia documental.');
     }
     return { provider: 'OPENKM', storageId: path, storagePath: path };
+  }
+
+  /** Contrasta el destino por bytes sin cargar una segunda copia del archivo en memoria. */
+  private async verifyOpenKmContent(path: string, expected: Buffer): Promise<boolean> {
+    const response = await this.openKmRequest('GET', `/services/rest/document/getContent?docId=${encodeURIComponent(path)}`, undefined, undefined, false, true);
+    if (response.status === 404) return false;
+    const reader = response.body?.getReader();
+    let offset = 0;
+    let matches = true;
+    if (reader) {
+      try {
+        for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+          const end = offset + chunk.value.byteLength;
+          if (!expected.subarray(offset, end).equals(chunk.value)) {
+            matches = false;
+            await reader.cancel().catch(() => undefined);
+            break;
+          }
+          offset = end;
+        }
+      } catch {
+        throw new ServiceUnavailableException('No fue posible verificar la copia documental en OpenKM.');
+      } finally {
+        reader.releaseLock();
+      }
+    }
+    if (!matches || offset !== expected.length) {
+      throw new ServiceUnavailableException('El destino existe con contenido diferente. Se conserva sin cambios.');
+    }
+    return true;
   }
 
   async read(provider: string, storagePath: string): Promise<Buffer> {
@@ -258,10 +296,33 @@ export class RundDocumentStorageService {
   }
 
   private async verifyReturnedPath(response: Response, path: string): Promise<void> {
+    const failure = 'OpenKM no confirmó la ubicación solicitada.';
+    const body = await response.text().catch(() => { throw new OpenKmRequestError(undefined, failure); });
     try {
-      const metadata = await response.json();
-      if (metadata?.path !== path) throw new Error();
-    } catch { throw new ServiceUnavailableException('OpenKM no confirmó la ubicación solicitada.'); }
+      if (JSON.parse(body)?.path !== path) throw new Error();
+    } catch { throw new ServiceUnavailableException(failure); }
+  }
+
+  private openKmConfigurationIssues(): string[] {
+    const issues: string[] = [];
+    const baseUrl = this.openKmBaseUrl;
+    if (!baseUrl) {
+      issues.push('OPENKM_BASE_URL');
+    } else {
+      try {
+        const url = new URL(baseUrl);
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+          issues.push('OPENKM_BASE_URL');
+        }
+      } catch {
+        issues.push('OPENKM_BASE_URL');
+      }
+    }
+    if (!process.env.OPENKM_USERNAME?.trim()) issues.push('OPENKM_USERNAME');
+    if (!process.env.OPENKM_PASSWORD) issues.push('OPENKM_PASSWORD');
+    const timeout = Number(process.env.OPENKM_TIMEOUT_MS || 15000);
+    if (!Number.isInteger(timeout) || timeout < 1 || timeout > 60000) issues.push('OPENKM_TIMEOUT_MS');
+    return issues;
   }
 
   private async openKmRequest(
@@ -281,11 +342,7 @@ export class RundDocumentStorageService {
     }
 
     const timeout = Number(process.env.OPENKM_TIMEOUT_MS || 15000);
-    try {
-      const url = new URL(baseUrl);
-      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash
-        || !Number.isInteger(timeout) || timeout < 1 || timeout > 60000) throw new Error();
-    } catch { throw new ServiceUnavailableException('URL o tiempo de espera de OpenKM inválidos.'); }
+    if (this.openKmConfigurationIssues().length) throw new ServiceUnavailableException('URL o tiempo de espera de OpenKM inválidos.');
 
     try {
       const response = await fetch(`${baseUrl}${endpoint}`, {
@@ -305,13 +362,14 @@ export class RundDocumentStorageService {
       }
       if (!response.ok && !(allowAlreadyExists && response.status === 409) && !(allowMissing && response.status === 404)) {
         if (allowAlreadyExists) return response;
-        throw new Error(`HTTP ${response.status}`);
+        await response.body?.cancel().catch(() => undefined);
+        throw new OpenKmRequestError(response.status);
       }
       return response;
     } catch (error: any) {
       this.logger.error(`Fallo de integración OpenKM ${method} ${endpoint.split('?')[0]}`);
       if (error instanceof ServiceUnavailableException) throw error;
-      throw new ServiceUnavailableException('No fue posible completar la operación en OpenKM.');
+      throw new OpenKmRequestError();
     }
   }
 }

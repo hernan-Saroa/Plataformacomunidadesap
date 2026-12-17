@@ -267,6 +267,36 @@ export interface AmbitoTerritorialUsuario {
   puedeAsignarEnTerritorial: boolean;
 }
 
+export type PeriodicidadPreventivo =
+  | 'SEMANAL'
+  | 'QUINCENAL'
+  | 'MENSUAL'
+  | 'TRIMESTRAL'
+  | 'SEMESTRAL'
+  | 'ANUAL';
+
+export interface PlanMantenimientoPreventivo {
+  idPlan: string;
+  codigo: string;
+  nombre: string;
+  idSede: string | null;
+  sede?: { idSede: string; codigo: string; nombre: string } | null;
+  sedeNombreReferencia?: string | null;
+  ubicacionEquipo: string;
+  codigoCategoria: string;
+  actividad: string;
+  periodicidad: PeriodicidadPreventivo;
+  responsablePerfil?: string | null;
+  responsableNombre?: string | null;
+  fechaInicio?: string | null;
+  proximaEjecucion?: string | null;
+  ultimaEjecucion?: string | null;
+  ultimaSolicitudId?: string | null;
+  requiereConfirmacionUmi: boolean;
+  observaciones?: string | null;
+  isActivo: boolean;
+}
+
 export interface ConformidadConfig {
   plazoValor: number;
   plazoUnidad: 'DIAS_HABILES' | 'DIAS_CALENDARIO' | 'HORAS' | 'MINUTOS';
@@ -1755,9 +1785,9 @@ export const infraestructuraService = {
       console.warn('[infra] getVoBoConfig fail, fallback defaults:', err);
       return {
         requiereVoBoGlobal: false,
-        requiereVoBoMantenimientoMayor: true,
+        requiereVoBoMantenimientoMayor: false,
         requiereVoBoInsumos: true,
-        montoMinimoInsumosVoBoCop: 500000,
+        montoMinimoInsumosVoBoCop: 0,
         categoriasVoBoObligatorio: [25, 31, 48, 54],
         categoriasCodigosVoBoObligatorio: ['CS_002', 'CS_008'],
         requiereVoBoContratacion: true,
@@ -2334,6 +2364,70 @@ export const infraestructuraService = {
     );
     if (!res.ok) {
       let m = 'Error ejecutando cierres automáticos sin respuesta';
+      try { const b = await res.json(); if (b?.message) m = Array.isArray(b.message) ? b.message.join(', ') : String(b.message); } catch {}
+      throw new Error(m);
+    }
+    return await res.json();
+  },
+
+  async listarPlanesPreventivos(incluirInactivos = true): Promise<PlanMantenimientoPreventivo[]> {
+    const res = await fetch(
+      `${API_BASE_URL}/mantenimiento/planes-preventivos?incluirInactivos=${incluirInactivos ? 'true' : 'false'}`,
+      { credentials: 'include' },
+    );
+    if (!res.ok) {
+      let m = 'Error obteniendo planes de mantenimiento preventivo';
+      try { const b = await res.json(); if (b?.message) m = Array.isArray(b.message) ? b.message.join(', ') : String(b.message); } catch {}
+      throw new Error(m);
+    }
+    return await res.json();
+  },
+
+  async crearPlanPreventivo(payload: Partial<PlanMantenimientoPreventivo>): Promise<PlanMantenimientoPreventivo> {
+    const res = await fetch(`${API_BASE_URL}/mantenimiento/planes-preventivos`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let m = 'Error creando rutina preventiva';
+      try { const b = await res.json(); if (b?.message) m = Array.isArray(b.message) ? b.message.join(', ') : String(b.message); } catch {}
+      throw new Error(m);
+    }
+    return await res.json();
+  },
+
+  async actualizarPlanPreventivo(
+    idPlan: string,
+    payload: Partial<PlanMantenimientoPreventivo>,
+  ): Promise<PlanMantenimientoPreventivo> {
+    const res = await fetch(`${API_BASE_URL}/mantenimiento/planes-preventivos/${idPlan}`, {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let m = 'Error actualizando rutina preventiva';
+      try { const b = await res.json(); if (b?.message) m = Array.isArray(b.message) ? b.message.join(', ') : String(b.message); } catch {}
+      throw new Error(m);
+    }
+    return await res.json();
+  },
+
+  async generarSolicitudDesdePlanPreventivo(
+    idPlan: string,
+    payload: { fechaProgramada?: string; observaciones?: string } = {},
+  ): Promise<{ plan: PlanMantenimientoPreventivo; solicitud: any }> {
+    const res = await fetch(`${API_BASE_URL}/mantenimiento/planes-preventivos/${idPlan}/generar-solicitud`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let m = 'Error programando orden preventiva';
       try { const b = await res.json(); if (b?.message) m = Array.isArray(b.message) ? b.message.join(', ') : String(b.message); } catch {}
       throw new Error(m);
     }

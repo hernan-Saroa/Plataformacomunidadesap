@@ -5,7 +5,7 @@ import { getHiringAccess } from '../../auth/hiring-access';
 import { Puede } from '../../auth/puede.guard';
 
 import { AprobacionService } from './aprobacion.service';
-import { DecidirAprobacionDto } from './dto/aprobacion.dto';
+import { AbrirCorreccionDto, DecidirAprobacionDto } from './dto/aprobacion.dto';
 
 /**
  * El trámite de aprobación de una actividad (EFDS-1183).
@@ -85,6 +85,21 @@ export class AprobacionController {
     );
   }
 
+  @Post('correccion')
+  @ApiOperation({
+    summary: 'Empezar a corregir lo enviado mientras se revisa',
+    description:
+      'Solo el escalón que está revisando, si su cadena le deja corregir (149). La nota dice qué se va a corregir y le llega a quien envió; los cambios que siguen quedan anotados en ella. Si ya tenía una abierta, se le cambia la nota.',
+  })
+  abrirCorreccion(
+    @Param('id', ParseUUIDPipe) procesoId: string,
+    @Param('numeral') numeral: string,
+    @Body() dto: AbrirCorreccionDto,
+    @Req() req: any,
+  ) {
+    return this.service.abrirCorreccion(procesoId, numeral, dto.nota, getHiringAccess(req));
+  }
+
   @Post('devolver')
   @ApiOperation({
     summary: 'Devolver la actividad con observaciones',
@@ -101,6 +116,7 @@ export class AprobacionController {
       numeral,
       dto.observaciones ?? '',
       getHiringAccess(req),
+      dto.devolverA ?? null,
     );
   }
 

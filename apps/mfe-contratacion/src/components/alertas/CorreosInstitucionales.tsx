@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
 import { CorreoInstitucional } from '../../types';
+import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 const NOMBRE: Record<string, string> = {
   CONTRATACION_GENERAL: 'Correo general de Contratación',
@@ -90,15 +91,17 @@ export function CorreosInstitucionales({ puedeEditar }: Props) {
                   className={`${campo} max-w-sm`}
                 />
                 {puedeEditar ? (
-                  <button
-                    type="button"
-                    disabled={!cambio || !correoValido(valor) || guardando === c.clave}
-                    onClick={() => guardar(c.clave)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11.5px] font-extrabold rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] disabled:opacity-50"
-                  >
-                    <Check className="w-3.5 h-3.5" strokeWidth={3} />
-                    Guardar
-                  </button>
+                  <ConFaltantes falta={faltantes([!cambio || correoValido(valor), 'Escribir un correo válido (nombre@dominio)'])}>
+                    <button
+                      type="button"
+                      disabled={!cambio || !correoValido(valor) || guardando === c.clave}
+                      onClick={() => guardar(c.clave)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11.5px] font-extrabold rounded-md text-white bg-[#003DA5] hover:bg-[#002e7d] disabled:opacity-50"
+                    >
+                      <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                      Guardar
+                    </button>
+                  </ConFaltantes>
                 ) : null}
               </div>
               {!correoValido(valor) ? (

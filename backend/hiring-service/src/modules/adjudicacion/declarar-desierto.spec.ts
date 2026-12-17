@@ -31,6 +31,7 @@ interface Escenario {
   actoVigente?: any;
   declaratoriaVigente?: any;
   resultado?: any;
+  definitivo?: any;
 }
 
 function conEscenario(opciones: Escenario = {}) {
@@ -42,6 +43,7 @@ function conEscenario(opciones: Escenario = {}) {
   s.ofertasDe = async () => opciones.ofertas ?? OFERTAS;
   s.declaratoriaVigente = async () => opciones.declaratoriaVigente ?? null;
   s.actoVigente = async () => opciones.actoVigente ?? null;
+  s.definitivoQueAdjudica = async () => opciones.definitivo ?? null;
   s.resultadoVigente = async () => opciones.resultado ?? null;
   s.ofertaDe = async (_em: any, id: string) => OFERTAS.find((o) => o.id === id) ?? null;
   s.guardarDocumento = async () => ({ id: `doc-${Math.random()}` });
@@ -135,6 +137,19 @@ describe('declarar desierto', () => {
     ).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('en la TVEC, no declara desierto sobre un definitivo publicado con ganadora', async () => {
+    // Sin acto en la modalidad, ese informe es lo que adjudica y lo que la 8.1
+    // toma para el contrato: desierto encima dejaría el contrato posible.
+    const { servicio: s, guardados } = conEscenario({
+      definitivo: { id: 'def-1', resultado: { ganadora: { nombre: 'Completa SAS' } } },
+    });
+
+    await expect(
+      s.declarar('p-1', dto(), acto, 'hash', informe, 'hash-2', acceso),
+    ).rejects.toThrow(/Completa SAS.*anúlalo/);
+    expect(guardados).toHaveLength(0);
+  });
+
   it('no declara dos veces: primero se revoca la declaratoria vigente', async () => {
     const { servicio: s } = conEscenario({ declaratoriaVigente: { id: 'des-1' } });
 
@@ -207,5 +222,33 @@ describe('declarar desierto', () => {
     await s.revocar('p-1', { motivo: 'Se repuso el término por decisión de fondo' }, acceso);
 
     expect(proceso.estado).toBe('EN_CURSO');
+  });
+});
+
+/**
+ * Cuándo el definitivo hace las veces del acto: la misma regla con que la 8.1
+ * decide de dónde sale el contratista.
+ */
+describe('el definitivo que adjudica', () => {
+  const PUBLICADO = { id: 'def-1', estado: 'PUBLICADO', resultado: { ganadora: { nombre: 'Completa SAS' } } };
+
+  function con(excluida: boolean, definitivo: any) {
+    const s = new DeclaratoriaDesiertaService({ manager: {} } as any, {} as any) as any;
+    s.excluida = async () => (excluida ? { numeral: '7.3', motivo: 'TVEC' } : null);
+    const em = { getRepository: () => ({ findOne: async () => definitivo }) };
+    return (proceso = { id: 'p-1', modalidad: 'TVEC' }) => s.definitivoQueAdjudica(em, proceso);
+  }
+
+  it('sin acto en la modalidad, el definitivo publicado con ganadora adjudica', async () => {
+    expect(await con(true, PUBLICADO)()).toBe(PUBLICADO);
+  });
+
+  it('con acto en la modalidad, el definitivo no adjudica: lo hace la 7.3', async () => {
+    expect(await con(false, PUBLICADO)()).toBeNull();
+  });
+
+  it('un definitivo sin ganadora no adjudica a nadie', async () => {
+    expect(await con(true, { ...PUBLICADO, resultado: {} })()).toBeNull();
+    expect(await con(true, null)()).toBeNull();
   });
 });

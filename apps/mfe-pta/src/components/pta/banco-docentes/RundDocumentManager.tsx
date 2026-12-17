@@ -68,6 +68,7 @@ type Props = {
   revision?: number;
   activeBlock?: string;
   activeBlockLabel?: string;
+  historical?: boolean;
   evidenceOptions?: RundEvidenceOption[];
   supportReview?: RundSupportReview;
   /** Si se entrega, la tabla de soportes por codificación reemplaza las tarjetas de soportes dentro de esta sección. */
@@ -102,7 +103,7 @@ const evidenceCategory = (block: string, type: string) => {
   return 'OTROS';
 };
 
-export function RundDocumentManager({ docenteId, canManage, allowedSupportTypes, onView, onChanged, revision = 0, evidenceOptions = [], activeBlock, activeBlockLabel, supportReview, renderSupportTable, onSubirMasivo }: Props) {
+export function RundDocumentManager({ docenteId, canManage, allowedSupportTypes, onView, onChanged, revision = 0, evidenceOptions = [], activeBlock, activeBlockLabel, historical = false, supportReview, renderSupportTable, onSubirMasivo }: Props) {
   const auth = useAuth();
   // «Consulta RUND» visualiza en el visor, pero no descarga ni ve el historial de versiones (el servidor también lo rechaza).
   const readOnly = isRundReadOnly(auth.session?.permisos, auth.isSuperUser);
@@ -637,17 +638,17 @@ export function RundDocumentManager({ docenteId, canManage, allowedSupportTypes,
                       const siblings = checkpointEvidences(document.tipoSoporte);
                       return siblings.length > 1 ? <strong className="rund-documents__evidence-number">Evidencia {siblings.findIndex(item => item.id === document.id) + 1} de {siblings.length} · </strong> : null;
                     })()}
-                    {activeBlock && (RUND_BLOCK_LABELS[rundDocumentBlock(document) || ''] || 'Anexo general') !== document.categoriaNombre ? `${RUND_BLOCK_LABELS[rundDocumentBlock(document) || ''] || 'Anexo general'} · ` : ''}{document.categoriaNombre} · v{document.version} · {fileSize(document.tamanoBytes)}
+                    {!historical && activeBlock && (RUND_BLOCK_LABELS[rundDocumentBlock(document) || ''] || 'Anexo general') !== document.categoriaNombre ? `${RUND_BLOCK_LABELS[rundDocumentBlock(document) || ''] || 'Anexo general'} · ` : ''}{document.categoriaNombre} · v{document.version} · {fileSize(document.tamanoBytes)}
                     {document.estado !== 'ACTIVO' ? ` · ${document.estado.toLowerCase()}` : ''}
                     {document.creadoEn ? ` · ${new Date(document.creadoEn).toLocaleDateString('es-CO')}` : ''}
                   </div>
                 </div>
               </div>
               <div className="rund-documents__review">
-                {document.estado === 'ACTIVO' && <div style={{ marginBottom: 5, color: document.estadoRevision === 'Aprobado' ? '#047857' : document.estadoRevision === 'Rechazado' ? '#B91C1C' : '#92400E', fontWeight: 700, fontSize: 11 }}>
-                  {document.soporteGestion ? 'Evidencia de gestión del perfil' : document.estadoRevision === 'Aprobado' ? '✓ Soporte aprobado' : document.estadoRevision === 'Rechazado' ? 'Devuelto para corrección' : document.tipoSoporte ? 'Pendiente de revisión' : 'Anexo general'}
+                {document.estado === 'ACTIVO' && <div style={{ marginBottom: 5, color: historical ? '#1D4ED8' : document.estadoRevision === 'Aprobado' ? '#047857' : document.estadoRevision === 'Rechazado' ? '#B91C1C' : '#92400E', fontWeight: 700, fontSize: 11 }}>
+                  {document.soporteGestion ? 'Evidencia de gestión del perfil' : historical && rundDocumentBlock(document) ? 'Soporte del expediente histórico' : document.estadoRevision === 'Aprobado' ? '✓ Soporte aprobado' : document.estadoRevision === 'Rechazado' ? 'Devuelto para corrección' : document.tipoSoporte ? 'Pendiente de revisión' : 'Anexo general'}
                 </div>}
-                {document.observacionRevision && <div style={{ color: '#B91C1C', fontSize: 11 }}>{document.observacionRevision}</div>}
+                {!historical && document.observacionRevision && <div style={{ color: '#B91C1C', fontSize: 11 }}>{document.observacionRevision}</div>}
                 <details className="rund-documents__details">
                   <summary>Detalles</summary>
                   <dl>

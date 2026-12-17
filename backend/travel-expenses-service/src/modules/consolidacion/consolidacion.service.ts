@@ -802,10 +802,9 @@ export class ConsolidacionService {
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .toUpperCase()
+        .replace(/[^A-Z0-9\s]/g, ' ')
+        .replace(/\b(D\s*C|DISTRITO\s*CAPITAL|CIUDAD|MUNICIPIO)\b/g, ' ')
         .replace(/\s+/g, ' ')
-        // Normaliza el sufijo geopolítico "D.C." / ", D.C." (p. ej. "Bogotá D.C.")
-        // para que coincida con las rutas restringidas registradas como BOGOTA.
-        .replace(/\s*,?\s*D\.?C\.?$/i, '')
         .trim()
     );
   }

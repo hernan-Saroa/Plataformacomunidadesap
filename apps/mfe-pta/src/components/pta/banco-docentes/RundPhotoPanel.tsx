@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Camera, CheckCircle, RefreshCw, Upload, XCircle } from 'lucide-react';
 import { apiClient } from '../../../../../shell/src/services/api';
-import { PHOTO_ACCEPT, PHOTO_API, PHOTO_HELP, PublishedAvatar, onPhotoChanged, photoChanged, validatePhotoFile } from '../../../../../shared/profile-photos';
+import { PHOTO_ACCEPT, PHOTO_API, PHOTO_HELP, PublishedAvatar, onPhotoChanged, photoChanged, profilePhotoHelp, validatePhotoFile } from '../../../../../shared/profile-photos';
+import { RUND_MAX_ARCHIVO_BYTES } from '../../../utils/rundEvidenceRules';
 import './RundPhotoPanel.css';
 import { PHOTO_STATUS_LABELS as labels, photoSourceLabel, RundPhotoHistory, type RundProfilePhoto } from './RundPhotoHistory';
 
@@ -53,7 +54,7 @@ export function RundPhotoPanel({ docenteId, canUpload = false, canValidate = fal
     const file = event.target.files?.[0]; event.target.value=''; if (!file || busy) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      await validatePhotoFile(file);
+      await validatePhotoFile(file, own ? undefined : RUND_MAX_ARCHIVO_BYTES);
       const form = new FormData(); form.append('file',file);
       await apiClient.upload(base,form);
       setNotice('Foto enviada. Queda pendiente de validación del grupo; la foto publicada se conserva.');
@@ -99,7 +100,7 @@ export function RundPhotoPanel({ docenteId, canUpload = false, canValidate = fal
           </button>
           <span className="rund-photo-upload-hint">La foto se enviará a validación al seleccionarla.</span>
         </div>
-        <p id={photoHelpId}>{PHOTO_HELP}</p>
+        <p id={photoHelpId}>{own ? PHOTO_HELP : profilePhotoHelp(RUND_MAX_ARCHIVO_BYTES)}</p>
         <small>Si existe una solicitud pendiente, la nueva carga la reemplaza. La foto aprobada permanece publicada.</small>
       </div>}
       {canValidate && !own && candidate?.estado === 'PENDIENTE' && <div className="rund-photo-review">

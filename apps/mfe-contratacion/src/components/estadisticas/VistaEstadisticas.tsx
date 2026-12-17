@@ -208,7 +208,6 @@ export function VistaEstadisticas({ onAbrir }: Props = {}) {
         title="Estadísticas y reportes"
         subtitle="Indicadores de gestión de la contratación"
         icon={<BarChart3 className="w-5 h-5" />}
-        color={COLOR}
       />
 
       <div className="est-tarjeta p-4">

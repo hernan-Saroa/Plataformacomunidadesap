@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PTAForm } from './PTAForm';
 import { getDocenciaAprobada, getRegimenDocencia } from '../../../services/api/docenciaConcertadaApi';
-import { getActivePeriodoAcademico, getCatalogoAsignaturas, getComponentesAprobacion, getPTAById, savePTA } from '../../../services/api/ptaApi';
+import { getActivePeriodoAcademico, getBancoDocenteById, getCatalogoAsignaturas, getComponentesAprobacion, getPTAById, savePTA } from '../../../services/api/ptaApi';
+import { getPerfilPortal } from '../portalApi';
 import { docentePtaAlert } from './DocentePtaAlert';
 
 vi.mock('../../../../../shell/src/services/api', () => ({ getBaseURL: () => 'http://localhost' }));
@@ -19,14 +20,14 @@ vi.mock('../../../services/api/ptaApi', () => {
     getPeriodosAcademicos: empty, getRUNDDocente: empty, getComponentesAprobacion: vi.fn(),
     getCatalogoProgramasCascada: empty, getOfertaCetap: empty,
     getActivePeriodoAcademico: vi.fn().mockResolvedValue({ codigo: '2050-2' }),
-    getBancoDocenteById: () => Promise.resolve({ success: true, data: { horas_programables: 800 } }),
+    getBancoDocenteById: vi.fn(),
     getConfiguracionPTAGlobal: () => Promise.resolve({ success: true, data: {} }),
     requestPTAFirmaDocenteCode: vi.fn(), verifyPTAFirmaDocenteCode: vi.fn(),
     updatePTAStatus: vi.fn(), enviarAprobacionPTA: vi.fn(), validarReenvioPTA: vi.fn(),
     guardarFirmaDigitalPTA: vi.fn(),
   };
 });
-vi.mock('../portalApi', () => ({ getPerfilPortal: () => Promise.resolve({ success: false }) }));
+vi.mock('../portalApi', () => ({ getPerfilPortal: vi.fn() }));
 vi.mock('../../esap/NotificationsContext', () => ({ useNotifications: () => ({ addNotification: vi.fn() }) }));
 vi.mock('./IdentificacionDocentePanel', () => ({ IdentificacionDocentePanel: () => null }));
 vi.mock('./FirmaElectronicaModal', () => ({ FirmaElectronicaModal: () => null }));
@@ -44,6 +45,8 @@ beforeEach(() => {
   vi.mocked(getRegimenDocencia).mockResolvedValue('programacion');
   vi.mocked(getDocenciaAprobada).mockResolvedValue({ asignaturas: [], horas: 0, ptaVigente: null });
   vi.mocked(getActivePeriodoAcademico).mockResolvedValue({ codigo: '2050-2' } as any);
+  vi.mocked(getBancoDocenteById).mockResolvedValue({ success: true, data: { horas_programables: 800 } });
+  vi.mocked(getPerfilPortal).mockResolvedValue({ success: false } as any);
   vi.mocked(getPTAById).mockResolvedValue({ success: true, data: pta } as any);
   vi.mocked(getComponentesAprobacion).mockResolvedValue({ success: true, data: [
     { componente: 'academica_pregrado', estado: 'aprobado', scope: 'programacion' },
@@ -54,6 +57,32 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('Docencia del PTA según el régimen del backend', () => {
+  it('al crear un PTA muestra la dedicación y las horas del RUND del periodo vigente', async () => {
+    vi.mocked(getPerfilPortal).mockResolvedValue({ success: true, data: { dedicacion: 'Tiempo Completo' } } as any);
+    vi.mocked(getBancoDocenteById).mockResolvedValue({ success: true, data: { dedicacion: 'Hora Cátedra', horas_programables: 0 } });
+    render(<PTAForm onBack={() => {}} userPersonId="docente-1" />);
+
+    expect(await screen.findByText('Hora Cátedra')).toBeTruthy();
+    await waitFor(() => expect(getBancoDocenteById).toHaveBeenCalledWith('docente-1', '2050-2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar Borrador' }));
+    await waitFor(() => expect(savePTA).toHaveBeenCalledWith(expect.objectContaining({
+      dedicacion: 'Hora Cátedra', periodo: '2050-2', horas_a_programar: 0,
+    })));
+  });
+
+  it('conserva el formulario si falla la consulta RUND y muestra el rechazo por inactividad devuelto al guardar', async () => {
+    vi.mocked(getBancoDocenteById).mockRejectedValue(new Error('RUND no disponible'));
+    vi.mocked(savePTA).mockResolvedValue({
+      success: false, data: null, status: 400, message: 'El perfil RUND del docente está inactivo para el período 2050-2.',
+    } as any);
+    const aviso = vi.spyOn(docentePtaAlert, 'error');
+    render(<PTAForm onBack={() => {}} userPersonId="docente-1" />);
+
+    await waitFor(() => expect(getBancoDocenteById).toHaveBeenCalledWith('docente-1', '2050-2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar Borrador' }));
+    await waitFor(() => expect(aviso).toHaveBeenCalledWith(expect.stringMatching(/perfil RUND.*inactivo.*2050-2/)));
+  });
+
   it.each([true, false])('respeta el catálogo del programa aunque la carga general llegue antes=%s', async generalPrimero => {
     vi.mocked(getRegimenDocencia).mockResolvedValue('actual');
     vi.mocked(getPTAById).mockResolvedValue({ success: true, data: { ...pta, asignaturas: [

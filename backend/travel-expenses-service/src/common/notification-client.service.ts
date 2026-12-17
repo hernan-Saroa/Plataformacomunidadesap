@@ -1058,12 +1058,20 @@ export class NotificationClientService {
       );
 
       // 1. Notificación In-App en la plataforma
+      const usuarioActor = params.usuarioModificador || 'Administrador del Sistema';
+      const fechaCambioStr = new Date().toLocaleString('es-CO', {
+        timeZone: 'America/Bogota',
+      });
+      const mensajeConUsuario = /modificado por:/i.test(params.descripcionAjuste || '')
+        ? params.descripcionAjuste
+        : `${params.descripcionAjuste} Modificado por: ${usuarioActor} (${fechaCambioStr}).`;
+
       const inAppNotifications: SendNotificationDto[] = recipients.map((r) => ({
         id_usuario_destinatario: r.id,
         tipo_notificacion: 'PARAMETRIZACION_ACTUALIZADA',
         titulo: `Ajuste de Parámetros: ${params.tipoConfiguracion}`,
-        mensaje: params.descripcionAjuste,
-        descripcion_corta: `${params.operacion || 'Ajuste'}: ${params.tipoConfiguracion}`,
+        mensaje: mensajeConUsuario,
+        descripcion_corta: `${params.operacion || 'Ajuste'}: ${params.tipoConfiguracion} — por ${usuarioActor}`,
         icono: 'settings',
         color: '#003DA5',
         prioridad: 'Media',
@@ -1075,7 +1083,7 @@ export class NotificationClientService {
           tipo: 'PARAMETRIZACION_CONFIG',
           tipoConfiguracion: params.tipoConfiguracion,
           operacion: params.operacion,
-          usuarioModificador: params.usuarioModificador,
+          usuarioModificador: usuarioActor,
           detalle: params.detalle,
           fecha: new Date().toISOString(),
         },
