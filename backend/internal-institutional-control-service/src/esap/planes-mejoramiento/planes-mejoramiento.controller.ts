@@ -169,8 +169,11 @@ export class PlanesMejoramientoController {
   aprobar(
     @Param('id') id: string,
     @Body() body: { observaciones?: string; aprobadoPor?: string },
+    @Req() req: any,
   ) {
-    return this.planesMejoramientoService.aprobar(id, body.observaciones, body.aprobadoPor);
+    // El documento formalizado dice quién aprobó: se toma del usuario de la sesión (EFDS-1638)
+    const usuario = req?.user?.name || req?.headers?.['x-user-name'] || req?.user?.username;
+    return this.planesMejoramientoService.aprobar(id, body.observaciones, usuario || body.aprobadoPor);
   }
 
   /**

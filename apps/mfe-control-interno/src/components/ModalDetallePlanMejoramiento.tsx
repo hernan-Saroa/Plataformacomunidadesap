@@ -38,12 +38,9 @@
 
                                           // ✅ API para cargar evidencias
                                           import { controlInternoService } from '../services/api/controlInternoService';
+import { EstadoFirmaAuditado } from './EstadoFirmaAuditado';
+import type { FirmaAuditadoPlan } from './services/firmaAuditadoPlan';
 
-                                          // ✅ Utilidades PDF para reportes institucionales
-                                          import { 
-                                            dibujarEncabezadoInstitucional, 
-                                            dibujarPieInstitucional
-                                          } from './services/pdfESAPHeader';
 
                                           // ════════════════════════════════════════════════════════════════════════════
                                           // TIPOS
@@ -119,6 +116,11 @@
                                             auditoria: string;
                                             auditoriaId?: string;
                                             observaciones?: string;
+                                            aprobadoPor?: string;
+                                            fechaAprobacion?: string;
+                                            firmaAuditado?: FirmaAuditadoPlan | null;
+                                            pendienteFirmaAuditado?: boolean;
+                                            responsableArea?: string;
                                           }
 
                                           interface RegistroSeguimiento {
@@ -663,238 +665,8 @@
                                               });
 
                                               try {
-                                                // Importar jsPDF dinámicamente
-                                                const jsPDF = (await import('jspdf')).default;
-                                                const autoTable = (await import('jspdf-autotable')).default;
-
-                                                // Crear documento PDF
-                                                const doc = new jsPDF({
-                                                  orientation: 'portrait',
-                                                  unit: 'mm',
-                                                  format: 'letter'
-                                                });
-
-                                                const pageWidth = doc.internal.pageSize.getWidth();
-                                                const pageHeight = doc.internal.pageSize.getHeight();
-                                                const margin = 20;
-
-                                                // Header institucional
-                                                const alturaEncabezado = dibujarEncabezadoInstitucional(doc, {
-                                                  codigo: plan.codigo || 'PM-2026',
-                                                  version: 1,
-                                                  fecha: new Date().toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' }),
-                                                  titulo: 'PLAN DE MEJORAMIENTO',
-                                                  proceso: 'EVALUACIÓN CONTROL Y MEJORA'
-                                                });
-                                                
-                                                let currentY = alturaEncabezado + 5;
-
-                                                // Título del plan
-                                                doc.setTextColor(0, 61, 165);
-                                                doc.setFontSize(12);
-                                                doc.setFont('helvetica', 'bold');
-                                                doc.text(plan.nombre, pageWidth / 2, currentY, { align: 'center' });
-                                                currentY += 10;
-
-                                                // Información General
-                                                doc.setTextColor(0, 0, 0);
-                                                doc.setFontSize(11);
-                                                doc.setFont('helvetica', 'bold');
-                                                doc.text('INFORMACIÓN GENERAL', margin, currentY);
-                                                currentY += 6;
-
-                                                const infoData = [
-                                                  ['Código', plan.codigo],
-                                                  ['Área Responsable', plan.area || '-'],
-                                                  ['Responsable General', plan.responsableGeneral || '-'],
-                                                  ['Auditoría Origen', plan.auditoria || '-'],
-                                                  ['Estado', plan.estado],
-                                                  ['Fecha Creación', plan.fechaCreacion],
-                                                  ['Fecha Vencimiento', plan.fechaVencimiento],
-                                                  ['Progreso Global', `${plan.progresoGlobal}%`]
-                                                ];
-
-                                                autoTable(doc, {
-                                                  startY: currentY,
-                                                  head: [],
-                                                  body: infoData,
-                                                  theme: 'grid',
-                                                  styles: { fontSize: 9, cellPadding: 3 },
-                                                  columnStyles: {
-                                                    0: { fontStyle: 'bold', cellWidth: 45, fillColor: [240, 240, 240] },
-                                                    1: { cellWidth: 'auto' }
-                                                  },
-                                                  margin: { left: margin, right: margin }
-                                                });
-
-                                                currentY = (doc as any).lastAutoTable.finalY + 10;
-
-                                                // Hallazgos
-                                                if (plan.hallazgos.length > 0) {
-                                                  doc.setFontSize(11);
-                                                  doc.setFont('helvetica', 'bold');
-                                                  doc.setTextColor(0, 61, 165);
-                                                  doc.text('HALLAZGOS', margin, currentY);
-                                                  currentY += 6;
-
-                                                  const hallazgosData = plan.hallazgos.map((h, idx) => [
-                                                    (idx + 1).toString(),
-                                                    h.codigo,
-                                                    h.descripcion.substring(0, 60) + (h.descripcion.length > 60 ? '...' : ''),
-                                                    h.criticidad,
-                                                    h.responsable,
-                                                    `${h.progreso}%`
-                                                  ]);
-
-                                                  autoTable(doc, {
-                                                    startY: currentY,
-                                                    head: [['#', 'Código', 'Descripción', 'Criticidad', 'Responsable', 'Avance']],
-                                                    body: hallazgosData,
-                                                    theme: 'striped',
-                                                    headStyles: {
-                                                      fillColor: [0, 61, 165],
-                                                      textColor: [255, 255, 255],
-                                                      fontStyle: 'bold',
-                                                      fontSize: 8
-                                                    },
-                                                    styles: { fontSize: 7, cellPadding: 2 },
-                                                    columnStyles: {
-                                                      0: { cellWidth: 8, halign: 'center' },
-                                                      1: { cellWidth: 20 },
-                                                      2: { cellWidth: 'auto' },
-                                                      3: { cellWidth: 20, halign: 'center' },
-                                                      4: { cellWidth: 35 },
-                                                      5: { cellWidth: 15, halign: 'center' }
-                                                    },
-                                                    margin: { left: margin, right: margin }
-                                                  });
-
-                                                  currentY = (doc as any).lastAutoTable.finalY + 10;
-                                                }
-
-                                                // Verificar si necesita nueva página
-                                                if (currentY > pageHeight - 60) {
-                                                  doc.addPage();
-                                                  currentY = margin + 10;
-                                                }
-
-                                                // Acciones Correctivas
-                                                if (plan.acciones.length > 0) {
-                                                  doc.setFontSize(11);
-                                                  doc.setFont('helvetica', 'bold');
-                                                  doc.setTextColor(0, 61, 165);
-                                                  doc.text('ACCIONES CORRECTIVAS', margin, currentY);
-                                                  currentY += 6;
-
-                                                  const accionesData = plan.acciones.map((a, idx) => {
-                                                    const estadoLabel = a.estado === 'COMPLETADA' ? 'Completada' :
-                                                                        a.estado === 'EN_EJECUCION' ? 'En Ejecución' :
-                                                                        a.estado === 'VENCIDA' ? 'Vencida' : 'Pendiente';
-                                                    return [
-                                                      (idx + 1).toString(),
-                                                      a.descripcion.substring(0, 50) + (a.descripcion.length > 50 ? '...' : ''),
-                                                      a.responsable,
-                                                      a.fechaInicio,
-                                                      a.fechaVencimiento,
-                                                      estadoLabel,
-                                                      `${a.progreso}%`
-                                                    ];
-                                                  });
-
-                                                  autoTable(doc, {
-                                                    startY: currentY,
-                                                    head: [['#', 'Descripción', 'Responsable', 'Inicio', 'Vencimiento', 'Estado', 'Avance']],
-                                                    body: accionesData,
-                                                    theme: 'striped',
-                                                    headStyles: {
-                                                      fillColor: [0, 61, 165],
-                                                      textColor: [255, 255, 255],
-                                                      fontStyle: 'bold',
-                                                      fontSize: 8
-                                                    },
-                                                    styles: { fontSize: 7, cellPadding: 2 },
-                                                    columnStyles: {
-                                                      0: { cellWidth: 8, halign: 'center' },
-                                                      1: { cellWidth: 'auto' },
-                                                      2: { cellWidth: 30 },
-                                                      3: { cellWidth: 20 },
-                                                      4: { cellWidth: 20 },
-                                                      5: { cellWidth: 22, halign: 'center' },
-                                                      6: { cellWidth: 15, halign: 'center' }
-                                                    },
-                                                    margin: { left: margin, right: margin }
-                                                  });
-
-                                                  currentY = (doc as any).lastAutoTable.finalY + 10;
-                                                }
-
-                                                // Resumen de avance
-                                                if (currentY > pageHeight - 50) {
-                                                  doc.addPage();
-                                                  currentY = margin + 10;
-                                                }
-
-                                                doc.setFontSize(11);
-                                                doc.setFont('helvetica', 'bold');
-                                                doc.setTextColor(0, 61, 165);
-                                                doc.text('RESUMEN DE AVANCE', margin, currentY);
-                                                currentY += 6;
-
-                                                const completadas = plan.acciones.filter(a => a.estado === 'COMPLETADA').length;
-                                                const enEjecucion = plan.acciones.filter(a => a.estado === 'EN_EJECUCION').length;
-                                                const pendientes = plan.acciones.filter(a => a.estado === 'PENDIENTE').length;
-                                                const vencidas = plan.acciones.filter(a => a.estado === 'VENCIDA').length;
-
-                                                const resumenData = [
-                                                  ['Total Hallazgos', plan.hallazgos.length.toString()],
-                                                  ['Total Acciones', plan.acciones.length.toString()],
-                                                  ['Acciones Completadas', completadas.toString()],
-                                                  ['Acciones En Ejecución', enEjecucion.toString()],
-                                                  ['Acciones Pendientes', pendientes.toString()],
-                                                  ['Acciones Vencidas', vencidas.toString()],
-                                                  ['Progreso Global', `${plan.progresoGlobal}%`]
-                                                ];
-
-                                                autoTable(doc, {
-                                                  startY: currentY,
-                                                  head: [],
-                                                  body: resumenData,
-                                                  theme: 'grid',
-                                                  styles: { fontSize: 9, cellPadding: 3 },
-                                                  columnStyles: {
-                                                    0: { fontStyle: 'bold', cellWidth: 50, fillColor: [240, 240, 240] },
-                                                    1: { cellWidth: 30, halign: 'center' }
-                                                  },
-                                                  margin: { left: margin, right: margin }
-                                                });
-
-                                                currentY = (doc as any).lastAutoTable.finalY + 10;
-
-                                                // Observaciones
-                                                if (plan.observaciones) {
-                                                  doc.setFontSize(11);
-                                                  doc.setFont('helvetica', 'bold');
-                                                  doc.setTextColor(0, 61, 165);
-                                                  doc.text('OBSERVACIONES', margin, currentY);
-                                                  currentY += 6;
-                                                  
-                                                  doc.setFont('helvetica', 'normal');
-                                                  doc.setTextColor(0, 0, 0);
-                                                  doc.setFontSize(9);
-                                                  const observacionesLines = doc.splitTextToSize(plan.observaciones, pageWidth - margin * 2);
-                                                  doc.text(observacionesLines, margin, currentY);
-                                                }
-
-                                                // Footer institucional en todas las páginas
-                                                const totalPages = doc.getNumberOfPages();
-                                                for (let i = 1; i <= totalPages; i++) {
-                                                  doc.setPage(i);
-                                                  dibujarPieInstitucional(doc, i, true);
-                                                }
-
-                                                // Guardar PDF
-                                                const nombreArchivo = `Plan-Mejoramiento-${plan.codigo}-${new Date().toISOString().split('T')[0]}.pdf`;
-                                                doc.save(nombreArchivo);
+                                                const { descargarPlanMejoramientoPDF } = await import('./services/planMejoramientoPDF');
+                                                const nombreArchivo = descargarPlanMejoramientoPDF(plan);
 
                                                 toast.success('Reporte PDF Generado', {
                                                   description: `Archivo ${nombreArchivo} descargado exitosamente`,
@@ -1478,6 +1250,7 @@
                                           function TabResumen({ plan, estadisticas }: { plan: PlanMejoramientoDetalle; estadisticas: any }) {
                                             return (
                                               <div className="space-y-6">
+                                                <EstadoFirmaAuditado plan={plan} />
                                                 {/* -- Banner de estado -- */}
                                               {(plan.estado === 'REVISION' || plan.estado === 'FORMULACION') && (
                                                 <div className="flex items-start gap-3 p-4 rounded-xl bg-amber-50 border border-amber-300">
