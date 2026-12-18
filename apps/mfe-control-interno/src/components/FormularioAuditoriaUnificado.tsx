@@ -2938,12 +2938,12 @@ function Paso3EquipoAuditor({
               className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
             >
               <option value="">Seleccione el auditor líder...</option>
-              {/* Solo el rol Auditor (EFDS-2197), principal o adicional (EFDS-2452); al editar se conserva el ya asignado */}
+              {/* Solo el rol Auditor (EFDS-2197), principal o adicional (EFDS-2452); al editar se conserva el ya asignado.
+                  El Jefe OCI que también es Auditor aparece aunque sea el supervisor de esta auditoría. */}
               {auditores
                 .filter(a =>
-                  a.id !== formData.supervisorAsignado &&
-                  (cumpleConAlgunRolOci(a, REGLAS_NEGOCIO_OCIG.ROLES_RESPONSABLES_PLAN_ANUAL.puedeLiderarAuditoria) ||
-                    a.id === formData.auditorLider)
+                  cumpleConAlgunRolOci(a, REGLAS_NEGOCIO_OCIG.ROLES_RESPONSABLES_PLAN_ANUAL.puedeLiderarAuditoria) ||
+                  a.id === formData.auditorLider
                 )
                 .map(auditor => (
                 <option key={auditor.id} value={auditor.id}>
@@ -2960,7 +2960,6 @@ function Paso3EquipoAuditor({
           >
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {auditores.filter(a =>
-                a.id !== formData.supervisorAsignado &&
                 a.id !== formData.auditorLider &&
                 // Solo el rol Auditor (EFDS-2197), principal o adicional (EFDS-2452); al editar se conservan los ya elegidos
                 (cumpleConAlgunRolOci(a, REGLAS_NEGOCIO_OCIG.ROLES_RESPONSABLES_PLAN_ANUAL.esEquipoAuditor) ||
