@@ -25,6 +25,7 @@ import { RundCarpetasConfigService } from './rund-carpetas-config';
 import { RequireRundPermissions, RundReadOnlyAccess, RUND_PERMISSIONS } from './rund-permissions';
 import { isRundReadOnly, RUND_INCORPORATION_SUPPORTS } from './rund-permission-policy';
 import { RundHistoricalImportService } from './rund-historical-import.service';
+import { RundHistorialAcademicoService } from './rund-historial-academico.service';
 import {
   canViewRundSensitiveData,
   findRundSensitiveFields,
@@ -56,6 +57,7 @@ export class BancoDocentesController {
     @Optional() private readonly nucleosService?: RundNucleosService,
     @Optional() private readonly carpetasConfigService?: RundCarpetasConfigService,
     @Optional() private readonly historicalImport?: RundHistoricalImportService,
+    @Optional() private readonly historialAcademico?: RundHistorialAcademicoService,
   ) { }
 
   private get carpetasConfig(): RundCarpetasConfigService {
@@ -921,6 +923,19 @@ export class BancoDocentesController {
     }
     const result = await this.service.saveValidacionDocumentalBatch(id, body.validaciones);
     return result;
+  }
+
+  /**
+   * REQ-RUND-F016 — Historial académico del docente que escribe el PTA (solo lectura, para el perfil RUND).
+   * Lo ve el personal con permiso de consulta RUND; no incluye la cédula.
+   */
+  @Get(':id/historial-academico')
+  @Roles('GESTION_PROFESORAL', 'SUPER_ADMIN', 'super_admin', 'ADMIN')
+  @RequireRundPermissions(RUND_PERMISSIONS.VIEW, RUND_PERMISSIONS.MANAGE)
+  @RundReadOnlyAccess()
+  async getHistorialAcademico(@Param('id') id: string, @Req() req: any) {
+    if (!this.historialAcademico) throw new Error('El servicio de historial académico RUND no está disponible.');
+    return { success: true, data: await this.historialAcademico.consultarPorDocente(id, this.requestActor(req)) };
   }
 
   @Get(':id')

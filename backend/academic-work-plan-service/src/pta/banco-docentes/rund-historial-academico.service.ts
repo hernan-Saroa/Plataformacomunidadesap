@@ -158,10 +158,29 @@ export class RundHistorialAcademicoService {
       );
       extraidos = registrosDesdeDatosPta(datos, new Map(programas.map((p) => [p.id, p.nombre])));
     }
-    if (!extraidos.registros.length) return null;
+    if (!extraidos.registros.length) {
+      // El PTA quedó sin asignaturas registrables: lo que se escribió antes de ese PTA ya no es cierto.
+      await this.retirarDePta(ptaId, String(pta.docente_id), actor);
+      return null;
+    }
 
     const registros = normalizarRegistrosHistorial(cedula, periodo, extraidos.registros);
-    return this.persistir({ id: String(pta.docente_id), nucleo: docente.nucleo ?? null }, cedula, periodo, registros, ptaId, actor);
+    // El PTA es la fuente completa de su periodo: lo que ya no figura en él se retira del historial.
+    return this.persistir({ id: String(pta.docente_id), nucleo: docente.nucleo ?? null }, cedula, periodo, registros, ptaId, actor, true);
+  }
+
+  /** Quita del historial las filas escritas desde un PTA que ya no tiene asignaturas. Se audita solo si había algo. */
+  private async retirarDePta(ptaId: string, docenteId: string, actor: RundAccessActor): Promise<void> {
+    await this.db.transaction(async (m) => {
+      const retiradas: unknown[] = await m.query(
+        `DELETE FROM academic_work_plan."RundHistorialAcademico" WHERE "ptaId" = $1 RETURNING id`, [ptaId],
+      );
+      if (!retiradas?.length) return;
+      await recordRundAccess(m, {
+        ...actor, fullAccess: false, endpoint: 'RUND_PTA_HISTORIAL_ESCRITURA_V1',
+        docenteIds: [docenteId], fields: ['DOCUMENTO_IDENTIDAD'], result: 'ENMASCARADO',
+      });
+    });
   }
 
   private async persistir(
@@ -171,6 +190,7 @@ export class RundHistorialAcademicoService {
     registros: RundHistorialRegistro[],
     ptaId: string | null,
     actor: RundAccessActor,
+    reemplazarPta = false,
   ): Promise<RundHistorialEscrituraResultado> {
     const resultado = await this.db.transaction(async (m) => {
       let creados = 0;
@@ -193,6 +213,13 @@ export class RundHistorialAcademicoService {
         `, [r.clave, docente.id, cedula, periodo, r.setup, r.territorial, r.programa, r.asignaturaCodigo, r.asignatura,
           r.nucleoTematico ?? docente.nucleo ?? null, ptaId, actor.actorId, actor.roles, actor.ip ?? null]);
         if (fila?.creado) creados += 1;
+      }
+      if (reemplazarPta && ptaId) {
+        await m.query(
+          `DELETE FROM academic_work_plan."RundHistorialAcademico"
+           WHERE "ptaId" = $1 AND periodo = $2 AND clave <> ALL($3::text[])`,
+          [ptaId, periodo, registros.map((r) => r.clave)],
+        );
       }
       // Misma transacción: si no se puede auditar, tampoco se guarda el historial.
       await recordRundAccess(m, {
@@ -222,12 +249,40 @@ export class RundHistorialAcademicoService {
       ...actor, fullAccess: false, endpoint: 'RUND_PTA_HISTORIAL_CONSULTA_V1',
       docenteIds: filas.map((f) => f.docente_id).filter(Boolean), fields: ['DOCUMENTO_IDENTIDAD'], result: 'ENMASCARADO',
     });
-    return filas.map((f) => ({
-      id: f.id, docente_id: f.docente_id ?? null, periodo: f.periodo, setup: f.setup ?? null, territorial: f.territorial ?? null,
-      programa: f.programa, asignatura_codigo: f.asignatura_codigo ?? null, asignatura: f.asignatura,
-      nucleo_tematico: f.nucleo_tematico ?? null, pta_id: f.pta_id ?? null, recibido_veces: Number(f.recibido_veces),
-      registrado_por: f.registrado_por, ultimo_registrado_por: f.ultimo_registrado_por,
-      creado: new Date(f.creado).toISOString(), actualizado: new Date(f.actualizado).toISOString(),
-    }));
+    return filas.map(mapearFila);
   }
+
+  /**
+   * Historial académico de un docente para su perfil RUND (solo lectura). Se consulta por id del docente y no por
+   * cédula: el perfil no siempre tiene la cédula visible (RBAC) y la respuesta nunca la incluye.
+   */
+  async consultarPorDocente(docenteId: unknown, actor: RundAccessActor): Promise<RundHistorialItem[]> {
+    if (typeof docenteId !== 'string' || !docenteId.trim() || docenteId.length > 64) {
+      throw new BadRequestException({ statusCode: 400, code: 'RUND_DOCENTE_ID_INVALIDO', message: 'El identificador del docente no es válido.' });
+    }
+    const filas: any[] = await this.db.query(`
+      SELECT id, "docenteId" AS docente_id, periodo, setup, territorial, programa, "asignaturaCodigo" AS asignatura_codigo,
+        asignatura, "nucleoTematico" AS nucleo_tematico, "ptaId" AS pta_id, "recibidoVeces" AS recibido_veces,
+        "registradoPor" AS registrado_por, "ultimoRegistradoPor" AS ultimo_registrado_por,
+        "createdAt" AS creado, "updatedAt" AS actualizado
+      FROM academic_work_plan."RundHistorialAcademico"
+      WHERE "docenteId" = $1
+      ORDER BY periodo DESC, programa ASC, asignatura ASC
+    `, [docenteId.trim()]);
+    await recordRundAccess(this.db, {
+      ...actor, fullAccess: false, endpoint: 'RUND_PERFIL_HISTORIAL_ACADEMICO_V1',
+      docenteIds: [docenteId.trim()], fields: ['HISTORIAL_ACADEMICO'], result: 'ENMASCARADO',
+    });
+    return filas.map(mapearFila);
+  }
+}
+
+function mapearFila(f: any): RundHistorialItem {
+  return {
+    id: f.id, docente_id: f.docente_id ?? null, periodo: f.periodo, setup: f.setup ?? null, territorial: f.territorial ?? null,
+    programa: f.programa, asignatura_codigo: f.asignatura_codigo ?? null, asignatura: f.asignatura,
+    nucleo_tematico: f.nucleo_tematico ?? null, pta_id: f.pta_id ?? null, recibido_veces: Number(f.recibido_veces),
+    registrado_por: f.registrado_por, ultimo_registrado_por: f.ultimo_registrado_por,
+    creado: new Date(f.creado).toISOString(), actualizado: new Date(f.actualizado).toISOString(),
+  };
 }

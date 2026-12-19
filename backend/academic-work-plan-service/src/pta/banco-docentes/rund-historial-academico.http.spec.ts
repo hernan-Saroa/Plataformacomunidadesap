@@ -31,6 +31,7 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
   let liveRoles: string[];
   const claves = new Set<string>();
   let almacenado: any[];
+  let deleteRows: any[];
   const query = jest.fn(async (sql: string, params?: any[]) => {
     if (sql.includes('auth.role_permissions')) {
       const permissions: Record<string, string[]> = {
@@ -52,6 +53,7 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
       claves.add(clave);
       return [{ creado }];
     }
+    if (sql.includes('DELETE FROM academic_work_plan."RundHistorialAcademico"')) return deleteRows;
     if (sql.includes('FROM academic_work_plan."PlanTrabajoAcademico"')) return pta;
     if (sql.includes('FROM academic_work_plan."RundHistorialAcademico"')) return almacenado;
     if (sql.includes('FROM academic_work_plan."Docente"')) return docentes;
@@ -101,6 +103,7 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
     docentes = [{ id: docenteId, periodo: '2026-2', nucleo: 'Núcleo del docente', cedula }];
     pta = [{ id: ptaId, docente_id: docenteId, periodo: '2026-2', estado: 'EN_FIRME', datos: datosPta() }];
     almacenado = [];
+    deleteRows = [];
   });
 
   it('CA-1: un PTA En Firme se almacena asociado al docente por cédula y con trazabilidad', async () => {
@@ -253,6 +256,49 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
       expect(insertCount()).toBe(0);
     });
 
+    const deletes = () => query.mock.calls.filter(([sql]) => sql.includes('DELETE FROM academic_work_plan."RundHistorialAcademico"'));
+    const auditorias = () => query.mock.calls.filter(([sql]) => sql.includes('RundAccesoDatosLog')).length;
+
+    it('retira del historial lo que ya no figura en el PTA (solo de ese PTA y periodo), en la misma transacción', async () => {
+      await sincronizar(ptaId).expect(200);
+      expect(deletes()).toHaveLength(1);
+      const [sql, params] = deletes()[0];
+      expect(sql).toContain('"ptaId" = $1 AND periodo = $2 AND clave <> ALL($3::text[])');
+      const clavesInsertadas = query.mock.calls
+        .filter(([s]) => s.includes('INSERT INTO academic_work_plan."RundHistorialAcademico"')).map(([, p]) => p![0]);
+      expect(params![0]).toBe(ptaId);
+      expect(params![1]).toBe('2026-2');
+      expect([...params![2]].sort()).toEqual([...clavesInsertadas].sort());
+      expect(params![2]).toHaveLength(2);
+    });
+
+    it('un PTA que quedó sin asignaturas retira lo escrito antes y lo audita; si no había nada, no audita', async () => {
+      pta[0].datos = { asignaturas: [] };
+      deleteRows = [{ id: 'h1' }, { id: 'h2' }];
+      expect((await sincronizar(ptaId).expect(200)).body.data).toBeNull();
+      expect(deletes()[0][1]).toEqual([ptaId]);
+      expect(insertCount()).toBe(0);
+      expect(auditorias()).toBe(1);
+
+      query.mockClear();
+      deleteRows = [];
+      await sincronizar(ptaId).expect(200);
+      expect(deletes()).toHaveLength(1);
+      expect(auditorias()).toBe(0);
+    });
+
+    it('el endpoint externo con pta_id nunca borra: un envío parcial no puede vaciar el historial', async () => {
+      await request(app.getHttpServer()).post(`${base}/${cedula}`).auth(token(['PTA_SISTEMA']), { type: 'bearer' }).send(cuerpo({ pta_id: ptaId })).expect(200);
+      expect(deletes()).toHaveLength(0);
+    });
+
+    it('si el retiro falla se revierte todo y responde error', async () => {
+      pta[0].datos = { asignaturas: [] };
+      deleteRows = [{ id: 'h1' }];
+      failAudit = true;
+      await sincronizar(ptaId).expect(503);
+    });
+
     it('acepta datosEstructurados como texto JSON', async () => {
       pta[0].datos = JSON.stringify(datosPta());
       expect((await sincronizar(ptaId).expect(200)).body.data).toMatchObject({ recibidos: 2 });
@@ -267,6 +313,59 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
     it('si la auditoría falla responde 503 (la transacción real se revierte)', async () => {
       failAudit = true;
       await sincronizar(ptaId).expect(503);
+    });
+  });
+
+  describe('historial en el perfil RUND (consulta por docente, solo lectura)', () => {
+    const actor = { actorId, roles: ['GESTION_PROFESORAL'], fullAccess: false };
+    const fila = (extra: Record<string, unknown> = {}) => ({
+      id: 'h1', docente_id: docenteId, periodo: '2026-2', setup: 'CETAP', territorial: 'Meta', programa: 'P', asignatura_codigo: 'C',
+      asignatura: 'A', nucleo_tematico: 'N', pta_id: ptaId, recibido_veces: 2, registrado_por: 'SISTEMA_PTA',
+      ultimo_registrado_por: 'SISTEMA_PTA', creado: new Date(), actualizado: new Date(), cedula, ...extra,
+    });
+
+    it('consulta por id del docente (parametrizado), no devuelve la cédula y audita el acceso', async () => {
+      almacenado = [fila(), fila({ id: 'h2', periodo: '2026-1' })];
+      const servicio = app.get(RundHistorialAcademicoService);
+      const items = await servicio.consultarPorDocente(`  ${docenteId} `, actor);
+      expect(items.map(i => i.id)).toEqual(['h1', 'h2']);
+      expect(JSON.stringify(items)).not.toContain(cedula);
+      const [sql, params] = query.mock.calls.find(([s]) => s.includes('WHERE "docenteId" = $1'))!;
+      expect(sql).toContain('FROM academic_work_plan."RundHistorialAcademico"');
+      expect(params).toEqual([docenteId]);
+      const audit = query.mock.calls.find(([s]) => s.includes('RundAccesoDatosLog'))![1]!;
+      expect(audit).toEqual(expect.arrayContaining(['RUND_PERFIL_HISTORIAL_ACADEMICO_V1', actorId]));
+    });
+
+    it('un docente sin historial devuelve lista vacía', async () => {
+      almacenado = [];
+      expect(await app.get(RundHistorialAcademicoService).consultarPorDocente(docenteId, actor)).toEqual([]);
+    });
+
+    it.each([undefined, null, '', '   ', 7, 'x'.repeat(65)])('id de docente inválido (%p) → 400 sin consultar', async (id) => {
+      await expect(app.get(RundHistorialAcademicoService).consultarPorDocente(id, actor))
+        .rejects.toMatchObject({ status: 400, response: expect.objectContaining({ code: 'RUND_DOCENTE_ID_INVALIDO' }) });
+      expect(query).not.toHaveBeenCalled();
+    });
+
+    it('si no se puede auditar la lectura no entrega datos (503)', async () => {
+      failAudit = true;
+      almacenado = [fila()];
+      await expect(app.get(RundHistorialAcademicoService).consultarPorDocente(docenteId, actor)).rejects.toMatchObject({ status: 503 });
+    });
+
+    it('la ruta del perfil exige permiso de consulta RUND y rol de personal (no es editable)', () => {
+      const { BancoDocentesController } = require('./banco-docentes.controller');
+      const metodo = BancoDocentesController.prototype.getHistorialAcademico;
+      expect(Reflect.getMetadata('path', metodo)).toBe(':id/historial-academico');
+      const controller = new BancoDocentesController({} as any, {} as any, undefined, undefined, undefined, undefined, { consultarPorDocente: jest.fn().mockResolvedValue([]) });
+      return expect(controller.getHistorialAcademico(docenteId, { user: { userId: actorId, roles: ['SUPER_ADMIN'] } })).resolves.toEqual({ success: true, data: [] });
+    });
+
+    it('sin el servicio disponible falla con un error claro en lugar de devolver vacío', async () => {
+      const { BancoDocentesController } = require('./banco-docentes.controller');
+      const controller = new BancoDocentesController({} as any, {} as any);
+      await expect(controller.getHistorialAcademico(docenteId, { user: { userId: actorId } })).rejects.toThrow(/no está disponible/);
     });
   });
 
