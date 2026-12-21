@@ -96,6 +96,7 @@ import { colors } from '../../esap/shared/designTokens';
 import { Button } from '@esap-mfe/shared-ui';
 import { controlInternoService } from '../../../services/api/controlInternoService';
 import { API_MODE, getServiceUrl } from '../../../config/environment';
+import { FirmaPlanMejoramiento } from './FirmaPlanMejoramiento';
 
 // ════════════════════════════════════════════════════════════════════════════
 // FEATURE FLAGS DE INTEGRACIÓN
@@ -2529,6 +2530,13 @@ function TabPlanMejoramientoAuditado({
                 </div>
               </div>
             )}
+
+            <FirmaPlanMejoramiento
+              auditoriaId={auditoriaId}
+              plan={plan}
+              hallazgos={hallazgos}
+              onFirmado={load}
+            />
 
             {/* Lista de acciones */}
             {!(plan.acciones && plan.acciones.length) ? (

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, Body, Param, Query, ParseUUIDPipe } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Req, ParseUUIDPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { EspaciosService } from './espacios.service.js';
 import { CreateEspacioDto, UpdateEstadoEspacioDto } from './dto/create-espacio.dto.js';
@@ -71,8 +71,8 @@ export class EspaciosController {
   }
 
   @Delete(':id')
-  @ApiOperation({ summary: 'Eliminar físicamente un espacio (sin relaciones fuertes aún).' })
-  deleteEspacio(@Param('id', ParseUUIDPipe) id: string) {
-    return this.espaciosService.deleteEspacio(id);
+  @ApiOperation({ summary: 'Eliminar físicamente un espacio (solo SUPER_ADMIN y sin solicitudes históricas asociadas).' })
+  deleteEspacio(@Param('id', ParseUUIDPipe) id: string, @Req() req: any) {
+    return this.espaciosService.deleteEspacio(id, req?.user);
   }
 }

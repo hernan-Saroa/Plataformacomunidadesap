@@ -791,8 +791,12 @@ export function useProgramaAnualData(
             }
           }
 
-          // 3. Notificar al Supervisor
-          if (data.supervisorAsignado) {
+          // 3. Notificar al Supervisor, salvo que ya se le avisó como auditor
+          if (
+            data.supervisorAsignado &&
+            data.supervisorAsignado !== data.auditorLider &&
+            !data.equipoAuditores?.includes(data.supervisorAsignado)
+          ) {
             await notificarAuditoriaCreada(
               auditoriaId,
               data.titulo,

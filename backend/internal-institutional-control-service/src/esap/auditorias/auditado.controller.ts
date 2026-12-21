@@ -34,6 +34,8 @@ import { CreateEvidenciaDto } from '../evidencias/dto/create-evidencia.dto';
 import { CreateAccionDto } from '../planes-mejoramiento/dto/create-accion.dto';
 import { CreatePlanMejoramientoDto } from '../planes-mejoramiento/dto/create-plan-mejoramiento.dto';
 import { PlanMejoramientoEstado } from '../planes-mejoramiento/entities/plan-mejoramiento.entity';
+import { FirmarPlanDto } from '../planes-mejoramiento/dto/firmar-plan.dto';
+import type { CredencialesFirma } from '../planes-mejoramiento/firma-otp.client';
 
 interface MulterFile {
   fieldname: string;
@@ -281,6 +283,53 @@ export class AuditadoController {
     }
 
     return this.planesMejoramientoService.update(planId, { estado: PlanMejoramientoEstado.REVISION });
+  }
+
+  private credencialesFirma(req: any): CredencialesFirma {
+    return { authorization: req?.headers?.authorization, cookie: req?.headers?.cookie };
+  }
+
+  /**
+   * POST /auditorias/auditado/:id/planes/:planId/firma/codigo
+   * Envía al correo del responsable del área el código para firmar el plan aprobado (EFDS-1638).
+   */
+  @Post(':id/planes/:planId/firma/codigo')
+  @HttpCode(HttpStatus.OK)
+  async solicitarFirmaPlan(
+    @Param('id') auditoriaId: string,
+    @Param('planId') planId: string,
+    @Req() req: any,
+  ) {
+    await this.auditoriasService.assertAuditadoOwnership(auditoriaId, this.getUsuarioFromReq(req));
+    return this.planesMejoramientoService.solicitarFirmaAuditado(
+      planId,
+      auditoriaId,
+      this.credencialesFirma(req),
+    );
+  }
+
+  /**
+   * POST /auditorias/auditado/:id/planes/:planId/firma
+   * El responsable del área firma el plan con el código recibido; queda la evidencia (EFDS-1638).
+   */
+  @Post(':id/planes/:planId/firma')
+  @HttpCode(HttpStatus.OK)
+  async firmarPlan(
+    @Param('id') auditoriaId: string,
+    @Param('planId') planId: string,
+    @Body() body: FirmarPlanDto,
+    @Req() req: any,
+  ) {
+    const auditoria = await this.auditoriasService.assertAuditadoOwnership(
+      auditoriaId,
+      this.getUsuarioFromReq(req),
+    );
+    return this.planesMejoramientoService.firmarPorAuditado(
+      planId,
+      auditoria,
+      body.codigo,
+      this.credencialesFirma(req),
+    );
   }
 
   /**
