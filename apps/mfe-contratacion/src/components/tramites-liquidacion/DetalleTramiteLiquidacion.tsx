@@ -223,10 +223,13 @@ export function DetalleTramiteLiquidacion({
         </Etiqueta>
         <input id={`${prefijo}-fecha`} type="date" max={hoyEnBogota()} className={campo} value={secop.fecha} onChange={(e) => setSecop((p) => ({ ...p, fecha: e.target.value }))} />
       </div>
-      <div>
-        <Etiqueta htmlFor={`${prefijo}-numero`}>Número en SECOP</Etiqueta>
-        <input id={`${prefijo}-numero`} className={campo} value={secop.secopNumero} onChange={(e) => setSecop((p) => ({ ...p, secopNumero: e.target.value }))} />
-      </div>
+      {/* MEJ-026 de QA (lote 9): el cierre de persona natural no pide el número en SECOP. */}
+      {!cierre && (
+        <div>
+          <Etiqueta htmlFor={`${prefijo}-numero`}>Número en SECOP</Etiqueta>
+          <input id={`${prefijo}-numero`} className={campo} value={secop.secopNumero} onChange={(e) => setSecop((p) => ({ ...p, secopNumero: e.target.value }))} />
+        </div>
+      )}
       {/* MEJ-024 de QA (lote 9): la publicación de la liquidación ya no pide el enlace. */}
       {cierre && (
         <div className="sm:col-span-2">
