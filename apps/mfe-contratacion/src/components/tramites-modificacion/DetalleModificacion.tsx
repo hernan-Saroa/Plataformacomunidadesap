@@ -371,7 +371,7 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
                   )
                 }
               >
-                Enviar minuta definitiva
+                Enviar documentos definitivos
               </Boton>
             </div>
           )}

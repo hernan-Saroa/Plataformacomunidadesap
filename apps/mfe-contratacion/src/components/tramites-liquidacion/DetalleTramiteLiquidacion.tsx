@@ -453,7 +453,7 @@ export function DetalleTramiteLiquidacion({
                   )
                 }
               >
-                Subir el acta firmada
+                Enviar documentos definitivos
               </Boton>
             </div>
           )}
