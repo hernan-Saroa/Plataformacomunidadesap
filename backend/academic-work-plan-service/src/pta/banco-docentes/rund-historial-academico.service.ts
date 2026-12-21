@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { recordRundAccess, type RundAccessActor } from './rund-access-audit';
@@ -12,6 +12,12 @@ import {
   validarCedulaHistorial,
   validarPeriodoHistorial,
 } from './rund-historial-academico';
+
+/** Tope de PTA que una sola lectura del perfil completa en el historial (acota el costo de la lectura). */
+const MAX_PTA_SINCRONIZADOS_POR_LECTURA = 24;
+/** Un PTA ya intentado (con o sin filas, con o sin error) no se vuelve a intentar durante este lapso en este proceso. */
+const ENFRIAMIENTO_INTENTO_PTA_MS = 10 * 60 * 1000;
+const MAX_INTENTOS_RECORDADOS = 5000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -50,6 +56,11 @@ export interface RundHistorialItem {
  */
 @Injectable()
 export class RundHistorialAcademicoService {
+  private readonly logger = new Logger(RundHistorialAcademicoService.name);
+  /** Lecturas simultáneas del mismo docente comparten una sola revisión de PTA pendientes. */
+  private readonly revisionesEnCurso = new Map<string, Promise<void>>();
+  private readonly intentosPta = new Map<string, number>();
+
   constructor(@InjectDataSource() private readonly db: DataSource) {}
 
   async escribir(cedulaEntrada: unknown, body: unknown, actor: RundAccessActor): Promise<RundHistorialEscrituraResultado> {
@@ -253,20 +264,41 @@ export class RundHistorialAcademicoService {
   }
 
   /**
-   * Historial académico de un docente para su perfil RUND (solo lectura). Se consulta por id del docente y no por
-   * cédula: el perfil no siempre tiene la cédula visible (RBAC) y la respuesta nunca la incluye.
+   * Historial académico de un docente para su perfil RUND (solo lectura). Se parte del id del docente (el perfil no
+   * siempre tiene la cédula visible por RBAC y la respuesta nunca la incluye), pero se devuelve el historial de la
+   * persona completa: el docente tiene una fila por periodo de carga y el PTA escribe contra la fila de su periodo,
+   * por lo que filtrar por una sola fila dejaba fuera las asignaturas de los demás periodos.
    */
   async consultarPorDocente(docenteId: unknown, actor: RundAccessActor): Promise<RundHistorialItem[]> {
     if (typeof docenteId !== 'string' || !docenteId.trim() || docenteId.length > 64) {
       throw new BadRequestException({ statusCode: 400, code: 'RUND_DOCENTE_ID_INVALIDO', message: 'El identificador del docente no es válido.' });
     }
+    await this.completarHistorialPendiente(docenteId.trim());
+    // Cada rama usa su índice (docenteId; cédula+periodo): un OR con subconsultas obligaba a recorrer toda la tabla.
     const filas: any[] = await this.db.query(`
+      WITH base AS (
+        SELECT d."personaId", regexp_replace(BTRIM(p.num_identificacion), '\\.', '', 'g') AS cedula
+        FROM academic_work_plan."Docente" d
+        LEFT JOIN auth.personas p ON p.id_person = d."personaId"
+        WHERE d.id::text = $1
+      ), docentes_persona AS (
+        SELECT $1::text AS id
+        UNION
+        SELECT otro.id::text
+        FROM base INNER JOIN academic_work_plan."Docente" otro ON otro."personaId" = base."personaId"
+      ), visibles AS (
+        SELECT h.id FROM academic_work_plan."RundHistorialAcademico" h
+        WHERE h."docenteId" IN (SELECT id FROM docentes_persona)
+        UNION
+        SELECT h.id FROM academic_work_plan."RundHistorialAcademico" h
+        WHERE h.cedula = (SELECT cedula FROM base WHERE cedula IS NOT NULL LIMIT 1)
+      )
       SELECT id, "docenteId" AS docente_id, periodo, setup, territorial, programa, "asignaturaCodigo" AS asignatura_codigo,
         asignatura, "nucleoTematico" AS nucleo_tematico, "ptaId" AS pta_id, "recibidoVeces" AS recibido_veces,
         "registradoPor" AS registrado_por, "ultimoRegistradoPor" AS ultimo_registrado_por,
         "createdAt" AS creado, "updatedAt" AS actualizado
       FROM academic_work_plan."RundHistorialAcademico"
-      WHERE "docenteId" = $1
+      WHERE id IN (SELECT id FROM visibles)
       ORDER BY periodo DESC, programa ASC, asignatura ASC
     `, [docenteId.trim()]);
     await recordRundAccess(this.db, {
@@ -274,6 +306,72 @@ export class RundHistorialAcademicoService {
       docenteIds: [docenteId.trim()], fields: ['HISTORIAL_ACADEMICO'], result: 'ENMASCARADO',
     });
     return filas.map(mapearFila);
+  }
+
+  /**
+   * El historial solo se escribía cuando un PTA *pasaba* a firme: los PTA que ya estaban en firme antes de existir la
+   * sincronización (o cuya escritura falló) nunca llegaban al RUND y el perfil mostraba el historial vacío aunque el
+   * Macro Docente sí los listara. Antes de leer se sincronizan, con la misma escritura idempotente y auditada, los PTA en
+   * firme de la persona que aún no tienen filas. Es de mejor esfuerzo: un fallo se registra y nunca impide la lectura.
+   */
+  private completarHistorialPendiente(docenteId: string): Promise<void> {
+    const enCurso = this.revisionesEnCurso.get(docenteId);
+    if (enCurso) return enCurso;
+    const revision = this.revisarHistorialPendiente(docenteId).finally(() => this.revisionesEnCurso.delete(docenteId));
+    this.revisionesEnCurso.set(docenteId, revision);
+    return revision;
+  }
+
+  private ptaEnEnfriamiento(ptaId: string, ahora: number): boolean {
+    const intento = this.intentosPta.get(ptaId);
+    return intento !== undefined && ahora - intento < ENFRIAMIENTO_INTENTO_PTA_MS;
+  }
+
+  private recordarIntentoPta(ptaId: string, ahora: number): void {
+    if (this.intentosPta.size >= MAX_INTENTOS_RECORDADOS) {
+      for (const [id, intento] of this.intentosPta) {
+        if (ahora - intento >= ENFRIAMIENTO_INTENTO_PTA_MS) this.intentosPta.delete(id);
+      }
+      if (this.intentosPta.size >= MAX_INTENTOS_RECORDADOS) this.intentosPta.clear();
+    }
+    this.intentosPta.set(ptaId, ahora);
+  }
+
+  private async revisarHistorialPendiente(docenteId: string): Promise<void> {
+    try {
+      // Solo PTA que realmente traen asignaturas: así los PTA sin asignaturas no se reintentan en cada lectura.
+      const candidatos: Array<{ id: string; estado: string | null }> = await this.db.query(`
+        SELECT pta.id::text AS id, pta.estado
+        FROM academic_work_plan."Docente" actual
+        INNER JOIN academic_work_plan."Docente" otro ON otro."personaId" = actual."personaId"
+        INNER JOIN academic_work_plan."PlanTrabajoAcademico" pta ON pta."docenteId"::text = otro.id::text
+        WHERE actual.id::text = $1
+          AND (
+            (jsonb_typeof(pta."datosEstructurados") = 'object'
+              AND jsonb_typeof(pta."datosEstructurados"->'asignaturas') = 'array'
+              AND jsonb_array_length(pta."datosEstructurados"->'asignaturas') > 0)
+            OR jsonb_typeof(pta."datosEstructurados") = 'string'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM academic_work_plan."RundHistorialAcademico" h WHERE h."ptaId" = pta.id::text
+          )
+        ORDER BY pta.periodo DESC
+        LIMIT ${MAX_PTA_SINCRONIZADOS_POR_LECTURA}
+      `, [docenteId]);
+      for (const candidato of Array.isArray(candidatos) ? candidatos : []) {
+        if (!candidato?.id || !esEstadoPtaFirme(candidato.estado)) continue;
+        const ahora = Date.now();
+        if (this.ptaEnEnfriamiento(candidato.id, ahora)) continue;
+        this.recordarIntentoPta(candidato.id, ahora);
+        try {
+          await this.sincronizarDesdePta(candidato.id);
+        } catch (error: any) {
+          this.logger.warn(`[RUND] No se pudo completar el historial del PTA ${candidato.id}: ${error?.message ?? error}`);
+        }
+      }
+    } catch (error: any) {
+      this.logger.warn(`[RUND] No se pudo revisar el historial pendiente del docente ${docenteId}: ${error?.message ?? error}`);
+    }
   }
 }
 

@@ -30,8 +30,30 @@ describe('REQ-RUND-F016 — historial académico en el perfil RUND', () => {
     expect(screen.getByText('Ética')).toBeTruthy();
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByRole('columnheader').map((c) => c.textContent)).toEqual(
-      expect.arrayContaining(['Sede', 'Territorial', 'Programa', 'Asignatura', 'Núcleo temático']),
+      expect.arrayContaining(['CETAP', 'Territorial', 'Programa', 'Asignatura', 'Núcleo temático']),
     );
+  });
+
+  it('filtra por periodo, territorial, CETAP, programa y núcleo temático', async () => {
+    vi.mocked(getRundHistorialAcademico).mockResolvedValue([
+      fila(), fila({ id: 'h2', asignatura: 'Ética', territorial: 'Antioquia', setup: 'CETAP Medellín', programa: 'Derecho', nucleo_tematico: 'Ética' }),
+      fila({ id: 'h3', periodo: '2026-1', asignatura: 'Contratación', asignatura_codigo: null }),
+    ] as any);
+    render(<RundHistorialAcademicoPanel docenteId="docente-1" />);
+    await screen.findByText('GP-101 · Gestión Pública');
+    for (const etiqueta of ['Período', 'Territorial', 'CETAP', 'Programa', 'Núcleo temático']) {
+      expect(screen.getByLabelText(etiqueta)).toBeTruthy();
+    }
+    expect(screen.getByText('3 de 3 asignaturas')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Período'), { target: { value: '2026-1' } });
+    expect(screen.getByRole('cell', { name: 'Contratación' })).toBeTruthy();
+    expect(screen.queryByRole('cell', { name: 'GP-101 · Ética' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Período'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Territorial'), { target: { value: 'Antioquia' } });
+    expect(screen.getByRole('cell', { name: 'GP-101 · Ética' })).toBeTruthy();
+    expect(screen.queryByRole('cell', { name: 'Contratación' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('CETAP'), { target: { value: 'CETAP Villavicencio' } });
+    expect(screen.getByText('Ninguna asignatura coincide con los filtros seleccionados.')).toBeTruthy();
   });
 
   it('es de solo lectura: no ofrece editar ni borrar', async () => {

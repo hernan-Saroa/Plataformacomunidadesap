@@ -54,6 +54,7 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
       return [{ creado }];
     }
     if (sql.includes('DELETE FROM academic_work_plan."RundHistorialAcademico"')) return deleteRows;
+    if (sql.includes('NOT EXISTS')) return pta.map((p) => ({ id: p.id, estado: p.estado }));
     if (sql.includes('FROM academic_work_plan."PlanTrabajoAcademico"')) return pta;
     if (sql.includes('FROM academic_work_plan."RundHistorialAcademico"')) return almacenado;
     if (sql.includes('FROM academic_work_plan."Docente"')) return docentes;
@@ -104,6 +105,8 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
     pta = [{ id: ptaId, docente_id: docenteId, periodo: '2026-2', estado: 'EN_FIRME', datos: datosPta() }];
     almacenado = [];
     deleteRows = [];
+    // El servicio es un singleton: el enfriamiento de PTA ya intentados no debe filtrarse entre pruebas.
+    (app.get(RundHistorialAcademicoService) as any).intentosPta.clear();
   });
 
   it('CA-1: un PTA En Firme se almacena asociado al docente por cédula y con trazabilidad', async () => {
@@ -330,11 +333,70 @@ describe('REQ-RUND-F016: HTTP, JWT real, RBAC e idempotencia del historial que e
       const items = await servicio.consultarPorDocente(`  ${docenteId} `, actor);
       expect(items.map(i => i.id)).toEqual(['h1', 'h2']);
       expect(JSON.stringify(items)).not.toContain(cedula);
-      const [sql, params] = query.mock.calls.find(([s]) => s.includes('WHERE "docenteId" = $1'))!;
+      const [sql, params] = query.mock.calls.find(([s]) => s.includes('docentes_persona'))!;
       expect(sql).toContain('FROM academic_work_plan."RundHistorialAcademico"');
       expect(params).toEqual([docenteId]);
-      const audit = query.mock.calls.find(([s]) => s.includes('RundAccesoDatosLog'))![1]!;
+      const audit = query.mock.calls.filter(([s]) => s.includes('RundAccesoDatosLog')).map(([, p]) => p!)
+        .find((p) => p.includes('RUND_PERFIL_HISTORIAL_ACADEMICO_V1'))!;
       expect(audit).toEqual(expect.arrayContaining(['RUND_PERFIL_HISTORIAL_ACADEMICO_V1', actorId]));
+    });
+
+    it('devuelve el historial de la persona completa (todas sus filas de periodo y su cédula), no solo de la fila abierta', async () => {
+      almacenado = [fila()];
+      await app.get(RundHistorialAcademicoService).consultarPorDocente(docenteId, actor);
+      const [sql, params] = query.mock.calls.find(([s]) => s.includes('docentes_persona'))!;
+      expect(sql).toContain('otro."personaId" = base."personaId"');
+      expect(sql).toContain('h.cedula = (SELECT cedula FROM base');
+      expect(params).toEqual([docenteId]);
+    });
+
+    it('completa antes de leer los PTA en firme que aún no están en el historial (anteriores a la sincronización automática)', async () => {
+      almacenado = [fila()];
+      await app.get(RundHistorialAcademicoService).consultarPorDocente(docenteId, actor);
+      expect(insertCount()).toBe(2);
+      const pendientes = query.mock.calls.findIndex(([s]) => s.includes('NOT EXISTS'));
+      const lectura = query.mock.calls.findIndex(([s]) => s.includes('docentes_persona'));
+      expect(pendientes).toBeGreaterThanOrEqual(0);
+      expect(pendientes).toBeLessThan(lectura);
+    });
+
+    it('un PTA ya intentado no se reintenta en cada lectura (enfriamiento)', async () => {
+      almacenado = [fila()];
+      const servicio = app.get(RundHistorialAcademicoService);
+      await servicio.consultarPorDocente(docenteId, actor);
+      const tras1 = insertCount();
+      expect(tras1).toBe(2);
+      await servicio.consultarPorDocente(docenteId, actor);
+      expect(insertCount()).toBe(tras1);
+    });
+
+    it('lecturas simultáneas del mismo docente comparten una sola revisión de pendientes', async () => {
+      almacenado = [fila()];
+      const servicio = app.get(RundHistorialAcademicoService);
+      await Promise.all([servicio.consultarPorDocente(docenteId, actor), servicio.consultarPorDocente(docenteId, actor)]);
+      expect(query.mock.calls.filter(([s]) => s.includes('NOT EXISTS'))).toHaveLength(1);
+      expect(insertCount()).toBe(2);
+    });
+
+    it('solo busca PTA que realmente traen asignaturas', async () => {
+      almacenado = [];
+      await app.get(RundHistorialAcademicoService).consultarPorDocente(docenteId, actor);
+      const [sql] = query.mock.calls.find(([s]) => s.includes('NOT EXISTS'))!;
+      expect(sql).toContain("jsonb_array_length(pta.\"datosEstructurados\"->'asignaturas') > 0");
+    });
+
+    it('no escribe nada si el PTA pendiente aún no está en firme', async () => {
+      pta = [{ id: ptaId, docente_id: docenteId, periodo: '2026-2', estado: 'BORRADOR', datos: datosPta() }];
+      almacenado = [];
+      expect(await app.get(RundHistorialAcademicoService).consultarPorDocente(docenteId, actor)).toEqual([]);
+      expect(insertCount()).toBe(0);
+    });
+
+    it('si falla completar el historial pendiente, la lectura igual responde con lo almacenado', async () => {
+      failInsert = true;
+      almacenado = [fila()];
+      const items = await app.get(RundHistorialAcademicoService).consultarPorDocente(docenteId, actor);
+      expect(items.map(i => i.id)).toEqual(['h1']);
     });
 
     it('un docente sin historial devuelve lista vacía', async () => {
