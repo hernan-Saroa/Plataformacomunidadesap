@@ -1162,7 +1162,12 @@ export class TramitesModificacionService {
         );
       }
 
-      const firmada = await this.guardarArchivo(em, tramite.id, 'MINUTA_FIRMADA', `Minuta firmada · ${dto.numero}`, archivo, acceso);
+      // MEJ-024: el número llega con la publicación. Si un cliente viejo lo
+      // manda aquí, se usa; la fecha de los cambios es provisional —la de hoy—
+      // hasta que el estructurador registre la de suscripción.
+      const numero = dto.numero?.trim() || null;
+      const fechaSuscripcion = dto.fechaSuscripcion || this.hoy();
+      const firmada = await this.guardarArchivo(em, tramite.id, 'MINUTA_FIRMADA', numero ? `Minuta firmada · ${numero}` : 'Minuta firmada', archivo, acceso);
 
       // El acto firmado también va al expediente del proceso: es lo que la 9.5
       // y el expediente muestran de la modificación.
@@ -1173,7 +1178,7 @@ export class TramitesModificacionService {
           expedienteId: expediente.id,
           numeral: NUMERAL_MODIFICACIONES,
           tipo: 'ADJUNTO',
-          nombre: `Contrato ${contrato.numero} · ${dto.numero}`,
+          nombre: `Contrato ${contrato.numero} · ${numero ?? `Modificación ${tramite.radicado}`}`,
           archivoUrl: firmada.archivoUrl,
           archivoNombreOriginal: firmada.archivoNombreOriginal,
           archivoMimeType: firmada.archivoMimeType,
@@ -1191,7 +1196,7 @@ export class TramitesModificacionService {
             contrato.procesoId,
             contrato,
             cambio,
-            { numero: dto.numero, fechaSuscripcion: dto.fechaSuscripcion, documentoId: enExpediente.id },
+            { numero, fechaSuscripcion, documentoId: enExpediente.id },
             acceso,
           ),
         );
@@ -1199,12 +1204,12 @@ export class TramitesModificacionService {
       await this.modificaciones.reflejarEnLaActividad(em, contrato.procesoId, contrato.id, acceso);
 
       tramite.estado = 'PERFECCIONADA';
-      tramite.numeroModificacion = dto.numero.trim();
-      tramite.fechaSuscripcion = dto.fechaSuscripcion;
+      tramite.numeroModificacion = numero;
+      tramite.fechaSuscripcion = dto.fechaSuscripcion ?? null;
       tramite.perfeccionadaPor = acceso.userName;
       tramite.perfeccionadaAt = new Date();
       await this.guardar(em, tramite);
-      await this.evento(em, tramite.id, 'PERFECCIONAR', acceso, null, { numero: dto.numero, efectos });
+      await this.evento(em, tramite.id, 'PERFECCIONAR', acceso, null, { ...(numero ? { numero } : {}), efectos });
     });
 
     const tramite = await this.exigirTramite(this.dataSource.manager, id);
@@ -1217,7 +1222,12 @@ export class TramitesModificacionService {
     return this.detalle(id, acceso);
   }
 
-  /** El abogado carga la evidencia de SECOP y se le avisa al supervisor. */
+  /**
+   * El estructurador carga la publicación y se le avisa al supervisor. Aquí
+   * registra el número de la modificación y la fecha de suscripción (MEJ-024
+   * de QA, lote 9), que pasan también a los cambios que la minuta perfeccionó
+   * y al nombre del acto en el expediente.
+   */
   async publicar(id: string, dto: PublicarModificacionTramiteDto, archivo: ArchivoSubido, acceso: HiringAccess) {
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
@@ -1225,22 +1235,39 @@ export class TramitesModificacionService {
         throw new ForbiddenException('La publicación en SECOP la carga el abogado asignado');
       }
       if (tramite.estado !== 'PERFECCIONADA') throw new ConflictException('La modificación todavía no está perfeccionada');
-      if (dto.fechaPublicacion > this.hoy()) throw new BadRequestException('La fecha de publicación no puede ser futura');
-      if (tramite.fechaSuscripcion && dto.fechaPublicacion < tramite.fechaSuscripcion) {
-        throw new BadRequestException('No se puede publicar antes de la firma');
+      const numero = dto.numero?.trim();
+      if (!numero) throw new BadRequestException('Escribe el número de la modificación');
+      const hoy = this.hoy();
+      if (dto.fechaSuscripcion > hoy) throw new BadRequestException('La fecha de suscripción no puede ser futura');
+      const fechaPublicacion = dto.fechaPublicacion ?? hoy;
+      if (fechaPublicacion > hoy) throw new BadRequestException('La fecha de publicación no puede ser futura');
+      if (fechaPublicacion < dto.fechaSuscripcion) throw new BadRequestException('No se puede publicar antes de la firma');
+
+      const cambios = await em.getRepository(ModificacionContrato).find({ where: { tramiteId: id } });
+      for (const cambio of cambios) {
+        cambio.numero = numero;
+        cambio.fechaSuscripcion = dto.fechaSuscripcion;
+        await em.save(cambio);
+      }
+      const actos = [...new Set(cambios.map((c) => c.documentoId).filter((d): d is string => !!d))];
+      if (actos.length && tramite.contratoNumero) {
+        await em.getRepository(Documento).update({ id: In(actos) }, { nombre: `Contrato ${tramite.contratoNumero} · ${numero}` });
       }
 
       await this.guardarArchivo(em, tramite.id, 'EVIDENCIA_SECOP', 'Evidencia de publicación en SECOP II', archivo, acceso);
       tramite.estado = 'PUBLICADA';
-      tramite.fechaPublicacion = dto.fechaPublicacion;
+      tramite.numeroModificacion = numero;
+      tramite.fechaSuscripcion = dto.fechaSuscripcion;
+      tramite.fechaPublicacion = fechaPublicacion;
       tramite.secopNumero = dto.secopNumero?.trim() || null;
       tramite.secopUrl = dto.secopUrl?.trim() || null;
       tramite.publicadaPor = acceso.userName;
       tramite.publicadaAt = new Date();
       await this.guardar(em, tramite);
       await this.evento(em, tramite.id, 'PUBLICAR', acceso, null, {
-        fechaPublicacion: dto.fechaPublicacion,
-        secopNumero: tramite.secopNumero,
+        numero,
+        fechaSuscripcion: dto.fechaSuscripcion,
+        fechaPublicacion,
       });
     });
 

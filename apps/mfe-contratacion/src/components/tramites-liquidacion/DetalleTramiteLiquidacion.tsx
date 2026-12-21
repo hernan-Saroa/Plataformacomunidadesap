@@ -228,10 +228,13 @@ export function DetalleTramiteLiquidacion({
         <Etiqueta htmlFor={`${prefijo}-numero`}>Número en SECOP</Etiqueta>
         <input id={`${prefijo}-numero`} className={campo} value={secop.secopNumero} onChange={(e) => setSecop((p) => ({ ...p, secopNumero: e.target.value }))} />
       </div>
-      <div className="sm:col-span-2">
-        <Etiqueta htmlFor={`${prefijo}-url`}>Enlace en SECOP</Etiqueta>
-        <input id={`${prefijo}-url`} className={campo} value={secop.secopUrl} onChange={(e) => setSecop((p) => ({ ...p, secopUrl: e.target.value }))} />
-      </div>
+      {/* MEJ-024 de QA (lote 9): la publicación de la liquidación ya no pide el enlace. */}
+      {cierre && (
+        <div className="sm:col-span-2">
+          <Etiqueta htmlFor={`${prefijo}-url`}>Enlace en SECOP</Etiqueta>
+          <input id={`${prefijo}-url`} className={campo} value={secop.secopUrl} onChange={(e) => setSecop((p) => ({ ...p, secopUrl: e.target.value }))} />
+        </div>
+      )}
     </div>
   );
 

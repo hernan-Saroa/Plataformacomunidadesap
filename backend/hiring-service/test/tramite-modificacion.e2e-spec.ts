@@ -982,20 +982,12 @@ describe('Trámite de modificaciones (150)', () => {
       // Hasta aquí el contrato no ha cambiado.
       expect(await valorDelContrato(proceso.id)).toBe(VALOR_CONTRATO);
 
-      await expect(
-        tramites.perfeccionar(
-          t.id,
-          { numero: 'Modificación No. 1', fechaSuscripcion: hoy() } as any,
-          subido('file'),
-          area,
-        ),
-      ).rejects.toThrow(/RP/);
+      await expect(tramites.perfeccionar(t.id, {} as any, subido('file'), area)).rejects.toThrow(/RP/);
 
+      // MEJ-024 (lote 9): la minuta firmada va sin número ni fecha de suscripción.
       t = await tramites.perfeccionar(
         t.id,
         {
-          numero: 'Modificación No. 1',
-          fechaSuscripcion: hoy(),
           rpNumero: `RP-MOD-${CORRIDA}`,
           rpFechaExpedicion: hoy(),
         },
@@ -1008,13 +1000,26 @@ describe('Trámite de modificaciones (150)', () => {
       if (contrato.plazo_dias !== null) expect(despues.plazo_dias).toBe(contrato.plazo_dias + 30);
       expect(t.cambios.every((c: any) => c.estado === 'APROBADA')).toBe(true);
 
+      expect(t.numeroModificacion).toBeNull();
+
+      await expect(
+        tramites.publicar(t.id, { numero: ' ', fechaSuscripcion: hoy() }, subido('file', 'secop.png'), abogado),
+      ).rejects.toThrow(/número de la modificación/);
       t = await tramites.publicar(
         t.id,
-        { fechaPublicacion: hoy(), secopNumero: 'CO1.PCCNTR.150' },
+        { numero: 'Modificación No. 1', fechaSuscripcion: hoy() },
         subido('file', 'secop.png'),
         abogado,
       );
       expect(t.estado).toBe('PUBLICADA');
+      expect(t.numeroModificacion).toBe('Modificación No. 1');
+      expect(t.fechaSuscripcion).toBe(hoy());
+      expect(t.fechaPublicacion).toBe(hoy());
+      const [aprobado] = await dataSource.query(
+        `SELECT DISTINCT numero, fecha_suscripcion::text AS fecha FROM hiring.modificaciones_contrato WHERE tramite_id = $1`,
+        [t.id],
+      );
+      expect(aprobado).toEqual({ numero: 'Modificación No. 1', fecha: hoy() });
     });
 
     it('no radica en un contrato que todavía no está en ejecución', async () => {
