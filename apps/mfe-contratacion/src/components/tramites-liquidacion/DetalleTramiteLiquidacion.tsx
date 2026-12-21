@@ -40,6 +40,7 @@ const NOMBRE_ACCION: Record<string, string> = {
   DEVOLVER: 'Devolvió al área',
   REENVIAR: 'Reenvió',
   CORREGIR_DOCUMENTO: 'Corrigió un documento',
+  CARGAR_DEFINITIVO: 'Cargó un documento definitivo',
   ENVIAR_ACTA: 'Envió el acta al visto bueno',
   PERFECCIONAR: 'Subió el acta firmada',
   PUBLICAR: 'Cargó la liquidación en SECOP',
@@ -87,7 +88,6 @@ export function DetalleTramiteLiquidacion({
   const [ocupado, setOcupado] = useState(false);
   const [visto, setVisto] = useState<DocumentoVisible | null>(null);
   const [archivo, setArchivo] = useState<File | null>(null);
-  const [pazYSalvoArchivo, setPazYSalvoArchivo] = useState<File | null>(null);
   const [firma, setFirma] = useState({ tipo: 'BILATERAL' as 'BILATERAL' | 'UNILATERAL', fechaActa: hoyEnBogota(), pazYSalvo: false });
   const [secop, setSecop] = useState({ fecha: hoyEnBogota(), secopNumero: '', secopUrl: '' });
   const dialogo = useDialogo();
@@ -112,7 +112,6 @@ export function DetalleTramiteLiquidacion({
       const nuevo = await accion();
       setT(nuevo);
       setArchivo(null);
-      setPazYSalvoArchivo(null);
       onCambio?.(nuevo);
       toast.success(exito);
       return true;
@@ -224,14 +223,20 @@ export function DetalleTramiteLiquidacion({
         </Etiqueta>
         <input id={`${prefijo}-fecha`} type="date" max={hoyEnBogota()} className={campo} value={secop.fecha} onChange={(e) => setSecop((p) => ({ ...p, fecha: e.target.value }))} />
       </div>
-      <div>
-        <Etiqueta htmlFor={`${prefijo}-numero`}>Número en SECOP</Etiqueta>
-        <input id={`${prefijo}-numero`} className={campo} value={secop.secopNumero} onChange={(e) => setSecop((p) => ({ ...p, secopNumero: e.target.value }))} />
-      </div>
-      <div className="sm:col-span-2">
-        <Etiqueta htmlFor={`${prefijo}-url`}>Enlace en SECOP</Etiqueta>
-        <input id={`${prefijo}-url`} className={campo} value={secop.secopUrl} onChange={(e) => setSecop((p) => ({ ...p, secopUrl: e.target.value }))} />
-      </div>
+      {/* MEJ-026 de QA (lote 9): el cierre de persona natural no pide el número en SECOP. */}
+      {!cierre && (
+        <div>
+          <Etiqueta htmlFor={`${prefijo}-numero`}>Número en SECOP</Etiqueta>
+          <input id={`${prefijo}-numero`} className={campo} value={secop.secopNumero} onChange={(e) => setSecop((p) => ({ ...p, secopNumero: e.target.value }))} />
+        </div>
+      )}
+      {/* MEJ-024 de QA (lote 9): la publicación de la liquidación ya no pide el enlace. */}
+      {cierre && (
+        <div className="sm:col-span-2">
+          <Etiqueta htmlFor={`${prefijo}-url`}>Enlace en SECOP</Etiqueta>
+          <input id={`${prefijo}-url`} className={campo} value={secop.secopUrl} onChange={(e) => setSecop((p) => ({ ...p, secopUrl: e.target.value }))} />
+        </div>
+      )}
     </div>
   );
 
@@ -419,7 +424,8 @@ export function DetalleTramiteLiquidacion({
           {a.perfeccionar && (
             <div className="space-y-2">
               <p className="text-[11.5px] text-slate-600 m-0">
-                Sube el acta firmada en su última versión: el contrato queda liquidado y el balance se congela.
+                Sube el acta firmada en su última versión: el contrato queda liquidado y el balance se congela. Si algún documento de la
+                lista cambió, reemplázalo antes en Documentos con su versión definitiva.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
@@ -438,22 +444,20 @@ export function DetalleTramiteLiquidacion({
                 <input type="checkbox" checked={firma.pazYSalvo} onChange={(e) => setFirma((f) => ({ ...f, pazYSalvo: e.target.checked }))} />
                 Las partes quedan a paz y salvo
               </label>
+              {/* BUG-021 de QA (lote 9): en la firma solo se sube el acta; ella declara el paz y salvo. */}
               <SelectorArchivo etiqueta="Acta firmada" archivo={archivo} onElegir={setArchivo} id="liq-firmada" />
-              {firma.pazYSalvo && (
-                <SelectorArchivo etiqueta="Soporte del paz y salvo" archivo={pazYSalvoArchivo} onElegir={setPazYSalvoArchivo} id="liq-paz" />
-              )}
               <Boton
                 icono={<Stamp className="w-3.5 h-3.5" />}
-                disabled={ocupado || !archivo || (firma.pazYSalvo && !pazYSalvoArchivo)}
-                falta={faltantes([!!archivo, 'Cargar el acta firmada'], [!firma.pazYSalvo || !!pazYSalvoArchivo, 'Cargar el soporte del paz y salvo'])}
+                disabled={ocupado || !archivo}
+                falta={faltantes([!!archivo, 'Cargar el acta firmada'])}
                 onClick={() =>
                   hacer(
-                    () => contratacionService.perfeccionarLiquidacion(t.id, firma, archivo!, firma.pazYSalvo ? pazYSalvoArchivo : null),
+                    () => contratacionService.perfeccionarLiquidacion(t.id, firma, archivo!, null),
                     'Acta firmada: el contrato quedó liquidado',
                   )
                 }
               >
-                Subir el acta firmada
+                Enviar documentos definitivos
               </Boton>
             </div>
           )}

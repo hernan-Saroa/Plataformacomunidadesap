@@ -350,7 +350,7 @@ export class TramitesLiquidacionController {
     const acta = files.acta?.[0];
     const pazYSalvo = files.soportePazYSalvo?.[0] ?? null;
     exigirArchivo(acta, 'el acta firmada');
-    if (dto.pazYSalvo && !pazYSalvo) throw new BadRequestException('Adjunta el soporte del paz y salvo');
+    // BUG-021 (lote 9): el soporte del paz y salvo ya no se exige; si llega, se guarda.
     return conArchivos([acta, ...(pazYSalvo ? [pazYSalvo] : [])], ([a, p]) =>
       this.service.perfeccionar(id, dto, a, p ?? null, getHiringAccess(req)),
     );

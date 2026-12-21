@@ -695,6 +695,10 @@ export function HistorialDelTramite({
               {String(e.detalle.puesto)}: {String(e.detalle.antes ?? '—')} → <strong>{String(e.detalle.ahora ?? '—')}</strong>
             </p>
           )}
+          {/* Qué documento se reemplazó (BUG-022): la versión anterior queda en su historial. */}
+          {(e.accion === 'CORREGIR_DOCUMENTO' || e.accion === 'CARGAR_DEFINITIVO') && typeof e.detalle?.documento === 'string' && (
+            <p className="text-xs text-slate-600 m-0 pl-3">{e.detalle.documento}</p>
+          )}
           {e.observaciones && <p className="text-[11.5px] text-slate-600 m-0 pl-3 whitespace-pre-line">{e.observaciones}</p>}
           <div className="pl-3">
             <SoportesDelEvento evento={e} documentos={documentos} onVer={onVer} />

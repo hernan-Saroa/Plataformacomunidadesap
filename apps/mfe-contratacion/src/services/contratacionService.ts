@@ -2745,7 +2745,8 @@ export const contratacionService = {
 
   perfeccionarModificacion: (
     id: string,
-    datos: { numero: string; fechaSuscripcion: string; rpNumero?: string; rpFechaExpedicion?: string },
+    /** El número y la fecha de suscripción ya no van aquí: van con la publicación (MEJ-024). */
+    datos: { rpNumero?: string; rpFechaExpedicion?: string },
     archivo: File,
   ) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/perfeccionar`, {
@@ -2755,7 +2756,7 @@ export const contratacionService = {
 
   publicarModificacionTramite: (
     id: string,
-    datos: { fechaPublicacion: string; secopNumero?: string; secopUrl?: string },
+    datos: { numero: string; fechaSuscripcion: string },
     archivo: File,
   ) =>
     pedir<TramiteModificacionDetalle>(`/modificaciones/${id}/publicar`, {
