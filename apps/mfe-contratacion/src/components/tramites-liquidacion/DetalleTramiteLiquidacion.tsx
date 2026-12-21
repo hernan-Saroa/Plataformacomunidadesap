@@ -40,6 +40,7 @@ const NOMBRE_ACCION: Record<string, string> = {
   DEVOLVER: 'Devolvió al área',
   REENVIAR: 'Reenvió',
   CORREGIR_DOCUMENTO: 'Corrigió un documento',
+  CARGAR_DEFINITIVO: 'Cargó un documento definitivo',
   ENVIAR_ACTA: 'Envió el acta al visto bueno',
   PERFECCIONAR: 'Subió el acta firmada',
   PUBLICAR: 'Cargó la liquidación en SECOP',
@@ -420,7 +421,8 @@ export function DetalleTramiteLiquidacion({
           {a.perfeccionar && (
             <div className="space-y-2">
               <p className="text-[11.5px] text-slate-600 m-0">
-                Sube el acta firmada en su última versión: el contrato queda liquidado y el balance se congela.
+                Sube el acta firmada en su última versión: el contrato queda liquidado y el balance se congela. Si algún documento de la
+                lista cambió, reemplázalo antes en Documentos con su versión definitiva.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>

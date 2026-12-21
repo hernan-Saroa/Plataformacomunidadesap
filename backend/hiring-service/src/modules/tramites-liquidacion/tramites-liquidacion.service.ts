@@ -101,6 +101,12 @@ export interface ArchivoSubido {
  */
 export const CAMPO_ADICIONAL_LIQUIDACION = 'adicional';
 
+/**
+ * Cuándo el área carga o reemplaza los documentos de la lista: antes de la
+ * asignación, devuelta y, para dejar los definitivos, en la firma (BUG-022).
+ */
+const ESTADOS_CON_DOCUMENTOS_DEL_AREA = ['RADICADA', 'DEVUELTA', 'EN_FIRMA'];
+
 @Injectable()
 export class TramitesLiquidacionService {
   private readonly logger = new Logger(TramitesLiquidacionService.name);
@@ -717,13 +723,19 @@ export class TramitesLiquidacionService {
     return tramite;
   }
 
-  /** Reemplaza o agrega el documento de un requisito mientras el área puede corregir. */
+  /**
+   * Reemplaza o agrega el documento de un requisito mientras el área puede
+   * corregir y, en la firma, para dejar los definitivos (BUG-022 de QA, lote
+   * 9). La versión anterior se conserva no vigente, con quién y cuándo.
+   */
   async subirDocumento(id: string, requisitoId: string, archivo: ArchivoSubido, acceso: HiringAccess) {
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       await this.exigirArea(tramite, acceso);
-      if (!['RADICADA', 'DEVUELTA'].includes(tramite.estado)) {
-        throw new ConflictException('Los documentos se corrigen antes de la asignación o cuando el trámite vuelve al área');
+      if (!ESTADOS_CON_DOCUMENTOS_DEL_AREA.includes(tramite.estado)) {
+        throw new ConflictException(
+          'Los documentos se cargan antes de la asignación, cuando el trámite vuelve al área o en la firma, para dejar los definitivos',
+        );
       }
       const requisito = requisitosPara(await this.requisitos(em), tramite.clase, !tramite.contratoId).find(
         (r) => r.id === requisitoId,
@@ -731,7 +743,14 @@ export class TramitesLiquidacionService {
       if (!requisito) throw new NotFoundException('Ese documento no se pide en este trámite');
 
       await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
-      await this.evento(em, tramite.id, 'CORREGIR_DOCUMENTO', acceso, null, { documento: requisito.nombre });
+      await this.evento(
+        em,
+        tramite.id,
+        tramite.estado === 'EN_FIRMA' ? 'CARGAR_DEFINITIVO' : 'CORREGIR_DOCUMENTO',
+        acceso,
+        null,
+        { documento: requisito.nombre },
+      );
     });
     return this.detalle(id, acceso);
   }
@@ -1491,7 +1510,7 @@ export class TramitesLiquidacionService {
       ...aQuienDevuelve(decide ? escalon : undefined, viva?.escalones ?? []),
       corregirEnRevision: decide && motivoParaNoCorregirEnTramite(viva!.escalones, quien) === null,
       escalonPendiente: escalon ? { nombre: escalon.nombre, fase: viva!.fase } : null,
-      corregirDocumentos: esArea && ['RADICADA', 'DEVUELTA'].includes(tramite.estado),
+      corregirDocumentos: esArea && ESTADOS_CON_DOCUMENTOS_DEL_AREA.includes(tramite.estado),
       reenviar: esArea && tramite.estado === 'DEVUELTA',
       enviarActa: esAbogado && tramite.estado === 'ACTA',
       perfeccionar: esArea && tramite.estado === 'EN_FIRMA',
