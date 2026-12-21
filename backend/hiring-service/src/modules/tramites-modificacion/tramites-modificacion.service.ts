@@ -50,6 +50,7 @@ import {
   pendienteDe,
 } from '../tramites-cadena/motor';
 import { TramitesCadenaService } from '../tramites-cadena/tramites-cadena.service';
+import { avisoDeDevolucion, destinatariosDeDevolucion, quienesDecidieron } from '../tramites-cadena/aviso-de-devolucion';
 import {
   CambioDto,
   CerrarModificacionDto,
@@ -922,7 +923,7 @@ export class TramitesModificacionService {
     }
 
     let resultado: ReturnType<typeof decidirEnTramite> | null = null;
-    let fase: FaseCadenaModificacion | null = null;
+    let devueltaA: string | null = null;
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       const ronda = await this.rondaEnCurso(em, id);
@@ -940,7 +941,6 @@ export class TramitesModificacionService {
       if (motivo) throw new ForbiddenException(motivo);
 
       const escalon = pendienteDe(ronda.escalones)!;
-      fase = ronda.fase;
       const tras = decidirEnTramite({
         escalones: ronda.escalones,
         vuelveA: ronda.vuelveA ?? [],
@@ -973,6 +973,13 @@ export class TramitesModificacionService {
       }
       await this.guardar(em, tramite);
       const devueltoA = tras.devueltoA ? ronda.escalones.find((e) => e.orden === tras.devueltoA)?.nombre : null;
+      if (dto.accion === 'DEVOLVER') {
+        devueltaA = devueltoA
+          ? `al escalón «${devueltoA}»`
+          : ronda.fase === 'REVISION'
+            ? 'al área radicadora'
+            : 'a quien elabora la minuta';
+      }
       const guardados = await this.guardarSoportes(em, tramite.id, soportes, acceso);
       await this.evento(
         em,
@@ -993,26 +1000,23 @@ export class TramitesModificacionService {
 
     const tramite = await this.exigirTramite(this.dataSource.manager, id);
     const t = resultado as ReturnType<typeof decidirEnTramite> | null;
-    if (t?.resultado === 'SIGUE') {
-      if (t.activado !== null) await this.avisarPendiente(id);
-    } else if (tramite.estado === 'DEVUELTA' || tramite.estado === 'NEGADA' || tramite.estado === 'EN_FIRMA') {
+    if (t?.resultado === 'SIGUE' && t.activado !== null) await this.avisarPendiente(id);
+    if (devueltaA) {
+      // Una devolución, a donde vaya, se le cuenta a todos los que participan
+      // (MEJ-025), también a quien la recibe de vuelta.
+      await this.avisarDevolucion(tramite, acceso, observaciones, devueltaA);
+    } else if (tramite.estado === 'NEGADA' || tramite.estado === 'EN_FIRMA') {
       await this.avisarA(
         [tramite.radicadaPorId],
-        tramite.estado === 'EN_FIRMA'
-          ? 'Modificación lista para firma'
-          : tramite.estado === 'NEGADA'
-            ? 'Modificación negada'
-            : 'Modificación devuelta',
+        tramite.estado === 'EN_FIRMA' ? 'Modificación lista para firma' : 'Modificación negada',
         `${tramite.radicado} (contrato ${tramite.contratoNumero}): ${NOMBRE_ESTADO[tramite.estado]}.`,
         tramite,
       );
-    } else if (tramite.estado === 'MINUTA') {
+    } else if (tramite.estado === 'MINUTA' && t?.resultado === 'APROBADA') {
       await this.avisarA(
         [tramite.abogadoId],
-        fase === 'VISTO_BUENO' ? 'Minuta devuelta' : 'Elabora la minuta',
-        `${tramite.radicado} (contrato ${tramite.contratoNumero}): ${
-          fase === 'VISTO_BUENO' ? 'el visto bueno devolvió la minuta' : 'la revisión quedó aprobada'
-        }.`,
+        'Elabora la minuta',
+        `${tramite.radicado} (contrato ${tramite.contratoNumero}): la revisión quedó aprobada.`,
         tramite,
       );
     }
@@ -1544,7 +1548,46 @@ export class TramitesModificacionService {
     );
   }
 
-  private async avisarA(cuentas: (string | null)[], titulo: string, mensaje: string, tramite: TramiteModificacion) {
+  /**
+   * El aviso de una devolución (MEJ-025 de QA, lote 9): a la campana y al
+   * correo de todos los que participan —el área, el abogado, el revisor, los
+   * puestos y quienes ya decidieron en la cadena—, menos quien devuelve.
+   */
+  private async avisarDevolucion(tramite: TramiteModificacion, acceso: HiringAccess, motivo: string | null, aQuien: string) {
+    const em = this.dataSource.manager;
+    const [ocupantes, rondas] = await Promise.all([
+      this.cadenas.ocupantes(em, { modificacionId: tramite.id }),
+      em.getRepository(RondaModificacion).find({ where: { tramiteId: tramite.id } }),
+    ]);
+    const destinos = destinatariosDeDevolucion(
+      [
+        tramite.radicadaPorId,
+        tramite.abogadoId,
+        tramite.revisorId,
+        ...ocupantes.map((o) => o.usuarioId),
+        ...quienesDecidieron(rondas),
+      ],
+      acceso.userId,
+    );
+    const { titulo, mensaje } = avisoDeDevolucion({
+      tramite: 'modificación',
+      radicado: tramite.radicado,
+      contrato: tramite.contratoNumero,
+      por: acceso.userName,
+      at: new Date(),
+      aQuien,
+      motivo,
+    });
+    await this.avisarA(destinos, titulo, mensaje, tramite, { porCorreo: true });
+  }
+
+  private async avisarA(
+    cuentas: (string | null)[],
+    titulo: string,
+    mensaje: string,
+    tramite: TramiteModificacion,
+    opciones: { porCorreo?: boolean } = {},
+  ) {
     const destinos = [...new Set(cuentas.filter((c): c is string => !!c))];
     if (!destinos.length) return;
     try {
@@ -1557,6 +1600,7 @@ export class TramitesModificacionService {
           prioridad: 'Media' as const,
           datos_adicionales: { tramiteModificacionId: tramite.id, radicado: tramite.radicado },
         })),
+        opciones,
       );
     } catch (error: any) {
       // Un aviso que no sale no deshace el trámite.
