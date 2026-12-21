@@ -1199,9 +1199,9 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
     clave: string,
     maximo: number,
     mensajeError: string,
-  ): void {
+  ): number | null {
     const key = clave.trim().toLowerCase();
-    if (!key) return;
+    if (!key) return null;
     const ahora = Date.now();
     const limiteTiempo = ahora - MantenimientoService.PUBLIC_RATE_WINDOW_MS;
     const historial = (mapa.get(key) || []).filter((ts) => ts > limiteTiempo);
@@ -1220,6 +1220,89 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
         else mapa.set(k, vigentes);
       }
     }
+    return ahora;
+  }
+
+  private revertirIntentoRateLimitPublico(
+    mapa: Map<string, number[]>,
+    clave: string | undefined,
+    timestamp: number | null,
+  ): void {
+    if (!clave || timestamp === null) return;
+    const key = clave.trim().toLowerCase();
+    const historial = mapa.get(key);
+    if (!historial || historial.length === 0) return;
+    const idx = historial.lastIndexOf(timestamp);
+    if (idx !== -1) {
+      historial.splice(idx, 1);
+      if (historial.length === 0) mapa.delete(key);
+      else mapa.set(key, historial);
+    }
+  }
+
+  private async resolverDtSedeCentralId(): Promise<number | null> {
+    try {
+      if (!this.dataSource || typeof this.dataSource.query !== 'function') {
+        return null;
+      }
+      const rows = await this.dataSource.query(
+        `SELECT id
+           FROM academic_work_plan.direccion_territorial
+          WHERE UPPER(TRIM(COALESCE(codigo, ''))) IN ('SC', 'SCENT', 'SEDE-CENTRAL', 'CENTRAL')
+             OR LOWER(COALESCE(nombre, '')) LIKE '%sede central%'
+          ORDER BY CASE
+            WHEN UPPER(TRIM(COALESCE(codigo, ''))) IN ('SC', 'SCENT', 'SEDE-CENTRAL', 'CENTRAL') THEN 0
+            ELSE 1
+          END, id ASC
+          LIMIT 1`,
+      );
+      if (Array.isArray(rows) && rows.length > 0 && rows[0]?.id != null) {
+        const parsed = Number(rows[0].id);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+      }
+    } catch (err: any) {
+      Logger.warn(
+        `[resolverDtSedeCentralId] No se pudo consultar academic_work_plan.direccion_territorial: ${err?.message || err}. Se usará NULL para Nivel Central.`,
+        'MantenimientoService.create',
+      );
+    }
+    return null;
+  }
+
+  private async generarSiguienteConsecutivo(anioActual: number): Promise<string> {
+    let maxSeq = 0;
+    try {
+      if (this.dataSource && typeof this.dataSource.query === 'function') {
+        const regexAnio = `^MNT-${anioActual}-[0-9]+$`;
+        const rows = await this.dataSource.query(
+          `SELECT COALESCE(MAX(CAST(SUBSTRING(consecutivo FROM '[0-9]+$') AS INTEGER)), 0) AS max_seq
+             FROM "infrastructure-management".solicitud_mantenimiento
+            WHERE consecutivo ~ $1`,
+          [regexAnio],
+        );
+        const val = Array.isArray(rows) && rows.length > 0 ? Number(rows[0]?.max_seq ?? 0) : 0;
+        if (Number.isFinite(val) && val > 0) {
+          maxSeq = val;
+        }
+      }
+    } catch {
+      // Fallback al conteo del año si el query nativo falla o está mockeado en pruebas
+    }
+
+    if (maxSeq === 0 && typeof this.mantenimientoRepo?.count === 'function') {
+      const inicioAnio = new Date(anioActual, 0, 1);
+      const finAnio = new Date(anioActual, 11, 31, 23, 59, 59, 999);
+      const countAnio = await this.mantenimientoRepo.count({
+        where: {
+          fechaRadicacion: Between(inicioAnio, finAnio),
+        },
+      });
+      if (Number.isFinite(countAnio) && countAnio > 0) {
+        maxSeq = countAnio;
+      }
+    }
+
+    return `MNT-${anioActual}-${String(maxSeq + 1).padStart(4, '0')}`;
   }
 
   async createPublico(
@@ -1248,20 +1331,27 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    let tsRateIp: number | null = null;
+    let tsRateEmail: number | null = null;
     if (ipOrigen) {
-      this.verificarYRegistrarRateLimitPublico(
+      tsRateIp = this.verificarYRegistrarRateLimitPublico(
         this.publicRateLimitByIp,
         ipOrigen,
         MantenimientoService.PUBLIC_RATE_MAX_IP,
         'Has superado el límite temporal de radicaciones desde esta conexión. Intenta nuevamente más tarde.',
       );
     }
-    this.verificarYRegistrarRateLimitPublico(
-      this.publicRateLimitByEmail,
-      solicitanteEmail,
-      MantenimientoService.PUBLIC_RATE_MAX_EMAIL,
-      'Este correo ha superado el límite temporal de radicaciones en la última hora. Intenta nuevamente más tarde.',
-    );
+    try {
+      tsRateEmail = this.verificarYRegistrarRateLimitPublico(
+        this.publicRateLimitByEmail,
+        solicitanteEmail,
+        MantenimientoService.PUBLIC_RATE_MAX_EMAIL,
+        'Este correo ha superado el límite temporal de radicaciones en la última hora. Intenta nuevamente más tarde.',
+      );
+    } catch (errRateEmail) {
+      this.revertirIntentoRateLimitPublico(this.publicRateLimitByIp, ipOrigen, tsRateIp);
+      throw errRateEmail;
+    }
 
     // Enlace transparente opcional: si el correo corresponde a un usuario registrado en auth."user",
     // se asocia su id_user para que pueda consultar la solicitud en "Mis Solicitudes" al iniciar sesión.
@@ -1294,13 +1384,20 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    return this.crearSolicitudInterna(dto, {
-      user: usuarioEnlazado,
-      origenRadicacion: 'PORTAL_PUBLICO',
-      ipOrigen: ipOrigen || null,
-      solicitanteNombrePublico: solicitanteNombre,
-      solicitanteEmailPublico: solicitanteEmail,
-    });
+    try {
+      return await this.crearSolicitudInterna(dto, {
+        user: usuarioEnlazado,
+        origenRadicacion: 'PORTAL_PUBLICO',
+        ipOrigen: ipOrigen || null,
+        solicitanteNombrePublico: solicitanteNombre,
+        solicitanteEmailPublico: solicitanteEmail,
+      });
+    } catch (errCreate) {
+      // No descontar cuota de rate limit ante errores de validación o fallos transitorios del servidor
+      this.revertirIntentoRateLimitPublico(this.publicRateLimitByEmail, solicitanteEmail, tsRateEmail);
+      this.revertirIntentoRateLimitPublico(this.publicRateLimitByIp, ipOrigen, tsRateIp);
+      throw errCreate;
+    }
   }
 
   async create(dto: CreateMantenimientoDto, user: AuthUser): Promise<SolicitudMantenimiento> {
@@ -1357,7 +1454,7 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException(`La sede ${sede.nombre} está inactiva y no permite radicación`);
       }
       if (!resolvedDtId && (sede.codigo?.startsWith('SEDE-') || sede.tipo === 'SEDE_CENTRAL' || sede.tipo === 'SEDE_ALTERNA')) {
-        resolvedDtId = 1;
+        resolvedDtId = await this.resolverDtSedeCentralId();
       }
     } else {
       // Flujo Territorial
@@ -1454,16 +1551,7 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
     }
 
     const anioActual = new Date().getFullYear();
-    const inicioAnio = new Date(anioActual, 0, 1);
-    const finAnio = new Date(anioActual, 11, 31, 23, 59, 59, 999);
-
-    const countAnio = await this.mantenimientoRepo.count({
-      where: {
-        fechaRadicacion: Between(inicioAnio, finAnio),
-      },
-    });
-
-    const consecutivo = 'MNT-' + anioActual + '-' + String(countAnio + 1).padStart(4, '0');
+    const consecutivo = await this.generarSiguienteConsecutivo(anioActual);
 
     const ahora = new Date();
 
