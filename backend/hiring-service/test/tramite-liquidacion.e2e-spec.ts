@@ -885,10 +885,11 @@ describe('Trámite de liquidación y cierre (151)', () => {
       expect(t.estado).toBe('EN_FIRMA');
       expect(await estadoDelContrato(proceso.id)).not.toBe('LIQUIDADO');
 
-      // Paso 12: el acta firmada es la 10.2 de siempre.
+      // Paso 12: el acta firmada es la 10.2 de siempre. Con paz y salvo y sin
+      // soporte (BUG-021 de QA, lote 9): en la firma solo se sube el acta.
       t = await tramites.perfeccionar(
         radicada.id,
-        { tipo: 'BILATERAL', fechaActa: hoy(), pazYSalvo: false } as any,
+        { tipo: 'BILATERAL', fechaActa: hoy(), pazYSalvo: true } as any,
         subido('acta', 'acta-firmada.pdf'),
         null,
         area,

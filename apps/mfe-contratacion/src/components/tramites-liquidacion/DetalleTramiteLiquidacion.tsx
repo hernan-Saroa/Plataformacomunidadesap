@@ -87,7 +87,6 @@ export function DetalleTramiteLiquidacion({
   const [ocupado, setOcupado] = useState(false);
   const [visto, setVisto] = useState<DocumentoVisible | null>(null);
   const [archivo, setArchivo] = useState<File | null>(null);
-  const [pazYSalvoArchivo, setPazYSalvoArchivo] = useState<File | null>(null);
   const [firma, setFirma] = useState({ tipo: 'BILATERAL' as 'BILATERAL' | 'UNILATERAL', fechaActa: hoyEnBogota(), pazYSalvo: false });
   const [secop, setSecop] = useState({ fecha: hoyEnBogota(), secopNumero: '', secopUrl: '' });
   const dialogo = useDialogo();
@@ -112,7 +111,6 @@ export function DetalleTramiteLiquidacion({
       const nuevo = await accion();
       setT(nuevo);
       setArchivo(null);
-      setPazYSalvoArchivo(null);
       onCambio?.(nuevo);
       toast.success(exito);
       return true;
@@ -441,17 +439,15 @@ export function DetalleTramiteLiquidacion({
                 <input type="checkbox" checked={firma.pazYSalvo} onChange={(e) => setFirma((f) => ({ ...f, pazYSalvo: e.target.checked }))} />
                 Las partes quedan a paz y salvo
               </label>
+              {/* BUG-021 de QA (lote 9): en la firma solo se sube el acta; ella declara el paz y salvo. */}
               <SelectorArchivo etiqueta="Acta firmada" archivo={archivo} onElegir={setArchivo} id="liq-firmada" />
-              {firma.pazYSalvo && (
-                <SelectorArchivo etiqueta="Soporte del paz y salvo" archivo={pazYSalvoArchivo} onElegir={setPazYSalvoArchivo} id="liq-paz" />
-              )}
               <Boton
                 icono={<Stamp className="w-3.5 h-3.5" />}
-                disabled={ocupado || !archivo || (firma.pazYSalvo && !pazYSalvoArchivo)}
-                falta={faltantes([!!archivo, 'Cargar el acta firmada'], [!firma.pazYSalvo || !!pazYSalvoArchivo, 'Cargar el soporte del paz y salvo'])}
+                disabled={ocupado || !archivo}
+                falta={faltantes([!!archivo, 'Cargar el acta firmada'])}
                 onClick={() =>
                   hacer(
-                    () => contratacionService.perfeccionarLiquidacion(t.id, firma, archivo!, firma.pazYSalvo ? pazYSalvoArchivo : null),
+                    () => contratacionService.perfeccionarLiquidacion(t.id, firma, archivo!, null),
                     'Acta firmada: el contrato quedó liquidado',
                   )
                 }
