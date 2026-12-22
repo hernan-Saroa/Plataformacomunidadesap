@@ -135,11 +135,19 @@ export class PeriodoAcademicoController {
     period.motivoExtraordinario = motivo;
     period.extraordinarioPor = idUser || null;
     period.extraordinarioEn = new Date();
+    let guardado: PeriodoAcademicoEntity;
     try {
-      return await this.repo.save(period);
+      guardado = await this.repo.save(period);
     } catch (error) {
       this.rethrowDatabaseError(error, period.codigo);
     }
+    // Un periodo reactivado que vuelve como extraordinario recupera los PTA que su cierre terminó.
+    try {
+      await this.ptaService.restaurarPtasPorReactivacionPeriodo(period.codigo);
+    } catch (e) {
+      console.warn('No se pudieron restaurar los PTA del periodo extraordinario:', (e as any)?.message);
+    }
+    return guardado!;
   }
 
   @Roles('GESTION_PROFESORAL', 'ADMIN_PROGRAMACION', 'SUPER_ADMIN', 'super_admin')

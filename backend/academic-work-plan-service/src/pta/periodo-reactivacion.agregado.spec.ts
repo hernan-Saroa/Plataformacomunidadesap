@@ -24,7 +24,7 @@ const CONFIG = {
   host: process.env.DB_HOST || 'localhost',
   port: Number(process.env.DB_PORT || 55432),
   username: process.env.DB_USER || 'postgres',
-  password: process.env.DB_PASS || process.env.DB_PASSWORD || 'esap_secure_password_2024',
+  password: process.env.DB_PASS || process.env.DB_PASSWORD || undefined,
   database: process.env.DB_NAME || 'esap_db',
   entities: [PeriodoAcademicoEntity],
   synchronize: false,

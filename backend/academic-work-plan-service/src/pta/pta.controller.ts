@@ -229,6 +229,14 @@ export class PtaController {
     }
   }
 
+  /** Periodos del docente autenticado con su PTA y si puede crear uno (selector del portal). */
+  @Get('mis-periodos')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(PtaAuthGuard)
+  async getMisPeriodos(@Req() req: Request) {
+    return { success: true, data: await this.ptaService.getMisPeriodosPTA(req.ptaAuth) };
+  }
+
   @Get('id/:id')
   @Header('Cache-Control', 'private, no-store')
   async getById(@Param('id') id: string) {

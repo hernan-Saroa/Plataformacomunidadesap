@@ -34,6 +34,25 @@ export function efectoDeActivar(activado: PeriodoOrdenable, otro: PeriodoOrdenab
   return null;
 }
 
+/**
+ * De qué periodos se terminan los PTA al activar `activado` como principal: solo los
+ * que quedan atrás («cerrado» según `efectoDeActivar`).
+ *   · Nunca los de un periodo posterior, uno en planeación ni el extraordinario en curso:
+ *     el borrador que un docente adelantó para el periodo siguiente se conserva.
+ *   · Activar un periodo personalizado (un interperiodo) tampoco termina los PTA de un
+ *     semestre: el ordinario sigue su trámite y se termina al activar el semestre siguiente.
+ *   · Un código que no está en el catálogo no se toca: no se sabe si quedó atrás.
+ */
+export function periodosQueTermina<T extends PeriodoOrdenable & { codigo: string; tipo?: string | null }>(
+  activado: T, todos: readonly T[],
+): string[] {
+  const personalizado = (p: T) => p.tipo === 'personalizado' || p.semestre == null;
+  return todos
+    .filter((p) => efectoDeActivar(activado, p) === 'cerrado')
+    .filter((p) => !personalizado(activado) || personalizado(p))
+    .map((p) => p.codigo);
+}
+
 function compararPeriodos(a: PeriodoOrdenable, b: PeriodoOrdenable): number {
   if (a.semestre != null && b.semestre != null) {
     return a.anio - b.anio || a.semestre - b.semestre;

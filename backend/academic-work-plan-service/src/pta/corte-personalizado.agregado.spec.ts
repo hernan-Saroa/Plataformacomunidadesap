@@ -76,6 +76,9 @@ describe('EFDS-2519 :: corte de la interoperabilidad con periodos personalizados
     expect(await en('2090-XYZ')).toBe(false); // no está en el catálogo
     expect(await en('')).toBe(false);
     expect(await periodoEnCorte('2090-INT', null, q)).toBe(false); // sin corte
+    // El periodo de corte no está en el catálogo: vale el inicio de su semestre.
+    expect(await periodoEnCorte('2090-INT', '2088-2', q)).toBe(true);
+    expect(await periodoEnCorte('2090-INT', '2092-1', q)).toBe(false);
   });
 
   caso('periodos extraordinarios activos a la vez que el principal: decide la fecha, no el estado', async () => {

@@ -52,9 +52,10 @@ export async function periodoEnCorte(periodo: unknown, desde: string | null, q: 
   if (CORTE_VALIDO.test(p)) return p >= desde;
   if (!q) return false;
   const filas: any[] = await q.query(
-    `SELECT p.fecha_inicio >= c.fecha_inicio AS "enCorte"
+    // Si el periodo de corte no está en el catálogo se usa el inicio de su semestre (misma regla en Programación).
+    `SELECT p.fecha_inicio >= COALESCE(c.fecha_inicio, to_date(replace(replace($2, '-1', '-01'), '-2', '-07'), 'YYYY-MM')) AS "enCorte"
        FROM academic_work_plan.periodo_academico p
-       JOIN academic_work_plan.periodo_academico c ON c.codigo = $2
+       LEFT JOIN academic_work_plan.periodo_academico c ON c.codigo = $2
       WHERE p.codigo = $1 AND p.tipo = 'personalizado'`, [p, desde]);
   return filas[0]?.enCorte === true;
 }
