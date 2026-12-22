@@ -11,6 +11,8 @@ import {
   Search,
   ListChecks,
   Paperclip,
+  FolderOpen,
+  Layers,
 } from 'lucide-react';
 import { DescargarTodoZip } from '../shared/DescargarTodoZip';
 import { contratacionService } from '../../services/contratacionService';
@@ -145,6 +147,35 @@ export function agruparExpediente(
   return [...etapas.values()].sort((a, b) => (a.numero ?? 99) - (b.numero ?? 99));
 }
 
+/** Una carpeta del .ZIP con lo que lleva. */
+export interface GrupoCategoria {
+  titulo: string;
+  documentos: DocumentoExpediente[];
+}
+
+/**
+ * Los documentos por la carpeta en la que van en el .ZIP (MEJ-018 de QA,
+ * lote 7): la categoría, en su orden, y al final «Sin categoría». Solo lo que
+ * se descarga —la versión vigente de cada archivo—: lo sustituido se sigue
+ * viendo en la vista por etapas.
+ */
+export function agruparPorCategoria(documentos: DocumentoExpediente[]): GrupoCategoria[] {
+  const grupos = new Map<string, { orden: number; documentos: DocumentoExpediente[] }>();
+  for (const doc of documentos) {
+    if (!doc.enElZip) continue;
+    const titulo = doc.enElZip.categoria ?? 'Sin categoría';
+    const orden = doc.enElZip.orden ?? Number.MAX_SAFE_INTEGER;
+    if (!grupos.has(titulo)) grupos.set(titulo, { orden, documentos: [] });
+    grupos.get(titulo)!.documentos.push(doc);
+  }
+  for (const g of grupos.values()) {
+    g.documentos.sort((a, b) => (a.numeral ?? '').localeCompare(b.numeral ?? '', 'es', { numeric: true }));
+  }
+  return [...grupos.entries()]
+    .sort(([a, x], [b, y]) => x.orden - y.orden || a.localeCompare(b, 'es', { numeric: true }))
+    .map(([titulo, g]) => ({ titulo, documentos: g.documentos }));
+}
+
 /**
  * Expediente electrónico del proceso (RF-SIS-04), en pantalla propia.
  *
@@ -161,6 +192,8 @@ export function ExpedienteDelProceso({ procesoId, editable, actividades, recarga
   const [retirando, setRetirando] = useState<string | null>(null);
   const [reemplazando, setReemplazando] = useState<string | null>(null);
   const [filtro, setFiltro] = useState('');
+  /** Cómo se ordena: como el proceso, o como las carpetas del .ZIP (MEJ-018). */
+  const [vista, setVista] = useState<'ETAPAS' | 'CATEGORIAS'>('ETAPAS');
   const inputRef = useRef<HTMLInputElement>(null);
   const inputReemplazoRef = useRef<HTMLInputElement>(null);
   // Qué documento reemplaza el próximo archivo elegido: un solo input oculto
@@ -180,19 +213,22 @@ export function ExpedienteDelProceso({ procesoId, editable, actividades, recarga
     cargar();
   }, [procesoId, recargarToken]);
 
-  const etapas = useMemo(() => {
+  const filtrados = useMemo(() => {
     if (!expediente) return [];
     const texto = filtro.trim().toLocaleLowerCase('es');
-    const documentos = texto
+    return texto
       ? expediente.documentos.filter((doc) => {
           const act = actividades.find((a) => a.numeral === doc.numeral);
-          return [doc.nombre, doc.requisitoNombre, doc.numeral, act?.nombre]
+          return [doc.nombre, doc.requisitoNombre, doc.numeral, act?.nombre, doc.enElZip?.categoria]
             .filter(Boolean)
             .some((v) => v!.toLocaleLowerCase('es').includes(texto));
         })
       : expediente.documentos;
-    return agruparExpediente(documentos, actividades);
   }, [expediente, actividades, filtro]);
+  const etapas = useMemo(() => agruparExpediente(filtrados, actividades), [filtrados, actividades]);
+  const categorias = useMemo(() => agruparPorCategoria(filtrados), [filtrados]);
+  /** Un servicio anterior a MEJ-018 no dice la carpeta: la vista por categorías no se ofrece. */
+  const conCategorias = !!expediente?.documentos.some((d) => d.enElZip !== undefined);
 
   /**
    * Los archivos elegidos, uno tras otro, al estudio previo.
@@ -389,6 +425,30 @@ export function ExpedienteDelProceso({ procesoId, editable, actividades, recarga
           </p>
         </div>
 
+        {conCategorias && total > 0 && (
+          <div role="group" aria-label="Ordenar el expediente" className="inline-flex rounded-lg border border-gray-200 bg-white p-0.5">
+            {(
+              [
+                ['ETAPAS', 'Por etapa', <Layers key="e" className="w-3.5 h-3.5" />],
+                ['CATEGORIAS', 'Por categoría', <FolderOpen key="c" className="w-3.5 h-3.5" />],
+              ] as const
+            ).map(([valor, texto, icono]) => (
+              <button
+                key={valor}
+                type="button"
+                aria-pressed={vista === valor}
+                onClick={() => setVista(valor)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md ${
+                  vista === valor ? 'bg-[#003DA5] text-white' : 'text-slate-600 hover:text-[#003DA5]'
+                }`}
+              >
+                {icono}
+                {texto}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Todo el expediente de una vez, una carpeta por categoría (168, MEJ-014). */}
         {total > 0 && <DescargarTodoZip procesoId={procesoId} />}
 
@@ -459,9 +519,45 @@ export function ExpedienteDelProceso({ procesoId, editable, actividades, recarga
             Los documentos se agregan al diligenciar las actividades o al adjuntar archivos.
           </p>
         </div>
-      ) : etapas.length === 0 ? (
+      ) : (vista === 'CATEGORIAS' ? categorias.length === 0 : etapas.length === 0) ? (
         <div className="bg-white border border-gray-200 rounded-xl px-4 py-8 text-center text-xs text-slate-500">
-          Ningún documento coincide con «{filtro}».
+          {filtro ? `Ningún documento coincide con «${filtro}».` : 'Ningún archivo vigente para descargar.'}
+        </div>
+      ) : vista === 'CATEGORIAS' ? (
+        <div className="space-y-3 min-w-0">
+          <p className="text-xs text-slate-500 m-0 px-1">
+            Como en «Descargar todo (.ZIP)»: una carpeta por categoría, con la versión vigente de cada archivo. Lo
+            sustituido sigue en la vista por etapa.
+          </p>
+          {categorias.map((grupo) => (
+            <section
+              key={grupo.titulo}
+              aria-label={grupo.titulo}
+              className="bg-white border border-gray-200 rounded-xl overflow-hidden"
+            >
+              <header className="px-4 py-2.5 border-b border-gray-100 bg-slate-50 flex items-center gap-2">
+                <FolderOpen className="w-4 h-4 text-[#003DA5]" aria-hidden="true" />
+                <span className="text-sm font-bold text-slate-900">{grupo.titulo}</span>
+                <span className="ml-auto text-xs text-slate-500 tabular-nums">
+                  {grupo.documentos.length} {grupo.documentos.length === 1 ? 'documento' : 'documentos'}
+                </span>
+              </header>
+              <ul className="m-0 p-2 list-none">
+                {grupo.documentos.map((doc) => (
+                  <React.Fragment key={doc.id}>
+                    {doc.numeral && (
+                      <p className="text-xs text-slate-500 m-0 px-3 pt-1">
+                        <span className="font-bold text-[#003DA5] tabular-nums">{doc.numeral}</span>{' '}
+                        {actividades.find((a) => a.numeral === doc.numeral)?.nombre ?? ''}
+                        {doc.requisitoNombre ? ` · ${doc.requisitoNombre}` : ''}
+                      </p>
+                    )}
+                    {fila(doc)}
+                  </React.Fragment>
+                ))}
+              </ul>
+            </section>
+          ))}
         </div>
       ) : (
         <div className="expediente-proceso">

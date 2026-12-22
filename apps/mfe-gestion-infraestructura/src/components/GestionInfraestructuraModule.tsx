@@ -54,6 +54,7 @@ export const GestionInfraestructuraModule: React.FC = () => {
 
   const [abrirDetalle, setAbrirDetalle] = useState<boolean>(false);
   const [idSolicitudSeleccionada, setIdSolicitudSeleccionada] = useState<string | null>(null);
+  const [radicadoPendienteAbrir, setRadicadoPendienteAbrir] = useState<string | null>(null);
 
   const [stats, setStats] = useState<EstadisticasInfraestructura>({
     total: 0,
@@ -228,6 +229,95 @@ export const GestionInfraestructuraModule: React.FC = () => {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  // Deep-link desde correo electrónico o campana (?module=gestion-infraestructura&solicitudId=...&radicado=...)
+  useEffect(() => {
+    const abrirDesdeDeepLink = (solicitudId?: string | null, radicado?: string | null) => {
+      const idLimpio = (solicitudId || '').trim();
+      const radLimpio = (radicado || '').trim();
+      if (!idLimpio && !radLimpio) return;
+
+      setActiveTab('mantenimiento');
+      if (idLimpio) {
+        setIdSolicitudSeleccionada(idLimpio);
+        setAbrirDetalle(true);
+        setRadicadoPendienteAbrir(null);
+      } else if (radLimpio) {
+        setRadicadoPendienteAbrir(radLimpio);
+      }
+
+      try {
+        sessionStorage.removeItem('gestion-infraestructura:pendingOpenSolicitud');
+      } catch {}
+
+      try {
+        const currentUrl = new URL(window.location.href);
+        if (currentUrl.searchParams.has('solicitudId') || currentUrl.searchParams.has('radicado')) {
+          currentUrl.searchParams.delete('solicitudId');
+          currentUrl.searchParams.delete('radicado');
+          window.history.replaceState({}, '', `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
+        }
+      } catch {}
+    };
+
+    const revisarPendiente = () => {
+      let solicitudId: string | null = null;
+      let radicado: string | null = null;
+
+      try {
+        const raw = sessionStorage.getItem('gestion-infraestructura:pendingOpenSolicitud');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          solicitudId = parsed?.solicitudId || null;
+          radicado = parsed?.radicado || null;
+        }
+      } catch {}
+
+      if (!solicitudId && !radicado && typeof window !== 'undefined') {
+        const sp = new URLSearchParams(window.location.search);
+        solicitudId = sp.get('solicitudId');
+        radicado = sp.get('radicado');
+        if (!solicitudId) {
+          const legacyMatch = window.location.pathname.match(/^\/umi\/solicitudes\/([^/?#]+)/i);
+          if (legacyMatch) {
+            solicitudId = decodeURIComponent(legacyMatch[1]);
+          }
+        }
+      }
+
+      if (solicitudId || radicado) {
+        abrirDesdeDeepLink(solicitudId, radicado);
+      }
+    };
+
+    revisarPendiente();
+
+    const handleOpenEvent = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail || {};
+      if (detail.solicitudId || detail.radicado) {
+        abrirDesdeDeepLink(detail.solicitudId, detail.radicado);
+      }
+    };
+
+    window.addEventListener('gestion-infraestructura:open-solicitud', handleOpenEvent);
+    return () => {
+      window.removeEventListener('gestion-infraestructura:open-solicitud', handleOpenEvent);
+    };
+  }, []);
+
+  // Resolver deep-link si solo llegó el radicado (sin UUID)
+  useEffect(() => {
+    if (!radicadoPendienteAbrir || loading) return;
+    const objetivo = radicadoPendienteAbrir.toUpperCase();
+    const encontrada = [...mantenimientos, ...remitidasTI].find(
+      (s) => String(s.consecutivo || '').trim().toUpperCase() === objetivo,
+    );
+    if (encontrada?.idSolicitud) {
+      setIdSolicitudSeleccionada(encontrada.idSolicitud);
+      setAbrirDetalle(true);
+      setRadicadoPendienteAbrir(null);
+    }
+  }, [radicadoPendienteAbrir, loading, mantenimientos, remitidasTI]);
 
   useEffect(() => {
     if (loading) return;
@@ -465,6 +555,7 @@ export const GestionInfraestructuraModule: React.FC = () => {
           <GestionEspacios
             espacios={espacios}
             sedes={sedes}
+            esSuperAdmin={esSuperAdmin}
             onEspacioCreada={(nuevoEspacio) => {
               setEspacios((prev) => {
                 const existe = prev.some((e) => e.idEspacio === nuevoEspacio.idEspacio);
@@ -484,6 +575,9 @@ export const GestionInfraestructuraModule: React.FC = () => {
             }}
             onEspacioActualizada={(actualizado) => {
               setEspacios((prev) => prev.map((e) => (e.idEspacio === actualizado.idEspacio ? actualizado : e)));
+            }}
+            onEspacioEliminada={(idEspacio) => {
+              setEspacios((prev) => prev.filter((e) => e.idEspacio !== idEspacio));
             }}
           />
         )}

@@ -1,6 +1,6 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
+import { Repository, DataSource, IsNull } from 'typeorm';
 import {
   PlanMejoramiento,
   PlanMejoramientoEstado,
@@ -31,6 +31,14 @@ import { NotificacionesService } from '../notificaciones/notificaciones.service'
 import { TipoNotificacion, PrioridadNotificacion, CanalNotificacion } from '../notificaciones/entities/notificacion.entity';
 import { PlanMejoramientoRol4TareaSyncService } from './plan-mejoramiento-rol4-tarea-sync.service';
 import { calcularCumplimiento, calcularEfectividad, colorSemaforo } from './evaluacion.utils';
+import { FirmaOtpClient, CredencialesFirma } from './firma-otp.client';
+import {
+  FirmaAuditado,
+  anulaFirmaAuditado,
+  contextoFirmaPlan,
+  esperaFirmaAuditado,
+  huellaPlan,
+} from './firma-auditado';
 
 @Injectable()
 export class PlanesMejoramientoService {
@@ -62,6 +70,7 @@ export class PlanesMejoramientoService {
     private readonly notificacionesService: NotificacionesService,
     private readonly dataSource: DataSource,
     private readonly rol4TareaSync: PlanMejoramientoRol4TareaSyncService,
+    private readonly firmaOtp: FirmaOtpClient,
   ) {}
 
   /**
@@ -517,6 +526,7 @@ export class PlanesMejoramientoService {
       totalAcciones,
       accionesCompletadas,
       porcentajeAvance,
+      pendienteFirmaAuditado: esperaFirmaAuditado(plan),
     };
   }
 
@@ -801,7 +811,11 @@ export class PlanesMejoramientoService {
       plan.responsableImplementacion = updateDto.responsableImplementacion;
       if (updateDto.fechaLimite !== undefined) plan.fechaLimite = this.parseDateOnly(updateDto.fechaLimite);
     const estadoAnterior = plan.estado;
-    if (updateDto.estado !== undefined) plan.estado = updateDto.estado as PlanMejoramientoEstado;
+    if (updateDto.estado !== undefined) {
+      plan.estado = updateDto.estado as PlanMejoramientoEstado;
+      // Si el plan vuelve a formulación, lo firmado ya no es lo que se va a cumplir (EFDS-1638)
+      if (anulaFirmaAuditado(plan.estado)) plan.firmaAuditado = null;
+    }
     if (updateDto.observacionesAprobacion !== undefined)
       plan.observacionesAprobacion = updateDto.observacionesAprobacion;
     if (updateDto.motivoRechazo !== undefined) plan.motivoRechazo = updateDto.motivoRechazo;
@@ -1152,6 +1166,86 @@ export class PlanesMejoramientoService {
     await this.syncTareaRol4(savedPlan.id);
 
     return savedPlan;
+  }
+
+  /** Plan tal como está en la base (estado sin recalcular), listo para firmar. */
+  private async planPorFirmar(planId: string, auditoriaId: string): Promise<PlanMejoramiento> {
+    const plan = await this.planRepository.findOne({
+      where: { id: planId, auditoriaId },
+      relations: ['acciones'],
+    });
+    if (!plan) {
+      throw new NotFoundException('El plan de mejoramiento no pertenece a esta auditoría');
+    }
+    if (plan.firmaAuditado) {
+      throw new ConflictException('El plan de mejoramiento ya está firmado');
+    }
+    if (!esperaFirmaAuditado(plan)) {
+      throw new BadRequestException('El plan se puede firmar cuando la OCI lo haya aprobado');
+    }
+    return plan;
+  }
+
+  /** Envía al correo del auditado el código para firmar este plan (EFDS-1638). */
+  async solicitarFirmaAuditado(
+    planId: string,
+    auditoriaId: string,
+    credenciales: CredencialesFirma,
+  ): Promise<{ email: string; expiresInSeconds: number }> {
+    const plan = await this.planPorFirmar(planId, auditoriaId);
+    return this.firmaOtp.solicitar(
+      contextoFirmaPlan(plan),
+      `Firma del plan de mejoramiento ${plan.codigo}`,
+      credenciales,
+    );
+  }
+
+  /**
+   * Registra la firma del responsable del área auditada. Quien llama ya validó
+   * que el usuario autenticado es ese responsable (EFDS-1638).
+   */
+  async firmarPorAuditado(
+    planId: string,
+    auditoria: Pick<Auditoria, 'id' | 'responsableAreaNombre' | 'responsableAreaCargo'>,
+    codigo: string,
+    credenciales: CredencialesFirma,
+  ): Promise<PlanMejoramiento> {
+    const plan = await this.planPorFirmar(planId, auditoria.id);
+    const verificada = await this.firmaOtp.verificar(contextoFirmaPlan(plan), codigo, credenciales);
+
+    const firma: FirmaAuditado = {
+      nombre: auditoria.responsableAreaNombre?.trim() || verificada.email,
+      cargo: auditoria.responsableAreaCargo?.trim() || null,
+      correo: verificada.email,
+      fechaFirma: verificada.fechaFirma,
+      metodo: 'OTP_EMAIL',
+      codigoVerificacion: verificada.id,
+      huella: huellaPlan(plan),
+    };
+
+    // Solo entra si nadie lo firmó mientras tanto
+    const { affected } = await this.planRepository.update(
+      { id: plan.id, firmaAuditado: IsNull() },
+      { firmaAuditado: firma as any },
+    );
+    if (!affected) {
+      throw new ConflictException('El plan de mejoramiento ya está firmado');
+    }
+
+    try {
+      await this.registrarEvento(
+        plan.id,
+        TipoEventoTimeline.APROBACION,
+        `Plan ${plan.codigo} firmado por el responsable del área auditada`,
+        undefined,
+        firma.nombre,
+        { evento: 'FIRMA_AUDITADO', ...firma },
+      );
+    } catch (eventoError) {
+      console.error('[PlanesMejoramientoService.firmarPorAuditado] Error al registrar evento:', eventoError);
+    }
+
+    return this.findOne(plan.id);
   }
 
   /**
@@ -1898,7 +1992,7 @@ export class PlanesMejoramientoService {
       mensaje: esAprobado
         ? `La OCI aprobó su plan de mejoramiento ${plan.codigo} para la auditoría ${auditoria.codigo}. ` +
           `${detalle ? `Observaciones: ${detalle}. ` : ''}` +
-          `Puede iniciar la ejecución de las acciones en el portal.`
+          `Firme el plan en el portal (Mis auditorías, pestaña Plan de Mejoramiento) e inicie la ejecución de las acciones.`
         : `La OCI devolvió su plan de mejoramiento ${plan.codigo} con observaciones. ` +
           `Motivo: ${detalle || 'Ver detalle en el portal'}. ` +
           `Por favor ajuste y vuelva a enviar a revisión.`,

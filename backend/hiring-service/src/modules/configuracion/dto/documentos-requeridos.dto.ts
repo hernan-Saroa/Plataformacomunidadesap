@@ -201,4 +201,11 @@ export class ActualizarCategoriaDocumentoDto {
   @IsOptional()
   @IsBoolean()
   activa?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'true la hace la carpeta del CDP en el .ZIP (174) y se la quita a la que la tenía; false se la quita.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  guardaCdp?: boolean;
 }

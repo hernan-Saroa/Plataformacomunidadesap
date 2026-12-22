@@ -6,6 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { DataSource, EntityManager, In, IsNull } from 'typeorm';
+import { CategoriaDocumento } from '../../entities/categoria-documento.entity';
 import { access } from 'fs/promises';
 import { basename, join } from 'path';
 
@@ -80,6 +81,11 @@ export interface DocumentoDeLaActividad {
   estado: 'PENDIENTE' | 'CARGADO' | 'NO_APLICA';
   /** Si controla vigencia (169): cuántos días y cómo se cuentan. */
   vigencia: { dias: number; tipo: 'HABILES' | 'CALENDARIO' } | null;
+  /**
+   * La categoría del documento (168), la carpeta del .ZIP: la pantalla los
+   * agrupa bajo ella (MEJ-018). Null si no tiene.
+   */
+  categoria: { nombre: string; orden: number } | null;
   /** El «No aplica» de un opcional (169), con su justificación. */
   noAplica: {
     justificacion: string;
@@ -374,6 +380,13 @@ export class DocumentosActividadService {
       ]),
     );
 
+    const idsCategoria = [...new Set(requeridos.map((r) => r.categoriaId).filter((id): id is string => !!id))];
+    const categorias = new Map(
+      (idsCategoria.length ? await em.getRepository(CategoriaDocumento).find({ where: { id: In(idsCategoria) } }) : []).map(
+        (c) => [c.id, { nombre: c.nombre, orden: c.orden }],
+      ),
+    );
+
     const documentos: DocumentoDeLaActividad[] = await Promise.all(
       requeridos.map(async (req) => {
         const entregado = vigentes.find((v) => v.codigo === req.codigo);
@@ -394,6 +407,7 @@ export class DocumentosActividadService {
           informativo: req.informativo,
           confirmado: req.confirmado,
           estado: entregado ? 'CARGADO' : marca ? 'NO_APLICA' : 'PENDIENTE',
+          categoria: req.categoriaId ? (categorias.get(req.categoriaId) ?? null) : null,
           vigencia:
             req.controlaVigencia && req.vigenciaDias && req.vigenciaTipoDias
               ? { dias: req.vigenciaDias, tipo: req.vigenciaTipoDias }

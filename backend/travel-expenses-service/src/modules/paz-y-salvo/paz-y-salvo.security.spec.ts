@@ -34,4 +34,23 @@ describe('EFDS-1311 :: permisos y evidencia de firma', () => {
     global.fetch = jest.fn(async () => { throw new Error('sin red'); }) as any;
     await expect(new FirmaOtpClient().verificar('documento', '123456', {})).rejects.toThrow('contactar');
   });
+  it('AC-01 :: usa API_GATEWAY_URL cuando AUTH_SERVICE_URL no está configurada (QA/Docker)', async () => {
+    const authOrig = process.env.AUTH_SERVICE_URL;
+    const gwOrig = process.env.API_GATEWAY_URL;
+    delete process.env.AUTH_SERVICE_URL;
+    process.env.API_GATEWAY_URL = 'http://api-gateway-qa:3000/';
+    try {
+      global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ success: true, data: { email: 'coord@esap.edu.co' } }) })) as any;
+      await expect(new FirmaOtpClient().solicitar('paz-y-salvo:doc:hash', { cookie: 'access_token=abc' })).resolves.toEqual({ email: 'coord@esap.edu.co' });
+      expect(global.fetch).toHaveBeenCalledWith(
+        'http://api-gateway-qa:3000/auth/api/v1/signature-otp/request',
+        expect.objectContaining({ method: 'POST' }),
+      );
+    } finally {
+      if (authOrig === undefined) delete process.env.AUTH_SERVICE_URL;
+      else process.env.AUTH_SERVICE_URL = authOrig;
+      if (gwOrig === undefined) delete process.env.API_GATEWAY_URL;
+      else process.env.API_GATEWAY_URL = gwOrig;
+    }
+  });
 });

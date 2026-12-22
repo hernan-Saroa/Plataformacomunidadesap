@@ -179,6 +179,15 @@ export class RadicarModificacionDto {
   @IsOptional()
   @IsObject()
   datosContrato?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    example: 'Concepto financiero de la adición',
+    description: 'Qué son los documentos adicionales (BUG-018): su nombre en el trámite. Sin ella, el nombre del archivo.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  descripcionAdicionales?: string;
 }
 
 // ------------------------------------------------------------ el flujo --
@@ -197,16 +206,22 @@ export class ReenviarModificacionDto {
   observaciones?: string;
 }
 
+/**
+ * La minuta firmada (MEJ-024 de QA, lote 9): el número y la fecha de
+ * suscripción ya no se piden aquí, los registra el estructurador al cargar la
+ * publicación. Siguen aceptándose por si un cliente viejo los manda.
+ */
 export class PerfeccionarModificacionDto {
-  @ApiProperty({ example: 'Modificación No. 1' })
+  @ApiPropertyOptional({ example: 'Modificación No. 1' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(80)
-  numero: string;
+  numero?: string;
 
-  @ApiProperty({ example: '2026-11-25' })
+  @ApiPropertyOptional({ example: '2026-11-25' })
+  @IsOptional()
   @IsDateString()
-  fechaSuscripcion: string;
+  fechaSuscripcion?: string;
 
   @ApiPropertyOptional({ description: 'Solo si hay adición: el RP del valor adicionado.' })
   @IsOptional()
@@ -220,10 +235,27 @@ export class PerfeccionarModificacionDto {
   rpFechaExpedicion?: string;
 }
 
+/**
+ * El paso final del estructurador (MEJ-024 de QA, lote 9): el número de la
+ * modificación y la fecha de suscripción, con la evidencia. La fecha de
+ * publicación es la del día en que se carga, si no se manda; el enlace en
+ * SECOP ya no se pide.
+ */
 export class PublicarModificacionTramiteDto {
-  @ApiProperty({ example: '2026-11-26' })
+  @ApiProperty({ example: 'Modificación No. 1' })
+  @IsString()
+  @IsNotEmpty({ message: 'Escribe el número de la modificación' })
+  @MaxLength(80)
+  numero: string;
+
+  @ApiProperty({ example: '2026-11-25' })
   @IsDateString()
-  fechaPublicacion: string;
+  fechaSuscripcion: string;
+
+  @ApiPropertyOptional({ example: '2026-11-26' })
+  @IsOptional()
+  @IsDateString()
+  fechaPublicacion?: string;
 
   @ApiPropertyOptional({ example: 'CO1.PCCNTR.1234567' })
   @IsOptional()

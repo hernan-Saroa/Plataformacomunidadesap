@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, Lock, MapPin, Plus, Search } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Building2, Check, Lock, MapPin, Plus, Search, User } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -8,6 +8,7 @@ import {
   DetalleLineaPaa,
   OpcionesDeCreacionPaa,
   ProcesoResumen,
+  TipoPersonaDirecta,
 } from '../../types';
 import { Modal } from '../shared/Modal';
 import { pesos, valorPaa } from './formato';
@@ -42,6 +43,8 @@ export function CrearProcesoDesdePaa({ isOpen, onClose, onCreado }: Props) {
   const [resultados, setResultados] = useState<BusquedaLineasPaa | null>(null);
   const [buscando, setBuscando] = useState(false);
   const [elegida, setElegida] = useState<DetalleLineaPaa | null>(null);
+  /** Solo en la Directa (lote QA #8): decide la modalidad, el flujo y los documentos. */
+  const [tipoPersona, setTipoPersona] = useState<TipoPersonaDirecta | null>(null);
   const [creando, setCreando] = useState(false);
 
   useEffect(() => {
@@ -89,7 +92,11 @@ export function CrearProcesoDesdePaa({ isOpen, onClose, onCreado }: Props) {
 
   const elegir = async (id: string) => {
     try {
-      setElegida(await contratacionService.paa.linea(id));
+      const linea = await contratacionService.paa.linea(id);
+      setElegida(linea);
+      // Si el PAA ya dice persona natural, se ofrece marcada; si solo dice
+      // «Contratación directa», nadie elige por el área.
+      setTipoPersona(linea.tipoPersonaSugerido ?? null);
     } catch (err: any) {
       toast.error('No se pudo leer la línea', { description: err.message });
     }
@@ -97,6 +104,7 @@ export function CrearProcesoDesdePaa({ isOpen, onClose, onCreado }: Props) {
 
   const cerrar = () => {
     setElegida(null);
+    setTipoPersona(null);
     setBusqueda('');
     setResultados(null);
     onClose();
@@ -106,7 +114,10 @@ export function CrearProcesoDesdePaa({ isOpen, onClose, onCreado }: Props) {
     if (!elegida) return;
     setCreando(true);
     try {
-      const proceso = await contratacionService.crearProceso(elegida.id);
+      const proceso = await contratacionService.crearProceso(
+        elegida.id,
+        elegida.directa ? tipoPersona : null,
+      );
       cerrar();
       onCreado(proceso);
     } catch (err: any) {
@@ -133,11 +144,19 @@ export function CrearProcesoDesdePaa({ isOpen, onClose, onCreado }: Props) {
       footer={
         elegida ? (
           <>
-            <ConFaltantes falta={elegida.enUso ? [`Esta línea ya originó el proceso ${elegida.enUso.radicado}`] : null}>
+            <ConFaltantes
+              falta={
+                elegida.enUso
+                  ? [`Esta línea ya originó el proceso ${elegida.enUso.radicado}`]
+                  : elegida.directa && !tipoPersona
+                    ? ['Elegir si el contratista es Persona Natural o Persona Jurídica']
+                    : null
+              }
+            >
               <button
                 type="button"
                 onClick={crear}
-                disabled={creando || !!elegida.enUso}
+                disabled={creando || !!elegida.enUso || (!!elegida.directa && !tipoPersona)}
                 className="px-3.5 py-2 text-xs font-extrabold rounded-lg text-white bg-[#003DA5] hover:bg-[#002e7d] shadow-sm active:scale-95 disabled:opacity-50 transition-all"
               >
                 {creando ? 'Creando…' : 'Crear y abrir estudio previo'}
@@ -169,7 +188,12 @@ export function CrearProcesoDesdePaa({ isOpen, onClose, onCreado }: Props) {
       ) : !opciones.listo ? (
         <Alerta>{opciones.motivo}</Alerta>
       ) : elegida ? (
-        <LineaElegida linea={elegida} onVolver={() => setElegida(null)} />
+        <LineaElegida
+          linea={elegida}
+          onVolver={() => setElegida(null)}
+          tipoPersona={tipoPersona}
+          onTipoPersona={setTipoPersona}
+        />
       ) : (
         <div className="space-y-3">
           <div>
@@ -281,7 +305,17 @@ export function CrearProcesoDesdePaa({ isOpen, onClose, onCreado }: Props) {
 }
 
 /** Lo que trae la línea elegida, en los campos que su región muestra. Solo lectura. */
-function LineaElegida({ linea, onVolver }: { linea: DetalleLineaPaa; onVolver: () => void }) {
+function LineaElegida({
+  linea,
+  onVolver,
+  tipoPersona,
+  onTipoPersona,
+}: {
+  linea: DetalleLineaPaa;
+  onVolver: () => void;
+  tipoPersona: TipoPersonaDirecta | null;
+  onTipoPersona: (tipo: TipoPersonaDirecta) => void;
+}) {
   return (
     <div className="space-y-3">
       <button
@@ -318,6 +352,10 @@ function LineaElegida({ linea, onVolver }: { linea: DetalleLineaPaa; onVolver: (
         ))}
       </dl>
 
+      {linea.directa && !linea.enUso && (
+        <SelectorTipoPersona valor={tipoPersona} onElegir={onTipoPersona} />
+      )}
+
       {!linea.enUso && (
         <p className="flex items-start gap-1.5 text-xs text-gray-500 m-0">
           <Check className="w-3.5 h-3.5 text-emerald-600 mt-0.5 flex-shrink-0" aria-hidden="true" />
@@ -325,6 +363,72 @@ function LineaElegida({ linea, onVolver }: { linea: DetalleLineaPaa; onVolver: (
           dice. Lo que haya que ajustar se ajusta en el estudio previo.
         </p>
       )}
+    </div>
+  );
+}
+
+const OPCIONES_TIPO_PERSONA: { tipo: TipoPersonaDirecta; etiqueta: string; ayuda: string; icono: React.ReactNode }[] = [
+  {
+    tipo: 'NATURAL',
+    etiqueta: 'Persona Natural',
+    ayuda: 'Flujo y documentos de la Directa de persona natural (prestación de servicios).',
+    icono: <User className="w-4 h-4" aria-hidden="true" />,
+  },
+  {
+    tipo: 'JURIDICA',
+    etiqueta: 'Persona Jurídica',
+    ayuda: 'Flujo y documentos de la Contratación Directa general.',
+    icono: <Building2 className="w-4 h-4" aria-hidden="true" />,
+  },
+];
+
+/**
+ * Natural o jurídica, en la Directa (lote QA #8, MEJ-019).
+ *
+ * Obligatorio: de ello depende la modalidad con la que nace el proceso, y con
+ * ella el flujo y la lista de documentos. Si se elige mal, se corrige en la
+ * 3.1 sin soltar la línea.
+ */
+export function SelectorTipoPersona({
+  valor,
+  onElegir,
+}: {
+  valor: TipoPersonaDirecta | null;
+  onElegir: (tipo: TipoPersonaDirecta) => void;
+}) {
+  return (
+    <div>
+      <p className="text-xs font-bold text-gray-600 mb-1.5 m-0">
+        Tipo de persona del contratista <span className="text-red-600">*</span>
+      </p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Tipo de persona">
+        {OPCIONES_TIPO_PERSONA.map((o) => {
+          const activa = valor === o.tipo;
+          return (
+            <button
+              key={o.tipo}
+              type="button"
+              role="radio"
+              aria-checked={activa}
+              onClick={() => onElegir(o.tipo)}
+              className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${
+                activa
+                  ? 'border-[#003DA5] bg-blue-50 text-[#003DA5]'
+                  : 'border-gray-300 bg-white text-slate-700 hover:border-[#003DA5]'
+              }`}
+            >
+              <span className="mt-0.5">{o.icono}</span>
+              <span className="min-w-0">
+                <span className="block text-xs font-bold">{o.etiqueta}</span>
+                <span className="block text-xs text-gray-500 mt-0.5">{o.ayuda}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs text-gray-500 mt-1.5 mb-0">
+        La línea es de Contratación Directa. Si te equivocas, se corrige en el estudio previo sin soltar la línea.
+      </p>
     </div>
   );
 }

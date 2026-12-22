@@ -17,8 +17,23 @@ import { MantenimientoHistorico } from './mantenimiento-historico.entity.js';
 import { PlanMantenimientoPreventivo, PeriodicidadPreventivo } from './plan-preventivo.entity.js';
 import { StorageService } from './storage.service.js';
 import { NotificationClientService, SendNotificationDto } from '../common/notification-client.service.js';
+import { buildSolicitudInfraestructuraUrl } from '../common/url-resolver.util.js';
+import { buildEmailTemplateAvisoESAP, envolverEmailEnPlantillaESAP } from '../common/umi-email-template.util.js';
 import { AuthUser } from '../auth/types.js';
 import { requirePermission, userHasPermission } from '../auth/permissions.helper.js';
+import {
+  AlertasAnsConfigData,
+  CATALOGO_EVENTOS_NOTIFICACION_UMI,
+  COD_PARAM_ALERTAS_ESCALAMIENTO,
+  COD_PARAM_NOTIFICACIONES_UMI,
+  DEFAULT_ALERTAS_ANS_CONFIG,
+  DEFAULT_NOTIFICACIONES_UMI_CONFIG,
+  NotificacionesUmiConfigData,
+  PoliticaNotificacionResuelta,
+  normalizarAlertasAnsConfig,
+  normalizarNotificacionesUmiConfig,
+  resolverPoliticaNotificacionUmi,
+} from './umi-notificaciones-ans.config.js';
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 function isUuid(value: unknown): value is string {
@@ -1184,9 +1199,9 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
     clave: string,
     maximo: number,
     mensajeError: string,
-  ): void {
+  ): number | null {
     const key = clave.trim().toLowerCase();
-    if (!key) return;
+    if (!key) return null;
     const ahora = Date.now();
     const limiteTiempo = ahora - MantenimientoService.PUBLIC_RATE_WINDOW_MS;
     const historial = (mapa.get(key) || []).filter((ts) => ts > limiteTiempo);
@@ -1205,6 +1220,89 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
         else mapa.set(k, vigentes);
       }
     }
+    return ahora;
+  }
+
+  private revertirIntentoRateLimitPublico(
+    mapa: Map<string, number[]>,
+    clave: string | undefined,
+    timestamp: number | null,
+  ): void {
+    if (!clave || timestamp === null) return;
+    const key = clave.trim().toLowerCase();
+    const historial = mapa.get(key);
+    if (!historial || historial.length === 0) return;
+    const idx = historial.lastIndexOf(timestamp);
+    if (idx !== -1) {
+      historial.splice(idx, 1);
+      if (historial.length === 0) mapa.delete(key);
+      else mapa.set(key, historial);
+    }
+  }
+
+  private async resolverDtSedeCentralId(): Promise<number | null> {
+    try {
+      if (!this.dataSource || typeof this.dataSource.query !== 'function') {
+        return null;
+      }
+      const rows = await this.dataSource.query(
+        `SELECT id
+           FROM academic_work_plan.direccion_territorial
+          WHERE UPPER(TRIM(COALESCE(codigo, ''))) IN ('SC', 'SCENT', 'SEDE-CENTRAL', 'CENTRAL')
+             OR LOWER(COALESCE(nombre, '')) LIKE '%sede central%'
+          ORDER BY CASE
+            WHEN UPPER(TRIM(COALESCE(codigo, ''))) IN ('SC', 'SCENT', 'SEDE-CENTRAL', 'CENTRAL') THEN 0
+            ELSE 1
+          END, id ASC
+          LIMIT 1`,
+      );
+      if (Array.isArray(rows) && rows.length > 0 && rows[0]?.id != null) {
+        const parsed = Number(rows[0].id);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+      }
+    } catch (err: any) {
+      Logger.warn(
+        `[resolverDtSedeCentralId] No se pudo consultar academic_work_plan.direccion_territorial: ${err?.message || err}. Se usará NULL para Nivel Central.`,
+        'MantenimientoService.create',
+      );
+    }
+    return null;
+  }
+
+  private async generarSiguienteConsecutivo(anioActual: number): Promise<string> {
+    let maxSeq = 0;
+    try {
+      if (this.dataSource && typeof this.dataSource.query === 'function') {
+        const regexAnio = `^MNT-${anioActual}-[0-9]+$`;
+        const rows = await this.dataSource.query(
+          `SELECT COALESCE(MAX(CAST(SUBSTRING(consecutivo FROM '[0-9]+$') AS INTEGER)), 0) AS max_seq
+             FROM "infrastructure-management".solicitud_mantenimiento
+            WHERE consecutivo ~ $1`,
+          [regexAnio],
+        );
+        const val = Array.isArray(rows) && rows.length > 0 ? Number(rows[0]?.max_seq ?? 0) : 0;
+        if (Number.isFinite(val) && val > 0) {
+          maxSeq = val;
+        }
+      }
+    } catch {
+      // Fallback al conteo del año si el query nativo falla o está mockeado en pruebas
+    }
+
+    if (maxSeq === 0 && typeof this.mantenimientoRepo?.count === 'function') {
+      const inicioAnio = new Date(anioActual, 0, 1);
+      const finAnio = new Date(anioActual, 11, 31, 23, 59, 59, 999);
+      const countAnio = await this.mantenimientoRepo.count({
+        where: {
+          fechaRadicacion: Between(inicioAnio, finAnio),
+        },
+      });
+      if (Number.isFinite(countAnio) && countAnio > 0) {
+        maxSeq = countAnio;
+      }
+    }
+
+    return `MNT-${anioActual}-${String(maxSeq + 1).padStart(4, '0')}`;
   }
 
   async createPublico(
@@ -1233,20 +1331,27 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    let tsRateIp: number | null = null;
+    let tsRateEmail: number | null = null;
     if (ipOrigen) {
-      this.verificarYRegistrarRateLimitPublico(
+      tsRateIp = this.verificarYRegistrarRateLimitPublico(
         this.publicRateLimitByIp,
         ipOrigen,
         MantenimientoService.PUBLIC_RATE_MAX_IP,
         'Has superado el límite temporal de radicaciones desde esta conexión. Intenta nuevamente más tarde.',
       );
     }
-    this.verificarYRegistrarRateLimitPublico(
-      this.publicRateLimitByEmail,
-      solicitanteEmail,
-      MantenimientoService.PUBLIC_RATE_MAX_EMAIL,
-      'Este correo ha superado el límite temporal de radicaciones en la última hora. Intenta nuevamente más tarde.',
-    );
+    try {
+      tsRateEmail = this.verificarYRegistrarRateLimitPublico(
+        this.publicRateLimitByEmail,
+        solicitanteEmail,
+        MantenimientoService.PUBLIC_RATE_MAX_EMAIL,
+        'Este correo ha superado el límite temporal de radicaciones en la última hora. Intenta nuevamente más tarde.',
+      );
+    } catch (errRateEmail) {
+      this.revertirIntentoRateLimitPublico(this.publicRateLimitByIp, ipOrigen, tsRateIp);
+      throw errRateEmail;
+    }
 
     // Enlace transparente opcional: si el correo corresponde a un usuario registrado en auth."user",
     // se asocia su id_user para que pueda consultar la solicitud en "Mis Solicitudes" al iniciar sesión.
@@ -1279,13 +1384,20 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    return this.crearSolicitudInterna(dto, {
-      user: usuarioEnlazado,
-      origenRadicacion: 'PORTAL_PUBLICO',
-      ipOrigen: ipOrigen || null,
-      solicitanteNombrePublico: solicitanteNombre,
-      solicitanteEmailPublico: solicitanteEmail,
-    });
+    try {
+      return await this.crearSolicitudInterna(dto, {
+        user: usuarioEnlazado,
+        origenRadicacion: 'PORTAL_PUBLICO',
+        ipOrigen: ipOrigen || null,
+        solicitanteNombrePublico: solicitanteNombre,
+        solicitanteEmailPublico: solicitanteEmail,
+      });
+    } catch (errCreate) {
+      // No descontar cuota de rate limit ante errores de validación o fallos transitorios del servidor
+      this.revertirIntentoRateLimitPublico(this.publicRateLimitByEmail, solicitanteEmail, tsRateEmail);
+      this.revertirIntentoRateLimitPublico(this.publicRateLimitByIp, ipOrigen, tsRateIp);
+      throw errCreate;
+    }
   }
 
   async create(dto: CreateMantenimientoDto, user: AuthUser): Promise<SolicitudMantenimiento> {
@@ -1342,7 +1454,7 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException(`La sede ${sede.nombre} está inactiva y no permite radicación`);
       }
       if (!resolvedDtId && (sede.codigo?.startsWith('SEDE-') || sede.tipo === 'SEDE_CENTRAL' || sede.tipo === 'SEDE_ALTERNA')) {
-        resolvedDtId = 1;
+        resolvedDtId = await this.resolverDtSedeCentralId();
       }
     } else {
       // Flujo Territorial
@@ -1439,16 +1551,7 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
     }
 
     const anioActual = new Date().getFullYear();
-    const inicioAnio = new Date(anioActual, 0, 1);
-    const finAnio = new Date(anioActual, 11, 31, 23, 59, 59, 999);
-
-    const countAnio = await this.mantenimientoRepo.count({
-      where: {
-        fechaRadicacion: Between(inicioAnio, finAnio),
-      },
-    });
-
-    const consecutivo = 'MNT-' + anioActual + '-' + String(countAnio + 1).padStart(4, '0');
+    const consecutivo = await this.generarSiguienteConsecutivo(anioActual);
 
     const ahora = new Date();
 
@@ -3058,6 +3161,166 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
     return merged;
   }
 
+  // ---------------------------------------------------------------------------
+  // Fase 3: Parametrización exclusiva de Infraestructura (Umbral ANS + Canales)
+  // ---------------------------------------------------------------------------
+  async getAlertasAnsConfig(): Promise<AlertasAnsConfigData> {
+    try {
+      if (!this.catalogoRepo || typeof this.catalogoRepo.findOne !== 'function') {
+        return { ...DEFAULT_ALERTAS_ANS_CONFIG };
+      }
+      const row = await this.catalogoRepo.findOne({
+        where: { catalogo: PARAMETRO_UMI, codigo: COD_PARAM_ALERTAS_ESCALAMIENTO },
+      });
+      if (
+        !row ||
+        (row.codigo && row.codigo !== COD_PARAM_ALERTAS_ESCALAMIENTO) ||
+        !row.metadata ||
+        typeof row.metadata !== 'object'
+      ) {
+        return { ...DEFAULT_ALERTAS_ANS_CONFIG };
+      }
+      return normalizarAlertasAnsConfig(row.metadata);
+    } catch {
+      return { ...DEFAULT_ALERTAS_ANS_CONFIG };
+    }
+  }
+
+  async getNotificacionesUmiConfig(): Promise<NotificacionesUmiConfigData> {
+    try {
+      if (!this.catalogoRepo || typeof this.catalogoRepo.findOne !== 'function') {
+        return normalizarNotificacionesUmiConfig(DEFAULT_NOTIFICACIONES_UMI_CONFIG);
+      }
+      const row = await this.catalogoRepo.findOne({
+        where: { catalogo: PARAMETRO_UMI, codigo: COD_PARAM_NOTIFICACIONES_UMI },
+      });
+      if (
+        !row ||
+        (row.codigo && row.codigo !== COD_PARAM_NOTIFICACIONES_UMI) ||
+        !row.metadata ||
+        typeof row.metadata !== 'object'
+      ) {
+        return normalizarNotificacionesUmiConfig(DEFAULT_NOTIFICACIONES_UMI_CONFIG);
+      }
+      return normalizarNotificacionesUmiConfig(row.metadata);
+    } catch {
+      return normalizarNotificacionesUmiConfig(DEFAULT_NOTIFICACIONES_UMI_CONFIG);
+    }
+  }
+
+  async getNotificacionesYAnsConfig(): Promise<{
+    alertasAns: AlertasAnsConfigData;
+    notificaciones: NotificacionesUmiConfigData;
+    catalogoEventos: typeof CATALOGO_EVENTOS_NOTIFICACION_UMI;
+  }> {
+    const [alertasAns, notificaciones] = await Promise.all([
+      this.getAlertasAnsConfig(),
+      this.getNotificacionesUmiConfig(),
+    ]);
+    return {
+      alertasAns,
+      notificaciones,
+      catalogoEventos: CATALOGO_EVENTOS_NOTIFICACION_UMI,
+    };
+  }
+
+  async updateNotificacionesYAnsConfig(
+    body: {
+      alertasAns?: Partial<AlertasAnsConfigData>;
+      notificaciones?: Partial<NotificacionesUmiConfigData>;
+    },
+    user?: AuthUser,
+  ): Promise<{
+    alertasAns: AlertasAnsConfigData;
+    notificaciones: NotificacionesUmiConfigData;
+    catalogoEventos: typeof CATALOGO_EVENTOS_NOTIFICACION_UMI;
+  }> {
+    const actor = user?.email || user?.username || 'admin';
+    const ahoraIso = new Date().toISOString();
+
+    let alertasGuardadas = await this.getAlertasAnsConfig();
+    if (body?.alertasAns && typeof body.alertasAns === 'object') {
+      const mergedAlertas = normalizarAlertasAnsConfig({
+        ...alertasGuardadas,
+        ...body.alertasAns,
+        modificadoPor: actor,
+        fechaModificacion: ahoraIso,
+      });
+
+      let rowAlertas = await this.catalogoRepo.findOne({
+        where: { catalogo: PARAMETRO_UMI, codigo: COD_PARAM_ALERTAS_ESCALAMIENTO },
+      });
+      if (!rowAlertas) {
+        rowAlertas = this.catalogoRepo.create({
+          catalogo: PARAMETRO_UMI,
+          codigo: COD_PARAM_ALERTAS_ESCALAMIENTO,
+          nombre: 'Configuración de Alertas SLA, Escalamiento por Vencimiento y Emergencias Críticas',
+          descripcion: 'Parámetros de prealerta de consumo ANS, escalamiento post-vencimiento y confirmación de emergencias.',
+          orden: 125,
+          isActivo: true,
+          metadata: mergedAlertas,
+        });
+      } else {
+        rowAlertas.metadata = mergedAlertas;
+        rowAlertas.isActivo = true;
+      }
+      await this.catalogoRepo.save(rowAlertas);
+      alertasGuardadas = mergedAlertas;
+    }
+
+    let notifGuardadas = await this.getNotificacionesUmiConfig();
+    if (body?.notificaciones && typeof body.notificaciones === 'object') {
+      const mergedEventos = {
+        ...notifGuardadas.eventos,
+        ...(body.notificaciones.eventos && typeof body.notificaciones.eventos === 'object'
+          ? body.notificaciones.eventos
+          : {}),
+      };
+      const mergedNotif = normalizarNotificacionesUmiConfig({
+        ...notifGuardadas,
+        ...body.notificaciones,
+        eventos: mergedEventos,
+        modificadoPor: actor,
+        fechaModificacion: ahoraIso,
+      });
+
+      let rowNotif = await this.catalogoRepo.findOne({
+        where: { catalogo: PARAMETRO_UMI, codigo: COD_PARAM_NOTIFICACIONES_UMI },
+      });
+      if (!rowNotif) {
+        rowNotif = this.catalogoRepo.create({
+          catalogo: PARAMETRO_UMI,
+          codigo: COD_PARAM_NOTIFICACIONES_UMI,
+          nombre: 'Configuración de Canales de Notificación de Infraestructura (UMI)',
+          descripcion: 'Controla los canales (Correo y campana por defecto, Solo correo o Solo campana) exclusivos de Infraestructura.',
+          orden: 127,
+          isActivo: true,
+          metadata: mergedNotif,
+        });
+      } else {
+        rowNotif.metadata = mergedNotif;
+        rowNotif.isActivo = true;
+      }
+      await this.catalogoRepo.save(rowNotif);
+      notifGuardadas = mergedNotif;
+    }
+
+    this.notifLogger.log(
+      `[NotificacionesYAnsConfig] Parámetros actualizados por ${actor} | umbralANS=${alertasGuardadas.porcentajePrealertaSla}% | notifActivas=${notifGuardadas.activo} | canalDefault=${notifGuardadas.canalPorDefecto}`,
+    );
+
+    return {
+      alertasAns: alertasGuardadas,
+      notificaciones: notifGuardadas,
+      catalogoEventos: CATALOGO_EVENTOS_NOTIFICACION_UMI,
+    };
+  }
+
+  private async resolverPoliticaNotificacion(tipoEvento: string): Promise<PoliticaNotificacionResuelta> {
+    const cfg = await this.getNotificacionesUmiConfig();
+    return resolverPoliticaNotificacionUmi(cfg, tipoEvento);
+  }
+
   async calcularFechaLimiteConformidad(fechaInicio: Date): Promise<Date> {
     const config = await this.getConformidadConfig();
     const unidad = config.plazoUnidad || 'DIAS_HABILES';
@@ -3358,6 +3621,8 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
       observaciones?: string | null;
       clasificacionMantenimiento?: 'MENOR' | 'MAYOR';
       requiereContratacion?: boolean;
+      anexoNombre?: string | null;
+      anexoUrl?: string | null;
       user: AuthUser;
     },
   ): void {
@@ -3385,6 +3650,12 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
     }
     if (args.requiereContratacion !== undefined) {
       entry.requiere_contratacion = args.requiereContratacion;
+    }
+    if (args.anexoNombre) {
+      entry.anexo_nombre = args.anexoNombre;
+    }
+    if (args.anexoUrl) {
+      entry.anexo_url = args.anexoUrl;
     }
     historial.push(entry);
     solicitud.asignaciones = historial;
@@ -3815,7 +4086,14 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
 
   async registrarVoBo(
     idSolicitud: string,
-    body: { aprobado?: boolean; voboAprobado?: boolean; observaciones?: string | null; voboObservaciones?: string | null },
+    body: {
+      aprobado?: boolean;
+      voboAprobado?: boolean;
+      observaciones?: string | null;
+      voboObservaciones?: string | null;
+      anexoNombre?: string | null;
+      anexoUrl?: string | null;
+    },
     user: AuthUser | null | undefined,
   ): Promise<SolicitudMantenimiento> {
     const vrUser = await this.validarRolesAsignador(user);
@@ -3826,6 +4104,9 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
 
     const aprobadoFinal = body.aprobado !== undefined ? Boolean(body.aprobado) : (body.voboAprobado !== undefined ? Boolean(body.voboAprobado) : true);
     const observacionesFinal = body.observaciones ?? body.voboObservaciones ?? null;
+    const anexoNombreFinal = body.anexoNombre ? String(body.anexoNombre).trim() || null : null;
+    const anexoUrlFinal = body.anexoUrl ? String(body.anexoUrl).trim() || null : null;
+
     solicitud.requiereVoBo = true;
     solicitud.voboAprobado = aprobadoFinal;
     solicitud.voboObservaciones = observacionesFinal;
@@ -3835,8 +4116,11 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
     this.pushAsignacion(solicitud, {
       accion: aprobadoFinal ? 'VOBO_VALORACION_APROBADO' : 'VOBO_VALORACION_OBSERVADO',
       motivo: observacionesFinal ?? (aprobadoFinal ? 'Visto Bueno aprobado por coordinación / encargado UMI' : 'Valoración técnica observada'),
+      observaciones: anexoNombreFinal ? `Soporte adjunto: ${anexoNombreFinal}` : null,
       clasificacionMantenimiento: solicitud.clasificacionMantenimiento,
       requiereContratacion: solicitud.requiereContratacion,
+      anexoNombre: anexoNombreFinal,
+      anexoUrl: anexoUrlFinal,
       user: user as AuthUser,
     });
 
@@ -3857,6 +4141,7 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
 <h3>Visto Bueno ${aprobadoFinal ? 'Aprobado' : 'Observado'}</h3>
 <p>La valoración técnica de la solicitud <strong>#${saved.consecutivo}</strong> ha sido ${aprobadoFinal ? 'aprobada con visto bueno' : 'observada por la coordinación'}.</p>
 ${observacionesFinal ? `<p><strong>Observaciones:</strong> ${observacionesFinal}</p>` : ''}
+${anexoNombreFinal ? `<p><strong>Soporte documental adjunto:</strong> ${anexoNombreFinal}</p>` : ''}
 </div>`,
       });
     }
@@ -4875,11 +5160,10 @@ ${insumosDesc ? `<p><strong>Materiales relacionados:</strong> ${insumosDesc}</p>
   // inyectado (entorno Jest/spec) se convierte en no-op sin romper nada.
   // ---------------------------------------------------------------------------
 
-  private readonly UMI_APP_FRONT_URL: string = (process.env.WEB_APP_URL ?? 'https://app.esap.edu.co').replace(/\/$/, '');
   private readonly CORREO_OTIC_DESTINO: string = process.env.OTIC_NOTIFICATION_EMAIL ?? 'desarrollo.ccd@esap.edu.co';
 
   private solicitudAccionUrl(solicitud: SolicitudMantenimiento): string {
-    return `${this.UMI_APP_FRONT_URL}/umi/solicitudes/${encodeURIComponent(solicitud.idSolicitud)}`;
+    return buildSolicitudInfraestructuraUrl(solicitud.idSolicitud, solicitud.consecutivo);
   }
 
   private async notificarOTIC(
@@ -4888,19 +5172,35 @@ ${insumosDesc ? `<p><strong>Materiales relacionados:</strong> ${insumosDesc}</p>
   ): Promise<void> {
     if (!this.notificaciones) return;
     try {
+      const politica = await this.resolverPoliticaNotificacion(args.clave);
+      if (!politica.enviarCorreo) {
+        this.notifLogger.log(
+          `[NOTIF_UMI_CONFIG] Correo OTIC "${args.clave}" omitido (${politica.motivoOmision || `canal=${politica.canalAplicado}`}) para solicitud #${solicitud.consecutivo ?? solicitud.idSolicitud}`,
+        );
+        return;
+      }
       const url = this.solicitudAccionUrl(solicitud);
-      const subject = `[OTIC][Atención Tecnológica] Solicitud #${solicitud.consecutivo ?? solicitud.idSolicitud.slice(0, 8)} - ${args.evento}`;
-      const html = `<div style="font-family:Segoe UI,Segoe,sans-serif;max-width:720px">
-<h3 style="margin:0 0 8px;color:#0369a1">Notificación de Gestión Tecnológica OTIC</h3>
-<p style="margin:0 0 8px"><strong>Solicitud:</strong> #${solicitud.consecutivo ?? solicitud.idSolicitud}</p>
-<p style="margin:0 0 8px"><strong>Evento:</strong> ${args.evento}</p>
-<p style="margin:0 0 8px"><strong>Solicitante:</strong> ${solicitud.solicitanteNombre ?? 'N/A'} (${solicitud.usuarioSolicitanteEmail ?? solicitud.solicitanteEmail ?? 'N/A'})</p>
-<p style="margin:0 0 8px"><strong>Sede:</strong> ${solicitud.sede?.nombre ?? solicitud.idSede ?? 'N/A'}</p>
-<p style="margin:0 0 8px"><strong>Descripción:</strong> ${solicitud.descripcion ?? 'N/A'}</p>
-${args.motivo ? `<p style="margin:0 0 8px"><strong>Motivo:</strong> ${args.motivo}</p>` : ''}
-${args.observaciones ? `<p style="margin:0 0 8px"><strong>Observaciones:</strong> ${args.observaciones}</p>` : ''}
-<p style="margin:0 0 16px"><a href="${url}" style="display:inline-block;padding:6px 14px;background:#0369a1;color:#fff;border-radius:6px;text-decoration:none">Ver solicitud</a></p>
-</div>`;
+      const rad = solicitud.consecutivo ?? solicitud.idSolicitud.slice(0, 8);
+      const subject = `[OTIC][Atención Tecnológica] Solicitud #${rad} - ${args.evento}`;
+      const html = buildEmailTemplateAvisoESAP({
+        titulo: `Solicitud remitida a TI (OTIC) - #${rad}`,
+        etiqueta: 'Remisión TI',
+        mensajeHtml: `<p style="margin:0;">Se ha registrado un evento de gesti&oacute;n tecnol&oacute;gica para la solicitud <strong>#${rad}</strong> que requiere atenci&oacute;n de la Oficina de Tecnolog&iacute;as de la Informaci&oacute;n y las Comunicaciones (OTIC).</p>`,
+        detalles: [
+          { label: 'Solicitud', value: `#${solicitud.consecutivo ?? solicitud.idSolicitud}` },
+          { label: 'Evento', value: args.evento },
+          {
+            label: 'Solicitante',
+            value: `${solicitud.solicitanteNombre ?? 'N/A'} (${solicitud.usuarioSolicitanteEmail ?? solicitud.solicitanteEmail ?? 'N/A'})`,
+          },
+          { label: 'Sede / Ubicación', value: solicitud.sede?.nombre ?? solicitud.ubicacionAdicionalTexto ?? solicitud.idSede ?? 'N/A' },
+          { label: 'Descripción', value: solicitud.descripcion ?? 'N/A' },
+          ...(args.motivo ? [{ label: 'Motivo de remisión', value: args.motivo }] : []),
+          ...(args.observaciones ? [{ label: 'Observaciones', value: args.observaciones }] : []),
+        ],
+        urlAcceso: url,
+        textoBoton: 'Ingresar a la Solicitud',
+      });
       this.notifLogger.log(
         `[EMAIL_DISPATCH][OTIC] Despachando notificación a OTIC (${this.CORREO_OTIC_DESTINO}) | Solicitud #${solicitud.consecutivo ?? solicitud.idSolicitud} | Evento: ${args.evento}`,
       );
@@ -4937,15 +5237,28 @@ ${args.observaciones ? `<p style="margin:0 0 8px"><strong>Observaciones:</strong
   ): Promise<void> {
     if (!this.notificaciones) return;
     try {
+      const politica = await this.resolverPoliticaNotificacion(payload.tipo);
+      if (!politica.enviarCampana && !politica.enviarCorreo) {
+        this.notifLogger.verbose(
+          `[NOTIF_UMI_CONFIG] [${solicitud.idSolicitud}] evento "${payload.tipo}" omitido (${politica.motivoOmision || 'desactivado'})`,
+        );
+        return;
+      }
       const destinatarioId = String(solicitud.usuarioSolicitanteId || '').trim();
-      const destinatarioEmail = String(solicitud.usuarioSolicitanteEmail ?? solicitud.solicitanteEmail ?? '').trim();
+      let destinatarioEmail = String(solicitud.usuarioSolicitanteEmail ?? solicitud.solicitanteEmail ?? '').trim();
       if (!destinatarioId && !destinatarioEmail) {
         this.notifLogger.debug(`[${solicitud.idSolicitud}] sin solicitante para notificar evento ${payload.tipo}`);
         return;
       }
       const descripcion = `Solicitud #${solicitud.consecutivo ?? solicitud.idSolicitud.slice(0, 8)} · Radicada: ${String(solicitud.createdAt ?? '').slice(0, 10) || 'N/A'}`;
       const url = this.solicitudAccionUrl(solicitud);
-      if (destinatarioId) {
+      const emailHtmlInstitucional = envolverEmailEnPlantillaESAP({
+        titulo: payload.titulo,
+        contenidoHtml: payload.emailHtml,
+        urlAcceso: url,
+        textoBoton: payload.textoAccion ?? 'Ingresar a la Solicitud',
+      });
+      if (destinatarioId && politica.enviarCampana) {
         const dtoApp: Omit<SendNotificationDto, 'id_usuario_destinatario'> = {
           tipo_notificacion: payload.tipo,
           titulo: payload.titulo,
@@ -4958,15 +5271,30 @@ ${args.observaciones ? `<p style="margin:0 0 8px"><strong>Observaciones:</strong
           tiene_accion: true,
           texto_boton_accion: payload.textoAccion ?? 'Ver solicitud',
           url_accion: url,
-          datos_adicionales: { modulo: 'UMI', idSolicitud: solicitud.idSolicitud, estado: solicitud.estado, tipo: payload.tipo },
+          datos_adicionales: {
+            modulo: 'UMI',
+            idSolicitud: solicitud.idSolicitud,
+            radicado: solicitud.consecutivo,
+            estado: solicitud.estado,
+            tipo: payload.tipo,
+          },
         };
-        const emailOpts = destinatarioEmail ? { subject: payload.emailSubject, html: payload.emailHtml } : undefined;
+        const emailOpts = politica.enviarCorreo && destinatarioEmail
+          ? { subject: payload.emailSubject, html: emailHtmlInstitucional }
+          : undefined;
         await this.notificaciones.notifyUserById(destinatarioId, dtoApp, emailOpts);
-        this.notifLogger.verbose(`[${solicitud.idSolicitud}] notificación "${payload.tipo}" enviada a solicitante ${destinatarioId}`);
-      } else if (destinatarioEmail) {
-        // Caso legacy sin usuario registrado (sólo email)
-        await this.notificaciones.sendEmail(destinatarioEmail, payload.emailSubject, payload.emailHtml, false, payload.tipo);
-        this.notifLogger.verbose(`[${solicitud.idSolicitud}] correo "${payload.tipo}" enviado a ${destinatarioEmail} (sin id_user)`);
+        this.notifLogger.verbose(`[${solicitud.idSolicitud}] notificación "${payload.tipo}" enviada a solicitante ${destinatarioId} (canal=${politica.canalAplicado})`);
+      } else if (politica.enviarCorreo) {
+        if (!destinatarioEmail && destinatarioId && typeof (this.notificaciones as any)?.getUserDetailsById === 'function') {
+          try {
+            const detail = await this.notificaciones.getUserDetailsById(destinatarioId);
+            if (detail?.email) destinatarioEmail = detail.email;
+          } catch {}
+        }
+        if (destinatarioEmail) {
+          await this.notificaciones.sendEmail(destinatarioEmail, payload.emailSubject, emailHtmlInstitucional, false, payload.tipo);
+          this.notifLogger.verbose(`[${solicitud.idSolicitud}] correo "${payload.tipo}" enviado a ${destinatarioEmail} (canal=${politica.canalAplicado})`);
+        }
       }
     } catch (err: any) {
       this.notifLogger.warn(`[${solicitud.idSolicitud}] notificación "${payload.tipo}" falló: ${err?.message ?? err}`);
@@ -4989,6 +5317,13 @@ ${args.observaciones ? `<p style="margin:0 0 8px"><strong>Observaciones:</strong
   ): Promise<void> {
     if (!this.notificaciones) return;
     try {
+      const politica = await this.resolverPoliticaNotificacion(args.tipo);
+      if (!politica.enviarCampana && !politica.enviarCorreo) {
+        this.notifLogger.verbose(
+          `[NOTIF_UMI_CONFIG] [${solicitud.idSolicitud}] evento técnico "${args.tipo}" omitido (${politica.motivoOmision || 'desactivado'})`,
+        );
+        return;
+      }
       let tecUserId: string | undefined = solicitud.idTecnicoAsignado;
       let tecEmail: string | undefined;
 
@@ -5049,7 +5384,7 @@ ${args.observaciones ? `<p style="margin:0 0 8px"><strong>Observaciones:</strong
       }
 
       this.notifLogger.log(
-        `[NOTIFICACION_DEBUG][TECNICO] Solicitud #${solicitud.consecutivo} | Evento: ${args.tipo} | tecUserId: ${tecUserId || 'N/A'} | Email: ${tecEmail || 'N/A'}`,
+        `[NOTIFICACION_DEBUG][TECNICO] Solicitud #${solicitud.consecutivo} | Evento: ${args.tipo} | tecUserId: ${tecUserId || 'N/A'} | Email: ${tecEmail || 'N/A'} | Canal: ${politica.canalAplicado}`,
       );
 
       if (!tecUserId && !tecEmail) {
@@ -5059,7 +5394,13 @@ ${args.observaciones ? `<p style="margin:0 0 8px"><strong>Observaciones:</strong
 
       const url = this.solicitudAccionUrl(solicitud);
       const descripcion = `#${solicitud.consecutivo ?? solicitud.idSolicitud.slice(0, 8)} · ${solicitud.estado ?? 'N/A'}`;
-      if (tecUserId) {
+      const emailHtmlInstitucional = envolverEmailEnPlantillaESAP({
+        titulo: args.titulo,
+        contenidoHtml: args.emailHtml,
+        urlAcceso: url,
+        textoBoton: args.textoAccion ?? 'Ingresar a la Solicitud',
+      });
+      if (tecUserId && politica.enviarCampana) {
         const dto: Omit<SendNotificationDto, 'id_usuario_destinatario'> = {
           tipo_notificacion: args.tipo,
           titulo: args.titulo,
@@ -5072,11 +5413,19 @@ ${args.observaciones ? `<p style="margin:0 0 8px"><strong>Observaciones:</strong
           tiene_accion: true,
           texto_boton_accion: args.textoAccion ?? 'Ver solicitud',
           url_accion: url,
-          datos_adicionales: { modulo: 'UMI', idSolicitud: solicitud.idSolicitud, estado: solicitud.estado },
+          datos_adicionales: {
+            modulo: 'UMI',
+            idSolicitud: solicitud.idSolicitud,
+            radicado: solicitud.consecutivo,
+            estado: solicitud.estado,
+          },
         };
-        await this.notificaciones.notifyUserById(tecUserId, dto, tecEmail ? { subject: args.emailSubject, html: args.emailHtml } : undefined);
-      } else if (tecEmail) {
-        await this.notificaciones.sendEmail(tecEmail, args.emailSubject, args.emailHtml, false, args.tipo);
+        const emailOpts = politica.enviarCorreo && tecEmail
+          ? { subject: args.emailSubject, html: emailHtmlInstitucional }
+          : undefined;
+        await this.notificaciones.notifyUserById(tecUserId, dto, emailOpts);
+      } else if (politica.enviarCorreo && tecEmail) {
+        await this.notificaciones.sendEmail(tecEmail, args.emailSubject, emailHtmlInstitucional, false, args.tipo);
       }
     } catch (err: any) {
       this.notifLogger.warn(`[${solicitud.idSolicitud}] notificación técnico falló: ${err?.message ?? err}`);
@@ -5099,8 +5448,15 @@ ${args.observaciones ? `<p style="margin:0 0 8px"><strong>Observaciones:</strong
   ): Promise<void> {
     if (!this.notificaciones) return;
     try {
+      const politica = await this.resolverPoliticaNotificacion(payload.tipo);
+      if (!politica.enviarCampana && !politica.enviarCorreo) {
+        this.notifLogger.verbose(
+          `[NOTIF_UMI_CONFIG] [${solicitud.idSolicitud}] evento Encargados UMI "${payload.tipo}" omitido (${politica.motivoOmision || 'desactivado'})`,
+        );
+        return;
+      }
       this.notifLogger.log(
-        `[NOTIFICACION_DEBUG][EVENTO] Notificando a Encargados UMI (P2) | Solicitud #${solicitud.consecutivo ?? solicitud.idSolicitud} | Tipo: ${payload.tipo}`,
+        `[NOTIFICACION_DEBUG][EVENTO] Notificando a Encargados UMI (P2) | Solicitud #${solicitud.consecutivo ?? solicitud.idSolicitud} | Tipo: ${payload.tipo} | Canal: ${politica.canalAplicado}`,
       );
       const encargados = await this.notificaciones.getEncargadosUmi();
       const url = this.solicitudAccionUrl(solicitud);
@@ -5111,23 +5467,42 @@ ${args.observaciones ? `<p style="margin:0 0 8px"><strong>Observaciones:</strong
         return;
       }
 
+      const emailHtmlInstitucional = envolverEmailEnPlantillaESAP({
+        titulo: payload.titulo,
+        contenidoHtml: payload.emailHtml,
+        urlAcceso: url,
+        textoBoton: payload.textoAccion ?? 'Ingresar a la Solicitud',
+      });
+
       for (const enc of encargados) {
-        const dtoApp: Omit<SendNotificationDto, 'id_usuario_destinatario'> = {
-          tipo_notificacion: payload.tipo,
-          titulo: payload.titulo,
-          mensaje: payload.mensaje,
-          descripcion_corta: descripcion,
-          icono: payload.icono ?? 'Bell',
-          color: payload.color ?? '#2563eb',
-          prioridad: payload.prioridad ?? 'Media',
-          categoria: 'UMI-MANTENIMIENTO',
-          tiene_accion: true,
-          texto_boton_accion: payload.textoAccion ?? 'Ver solicitud',
-          url_accion: url,
-          datos_adicionales: { modulo: 'UMI', idSolicitud: solicitud.idSolicitud, estado: solicitud.estado, tipo: payload.tipo },
-        };
-        const emailOpts = enc.email ? { subject: payload.emailSubject, html: payload.emailHtml } : undefined;
-        await this.notificaciones.notifyUserById(enc.id_user, dtoApp, emailOpts);
+        if (politica.enviarCampana) {
+          const dtoApp: Omit<SendNotificationDto, 'id_usuario_destinatario'> = {
+            tipo_notificacion: payload.tipo,
+            titulo: payload.titulo,
+            mensaje: payload.mensaje,
+            descripcion_corta: descripcion,
+            icono: payload.icono ?? 'Bell',
+            color: payload.color ?? '#2563eb',
+            prioridad: payload.prioridad ?? 'Media',
+            categoria: 'UMI-MANTENIMIENTO',
+            tiene_accion: true,
+            texto_boton_accion: payload.textoAccion ?? 'Ver solicitud',
+            url_accion: url,
+            datos_adicionales: {
+              modulo: 'UMI',
+              idSolicitud: solicitud.idSolicitud,
+              radicado: solicitud.consecutivo,
+              estado: solicitud.estado,
+              tipo: payload.tipo,
+            },
+          };
+          const emailOpts = politica.enviarCorreo && enc.email
+            ? { subject: payload.emailSubject, html: emailHtmlInstitucional }
+            : undefined;
+          await this.notificaciones.notifyUserById(enc.id_user, dtoApp, emailOpts);
+        } else if (politica.enviarCorreo && enc.email) {
+          await this.notificaciones.sendEmail(enc.email, payload.emailSubject, emailHtmlInstitucional, false, payload.tipo);
+        }
       }
     } catch (err: any) {
       this.notifLogger.warn(`[${solicitud.idSolicitud}] notificación Encargados UMI falló: ${err?.message ?? err}`);
@@ -7960,7 +8335,26 @@ ${insumos ? `<p><strong>Insumos / Servicios requeridos:</strong> ${insumos}</p>`
   // RF-INF-014: Alarmas y Notificaciones Multicanal (Umbral 70% ANS y Emergencias)
   // =========================================================================
 
-  async evaluarAlertas70ANS(): Promise<{ evaluadas: number; alertasEmitidas: number; ids: string[] }> {
+  async evaluarAlertas70ANS(): Promise<{
+    evaluadas: number;
+    alertasEmitidas: number;
+    ids: string[];
+    umbralPorcentaje: number;
+    pausada?: boolean;
+  }> {
+    const alertasCfg = await this.getAlertasAnsConfig();
+    const umbral = alertasCfg.porcentajePrealertaSla;
+
+    if (!alertasCfg.alertaPrealertaActiva) {
+      return {
+        evaluadas: 0,
+        alertasEmitidas: 0,
+        ids: [],
+        umbralPorcentaje: umbral,
+        pausada: true,
+      };
+    }
+
     const ahora = new Date();
     const estadosCerrados = [
       'COMPLETADA',
@@ -7999,15 +8393,15 @@ ${insumos ? `<p><strong>Insumos / Servicios requeridos:</strong> ${insumos}</p>`
       const transcurridoMs = ahoraMs - inicioMs;
       const porcentaje = Math.round((transcurridoMs / totalSlaMs) * 100);
 
-      // Si ha consumido >= 70% del tiempo total del SLA y aún no ha vencido (< 100%)
-      if (porcentaje >= 70 && ahoraMs < limiteMs) {
+      // Si ha consumido >= umbral configurado del tiempo total del SLA y aún no ha vencido (< 100%)
+      if (porcentaje >= umbral && ahoraMs < limiteMs) {
         sol.alerta70Emitida = true;
         sol.fechaAlerta70 = ahora;
 
         this.pushAsignacion(sol, {
           accion: 'ALERTA_PREVENTIVA_70_ANS' as any,
-          motivo: `Se alcanzó el ${porcentaje}% del tiempo límite de atención SLA establecido.`,
-          observaciones: `Alerta automática preventiva de vencimiento próximo de SLA (RF-INF-014). Porcentaje consumido: ${porcentaje}%. Fecha límite: ${new Date(fechaLimite).toISOString()}`,
+          motivo: `Se alcanzó el ${porcentaje}% del tiempo límite de atención SLA establecido (umbral parametrizado: ${umbral}%).`,
+          observaciones: `Alerta automática preventiva de vencimiento próximo de SLA (RF-INF-014). Porcentaje consumido: ${porcentaje}% (umbral: ${umbral}%). Fecha límite: ${new Date(fechaLimite).toISOString()}`,
           clasificacionMantenimiento: sol.clasificacionMantenimiento,
           requiereContratacion: sol.requiereContratacion,
           user: { userId: '00000000-0000-0000-0000-000000000000', email: 'sistema@esap.edu.co', roles: ['SISTEMA'] } as any,
@@ -8018,57 +8412,77 @@ ${insumos ? `<p><strong>Insumos / Servicios requeridos:</strong> ${insumos}</p>`
         alertasEmitidas++;
 
         try {
-          await this.notificarAlerta70ANS(sol, porcentaje);
+          await this.notificarAlerta70ANS(sol, porcentaje, umbral);
         } catch (notifErr: any) {
-          this.notifLogger.warn(`[Alerta70] Error al emitir notificación para #${sol.consecutivo}: ${notifErr?.message || notifErr}`);
+          this.notifLogger.warn(`[AlertaANS] Error al emitir notificación para #${sol.consecutivo}: ${notifErr?.message || notifErr}`);
         }
       }
     }
 
-    return { evaluadas: solicitudes.length, alertasEmitidas, ids: idsEmitidos };
+    return {
+      evaluadas: solicitudes.length,
+      alertasEmitidas,
+      ids: idsEmitidos,
+      umbralPorcentaje: umbral,
+    };
   }
 
-  private async notificarAlerta70ANS(solicitud: SolicitudMantenimiento, porcentaje: number): Promise<void> {
+  private async notificarAlerta70ANS(
+    solicitud: SolicitudMantenimiento,
+    porcentaje: number,
+    umbral: number = 70,
+  ): Promise<void> {
     const url = this.solicitudAccionUrl(solicitud);
     const rad = solicitud.consecutivo || solicitud.idSolicitud.slice(0, 8);
+    const sedeUbicacion = `${solicitud.sede?.nombre || solicitud.ubicacionAdicionalTexto || 'N/A'}${solicitud.ubicacionDetalle ? ` - ${solicitud.ubicacionDetalle}` : ''}`;
 
     await this.notificarEncargadosUMI(solicitud, {
       tipo: 'UMI_ALERTA_70_ANS',
-      titulo: `Alerta Preventiva 70% ANS - Solicitud #${rad}`,
-      mensaje: `La solicitud #${rad} ha consumido el ${porcentaje}% de su ventana de atención ANS (${solicitud.prioridad}). Requiere seguimiento para evitar vencimiento.`,
+      titulo: `Alerta Preventiva ${umbral}% ANS - Solicitud #${rad}`,
+      mensaje: `La solicitud #${rad} ha consumido el ${porcentaje}% de su ventana de atención ANS (${solicitud.prioridad}, umbral ${umbral}%). Requiere seguimiento para evitar vencimiento.`,
       icono: 'Clock',
       color: '#d97706',
       prioridad: 'Alta',
       textoAccion: 'Revisar Solicitud',
-      emailSubject: `[ALERTA 70% ANS] Solicitud #${rad} próxima a vencer SLA (${porcentaje}%)`,
-      emailHtml: `<div style="font-family:Segoe UI,sans-serif;max-width:700px">
-<h3 style="color:#b45309;margin:0 0 8px">Alerta Preventiva de Tiempo de Atención (70% ANS)</h3>
-<p>La solicitud de mantenimiento <strong>#${rad}</strong> ha consumido el <strong>${porcentaje}%</strong> del tiempo acordado en su ANS.</p>
-<p><strong>Sede / Ubicación:</strong> ${solicitud.sede?.nombre || solicitud.ubicacionAdicionalTexto || 'N/A'} - ${solicitud.ubicacionDetalle || ''}</p>
-<p><strong>Prioridad:</strong> ${solicitud.prioridad} | <strong>Estado:</strong> ${solicitud.estado}</p>
-<p><strong>Técnico Asignado:</strong> ${solicitud.responsableAsignado || 'No asignado'}</p>
-<p><strong>Descripción:</strong> ${solicitud.descripcion}</p>
-<p><a href="${url}" style="display:inline-block;padding:8px 16px;background:#d97706;color:#fff;border-radius:6px;text-decoration:none">Ver Solicitud en Plataforma</a></p>
-</div>`,
+      emailSubject: `[ALERTA ${umbral}% ANS] Solicitud #${rad} próxima a vencer SLA (${porcentaje}%)`,
+      emailHtml: buildEmailTemplateAvisoESAP({
+        titulo: `Alerta Preventiva de Tiempo de Atención (${umbral}% ANS) - #${rad}`,
+        etiqueta: 'Alerta ANS',
+        mensajeHtml: `<p style="margin:0;">La solicitud de mantenimiento <strong>#${rad}</strong> ha consumido el <strong>${porcentaje}%</strong> del tiempo acordado en su ANS (umbral parametrizado: ${umbral}%). Requiere seguimiento para evitar vencimiento.</p>`,
+        detalles: [
+          { label: 'Sede / Ubicación', value: sedeUbicacion },
+          { label: 'Prioridad', value: solicitud.prioridad },
+          { label: 'Estado actual', value: solicitud.estado },
+          { label: 'Técnico asignado', value: solicitud.responsableAsignado || 'No asignado' },
+          { label: 'Descripción', value: solicitud.descripcion },
+        ],
+        urlAcceso: url,
+        textoBoton: 'Revisar Solicitud',
+      }),
     });
 
     if (solicitud.idTecnicoAsignado) {
       await this.notificarTecnicoAsignado(solicitud, {
         tipo: 'UMI_ALERTA_70_ANS_TECNICO',
-        titulo: `Atención: Solicitud #${rad} al 70% de ANS`,
-        mensaje: `Has consumido el ${porcentaje}% del tiempo límite para atender la solicitud #${rad}. Por favor agiliza la intervención o el cierre técnico.`,
+        titulo: `Atención: Solicitud #${rad} al ${umbral}% de ANS`,
+        mensaje: `Has consumido el ${porcentaje}% del tiempo límite para atender la solicitud #${rad} (umbral configurado: ${umbral}%). Por favor agiliza la intervención o el cierre técnico.`,
         icono: 'Clock',
         color: '#d97706',
         prioridad: 'Alta',
         textoAccion: 'Gestionar Solicitud',
         emailSubject: `[UMI] Solicitud #${rad} ha consumido el ${porcentaje}% del ANS`,
-        emailHtml: `<div style="font-family:Segoe UI,sans-serif;max-width:700px">
-<h3 style="color:#b45309;margin:0 0 8px">Alerta Preventiva de ANS (70%)</h3>
-<p>Estimado técnico, la solicitud <strong>#${rad}</strong> asignada a usted ha alcanzado el <strong>${porcentaje}%</strong> de su tiempo límite de atención.</p>
-<p><strong>Ubicación:</strong> ${solicitud.ubicacionDetalle || solicitud.sede?.nombre || ''}</p>
-<p><strong>Descripción:</strong> ${solicitud.descripcion}</p>
-<p><a href="${url}" style="display:inline-block;padding:8px 16px;background:#d97706;color:#fff;border-radius:6px;text-decoration:none">Continuar Atención</a></p>
-</div>`,
+        emailHtml: buildEmailTemplateAvisoESAP({
+          titulo: `Alerta Preventiva de ANS (${umbral}%) - Solicitud #${rad}`,
+          etiqueta: 'Alerta ANS',
+          mensajeHtml: `<p style="margin:0;">Estimado t&eacute;cnico, la solicitud <strong>#${rad}</strong> asignada a usted ha alcanzado el <strong>${porcentaje}%</strong> de su tiempo l&iacute;mite de atenci&oacute;n (umbral configurado: ${umbral}%). Por favor agilice la intervenci&oacute;n o el cierre t&eacute;cnico.</p>`,
+          detalles: [
+            { label: 'Ubicación', value: sedeUbicacion },
+            { label: 'Prioridad', value: solicitud.prioridad },
+            { label: 'Descripción', value: solicitud.descripcion },
+          ],
+          urlAcceso: url,
+          textoBoton: 'Continuar Atención',
+        }),
       });
     }
   }
@@ -8076,6 +8490,7 @@ ${insumos ? `<p><strong>Insumos / Servicios requeridos:</strong> ${insumos}</p>`
   private async notificarEmergenciaCritica(solicitud: SolicitudMantenimiento): Promise<void> {
     const url = this.solicitudAccionUrl(solicitud);
     const rad = solicitud.consecutivo || solicitud.idSolicitud.slice(0, 8);
+    const sedeUbicacion = `${solicitud.sede?.nombre || solicitud.ubicacionAdicionalTexto || 'N/A'}${solicitud.ubicacionDetalle ? ` - ${solicitud.ubicacionDetalle}` : ''}`;
 
     await this.notificarEncargadosUMI(solicitud, {
       tipo: 'UMI_EMERGENCIA_CRITICA',
@@ -8086,17 +8501,19 @@ ${insumos ? `<p><strong>Insumos / Servicios requeridos:</strong> ${insumos}</p>`
       prioridad: 'Crítica',
       textoAccion: 'Confirmar y Atender Emergencia',
       emailSubject: `[EMERGENCIA CRÍTICA UMI] Solicitud #${rad} requiere atención inmediata`,
-      emailHtml: `<div style="font-family:Segoe UI,sans-serif;max-width:700px">
-<div style="background:#fee2e2;border-left:4px solid #dc2626;padding:12px;margin-bottom:12px">
-  <h3 style="color:#991b1b;margin:0 0 4px">EMERGENCIA CRÍTICA DECLARADA (RF-INF-014)</h3>
-  <p style="color:#7f1d1d;margin:0">Se ha radicado un caso catalogado como de máxima prioridad operativa o estructural.</p>
-</div>
-<p><strong>Consecutivo:</strong> #${rad}</p>
-<p><strong>Sede / Espacio:</strong> ${solicitud.sede?.nombre || ''} - ${solicitud.ubicacionDetalle || ''}</p>
-<p><strong>Descripción de la novedad:</strong> ${solicitud.descripcion}</p>
-<p><strong>Solicitante:</strong> ${solicitud.solicitanteNombre || 'N/A'} (${solicitud.solicitanteEmail || ''})</p>
-<p><a href="${url}" style="display:inline-block;padding:10px 20px;background:#dc2626;color:#fff;border-radius:6px;text-decoration:none;font-weight:bold">Confirmar Emergencia en Plataforma</a></p>
-</div>`,
+      emailHtml: buildEmailTemplateAvisoESAP({
+        titulo: `Emergencia Crítica Reportada - #${rad}`,
+        etiqueta: 'Emergencia',
+        mensajeHtml: `<p style="margin:0;">Se ha radicado un caso catalogado como de <strong>m&aacute;xima prioridad operativa o estructural</strong> que requiere confirmaci&oacute;n y atenci&oacute;n inmediata.</p>`,
+        detalles: [
+          { label: 'Consecutivo', value: `#${rad}` },
+          { label: 'Sede / Espacio', value: sedeUbicacion },
+          { label: 'Solicitante', value: `${solicitud.solicitanteNombre || 'N/A'} (${solicitud.usuarioSolicitanteEmail || solicitud.solicitanteEmail || 'N/A'})` },
+          { label: 'Descripción de la novedad', value: solicitud.descripcion },
+        ],
+        urlAcceso: url,
+        textoBoton: 'Confirmar Emergencia',
+      }),
     });
   }
 

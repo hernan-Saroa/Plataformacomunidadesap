@@ -238,6 +238,12 @@ export class LiquidacionService {
     pazYSalvo: ArchivoCargado | null,
     hashPazYSalvo: string | null,
     acceso: HiringAccess,
+    /**
+     * El trámite de liquidación no pide el soporte (BUG-021 de QA, lote 9): en
+     * la firma solo se sube el acta, y es el acta firmada la que declara el
+     * paz y salvo. La 10.2 sí lo sigue pidiendo.
+     */
+    exigirSoportePazYSalvo = true,
   ): Promise<ActaLiquidacion> {
     const contrato = await this.exigirContratoLiquidable(em, procesoId);
 
@@ -268,7 +274,7 @@ export class LiquidacionService {
     // entidad sabe si el contratista se negó o no se presentó.
     void alerta;
 
-    if (dto.pazYSalvo && !pazYSalvo) {
+    if (dto.pazYSalvo && !pazYSalvo && exigirSoportePazYSalvo) {
       throw new BadRequestException(
         'Adjunta el soporte del paz y salvo: declararlo sin documento deja al expediente afirmando algo que no puede probar',
       );
@@ -308,7 +314,8 @@ export class LiquidacionService {
         fechaActa: dto.fechaActa,
         balance,
         pazYSalvo: dto.pazYSalvo ?? false,
-        pazYSalvoDocumentoId: docPazYSalvo?.id ?? null,
+        // Sin soporte aparte (BUG-021), el que prueba el paz y salvo es el acta firmada.
+        pazYSalvoDocumentoId: docPazYSalvo?.id ?? (dto.pazYSalvo ? docActa.id : null),
         observaciones: dto.observaciones ?? null,
         fechaTerminacion: ventana.fechaTerminacion,
         bilateralHasta: ventana.bilateralHasta,
