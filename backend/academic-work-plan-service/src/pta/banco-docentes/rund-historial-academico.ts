@@ -29,6 +29,69 @@ export function esEstadoPtaEnFirme(value: unknown): boolean {
   return normalizarEstadoPta(value) === 'EN_FIRME';
 }
 
+/**
+ * Estados con los que el PTA se considera «en firme» dentro de la plataforma: son los mismos que usa el
+ * Macro Docente (macro-docente.service.ts). El backend del PTA nunca persiste el literal «En Firme»: al
+ * aprobarse queda «Aprobado» y luego avanza (Radicado, En Ejecución, Finalizado, Terminado).
+ * Solo lo usa la sincronización automática, que lee el estado real de la base de datos; el endpoint HTTP
+ * externo sigue exigiendo el literal «En Firme» declarado por la integración.
+ */
+const ESTADOS_PTA_FIRMES = new Set([
+  'APROBADO', 'APROBADO_DEF', 'EN_FIRME', 'RADICADO', 'EN_EJECUCION', 'FINALIZADO', 'TERMINADO',
+]);
+
+export function esEstadoPtaFirme(value: unknown): boolean {
+  return ESTADOS_PTA_FIRMES.has(normalizarEstadoPta(value));
+}
+
+function primerTexto(...valores: unknown[]): string | null {
+  for (const v of valores) {
+    if (typeof v === 'string' && v.trim()) return v.trim().replace(/\s+/g, ' ').slice(0, RUND_HISTORIAL_MAX_TEXTO);
+  }
+  return null;
+}
+
+/**
+ * Convierte `datosEstructurados.asignaturas` de un PTA en registros listos para
+ * `normalizarRegistrosHistorial`. Las claves coinciden con las que lee el Macro Docente.
+ * Las asignaturas sin nombre de programa o de asignatura no se pueden registrar y se cuentan como omitidas;
+ * `programaPorId` permite resolver el nombre cuando el PTA solo trae el id del programa.
+ */
+export function registrosDesdeDatosPta(
+  datosEstructurados: unknown,
+  programaPorId: ReadonlyMap<string, string> = new Map(),
+): { registros: Array<Record<string, string | null>>; omitidas: number; programaIdsPendientes: string[] } {
+  const asignaturas = Array.isArray((datosEstructurados as any)?.asignaturas) ? (datosEstructurados as any).asignaturas : [];
+  const registros: Array<Record<string, string | null>> = [];
+  const pendientes = new Set<string>();
+  let omitidas = 0;
+  for (const a of asignaturas) {
+    if (!a || typeof a !== 'object') { omitidas += 1; continue; }
+    const programaId = primerTexto(
+      typeof a.programa_id === 'number' ? String(a.programa_id) : a.programa_id,
+      typeof a.programaId === 'number' ? String(a.programaId) : a.programaId,
+      typeof a.programa?.id === 'number' ? String(a.programa.id) : a.programa?.id,
+    );
+    const programa = primerTexto(a.programa_nombre_completo, a.programa_nombre, a.programa?.nombre)
+      ?? (programaId ? programaPorId.get(programaId) ?? null : null);
+    const asignatura = primerTexto(a.nombre, a.asignatura_nombre, a.nombreAsignatura);
+    if (!programa || !asignatura) {
+      if (!programa && programaId && asignatura) pendientes.add(programaId);
+      omitidas += 1;
+      continue;
+    }
+    registros.push({
+      setup: primerTexto(a.cetap_nombre, a.sede_nombre, a.cetap?.nombre, a.sede?.nombre),
+      territorial: primerTexto(a.territorial_nombre, a.territorial?.nombre),
+      programa,
+      asignatura_codigo: primerTexto(a.codigo, a.asignatura_codigo, a.codigoAsignatura),
+      asignatura,
+      nucleo_tematico: null,
+    });
+  }
+  return { registros, omitidas, programaIdsPendientes: [...pendientes] };
+}
+
 export function validarCedulaHistorial(cedula: unknown): string {
   if (typeof cedula !== 'string' || !/^\d{1,20}$/.test(cedula)) {
     throw new BadRequestException({ statusCode: 400, code: 'RUND_CEDULA_INVALIDA', message: 'La cédula debe contener entre 1 y 20 dígitos, sin separadores.' });

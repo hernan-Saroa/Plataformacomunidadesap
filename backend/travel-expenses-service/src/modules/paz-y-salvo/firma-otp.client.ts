@@ -5,11 +5,19 @@ export interface CredencialesFirma { authorization?: string; cookie?: string }
 
 @Injectable()
 export class FirmaOtpClient {
+  private resolverUrl(ruta: string): string {
+    const authUrl = process.env.AUTH_SERVICE_URL?.trim();
+    if (authUrl) return `${authUrl.replace(/\/+$/, '')}/signature-otp/${ruta}`;
+    const gatewayUrl = process.env.API_GATEWAY_URL?.trim();
+    if (gatewayUrl) return `${gatewayUrl.replace(/\/+$/, '')}/auth/api/v1/signature-otp/${ruta}`;
+    return `http://localhost:3001/signature-otp/${ruta}`;
+  }
+
   private async post(ruta: string, body: object, credenciales: CredencialesFirma): Promise<any> {
-    const base = process.env.AUTH_SERVICE_URL || 'http://localhost:3001';
+    const url = this.resolverUrl(ruta);
     let response: Response;
     try {
-      response = await fetch(`${base.replace(/\/$/, '')}/signature-otp/${ruta}`, {
+      response = await fetch(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...credenciales },
         body: JSON.stringify(body), signal: AbortSignal.timeout(10000),
       });

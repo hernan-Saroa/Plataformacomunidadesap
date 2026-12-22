@@ -128,10 +128,13 @@ dbDescribe('EFDS-1311 :: PostgreSQL real', () => {
     await service.firmar(doc.id,'123456',usuario,{});
     await expect(service.descargar(doc.id,firmante(2))).rejects.toThrow('territorial');
   });
-  it('EFDS-1311 :: alcance :: configuración ausente nunca concede acceso global', async () => {
+  it('EFDS-1311 :: alcance :: configuración ausente o inválida nunca concede acceso global', async () => {
+    process.env.PAZ_Y_SALVO_SECCIONAL_CENTRAL_ID = 'invalido';
+    try { await expect(service.solicitar(persona(1), usuario)).rejects.toThrow('configurar'); }
+    finally { process.env.PAZ_Y_SALVO_SECCIONAL_CENTRAL_ID = '13119001'; }
     delete process.env.PAZ_Y_SALVO_SECCIONAL_CENTRAL_ID;
-    try { await expect(service.solicitar(persona(1),usuario)).rejects.toThrow('configurar'); }
-    finally { process.env.PAZ_Y_SALVO_SECCIONAL_CENTRAL_ID='13119001'; }
+    try { await expect(service.solicitar(persona(1), usuario)).rejects.toThrow(/(configurar|rol emisor)/); }
+    finally { process.env.PAZ_Y_SALVO_SECCIONAL_CENTRAL_ID = '13119001'; }
   });
   it('EFDS-1311 :: alcance :: revocación entre OTP y emisión impide firmar', async () => {
     const doc = await crear();

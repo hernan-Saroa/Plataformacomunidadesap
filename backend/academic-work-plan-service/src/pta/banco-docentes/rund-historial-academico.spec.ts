@@ -1,10 +1,13 @@
 import {
   claveIdempotenciaHistorial,
   esEstadoPtaEnFirme,
+  esEstadoPtaFirme,
   exigirPtaEnFirme,
   normalizarEstadoPta,
   normalizarRegistrosHistorial,
+  registrosDesdeDatosPta,
   RUND_HISTORIAL_MAX_REGISTROS,
+  RUND_HISTORIAL_MAX_TEXTO,
   validarCedulaHistorial,
   validarPeriodoHistorial,
 } from './rund-historial-academico';
@@ -28,6 +31,60 @@ describe('REQ-RUND-F016: reglas puras del historial académico', () => {
 
   it.each([undefined, null, '', '   ', 5])('exige estado_pta: %p → 400', (estado) => {
     expect(() => exigirPtaEnFirme(estado)).toThrow(expect.objectContaining({ status: 400, response: expect.objectContaining({ code: 'RUND_HISTORIAL_ESTADO_REQUERIDO' }) }));
+  });
+
+  it.each(['Aprobado', 'APROBADO_DEF', 'En Firme', 'Radicado', 'En Ejecución', 'Finalizado', 'Terminado'])(
+    'esEstadoPtaFirme: «%s» es un estado en firme', (estado) => expect(esEstadoPtaFirme(estado)).toBe(true));
+
+  it.each(['Borrador', 'Devuelto', 'Rechazado', 'Pendiente Jefatura', 'REVISION_DOCENTE_N1', '', null, undefined, 3])(
+    'esEstadoPtaFirme: «%s» no es un estado en firme', (estado) => expect(esEstadoPtaFirme(estado)).toBe(false));
+
+  describe('registrosDesdeDatosPta', () => {
+    const asignatura = (extra: Record<string, unknown> = {}) => ({
+      codigo: 'GP-101', nombre: 'Gestión Pública', programa_nombre_completo: 'Administración Pública',
+      cetap_nombre: 'CETAP Villavicencio', territorial_nombre: 'Meta', ...extra,
+    });
+
+    it('mapea las mismas claves que lee el Macro Docente', () => {
+      const r = registrosDesdeDatosPta({ asignaturas: [asignatura()] });
+      expect(r.omitidas).toBe(0);
+      expect(r.registros).toEqual([{
+        setup: 'CETAP Villavicencio', territorial: 'Meta', programa: 'Administración Pública',
+        asignatura_codigo: 'GP-101', asignatura: 'Gestión Pública', nucleo_tematico: null,
+      }]);
+    });
+
+    it('acepta las grafías alternativas y objetos anidados', () => {
+      const r = registrosDesdeDatosPta({ asignaturas: [{
+        asignatura_codigo: 'X1', asignatura_nombre: 'Ética', programa: { nombre: 'Derecho' }, sede: { nombre: 'Sede Sur' }, territorial: { nombre: 'Sur' },
+      }] });
+      expect(r.registros[0]).toMatchObject({ asignatura_codigo: 'X1', asignatura: 'Ética', programa: 'Derecho', setup: 'Sede Sur', territorial: 'Sur' });
+    });
+
+    it('resuelve el programa por id cuando el PTA no trae el nombre y reporta los ids pendientes', () => {
+      const datos = { asignaturas: [asignatura({ programa_nombre_completo: undefined, programa_id: 7 })] };
+      const primera = registrosDesdeDatosPta(datos);
+      expect(primera).toMatchObject({ registros: [], omitidas: 1, programaIdsPendientes: ['7'] });
+      const segunda = registrosDesdeDatosPta(datos, new Map([['7', 'Contaduría']]));
+      expect(segunda.registros[0].programa).toBe('Contaduría');
+      expect(segunda.omitidas).toBe(0);
+    });
+
+    it('omite filas sin asignatura o sin programa y filas que no son objetos', () => {
+      const r = registrosDesdeDatosPta({ asignaturas: [asignatura(), asignatura({ nombre: ' ' }), asignatura({ programa_nombre_completo: undefined }), null, 'x'] });
+      expect(r.registros).toHaveLength(1);
+      expect(r.omitidas).toBe(4);
+    });
+
+    it('recorta textos largos para no fallar la validación de longitud', () => {
+      const r = registrosDesdeDatosPta({ asignaturas: [asignatura({ nombre: 'A'.repeat(500) })] });
+      expect(r.registros[0].asignatura).toHaveLength(RUND_HISTORIAL_MAX_TEXTO);
+      expect(() => normalizarRegistrosHistorial('100', '2026-2', r.registros)).not.toThrow();
+    });
+
+    it.each([null, undefined, {}, { asignaturas: 'no-es-lista' }])('sin asignaturas válidas (%p) devuelve vacío', (datos) => {
+      expect(registrosDesdeDatosPta(datos)).toEqual({ registros: [], omitidas: 0, programaIdsPendientes: [] });
+    });
   });
 
   it('normaliza el estado sin tildes ni espacios', () => {

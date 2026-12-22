@@ -13,6 +13,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import { controlInternoService } from '../../services/api/controlInternoService';
 import { toast } from 'sonner';
+import type { FirmaAuditadoPlan } from './firmaAuditadoPlan';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TIPOS
@@ -152,6 +153,12 @@ export interface PlanMejoramientoDetalle {
   auditoria: string;
   auditoriaId?: string;
   observaciones?: string;
+  aprobadoPor?: string;
+  fechaAprobacion?: string;
+  /** Firma del responsable del área auditada (EFDS-1638) */
+  firmaAuditado?: FirmaAuditadoPlan | null;
+  pendienteFirmaAuditado?: boolean;
+  responsableArea?: string;
 }
 
 interface CreateAccionDto {
@@ -266,7 +273,7 @@ function mapearEstadoPlan(estado: string): PlanMejoramientoDetalle['estado'] {
 /**
  * Transforma la respuesta del backend al formato del modal
  */
-function transformarPlanDetalle(planBackend: any): PlanMejoramientoDetalle {
+export function transformarPlanDetalle(planBackend: any): PlanMejoramientoDetalle {
   // ═══════════════════════════════════════════════════════════════════════════
   // HALLAZGOS
   // ═══════════════════════════════════════════════════════════════════════════
@@ -434,7 +441,12 @@ function transformarPlanDetalle(planBackend: any): PlanMejoramientoDetalle {
     timeline: [], // Se cargará por separado
     auditoria: nombreAuditoria,
     auditoriaId: planBackend.auditoriaId || planBackend.auditoria_id || (typeof auditoriaObj === 'object' ? auditoriaObj?.id : undefined),
-    observaciones: planBackend.observaciones || planBackend.descripcion || ''
+    observaciones: planBackend.observaciones || planBackend.descripcion || '',
+    aprobadoPor: planBackend.aprobadoPor || undefined,
+    fechaAprobacion: planBackend.fechaAprobacion || undefined,
+    firmaAuditado: planBackend.firmaAuditado || null,
+    pendienteFirmaAuditado: Boolean(planBackend.pendienteFirmaAuditado),
+    responsableArea: (typeof auditoriaObj === 'object' && auditoriaObj?.responsableAreaNombre) || undefined,
   };
 }
 

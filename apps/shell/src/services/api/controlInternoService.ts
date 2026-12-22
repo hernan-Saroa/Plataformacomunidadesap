@@ -2405,6 +2405,25 @@ class ControlInternoService {
   }
 
   /**
+   * Envía al correo del auditado el código para firmar el plan aprobado (EFDS-1638).
+   * Backend: POST /auditorias/auditado/:id/planes/:planId/firma/codigo
+   */
+  async solicitarCodigoFirmaPlan(
+    auditoriaId: string,
+    planId: string,
+  ): Promise<{ email: string; expiresInSeconds: number }> {
+    return client.post<any>(`/auditorias/auditado/${auditoriaId}/planes/${planId}/firma/codigo`, {});
+  }
+
+  /**
+   * El auditado firma el plan con el código recibido (EFDS-1638).
+   * Backend: POST /auditorias/auditado/:id/planes/:planId/firma
+   */
+  async firmarPlanAuditado(auditoriaId: string, planId: string, codigo: string): Promise<any> {
+    return client.post<any>(`/auditorias/auditado/${auditoriaId}/planes/${planId}/firma`, { codigo });
+  }
+
+  /**
    * El auditado edita campos de formulación de una acción existente (solo en borrador/revision).
    * Backend: PUT /auditorias/auditado/:id/planes/:planId/acciones/:accionId
    */

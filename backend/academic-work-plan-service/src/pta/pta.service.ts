@@ -1,4 +1,6 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, InternalServerErrorException, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { esEstadoPtaFirme } from './banco-docentes/rund-historial-academico';
+import { RundHistorialAcademicoService } from './banco-docentes/rund-historial-academico.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { PlanTrabajoAcademicoEntity } from './entities/plan-trabajo-academico.entity';
@@ -1136,6 +1138,7 @@ export class PtaService {
     @InjectRepository(PtaTerritorialReviewEntity)
     private readonly ptaTerritorialReviewRepo: Repository<PtaTerritorialReviewEntity>,
     private readonly ptaNotifications: PtaNotificationsService,
+    @Optional() private readonly rundHistorial?: RundHistorialAcademicoService,
   ) {}
 
   private safeUsuario(usuario: any) {
@@ -5378,12 +5381,31 @@ export class PtaService {
     if (estadoResultado === 'Aprobado' && estadoAnterior !== 'Aprobado') {
       void this.informarValidacionRund(ptaId, existing.docenteId);
     }
+    if (esEstadoPtaFirme(estadoResultado) && !esEstadoPtaFirme(estadoAnterior)) {
+      await this.escribirHistorialEnRund(ptaId);
+    }
     return {
       ...(parallelApprovalResult || {}),
       version: updated.version,
       nuevoEstado: estadoResultado,
       pta: updatedDto,
     };
+  }
+
+  /**
+   * REQ-RUND-F016 (Flujo C.2): el PTA que queda en firme escribe su historial académico en el RUND.
+   * Es una integración secundaria: la aprobación ya está guardada, así que un fallo se registra en el log
+   * y nunca revierte ni bloquea la decisión del aprobador. Se puede reintentar (idempotente) con
+   * POST /rund/interoperabilidad/historial/sincronizar/:ptaId.
+   */
+  private async escribirHistorialEnRund(ptaId: string): Promise<void> {
+    if (!this.rundHistorial) return;
+    try {
+      const resultado = await this.rundHistorial.sincronizarDesdePta(ptaId);
+      if (!resultado) this.logger.warn(`[RUND] El PTA ${ptaId} quedó en firme pero no tiene historial por registrar (docente sin perfil RUND o sin asignaturas).`);
+    } catch (error: any) {
+      this.logger.error(`[RUND] No se pudo escribir el historial del PTA ${ptaId} en el RUND: ${error?.message ?? error}`);
+    }
   }
 
   private async informarValidacionRund(ptaId: string, docenteId: string): Promise<void> {
@@ -11130,11 +11152,12 @@ export class PtaService {
         : isPendingRoleApprovalState(estadoActualPta) ? 'Aprobado' : estadoActualPta;
     }
 
+    const estadoPrevioPta = existingPta.estado;
     if (existingPta.estado !== nuevoEstadoPta) {
       const estadoAnterior = existingPta.estado;
       existingPta.estado = nuevoEstadoPta;
       existingPta.version = (existingPta.version || 1) + 1;
-      
+
       if (hayDevueltos) {
         existingPta.motivoDevolucion = `Componente ${componente} devuelto: ${approval.comentarios || 'Sin comentarios'}`;
       }
@@ -11226,6 +11249,12 @@ export class PtaService {
         mensaje: `Componente ${componente} actualizado a ${estado}`,
         metadata: { componente, estado, comentarios: approval.comentarios },
       });
+    }
+
+    // Aprobación por componente: aquí es donde el PTA pasa de verdad a «Aprobado» (o recupera su estado firme
+    // tras una edición autorizada), así que también debe escribir su historial en el RUND.
+    if (esEstadoPtaFirme(existingPta.estado) && !esEstadoPtaFirme(estadoPrevioPta)) {
+      await this.escribirHistorialEnRund(ptaId);
     }
 
     if (solicitudEdicionEnAprobacion && todosAprobados) {

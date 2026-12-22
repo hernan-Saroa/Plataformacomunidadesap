@@ -1,8 +1,9 @@
-import { Injectable, NotFoundException, ConflictException, BadRequestException, OnModuleInit } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Injectable, NotFoundException, ConflictException, BadRequestException, ForbiddenException, OnModuleInit, Optional } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { EspacioFisico } from './espacio.entity.js';
 import { BloqueEdificio } from '../sedes/bloque.entity.js';
+import { AuthUser } from '../auth/types.js';
 import {
   CreateEspacioDto,
   UpdateEstadoEspacioDto,
@@ -30,6 +31,8 @@ export class EspaciosService implements OnModuleInit {
     private readonly espacioRepo: Repository<EspacioFisico>,
     @InjectRepository(BloqueEdificio)
     private readonly bloqueRepo: Repository<BloqueEdificio>,
+    @Optional() @InjectDataSource()
+    private readonly dataSource?: DataSource,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -67,7 +70,10 @@ export class EspaciosService implements OnModuleInit {
       .leftJoinAndSelect('espacio.bloque', 'bloque')
       .leftJoinAndSelect('bloque.sede', 'sede');
 
-    if (soloActivos === true) query.andWhere('espacio.isActivo = :isActivo', { isActivo: true });
+    if (soloActivos === true) {
+      query.andWhere('espacio.isActivo = :isActivo', { isActivo: true });
+      query.andWhere('(bloque.idBloque IS NULL OR bloque.isActivo = :bloqueActivo)', { bloqueActivo: true });
+    }
     if (opts?.tipo) query.andWhere('espacio.tipo = :tipo', { tipo: normalizarTipoEspacio(opts.tipo) });
     if (opts?.estado && esEstadoValido(opts.estado.toUpperCase())) {
       query.andWhere('espacio.estado = :estado', { estado: opts.estado.toUpperCase() });
@@ -225,22 +231,64 @@ export class EspaciosService implements OnModuleInit {
     return this.findById(guardado.idEspacio);
   }
 
-  async deleteEspacio(id: string): Promise<{ idEspacio: string; eliminado: boolean }> {
+  private esSuperAdmin(user?: AuthUser | null): boolean {
+    if (!user) return false;
+    const roles = Array.isArray(user.roles) ? user.roles : [];
+    return roles.some((r) => {
+      const norm = String(r ?? '').trim().toUpperCase();
+      return norm === 'SUPER_ADMIN' || norm === 'SUPERADMIN' || norm === 'SUPERUSER' || norm === 'SUPER_USER';
+    });
+  }
+
+  async deleteEspacio(id: string, user?: AuthUser | null): Promise<{ idEspacio: string; eliminado: boolean }> {
+    if (!this.esSuperAdmin(user)) {
+      throw new ForbiddenException(
+        'Solo un usuario con rol SUPER_ADMIN puede eliminar espacios físicos del inventario.',
+      );
+    }
+
     const espacio = await this.espacioRepo.findOne({
       where: { idEspacio: id },
       relations: ['bloque', 'bloque.sede'],
     });
     if (!espacio) throw new NotFoundException(`Espacio ${id} no existe.`);
-    // TODO: validar solicitudes de mantenimiento ligadas cuando exista relación
+
+    if (this.dataSource) {
+      try {
+        const rows = await this.dataSource.query(
+          `SELECT COUNT(*)::int AS total
+             FROM "infrastructure-management".solicitud_mantenimiento
+            WHERE id_espacio = $1`,
+          [espacio.idEspacio],
+        );
+        const totalSolicitudes = Number(rows?.[0]?.total ?? 0);
+        if (totalSolicitudes > 0) {
+          throw new ConflictException(
+            `No se puede eliminar físicamente "${espacio.nombre}" (${espacio.codigo}) porque tiene ${totalSolicitudes} solicitud(es) de mantenimiento asociada(s). Puede desactivarlo para ocultarlo sin perder el historial.`,
+          );
+        }
+      } catch (err) {
+        if (err instanceof ConflictException) throw err;
+        // Si la tabla aún no existe en algún entorno de prueba aislado, continuar sin bloquear
+      }
+    }
+
     await this.espacioRepo.delete(espacio.idEspacio);
     return { idEspacio: espacio.idEspacio, eliminado: true };
   }
 
   async getEstadisticas() {
-    const total = await this.espacioRepo.count({ where: { isActivo: true } });
-    const disponibles = await this.espacioRepo.count({ where: { isActivo: true, estado: 'DISPONIBLE' } });
-    const enMantenimiento = await this.espacioRepo.count({ where: { isActivo: true, estado: 'MANTENIMIENTO' } });
-    const reservadas = await this.espacioRepo.count({ where: { isActivo: true, estado: 'RESERVADO' } });
+    const baseQb = () =>
+      this.espacioRepo
+        .createQueryBuilder('espacio')
+        .leftJoin('espacio.bloque', 'bloque')
+        .where('espacio.isActivo = true')
+        .andWhere('(bloque.idBloque IS NULL OR bloque.isActivo = true)');
+
+    const total = await baseQb().getCount();
+    const disponibles = await baseQb().andWhere("espacio.estado IN ('DISPONIBLE', 'OPERATIVO')").getCount();
+    const enMantenimiento = await baseQb().andWhere("espacio.estado = 'MANTENIMIENTO'").getCount();
+    const reservadas = await baseQb().andWhere("espacio.estado = 'RESERVADO'").getCount();
     return {
       total,
       disponibles,

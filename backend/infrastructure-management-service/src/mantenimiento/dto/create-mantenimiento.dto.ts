@@ -600,6 +600,16 @@ export class RegistrarVoBoDto {
   @IsOptional()
   @IsString()
   voboObservaciones?: string;
+
+  @ApiPropertyOptional({ example: 'Aval_Contratacion_MNT_2026_0049.pdf', description: 'Nombre original del PDF o soporte documental adjunto al VoBo (opcional).' })
+  @IsOptional()
+  @IsString()
+  anexoNombre?: string;
+
+  @ApiPropertyOptional({ example: '/uploads/mantenimiento/aval.pdf', description: 'URL de descarga del soporte documental adjunto al VoBo (opcional).' })
+  @IsOptional()
+  @IsString()
+  anexoUrl?: string;
 }
 
 export class VincularTramiteContractualDto {
