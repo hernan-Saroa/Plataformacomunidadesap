@@ -36,6 +36,24 @@ export class AsignarPuestosDto {
   asignaciones: PuestoAsignadoDto[];
 }
 
+/** Cambiar a quien ocupa un puesto del trámite (BUG-017 de QA, lote 7). */
+export class ReasignarPuestoDto {
+  @ApiProperty({ description: 'Id del puesto que cambia de ocupante' })
+  @IsUUID('all', { message: 'El puesto no es válido' })
+  puestoId: string;
+
+  @ApiProperty({ description: 'Cuenta (id_user) de quien pasa a ocuparlo' })
+  @IsString()
+  @IsNotEmpty({ message: 'Elige a quién pasa el puesto' })
+  usuarioId: string;
+
+  @ApiProperty({ example: 'Vacaciones del abogado asignado' })
+  @IsString()
+  @IsNotEmpty({ message: 'Escribe el motivo de la reasignación' })
+  @MaxLength(1000)
+  motivo: string;
+}
+
 /** Lo que decide el escalón que espera (157). */
 export class DecidirEnTramiteDto {
   @ApiProperty({ enum: ['APROBAR', 'DEVOLVER', 'NEGAR'] })

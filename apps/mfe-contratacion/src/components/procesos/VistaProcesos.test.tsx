@@ -148,7 +148,8 @@ describe('VistaProcesos · crear desde el PAA', () => {
     expect(await screen.findByText('$ 78.852.000')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Crear y abrir/ }));
 
-    await waitFor(() => expect(servicio.crearProceso).toHaveBeenCalledWith('l-1'));
+    // Fuera de la Directa no hay tipo de persona que mandar (lote QA #8).
+    await waitFor(() => expect(servicio.crearProceso).toHaveBeenCalledWith('l-1', null));
     expect(onAbrir).toHaveBeenCalledWith('proc-1', '3.1');
   });
 

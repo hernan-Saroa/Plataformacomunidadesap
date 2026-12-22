@@ -62,8 +62,11 @@ export const ETAPAS_DE_LA_FINANCIERA = [8, 9, 10];
  * La 5.6.1 enseña los documentos de la 5.1 con sus versiones definitivas, y
  * sus actas se cargan desde la sesión: la lista genérica las ofrecería como
  * anexos que se pueden retirar (113).
+ *
+ * La 8.3 la pone dentro de la sección del RP, como sus documentos
+ * adicionales (lote QA #8).
  */
-export const NUMERALES_CON_LISTA_PROPIA = ['3.1', '5.1', '5.6.1'];
+export const NUMERALES_CON_LISTA_PROPIA = ['3.1', '5.1', '5.6.1', '8.3'];
 
 /**
  * Actividades cuyo panel ya tiene su propio ciclo de aprobación.

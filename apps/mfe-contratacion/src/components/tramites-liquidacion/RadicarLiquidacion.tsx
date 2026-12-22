@@ -7,6 +7,7 @@ import { ProcesoPorLiquidar, SituacionTramiteLiquidacion, TramiteLiquidacionDeta
 import { Aviso, Boton, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { InfoAyuda, ListaAyuda } from '../shared/InfoAyuda';
 import { RadicarLiquidacionPasado } from './RadicarLiquidacionPasado';
+import { Adicionales, AdicionalesAlRadicar, SIN_ADICIONALES } from '../tramites-cadena/AdicionalesAlRadicar';
 
 /** Lo que se pide para radicar, en el icono de información junto al título. */
 export function RequisitosParaRadicar() {
@@ -54,6 +55,7 @@ export function RadicarLiquidacion({
   const [situacion, setSituacion] = useState<SituacionTramiteLiquidacion | null>(null);
   const [archivos, setArchivos] = useState<Record<string, File | null>>({});
   const [observaciones, setObservaciones] = useState('');
+  const [adicionales, setAdicionales] = useState<Adicionales>(SIN_ADICIONALES);
   const [enviando, setEnviando] = useState(false);
 
   useEffect(() => {
@@ -66,6 +68,7 @@ export function RadicarLiquidacion({
   useEffect(() => {
     setSituacion(null);
     setArchivos({});
+    setAdicionales(SIN_ADICIONALES);
     if (!elegido) return;
     contratacionService
       .situacionTramiteLiquidacion(elegido.procesoId)
@@ -91,6 +94,7 @@ export function RadicarLiquidacion({
         elegido.procesoId,
         Object.fromEntries(Object.entries(archivos).filter(([, f]) => f)) as Record<string, File>,
         observaciones.trim() || undefined,
+        adicionales,
       );
       toast.success(`Radicado: ${tramite.radicado}. La etapa 10 del proceso queda abierta`);
       onRadicada(tramite);
@@ -249,6 +253,7 @@ export function RadicarLiquidacion({
                 onElegir={(f) => setArchivos((a) => ({ ...a, [r.id]: f }))}
               />
             ))}
+            <AdicionalesAlRadicar id="liq-adicionales" valor={adicionales} onCambio={setAdicionales} />
             <div>
               <label htmlFor="liq-observaciones" className="block text-xs font-bold text-gray-600 mb-1.5">
                 Observaciones

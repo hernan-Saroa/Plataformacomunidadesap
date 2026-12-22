@@ -12,6 +12,8 @@ import { Trazabilidad } from '../../entities/trazabilidad.entity';
 import { Documento } from '../../entities/documento.entity';
 import { Expediente } from '../../entities/expediente.entity';
 import { CierreActividadModule } from '../cierre-actividad/cierre-actividad.module';
+import { DocumentosActividadModule } from '../documentos-actividad/documentos-actividad.module';
+import { ActoAdjudicacion } from '../../entities/acto-adjudicacion.entity';
 
 @Module({
   imports: [
@@ -23,8 +25,11 @@ import { CierreActividadModule } from '../cierre-actividad/cierre-actividad.modu
       Trazabilidad,
       Documento,
       Expediente,
+      ActoAdjudicacion,
     ]),
     CierreActividadModule,
+    // Los adjuntos nuevos de la solicitud del RP quedan como documentos de la 8.3 (lote QA #8).
+    DocumentosActividadModule,
   ],
   controllers: [RegistroPresupuestalController],
   providers: [RegistroPresupuestalService],

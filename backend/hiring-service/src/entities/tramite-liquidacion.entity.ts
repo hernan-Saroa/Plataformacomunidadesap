@@ -138,7 +138,8 @@ export class TramiteLiquidacion {
   updatedAt: Date;
 }
 
-export type ClaseDocumentoLiquidacion = 'REQUISITO' | 'ACTA' | 'ACTA_FIRMADA' | 'PAZ_Y_SALVO' | 'EVIDENCIA_SECOP' | 'SOPORTE';
+/** OTRO: un documento adicional, que ninguna fila pide (175, BUG-018). */
+export type ClaseDocumentoLiquidacion = 'REQUISITO' | 'ACTA' | 'ACTA_FIRMADA' | 'PAZ_Y_SALVO' | 'EVIDENCIA_SECOP' | 'SOPORTE' | 'OTRO';
 
 @Entity('documentos_tramite_liquidacion', { schema: 'hiring' })
 export class DocumentoTramiteLiquidacion {

@@ -2389,6 +2389,19 @@ export async function getRundRegistrationHistoryDetail(tipo: string, id: string,
   return response.data;
 }
 
+/** REQ-RUND-F016 — fila del historial académico que el PTA escribe en el RUND (la cédula nunca viaja). */
+export interface RundHistorialAcademicoItem {
+  id: string; periodo: string; setup: string | null; territorial: string | null; programa: string;
+  asignatura_codigo: string | null; asignatura: string; nucleo_tematico: string | null; actualizado: string;
+}
+
+export async function getRundHistorialAcademico(docenteId: string): Promise<RundHistorialAcademicoItem[]> {
+  const raw = await apiClient.get<any>(`${BD_BASE}/${encodeURIComponent(docenteId)}/historial-academico`, undefined, { cache: 'no-store', retries: 0, skipErrorToast: true });
+  const response = normalizeResult<RundHistorialAcademicoItem[] | null>(raw, null);
+  if (!response.success || !Array.isArray(response.data)) throw new Error('No fue posible consultar el historial académico.');
+  return response.data;
+}
+
 export async function downloadBancoDocentesBulkSupport(cargaId: string): Promise<Blob> {
   return apiClient.getBlob(`${BD_BASE}/bulk/${encodeURIComponent(cargaId)}/soporte`);
 }

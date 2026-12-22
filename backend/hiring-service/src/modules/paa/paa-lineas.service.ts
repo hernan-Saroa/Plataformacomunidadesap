@@ -5,6 +5,8 @@ import { PaaLinea, PaaRegion, PaaVersion, PaaVigencia } from '../../entities/paa
 import { PaaCamposService } from './paa-campos.service';
 import { LINEAS_POR_PAGINA } from './paa-admin.service';
 import type { BuscarLineasDto } from './dto/paa.dto';
+import { origenDesdeLinea } from './estructura-paa';
+import { esDirecta, MODALIDAD_DIRECTA_POR_TIPO } from '../estudio-previo/tipo-persona';
 
 /**
  * Las líneas del PAA tal como las ve quien crea un proceso.
@@ -120,6 +122,7 @@ export class PaaLineasService {
     ]);
     const visibles = await this.campos.visibles(region.id, vigencia);
     const usos = await this.procesosVivos(region.id, vigencia.anio, [linea.codigo]);
+    const modalidad = origenDesdeLinea(linea.codigo, linea.valores).modalidad as string | null;
 
     return {
       id: linea.id,
@@ -129,6 +132,10 @@ export class PaaLineasService {
       version: { id: version.id, numero: version.numero, estado: version.estado },
       campos: visibles.map((c) => ({ clave: c.clave, etiqueta: c.etiqueta, valor: linea.valores[c.clave] ?? null })),
       enUso: usos.get(linea.codigo) ?? null,
+      // En la Directa, quien crea elige persona natural o jurídica (lote QA
+      // #8); si el PAA ya dice persona natural, se ofrece marcada.
+      directa: esDirecta(modalidad),
+      tipoPersonaSugerido: modalidad === MODALIDAD_DIRECTA_POR_TIPO.NATURAL ? ('NATURAL' as const) : null,
     };
   }
 

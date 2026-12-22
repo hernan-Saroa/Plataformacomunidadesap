@@ -38,7 +38,7 @@ import {
   RecibirNotificacionDto,
   ReenviarModificacionDto,
 } from './dto/tramites-modificacion.dto';
-import { AsignarPuestosDto, DecidirEnTramiteDto } from '../tramites-cadena/dto';
+import { AsignarPuestosDto, DecidirEnTramiteDto, ReasignarPuestoDto } from '../tramites-cadena/dto';
 import { ArchivoSubido, TramitesModificacionService } from './tramites-modificacion.service';
 
 const CARGA = opcionesDeCarga(MIME_DOCUMENTOS, 'Los documentos se cargan en PDF, Word o Excel');
@@ -182,8 +182,15 @@ export class TramitesModificacionController {
   @UseInterceptors(AnyFilesInterceptor(CARGA))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Adjuntar documentos adicionales, los que ninguna fila pide (MEJ-006)' })
-  adjuntar(@Param('id', ParseUUIDPipe) id: string, @UploadedFiles() files: any[] = [], @Req() req: any) {
-    return conArchivos(files ?? [], (archivos) => this.service.adjuntar(id, archivos, getHiringAccess(req)));
+  adjuntar(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body('descripcion') descripcion: string | undefined,
+    @UploadedFiles() files: any[] = [],
+    @Req() req: any,
+  ) {
+    return conArchivos(files ?? [], (archivos) =>
+      this.service.adjuntar(id, archivos, getHiringAccess(req), descripcion?.trim().slice(0, 200) || null),
+    );
   }
 
   @Delete(':id/adicionales/:documentoId')
@@ -225,6 +232,16 @@ export class TramitesModificacionController {
   @ApiOperation({ summary: 'Ocupar los puestos de la modificación; abre la revisión' })
   asignar(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AsignarPuestosDto, @Req() req: any) {
     return this.service.asignar(id, dto, getHiringAccess(req));
+  }
+
+  @Post(':id/reasignar')
+  @Puede('decidir', 'MOD')
+  @ApiOperation({
+    summary: 'Cambiar a quien ocupa un puesto de la modificación (BUG-017)',
+    description: 'Con la modificación asignada y en curso; exige motivo y queda en el historial.',
+  })
+  reasignar(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ReasignarPuestoDto, @Req() req: any) {
+    return this.service.reasignar(id, dto, getHiringAccess(req));
   }
 
   @Post(':id/decidir')

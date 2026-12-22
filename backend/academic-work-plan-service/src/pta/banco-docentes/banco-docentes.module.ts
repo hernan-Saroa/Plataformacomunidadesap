@@ -51,6 +51,6 @@ import { RundHistoricalImportService } from './rund-historical-import.service';
     RundNucleosService,
     RundCarpetasConfigService,
   ],
-  exports: [BancoDocentesService, DocumentTypeValidatorService, RundDocumentosService, RundNucleosService, RundCarpetasConfigService],
+  exports: [BancoDocentesService, DocumentTypeValidatorService, RundDocumentosService, RundNucleosService, RundCarpetasConfigService, RundHistorialAcademicoService],
 })
 export class BancoDocentesModule {}

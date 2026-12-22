@@ -423,9 +423,30 @@ export default function App() {
   const viewParam = urlParams.get('view') as Vista | null;
   const hasMicrosoftOAuthCallback = urlParams.has('code') || urlParams.has('error');
 
-  // Si Microsoft retorna con ?code= o ?error=, forzar vista de login para procesar callback
+  // Deep-link de correo electrónico hacia Gestión de Infraestructura (sobrevive al flujo de login)
+  const isInfraDeepLink = (() => {
+    try {
+      const mod = urlParams.get('module');
+      const solIdParam = urlParams.get('solicitudId');
+      const radParam = urlParams.get('radicado');
+      const legacyMatch = window.location.pathname.match(/^\/umi\/solicitudes\/([^/?#]+)/i);
+      const solId = solIdParam || (legacyMatch ? decodeURIComponent(legacyMatch[1]) : null);
+      if ((mod === 'gestion-infraestructura' && (solId || radParam)) || legacyMatch) {
+        sessionStorage.setItem(
+          'gestion-infraestructura:pendingOpenSolicitud',
+          JSON.stringify({ solicitudId: solId || null, radicado: radParam || null }),
+        );
+        return true;
+      }
+    } catch {
+      // ignorar errores de sessionStorage
+    }
+    return false;
+  })();
+
+  // Si Microsoft retorna con ?code= o ?error=, o viene un deep-link autenticado, iniciar en login
   const [vistaActual, setVistaActual] = useState<Vista>(
-    viewParam || (hasMicrosoftOAuthCallback ? 'login' : 'landing'),
+    viewParam || (hasMicrosoftOAuthCallback || isInfraDeepLink ? 'login' : 'landing'),
   );
   const [usuarioActual, setUsuarioActual] = useState<Usuario | null>(null);
   const [mostrarAlertaInactividad, setMostrarAlertaInactividad] = useState(false);
@@ -507,6 +528,27 @@ export default function App() {
       window.removeEventListener('focus', refreshOnlineStatus);
       document.removeEventListener('visibilitychange', refreshOnlineStatus);
     };
+  }, []);
+
+  // Puente de notificaciones Sonner para microfrontends remotos (ej. Gestión de Infraestructura UMI)
+  useEffect(() => {
+    const handleMfeToast = (event: Event) => {
+      const detail = (event as CustomEvent)?.detail;
+      if (!detail || !detail.title) return;
+      const opts = detail.description ? { description: String(detail.description) } : undefined;
+      const tipo = String(detail.type || 'success').toLowerCase();
+      if (tipo === 'error') {
+        toast.error(String(detail.title), opts);
+      } else if (tipo === 'warning') {
+        toast.warning(String(detail.title), opts);
+      } else if (tipo === 'info') {
+        toast.info(String(detail.title), opts);
+      } else {
+        toast.success(String(detail.title), opts);
+      }
+    };
+    window.addEventListener('esap:toast', handleMfeToast);
+    return () => window.removeEventListener('esap:toast', handleMfeToast);
   }, []);
 
   // Cargar sesión guardada al iniciar
