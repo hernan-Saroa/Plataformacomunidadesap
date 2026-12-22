@@ -103,6 +103,23 @@ describe('EFDS-2315 :: contrato v1 — docencia concertada (agregado real, en tr
     await expect(servicio(['pta.review.academica.pregrado']).registrar('u2', decision())).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  caso('el aprobador territorial registra solo la docencia que se dicta toda en territoriales, y solo de su nivel', async () => {
+    const seccional = async (id: number, nombre: string) => (await client!.query(
+      `INSERT INTO auth.seccionales (id_seccional, nom_seccional) VALUES ($1, $2) RETURNING id_seccional::text AS id`, [id, nombre])).rows[0].id;
+    const central = (await client!.query(`SELECT id_seccional::text AS id FROM auth.seccionales WHERE nom_seccional ILIKE 'sede central' LIMIT 1`)).rows[0]?.id
+      ?? await seccional(990401, 'Sede Central');
+    const territorial = await seccional(990402, 'Territorial QA');
+    const en = (...ids: Array<string | null>) => decision({ asignaturas: ids.map((territorialId, i) => ({
+      ...decision().asignaturas[0], idGrupo: `00000000-0000-4000-8000-0000000000g${i}`, horas: 96 / ids.length, territorialId })) as any });
+    const svc = servicio(['pta.approve.academica.territorial.pregrado']);
+    expect(await svc.registrar('u2', en(territorial))).toMatchObject({ registrada: true });
+    await expect(svc.registrar('u2', en(central))).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(svc.registrar('u2', en(territorial, central))).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(svc.registrar('u2', en(null))).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(servicio(['pta.approve.academica.territorial.posgrado']).registrar('u2', en(territorial))).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(servicio(['pta.review.academica.territorial.pregrado']).registrar('u2', en(territorial))).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   caso('EFDS-2374: el docente registra al aceptar solo si el aprobador que firmó puede aprobar', async () => {
     // Persona y cuenta QA propias (cédula en un rango que no usa nadie).
     const doc = '9900000401';

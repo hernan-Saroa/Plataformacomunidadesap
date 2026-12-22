@@ -3,7 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
 import { PtaPermissionsService } from '../../pta/auth/pta-permissions.service';
-import { aplicarDecision, ESTADO_APAGADA, entradaPta, habilitadaLocal, regimenDocencia } from '../../pta/docencia-programacion';
+import { aplicarDecision, ESTADO_APAGADA, entradaPta, habilitadaLocal, regimenDocencia, seccionalesNoCentrales } from '../../pta/docencia-programacion';
 import { periodoReconocido } from '../../pta/interoperabilidad';
 
 export interface AsignaturaConcertadaDto {
@@ -29,6 +29,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PERMISO_APROBAR: Record<'pregrado' | 'posgrado', string> = {
   pregrado: 'pta.approve.academica.pregrado',
   posgrado: 'pta.approve.academica.posgrado',
+};
+const PERMISO_APROBAR_TERRITORIAL: Record<'pregrado' | 'posgrado', string> = {
+  pregrado: 'pta.approve.academica.territorial.pregrado',
+  posgrado: 'pta.approve.academica.territorial.posgrado',
 };
 
 /**
@@ -159,11 +163,22 @@ export class DocenciaDecisionesService {
    *   · EFDS-2374 (orden nuevo): el PROPIO docente al aceptar, siempre que el
    *     aprobador que firmó la decisión tenga ese permiso en el PTA. Así la
    *     autorización sigue siendo la del aprobador, no la del docente.
+   *
+   * La docencia que se dicta TODA en Direcciones Territoriales también la aprueba quien
+   * solo tiene el permiso territorial del nivel, como en la concertación: sin esto, lo
+   * que aprobaba un aprobador territorial se quedaba sin llegar al PTA.
    */
   private async exigirQuienRegistra(userId: string, d: DecisionDocenciaDto): Promise<void> {
+    let todaTerritorial: boolean | null = null;
     const puedeAprobar = async (idUser: string) => {
       const ctx = await this.permisos.resolveForUser(idUser);
-      return ctx.approvesAll || ctx.permissions.has(PERMISO_APROBAR[d.nivel]);
+      if (ctx.approvesAll || ctx.permissions.has(PERMISO_APROBAR[d.nivel])) return true;
+      if (!ctx.permissions.has(PERMISO_APROBAR_TERRITORIAL[d.nivel])) return false;
+      if (todaTerritorial === null) {
+        const noCentrales = await seccionalesNoCentrales(this.dataSource, d.asignaturas.map((a) => a.territorialId));
+        todaTerritorial = d.asignaturas.every((a) => noCentrales.has(String(a.territorialId ?? '')));
+      }
+      return todaTerritorial;
     };
     if (await puedeAprobar(userId)) return;
     const [esElDocente] = await this.dataSource.query(
