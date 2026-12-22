@@ -29,7 +29,8 @@ export function efectoDeActivar(activado: PeriodoOrdenable, otro: PeriodoOrdenab
   if (otro.extraordinario && otro.estado === 'en_curso') return null;
   const orden = compararPeriodos(otro, activado);
   if (orden < 0) return 'cerrado'; // Histórico
-  if (orden > 0) return 'planeacion'; // Planeación
+  // EFDS-2370: uno posterior ya cerrado sigue cerrado; solo «Reactivar» lo reabre, con justificación y soporte.
+  if (orden > 0) return otro.estado === 'cerrado' ? null : 'planeacion'; // Planeación
   return null;
 }
 
