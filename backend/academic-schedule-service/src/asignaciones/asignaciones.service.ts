@@ -13,7 +13,7 @@ import { resolverSituacion, resolverSituacionEnGrupo } from './situacion-docente
 import { topeDeDocencia } from './tope.js';
 import { ContratoClient } from './contrato-client.js';
 import { DocenciaService } from '../docencia/docencia.service.js';
-import { cargarFranjasCruceables, cicloDelGrupo } from '../horarios/choque.js';
+import { cargarFranjasCruceables, cicloDelGrupo, type EjecutorSql } from '../horarios/choque.js';
 import { tomaDeFranjasHabilitada } from '../portal-docente/flujo-docente.js';
 import { areaDelGrupo, docentesDelArea, motivoDeArea, nucleosDeDocentes } from './area-docente.js';
 import { bloqueoTotal, type BloqueoTotal } from './bloqueo-total.js';
@@ -106,6 +106,27 @@ export interface ResultadoCandidatos {
   bloqueoTotal: BloqueoTotal | null;
   /** SOLO cuando no hay lista posible (sin área o ningún docente del área). Con lista, va en `aviso`. */
   mensaje: string | null;
+}
+
+/** Un docente del grupo evaluado con las reglas de la asignación. */
+export interface EvaluacionDocente {
+  idDocente: string;
+  nombre: string | null;
+  motivos: MotivoRechazo[];
+  /** Horas de docencia que le da el grupo. */
+  horas: number;
+}
+
+/**
+ * Qué impide un cambio de fechas u horario del grupo a los docentes que ya tiene.
+ * El área y el escalafón no dependen de las fechas ni del horario: no se vuelven a juzgar aquí. El tope
+ * solo impide el cambio si le AUMENTA las horas: reducirlas nunca se bloquea.
+ */
+export function impedimentosDelCambio(antes: EvaluacionDocente[], despues: EvaluacionDocente[]): EvaluacionDocente[] {
+  return despues.map((d) => {
+    const horasAntes = antes.find((a) => a.idDocente === d.idDocente)?.horas ?? 0;
+    return { ...d, motivos: d.motivos.filter((m) => m.tipo !== 'AREA' && m.tipo !== 'ESCALAFON' && (m.tipo !== 'TOPE' || d.horas > horasAntes)) };
+  }).filter((d) => d.motivos.length > 0);
 }
 
 export interface ResultadoAsignacion {
@@ -438,9 +459,59 @@ export class AsignacionesService {
   ): Promise<T> {
     for (const d of docentes) await this.docencia.precalentar(d.idDocente, d.vinculacion, token ?? null, idGrupo);
     return this.dataSource.transaction(async (m) => {
-      await tomarTurnoDeDocentes(m, docentes.map((d) => d.idDocente));
-      return operacion(new AsignacionesService(dataSourceDe(m), this.contrato, this.docencia.en(m)));
+      await tomarTurnoDeDocentes(m, docentes.map((d) => d.idDocente), idGrupo);
+      return operacion(this.ligadoA(m));
     });
+  }
+
+  /** Este servicio por la conexión de una transacción abierta (EFDS-2515). */
+  ligadoA(m: EjecutorSql): AsignacionesService {
+    return new AsignacionesService(dataSourceDe(m), this.contrato, this.docencia.en(m));
+  }
+
+  // ── QA-01 / QA-03 · los docentes que YA tiene el grupo, cuando cambian sus fechas o su horario ──
+
+  /** Docentes del grupo: los de sus franjas y el de su asignación. */
+  async docentesDelGrupo(idGrupo: string): Promise<string[]> {
+    const filas: Array<{ id: string }> = await this.dataSource.query(
+      `SELECT id_docente::text AS id FROM "academic-schedule".franja_horaria WHERE id_grupo = $1 AND id_docente IS NOT NULL
+        UNION
+       SELECT id_docente::text FROM "academic-schedule".asignacion_docente WHERE id_grupo = $1`, [idGrupo]);
+    return filas.map((f) => f.id);
+  }
+
+  /** Horas del contrato que hará falta para evaluarlos, pedidas ANTES de abrir la transacción (EFDS-2515). */
+  async precalentarDocentes(idGrupo: string, idsDocente: string[], token: string | null): Promise<void> {
+    if (!idsDocente.length) return;
+    for (const d of await this.consultarDocentes('p.id_person = ANY($1::uuid[])', [idsDocente])) {
+      await this.docencia.precalentar(d.idDocente, d.vinculacion, token, idGrupo);
+    }
+  }
+
+  /**
+   * Las MISMAS reglas de la asignación (`evaluar`), aplicadas a los docentes que el grupo ya tiene y con
+   * el grupo tal como está ahora. No escribe: quien cambia el grupo compara antes y después.
+   */
+  async evaluarDocentesDelGrupo(idGrupo: string, token: string | null): Promise<EvaluacionDocente[]> {
+    const ids = await this.docentesDelGrupo(idGrupo);
+    if (!ids.length) return [];
+    const docentes = await this.consultarDocentes('p.id_person = ANY($1::uuid[])', [ids]);
+    const resultado: EvaluacionDocente[] = ids.filter((id) => !docentes.some((d) => d.idDocente === id)).map((idDocente) => ({
+      idDocente, nombre: null, horas: 0,
+      // Sin registro en el RUND no se puede afirmar que cumpla: se rechaza, como en la asignación.
+      motivos: [{ regla: 'situacion_administrativa', tipo: 'SITUACION' as const, mensaje: 'El docente del grupo no tiene registro en el RUND: no se pudo verificar' }],
+    }));
+    const todas = (await this.cargarGrupo(idGrupo, 0)).todas;
+    for (const docente of docentes) {
+      const suyas = todas.filter((f) => f.idDocente === docente.idDocente).map((f) => f.idFranja);
+      const grupo = await this.cargarGrupo(idGrupo, 0, suyas);
+      const situacion = resolverSituacionEnGrupo(docente.categoriaRaw, docente.situacionRaw, grupo);
+      docente.situacionAsignable = situacion.asignable;
+      docente.situacionMotivo = situacion.motivo;
+      const { motivos } = await this.evaluar(docente, grupo, token);
+      resultado.push({ idDocente: docente.idDocente, nombre: docente.nombre ?? null, motivos, horas: grupo.horasRequeridas });
+    }
+    return resultado;
   }
 
   private async asignarCargado(dto: AsignarDocenteDto, docente: DocenteCargado, token?: string | null): Promise<ResultadoAsignacion> {
