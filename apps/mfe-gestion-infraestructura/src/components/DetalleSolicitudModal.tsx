@@ -357,6 +357,7 @@ export const DetalleSolicitudModal: React.FC<DetalleSolicitudModalProps> = ({
   const [mostrarModalVoBo, setMostrarModalVoBo] = useState<boolean>(false);
   const [voboDecision, setVoboDecision] = useState<boolean>(true);
   const [voboObservacionesInput, setVoboObservacionesInput] = useState<string>('');
+  const [archivoAnexoVoBo, setArchivoAnexoVoBo] = useState<File | null>(null);
   const [ejecutandoVoBo, setEjecutandoVoBo] = useState<boolean>(false);
   const [errorVoBo, setErrorVoBo] = useState<string>('');
 
@@ -775,7 +776,10 @@ export const DetalleSolicitudModal: React.FC<DetalleSolicitudModalProps> = ({
         isFinite(fechaRadicacionMs) &&
         isFinite(fechaSubidaMs) &&
         Math.abs(fechaSubidaMs - fechaRadicacionMs) <= margenRadicacionMs;
-      const esEvidenciaAdicional = notas.includes('evidencia_adicional_actor');
+      const esEvidenciaAdicional =
+        notas.includes('evidencia_adicional_actor') ||
+        notas.includes('anexo_vobo') ||
+        notas.includes('anexo_contractual');
       const esRadicacionInicial =
         !esEvidenciaAdicional && (
           esCercanaARadicacion ||
@@ -1310,11 +1314,31 @@ export const DetalleSolicitudModal: React.FC<DetalleSolicitudModalProps> = ({
     setEjecutandoVoBo(true);
     setErrorVoBo('');
     try {
+      let anexoUrl: string | undefined;
+      let anexoNombre: string | undefined;
+
+      if (archivoAnexoVoBo) {
+        try {
+          const ev = await infraestructuraService.uploadEvidencia(archivoAnexoVoBo, {
+            idSolicitud,
+            notas: 'anexo_vobo',
+          });
+          anexoUrl = ev.urlPresigned || ev.urlPublica;
+          anexoNombre = ev.nombreOriginal || archivoAnexoVoBo.name;
+        } catch {
+          setErrorVoBo('No se pudo subir el soporte documental del VoBo. Revisa el tamaño o formato del archivo.');
+          setEjecutandoVoBo(false);
+          return;
+        }
+      }
+
       const res = await infraestructuraService.registrarVoBo(idSolicitud, {
         aprobado: voboDecision,
         voboAprobado: voboDecision,
         observaciones: voboObservacionesInput.trim() || undefined,
         voboObservaciones: voboObservacionesInput.trim() || undefined,
+        anexoNombre,
+        anexoUrl,
       });
       if (res && typeof res === 'object' && (res.idSolicitud || res.estado)) {
         setDetalle(res);
@@ -1325,6 +1349,7 @@ export const DetalleSolicitudModal: React.FC<DetalleSolicitudModalProps> = ({
           ? 'Visto Bueno APROBADO exitosamente. Notificación enviada al técnico asignado.'
           : 'Visto Bueno REGISTRADO CON OBSERVACIONES. Notificación enviada al técnico asignado.',
       });
+      setArchivoAnexoVoBo(null);
       setMostrarModalVoBo(false);
       await recargarDetalle();
       await onCambioExitoso?.();
@@ -3540,6 +3565,53 @@ const puedeCerrarTecnicamente = Boolean(
                               ? 'Aval formal de Coordinación GIM para autorizar el trámite de contratación externa o adquisición de insumos solicitados por el técnico.'
                               : 'Revisión y aval formal de la valoración técnica por Encargado UMI o Coordinador.'}
                           </p>
+                          {(() => {
+                            const soportesVoBo: Array<{ nombre: string; url: string }> = [];
+                            const urlsVistas = new Set<string>();
+                            const asigs = Array.isArray(detalle.asignaciones) ? detalle.asignaciones : [];
+                            for (const a of asigs) {
+                              const acc = String((a as any)?.accion || '');
+                              const u = String((a as any)?.anexo_url || (a as any)?.anexoUrl || '').trim();
+                              const n = String((a as any)?.anexo_nombre || (a as any)?.anexoNombre || 'Soporte VoBo').trim();
+                              if (
+                                (acc === 'VOBO_VALORACION_APROBADO' || acc === 'VOBO_VALORACION_OBSERVADO') &&
+                                u &&
+                                !urlsVistas.has(u)
+                              ) {
+                                urlsVistas.add(u);
+                                soportesVoBo.push({ nombre: n, url: u });
+                              }
+                            }
+                            const evs = Array.isArray(detalle.evidencias) ? detalle.evidencias : [];
+                            for (const ev of evs) {
+                              if (String(ev?.notas || '').toLowerCase().includes('anexo_vobo')) {
+                                const u = String(ev.urlPresigned || ev.urlPublica || '').trim();
+                                const n = String(ev.nombreOriginal || 'Soporte VoBo').trim();
+                                if (u && !urlsVistas.has(u)) {
+                                  urlsVistas.add(u);
+                                  soportesVoBo.push({ nombre: n, url: u });
+                                }
+                              }
+                            }
+                            if (soportesVoBo.length === 0) return null;
+                            return (
+                              <div className="flex flex-wrap gap-1.5 mt-2">
+                                {soportesVoBo.map((sop, idx) => (
+                                  <a
+                                    key={`${sop.url}-${idx}`}
+                                    href={sop.url}
+                                    target="_blank"
+                                    rel="noreferrer noopener"
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-800 text-[11px] font-bold border border-violet-200 transition-colors"
+                                  >
+                                    <Paperclip className="w-3 h-3 text-violet-600 shrink-0" />
+                                    <span className="truncate max-w-[240px]">Soporte VoBo: {sop.nombre}</span>
+                                    <ExternalLink className="w-3 h-3 text-violet-400 shrink-0" />
+                                  </a>
+                                ))}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                       {puedeEmitirVoBo && (
@@ -3548,6 +3620,7 @@ const puedeCerrarTecnicamente = Boolean(
                           onClick={() => {
                             setVoboDecision(true);
                             setVoboObservacionesInput(detalle.voboObservaciones || '');
+                            setArchivoAnexoVoBo(null);
                             setErrorVoBo('');
                             setMostrarModalVoBo(true);
                           }}
@@ -5546,6 +5619,51 @@ const puedeCerrarTecnicamente = Boolean(
                         className="w-full rounded-xl border border-slate-200 bg-slate-50/50 p-3 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-300 focus:border-violet-500 resize-none transition-all"
                       />
                     </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-black uppercase tracking-wider text-slate-600">
+                        Anexo / Soporte Documental (Opcional)
+                      </label>
+                      {archivoAnexoVoBo ? (
+                        <div className="flex items-center justify-between p-2.5 rounded-xl border border-violet-200 bg-violet-50/50">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Paperclip className="w-4 h-4 text-violet-600 shrink-0" />
+                            <span className="text-xs font-semibold text-violet-900 truncate">
+                              {archivoAnexoVoBo.name}
+                            </span>
+                            <span className="text-[10px] text-violet-500 shrink-0">
+                              ({formatearTamano(archivoAnexoVoBo.size)})
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setArchivoAnexoVoBo(null)}
+                            disabled={ejecutandoVoBo}
+                            className="p-1 rounded-lg hover:bg-violet-100 text-violet-700 transition-colors disabled:opacity-50"
+                            title="Quitar archivo"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <label className="flex items-center justify-center gap-2 p-3 rounded-xl border-2 border-dashed border-slate-300 hover:border-violet-400 bg-slate-50/50 hover:bg-violet-50/30 cursor-pointer transition-all">
+                          <Upload className="w-4 h-4 text-slate-500" />
+                          <span className="text-xs font-medium text-slate-600">
+                            Adjuntar PDF, oficio, cotización o soporte
+                          </span>
+                          <input
+                            type="file"
+                            className="hidden"
+                            disabled={ejecutandoVoBo}
+                            accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) setArchivoAnexoVoBo(file);
+                            }}
+                          />
+                        </label>
+                      )}
+                    </div>
                   </div>
 
                   <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-end gap-2.5 rounded-b-2xl">
@@ -5553,6 +5671,7 @@ const puedeCerrarTecnicamente = Boolean(
                       type="button"
                       onClick={() => {
                         setMostrarModalVoBo(false);
+                        setArchivoAnexoVoBo(null);
                         setErrorVoBo('');
                       }}
                       disabled={ejecutandoVoBo}

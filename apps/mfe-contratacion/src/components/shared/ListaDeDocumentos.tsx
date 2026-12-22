@@ -9,6 +9,7 @@ import {
   Download,
   Eye,
   FileText,
+  FolderOpen,
   History,
   Info,
   MessageSquareWarning,
@@ -31,6 +32,33 @@ import { DocumentoVisible, VisorDocumento, sePuedeVer } from './VisorDocumento';
 import { useSoloLectura } from './SoloLectura';
 import { NombrePersona } from './NombrePersona';
 import { DescargarTodoZip } from './DescargarTodoZip';
+
+/** Un bloque de la lista: los documentos de una categoría, o todos si no hay. */
+export interface GrupoDeDocumentos {
+  /** «1. ANTECEDENTES»; null si la lista no se agrupa. */
+  titulo: string | null;
+  documentos: DocumentoDeLaActividad[];
+}
+
+/**
+ * Los documentos bajo su categoría (MEJ-018 de QA, lote 7), en el orden de
+ * las carpetas del .ZIP y conservando el de la lista dentro de cada una. Lo
+ * que no tiene categoría va al final, en «Sin categoría». Si ninguno tiene
+ * categoría la lista no se parte: un solo grupo sin título.
+ */
+export function agruparPorCategoria(documentos: DocumentoDeLaActividad[]): GrupoDeDocumentos[] {
+  if (!documentos.some((d) => d.categoria)) return [{ titulo: null, documentos }];
+  const grupos = new Map<string, { orden: number; documentos: DocumentoDeLaActividad[] }>();
+  for (const d of documentos) {
+    const titulo = d.categoria ? `${d.categoria.orden}. ${d.categoria.nombre}` : 'Sin categoría';
+    const orden = d.categoria ? d.categoria.orden : Number.MAX_SAFE_INTEGER;
+    if (!grupos.has(titulo)) grupos.set(titulo, { orden, documentos: [] });
+    grupos.get(titulo)!.documentos.push(d);
+  }
+  return [...grupos.entries()]
+    .sort(([a, x], [b, y]) => x.orden - y.orden || a.localeCompare(b, 'es', { numeric: true }))
+    .map(([titulo, g]) => ({ titulo, documentos: g.documentos }));
+}
 
 interface Props {
   procesoId: string;
@@ -317,21 +345,38 @@ export function ListaDeDocumentos({
 
       {deConsulta.length > 0 && <DocumentosDeConsulta documentos={deConsulta} />}
 
-      {aEntregar.map((doc) => (
-        <FilaDocumento
-          key={doc.codigo}
-          documento={doc}
-          ocupada={ocupado === doc.codigo}
-          puedeTocar={puedeTocar}
-          sinPermiso={!estado.puedeCargar}
-          motivo={motivo}
-          onCargar={(archivo, fecha) => cargar(doc, archivo, fecha)}
-          onSustituir={(archivo, fecha) => sustituir(doc, archivo, fecha)}
-          onNoAplica={(justificacion) => marcarNoAplica(doc, justificacion)}
-          onQuitarNoAplica={() => quitarNoAplica(doc)}
-          onVer={setViendo}
-        />
-      ))}
+      {agruparPorCategoria(aEntregar).map((grupo) => {
+        const filas = grupo.documentos.map((doc) => (
+          <FilaDocumento
+            key={doc.codigo}
+            documento={doc}
+            ocupada={ocupado === doc.codigo}
+            puedeTocar={puedeTocar}
+            sinPermiso={!estado.puedeCargar}
+            motivo={motivo}
+            onCargar={(archivo, fecha) => cargar(doc, archivo, fecha)}
+            onSustituir={(archivo, fecha) => sustituir(doc, archivo, fecha)}
+            onNoAplica={(justificacion) => marcarNoAplica(doc, justificacion)}
+            onQuitarNoAplica={() => quitarNoAplica(doc)}
+            onVer={setViendo}
+          />
+        ));
+        if (!grupo.titulo) return <React.Fragment key="todos">{filas}</React.Fragment>;
+        const pendientes = grupo.documentos.filter((d) => d.pendiente).length;
+        return (
+          <div key={grupo.titulo} role="group" aria-label={grupo.titulo} className="space-y-2">
+            <div className="flex items-center gap-1.5 border-b border-gray-100 pb-1 pt-1">
+              <FolderOpen className="w-3.5 h-3.5 text-[#003DA5] shrink-0" aria-hidden="true" />
+              <p className="text-xs font-bold text-slate-700 m-0">{grupo.titulo}</p>
+              <span className="text-xs text-slate-500">
+                · {grupo.documentos.length} {grupo.documentos.length === 1 ? 'documento' : 'documentos'}
+                {pendientes > 0 && ` · ${pendientes} por resolver`}
+              </span>
+            </div>
+            {filas}
+          </div>
+        );
+      })}
 
       {estado.adicionales.length > 0 && (
         <div className="space-y-1.5 pt-1">

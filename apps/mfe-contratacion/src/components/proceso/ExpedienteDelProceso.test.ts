@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agruparExpediente } from './ExpedienteDelProceso';
+import { agruparExpediente, agruparPorCategoria } from './ExpedienteDelProceso';
 import { DocumentoExpediente } from '../../types';
 
 const doc = (parcial: Partial<DocumentoExpediente>): DocumentoExpediente => ({
@@ -64,5 +64,22 @@ describe('agruparExpediente', () => {
     expect(etapas.map((e) => e.numero)).toEqual([9, null]);
     expect(etapas[0].actividades[0].nombre).toBe('Actividad 9.9');
     expect(etapas[1].actividades[0].nombre).toBe('Sin actividad asociada');
+  });
+});
+
+describe('agruparPorCategoria (MEJ-018)', () => {
+  it('agrupa como las carpetas del .ZIP: por orden, «Sin categoría» al final y sin lo que no se descarga', () => {
+    const grupos = agruparPorCategoria([
+      doc({ nombre: 'minuta.docx', numeral: '8.1', enElZip: { categoria: null, orden: null } }),
+      doc({ nombre: 'cdp.pdf', numeral: '4.2', enElZip: { categoria: '4. DE LA ENTIDAD', orden: 4 } }),
+      doc({ nombre: 'hoja de vida.pdf', numeral: '3.1', enElZip: { categoria: '1. ANTECEDENTES', orden: 1 } }),
+      doc({ nombre: 'viejo.pdf', numeral: '3.1', sustituido: true, enElZip: null }),
+      doc({ nombre: 'Estudio previo v1', numeral: '3.1', tipo: 'SNAPSHOT_FORMULARIO' }),
+    ]);
+    expect(grupos.map((g) => [g.titulo, g.documentos.map((d) => d.nombre)])).toEqual([
+      ['1. ANTECEDENTES', ['hoja de vida.pdf']],
+      ['4. DE LA ENTIDAD', ['cdp.pdf']],
+      ['Sin categoría', ['minuta.docx']],
+    ]);
   });
 });

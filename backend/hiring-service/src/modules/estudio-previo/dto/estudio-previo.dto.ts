@@ -1,8 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min, ValidateNested } from 'class-validator';
+import { IsIn, IsInt, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min, ValidateNested } from 'class-validator';
 
 import { FirmaOtpDto } from '../../cierre-actividad/dto/firma-otp.dto';
+import type { TipoPersonaDirecta } from '../tipo-persona';
+
+const TIPOS_PERSONA: TipoPersonaDirecta[] = ['NATURAL', 'JURIDICA'];
 
 /**
  * Lo que pide la API para crear un proceso: la línea del PAA de la que nace.
@@ -15,6 +18,27 @@ export class CrearProcesoDesdePaaDto {
   @ApiProperty({ description: 'Línea del PAA, de la versión activa de la vigencia vigente' })
   @IsUUID('4', { message: 'Hay que elegir una línea del Plan Anual de Adquisiciones' })
   paaLineaId: string;
+
+  @ApiPropertyOptional({
+    enum: TIPOS_PERSONA,
+    description: 'Obligatorio si la línea es de Contratación Directa: decide entre la de persona natural y la general (lote QA #8).',
+  })
+  @IsOptional()
+  @IsIn(TIPOS_PERSONA, { message: 'El tipo de persona es Persona Natural o Persona Jurídica' })
+  tipoPersona?: TipoPersonaDirecta;
+}
+
+/** Corregir el tipo de persona de una Contratación Directa sin soltar la línea del PAA (lote QA #8). */
+export class CorregirTipoPersonaDto {
+  @ApiProperty({ enum: TIPOS_PERSONA })
+  @IsIn(TIPOS_PERSONA, { message: 'El tipo de persona es Persona Natural o Persona Jurídica' })
+  tipoPersona: TipoPersonaDirecta;
+
+  @ApiPropertyOptional({ description: 'Por qué se corrige; queda en el historial.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  motivo?: string;
 }
 
 /**

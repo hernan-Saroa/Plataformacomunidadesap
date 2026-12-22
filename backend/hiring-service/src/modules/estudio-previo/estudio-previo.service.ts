@@ -10,7 +10,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
-import { DataSource, EntityManager, FindOptionsWhere, In } from 'typeorm';
+import { DataSource, EntityManager, FindOptionsWhere, In, IsNull } from 'typeorm';
 import { createHash } from 'crypto';
 import { unlink } from 'fs/promises';
 import { basename, join } from 'path';
@@ -26,8 +26,16 @@ import { CampoFormulario, TipoCampo } from '../../entities/campo-formulario.enti
 import { Documento } from '../../entities/documento.entity';
 import { DocumentoProceso } from '../../entities/documento-proceso.entity';
 import { DocumentoRequerido } from '../../entities/documento-requerido.entity';
-import { CategoriaDocumento } from '../../entities/categoria-documento.entity';
-import { CargaDelDocumento, entradasDelPaquete, nombreSeguro } from './paquete-expediente';
+import { CategoriaDocumento, carpetaDeCategoria } from '../../entities/categoria-documento.entity';
+import { Cdp } from '../../entities/cdp.entity';
+import {
+  CargaDelDocumento,
+  CdpsDelPaquete,
+  carpetaDelDocumento,
+  DocumentoDeTramiteParaPaquete,
+  entradasDelPaquete,
+  nombreSeguro,
+} from './paquete-expediente';
 import { Trazabilidad, AccionTraza } from '../../entities/trazabilidad.entity';
 import { DecisionRevision, Revision } from '../../entities/revision.entity';
 import { Modalidad } from '../../entities/modalidad.entity';
@@ -43,11 +51,18 @@ import { CierreActividadService } from '../cierre-actividad/cierre-actividad.ser
 import { FirmaOtpDto } from '../cierre-actividad/dto/firma-otp.dto';
 import {
   BorrarProcesoDto,
+  CorregirTipoPersonaDto,
   CrearProcesoDesdePaaDto,
   CrearProcesoDto,
   GuardarBorradorDto,
 } from './dto/estudio-previo.dto';
 import { STORAGE_PATH } from '../archivos';
+import {
+  ETIQUETA_TIPO_PERSONA,
+  MODALIDAD_DIRECTA_POR_TIPO,
+  modalidadConTipoPersona,
+  tipoPersonaDe,
+} from './tipo-persona';
 import { ConfiguracionService } from '../configuracion/configuracion.service';
 import {
   NUMERAL_RADICACION as NUMERAL_RADICACION_DIRECCION,
@@ -308,11 +323,15 @@ export class EstudioPrevioService implements OnModuleInit {
     try {
       return await this.dataSource.transaction(async (em) => {
         const paa = await lineaParaCrear(em, dto.paaLineaId);
+        // En la Directa, el tipo de persona decide entre la de persona natural
+        // y la general (lote QA #8). `paa_origen` sigue guardando la del PAA:
+        // así una versión nueva que no cambie la línea no deshace la elección,
+        // y una que sí la cambie la muestra como corregida a mano.
         return this.crearEn(
           em,
           {
             objeto: String(paa.origen.objeto ?? ''),
-            modalidad: String(paa.origen.modalidad ?? ''),
+            modalidad: modalidadConTipoPersona(String(paa.origen.modalidad ?? ''), dto.tipoPersona),
             valorEstimado: Number(paa.origen.valorEstimado),
           },
           acceso,
@@ -417,6 +436,7 @@ export class EstudioPrevioService implements OnModuleInit {
       expediente: expediente.numeroExpediente,
       modalidad: modalidad.codigo,
       modalidadNombre: modalidad.nombre,
+      ...(tipoPersonaDe(modalidad.codigo) && { tipoPersona: tipoPersonaDe(modalidad.codigo) }),
       ...(paa && {
         paa: {
           region: paa.region.nombre,
@@ -752,6 +772,85 @@ export class EstudioPrevioService implements OnModuleInit {
     });
   }
 
+  // ------------------------------------------------------ tipo de persona ---
+
+  /**
+   * Si quien mira puede corregir el tipo de persona (lote QA #8, MEJ-020).
+   *
+   * Quien creó el proceso, en la Directa, mientras el estudio previo siga en
+   * sus manos: en revisión o aprobado, el tipo de persona es parte de lo que
+   * se revisa, y corregirlo pasa por devolverlo.
+   */
+  private tipoPersonaCorregible(
+    proceso: Pick<Proceso, 'modalidad' | 'etapa' | 'createdBy' | 'estado'>,
+    estadoEstudio: string,
+    acceso?: HiringAccess,
+  ): boolean {
+    return (
+      !!tipoPersonaDe(proceso.modalidad) &&
+      proceso.etapa === ETAPA_ESTUDIOS_PREVIOS &&
+      proceso.estado === 'EN_CURSO' &&
+      ['BORRADOR', 'DEVUELTO'].includes(estadoEstudio) &&
+      this.loRadico(proceso, acceso)
+    );
+  }
+
+  /** Cuántos documentos vigentes tiene el proceso: corregir el tipo de persona cambia la lista que los pide. */
+  private async documentosCargados(em: EntityManager, procesoId: string): Promise<number> {
+    return em.getRepository(DocumentoProceso).count({ where: { procesoId, anuladoAt: IsNull() } });
+  }
+
+  /**
+   * Corrige el tipo de persona de una Contratación Directa (lote QA #8, MEJ-020).
+   *
+   * Cambia entre la de persona natural y la general sin tocar la línea del
+   * PAA: el proceso sigue ocupándola y `paa_origen` no cambia. Como cambiar la
+   * modalidad, vuelve a decidir qué actividades recorre; lo que ya se cargó no
+   * se borra, la lista lo enseña aparte como «de la modalidad anterior».
+   */
+  async corregirTipoPersona(procesoId: string, dto: CorregirTipoPersonaDto, acceso: HiringAccess) {
+    await this.dataSource.transaction(async (em) => {
+      const proceso = await this.validarEtapa(em, procesoId);
+      const actividad = await this.obtenerActividad(em, procesoId, true);
+      const anterior = tipoPersonaDe(proceso.modalidad);
+      if (!anterior) {
+        throw new BadRequestException('El tipo de persona solo se corrige en procesos de Contratación Directa');
+      }
+      if (!this.tipoPersonaCorregible(proceso, actividad.estado, acceso)) {
+        throw new ConflictException(
+          actividad.estado === 'BORRADOR' || actividad.estado === 'DEVUELTO'
+            ? 'Solo quien creó el proceso puede corregir el tipo de persona'
+            : 'El estudio previo ya se envió: el tipo de persona se corrige devolviéndolo',
+        );
+      }
+      if (anterior === dto.tipoPersona) return;
+
+      const modalidadAnterior = proceso.modalidad;
+      proceso.modalidad = MODALIDAD_DIRECTA_POR_TIPO[dto.tipoPersona];
+      await em.save(Proceso, proceso);
+
+      const actividadesCambiadas = await this.configuracionService.reaplicarModalidad(
+        em,
+        procesoId,
+        proceso.modalidad,
+      );
+      const modalidad = await em.findOne(Modalidad, { where: { codigo: proceso.modalidad } });
+
+      await this.traza(em, procesoId, 'estudio_previo', actividad.id, 'CAMBIAR_MODALIDAD', acceso, {
+        modalidad: proceso.modalidad,
+        modalidadNombre: modalidad?.nombre ?? proceso.modalidad,
+        modalidadAnterior,
+        tipoPersona: ETIQUETA_TIPO_PERSONA[dto.tipoPersona],
+        tipoPersonaAnterior: ETIQUETA_TIPO_PERSONA[anterior],
+        motivo: dto.motivo?.trim() || null,
+        documentosCargados: await this.documentosCargados(em, procesoId),
+        actividadesCambiadas,
+      });
+    });
+
+    return this.obtener(procesoId, acceso);
+  }
+
   // ------------------------------------------------------ estudio previo ---
 
   /** Devuelve los datos y la definición de campos: el front dibuja desde aquí. */
@@ -787,6 +886,13 @@ export class EstudioPrevioService implements OnModuleInit {
         // Lo decide el servicio, no la pantalla (108): el botón de borrar no
         // se le enseña a nadie más que al superadministrador.
         puedeBorrar: await this.puedeBorrar(acceso),
+        // Solo en la Directa (lote QA #8): natural o jurídica, y si quien
+        // mira puede corregirlo.
+        tipoPersona: tipoPersonaDe(proceso.modalidad),
+        tipoPersonaCorregible: this.tipoPersonaCorregible(proceso, actividad.estado, acceso),
+        documentosCargados: tipoPersonaDe(proceso.modalidad)
+          ? await this.documentosCargados(this.dataSource.manager, procesoId)
+          : 0,
       },
       estado: actividad.estado,
       version: actividad.version,
@@ -1587,6 +1693,25 @@ export class EstudioPrevioService implements OnModuleInit {
       : [];
     const nombreRequisito = new Map(catalogo.map((r) => [`${r.numeral}|${r.codigo}`, r.nombre]));
 
+    /*
+     * La categoría de cada uno, con la regla del .ZIP (MEJ-018): la vista por
+     * categorías del expediente muestra lo mismo que se descarga.
+     */
+    const categorias = await this.dataSource.getRepository(CategoriaDocumento).find();
+    const porId = new Map(categorias.map((c) => [c.id, c]));
+    const categoriaDeRequisito = new Map(
+      catalogo.map((r) => [`${r.numeral}|${r.codigo}`, r.categoriaId ? (porId.get(r.categoriaId) ?? null) : null]),
+    );
+    const cargasPorDocumento = new Map<string, CargaDelDocumento>(
+      cargas.map((c) => [c.documentoId, { numeral: c.numeral, codigo: c.codigo, sustituido: !!c.anuladoAt }]),
+    );
+    const cdps = await this.cdpsDelPaquete(procesoId, categorias);
+    const carpetaDe = (d: Documento) => {
+      if (!d.archivoUrl) return undefined;
+      const destino = carpetaDelDocumento(d, cargasPorDocumento, categoriaDeRequisito, new Map(), cdps);
+      return destino ? { categoria: destino.categoria ? carpetaDeCategoria(destino.categoria) : null, orden: destino.categoria?.orden ?? null } : null;
+    };
+
     return {
       numeroExpediente: expediente.numeroExpediente,
       estado: expediente.estado,
@@ -1605,6 +1730,12 @@ export class EstudioPrevioService implements OnModuleInit {
             : null,
           /** Si otro archivo lo sustituyó como soporte del requisito. */
           sustituido: !!carga?.anuladoAt,
+          /**
+           * Dónde va en el .ZIP (MEJ-018): «1. ANTECEDENTES» y su orden, o
+           * categoría null si va a «Sin categoría». `null` entero si no va
+           * —no es la versión vigente—; ausente si no es un archivo.
+           */
+          enElZip: carpetaDe(d),
           mimeType: d.archivoMimeType,
           tamano: d.archivoTamano ? Number(d.archivoTamano) : null,
           hashSha256: d.hashSha256,
@@ -1656,6 +1787,8 @@ export class EstudioPrevioService implements OnModuleInit {
       categoriaDeRequisito,
       new Map(actividades.map((a) => [a.numeral, a.nombre])),
       numeral,
+      await this.cdpsDelPaquete(procesoId, [...categorias.values()]),
+      numeral ? [] : await this.documentosDeTramitesDelPaquete(procesoId),
     );
     if (!entradas.length) {
       throw new NotFoundException(
@@ -1667,6 +1800,56 @@ export class EstudioPrevioService implements OnModuleInit {
       `Expediente ${expediente.numeroExpediente ?? proceso.radicado ?? procesoId}${numeral ? ` - ${numeral}` : ''}.zip`,
     );
     return { nombre, entradas };
+  }
+
+  /**
+   * Los documentos vigentes de las modificaciones, la liquidación o el cierre
+   * del proceso (BUG-018): el expediente del proceso no los guarda —cada
+   * trámite tiene los suyos—, pero la descarga completa sí los lleva.
+   */
+  private async documentosDeTramitesDelPaquete(procesoId: string): Promise<DocumentoDeTramiteParaPaquete[]> {
+    return this.dataSource.query(
+      `SELECT t.radicado, 'Modificación' AS tramite, d.nombre,
+              d.archivo_nombre_original AS "archivoNombreOriginal", d.archivo_url AS "archivoUrl"
+         FROM hiring.documentos_tramite_modificacion d
+         JOIN hiring.tramites_modificacion t ON t.id = d.tramite_id
+        WHERE t.proceso_id = $1 AND d.vigente AND d.archivo_url IS NOT NULL
+       UNION ALL
+       SELECT t.radicado, CASE t.clase WHEN 'CIERRE' THEN 'Cierre' ELSE 'Liquidación' END, d.nombre,
+              d.archivo_nombre_original, d.archivo_url
+         FROM hiring.documentos_tramite_liquidacion d
+         JOIN hiring.tramites_liquidacion t ON t.id = d.tramite_id
+        WHERE t.proceso_id = $1 AND d.vigente AND d.archivo_url IS NOT NULL
+        ORDER BY 1, 3`,
+      [procesoId],
+    );
+  }
+
+  /**
+   * Los soportes de los CDP del proceso y su carpeta (174, MEJ-017).
+   *
+   * Vigente es el que señala un CDP expedido. Fuera quedan el de un CDP
+   * anulado y el que una corrección reemplazó —la traza RECTIFICAR guarda cuál
+   * había antes—: siguen en el expediente como historia, pero no son la
+   * versión vigente y en el .ZIP saldrían duplicados.
+   */
+  private async cdpsDelPaquete(procesoId: string, categorias: CategoriaDocumento[]): Promise<CdpsDelPaquete> {
+    const cdps = await this.dataSource.getRepository(Cdp).find({ where: { procesoId } });
+    const vigentes = new Set(
+      cdps.filter((c) => c.estado === 'EXPEDIDO' && c.documentoId).map((c) => c.documentoId as string),
+    );
+    const descartados = new Set(
+      cdps.filter((c) => c.estado !== 'EXPEDIDO' && c.documentoId).map((c) => c.documentoId as string),
+    );
+    const correcciones: { documento: string | null }[] = await this.dataSource.query(
+      `SELECT detalle->'antes'->>'documento' AS documento
+         FROM hiring.trazabilidad
+        WHERE proceso_id = $1 AND entidad = 'cdp' AND accion = 'RECTIFICAR'`,
+      [procesoId],
+    );
+    correcciones.forEach((c) => c.documento && descartados.add(c.documento));
+    const categoria = categorias.find((c) => c.guardaCdp && c.activa) ?? null;
+    return { vigentes, descartados, categoria };
   }
 
   async registrarAdjunto(

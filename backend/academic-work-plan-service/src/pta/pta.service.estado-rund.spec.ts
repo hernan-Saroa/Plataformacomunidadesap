@@ -141,4 +141,63 @@ describe('PtaService - estado RUND por periodo', () => {
     await expect(consultaRund).rejects.toThrow('RUND no disponible');
     expect(service.logger.warn).toHaveBeenCalledWith(expect.stringContaining('informativa no disponible'));
   });
+
+  describe('REQ-RUND-F016: el PTA escribe su historial en el RUND al quedar en firme', () => {
+    function prepararAprobacion(estadoActual: string, historial: any) {
+      const service = Object.create(PtaService.prototype) as any;
+      const pta = { id: 'pta-1', docenteId: 'docente-1', estado: estadoActual, periodo: '2026-2', version: 1 };
+      service.ptaRepo = {
+        findOne: jest.fn().mockResolvedValue(pta),
+        save: jest.fn(async value => value),
+        manager: { query: jest.fn().mockResolvedValue([]) },
+      };
+      service.solicitudRepo = { findOne: jest.fn().mockResolvedValue(null) };
+      service.historialRepo = { create: jest.fn(value => value), save: jest.fn() };
+      service.logEvento = jest.fn();
+      service.getExtMultiplicadores = jest.fn();
+      service.toPtaDto = jest.fn(value => value);
+      service.enrichHorasDesdeBanco = jest.fn();
+      service.logger = { warn: jest.fn(), error: jest.fn() };
+      service.rundHistorial = historial;
+      return service;
+    }
+    const aprobador = { userId: 'aprobador', approvesAll: true };
+
+    it('al aprobarse escribe el historial del PTA (con la aprobación ya guardada)', async () => {
+      const historial = { sincronizarDesdePta: jest.fn().mockResolvedValue({ docente_id: 'docente-1', periodo: '2026-2', recibidos: 2, creados: 2, actualizados: 0 }) };
+      const service = prepararAprobacion('Pendiente Gestión Profesoral', historial);
+      await expect(service.updatePTAStatus('pta-1', { estado: 'Aprobado' }, aprobador)).resolves.toMatchObject({ nuevoEstado: 'Aprobado' });
+      expect(historial.sincronizarDesdePta).toHaveBeenCalledTimes(1);
+      expect(historial.sincronizarDesdePta).toHaveBeenCalledWith('pta-1');
+      expect(service.ptaRepo.save.mock.invocationCallOrder[0]).toBeLessThan(historial.sincronizarDesdePta.mock.invocationCallOrder[0]);
+    });
+
+    it.each(['Borrador', 'Devuelto', 'Rechazado'])('no escribe mientras el PTA no está en firme (%s)', async (estado) => {
+      const historial = { sincronizarDesdePta: jest.fn() };
+      const service = prepararAprobacion('Pendiente Jefatura', historial);
+      await service.updatePTAStatus('pta-1', { estado }, aprobador);
+      expect(historial.sincronizarDesdePta).not.toHaveBeenCalled();
+    });
+
+    it('no reescribe cuando el PTA ya estaba en firme y solo cambia entre estados firmes', async () => {
+      const historial = { sincronizarDesdePta: jest.fn() };
+      const service = prepararAprobacion('Aprobado', historial);
+      await service.updatePTAStatus('pta-1', { estado: 'Finalizado' }, aprobador);
+      expect(historial.sincronizarDesdePta).not.toHaveBeenCalled();
+    });
+
+    it('si el RUND falla, la aprobación se mantiene y el error queda en el log', async () => {
+      const historial = { sincronizarDesdePta: jest.fn().mockRejectedValue(new Error('RUND caído')) };
+      const service = prepararAprobacion('Pendiente Gestión Profesoral', historial);
+      await expect(service.updatePTAStatus('pta-1', { estado: 'Aprobado' }, aprobador)).resolves.toMatchObject({ nuevoEstado: 'Aprobado', version: 2 });
+      expect(service.logger.error).toHaveBeenCalledWith(expect.stringContaining('RUND caído'));
+    });
+
+    it('un PTA sin historial por registrar solo deja una advertencia', async () => {
+      const historial = { sincronizarDesdePta: jest.fn().mockResolvedValue(null) };
+      const service = prepararAprobacion('Pendiente Gestión Profesoral', historial);
+      await service.updatePTAStatus('pta-1', { estado: 'Aprobado' }, aprobador);
+      expect(service.logger.warn).toHaveBeenCalledWith(expect.stringContaining('no tiene historial por registrar'));
+    });
+  });
 });

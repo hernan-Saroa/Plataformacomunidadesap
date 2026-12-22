@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, FolderOpen, Pencil, Plus, RotateCcw, X } from 'lucide-react';
+import { Check, FolderOpen, Landmark, Pencil, Plus, RotateCcw, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { contratacionService } from '../../services/contratacionService';
@@ -66,7 +66,8 @@ export function CategoriasDeDocumentos({
         <div className="mt-2 space-y-1.5">
           <p className="text-[11px] text-gray-500 m-0">
             Cada documento se asigna a una categoría al editarlo. Al descargar todo en .ZIP, cada categoría es una
-            carpeta numerada por su orden; lo que no tiene categoría va a «Sin categoría».
+            carpeta numerada por su orden; lo que no tiene categoría va a «Sin categoría». El CDP no es un documento de
+            la lista: su soporte va en la categoría marcada «Guarda el CDP».
           </p>
           <ul className="m-0 p-0 list-none space-y-1">
             {activas.map((c) =>
@@ -116,7 +117,31 @@ export function CategoriasDeDocumentos({
                 </li>
               ) : (
                 <li key={c.id} className="flex items-center gap-1.5 rounded-md bg-white px-2 py-1 border border-gray-200">
-                  <span className="text-xs text-gray-800 flex-1">{carpetaDe(c)}</span>
+                  <span className="text-xs text-gray-800 flex-1">
+                    {carpetaDe(c)}
+                    {c.guardaCdp && (
+                      <span className="ml-2 rounded bg-blue-50 px-1.5 py-0.5 text-xs font-semibold text-[#003DA5]">
+                        Guarda el CDP
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    title={c.guardaCdp ? 'Dejar de guardar aquí el CDP: irá a «Sin categoría»' : 'Guardar aquí el soporte del CDP'}
+                    aria-pressed={!!c.guardaCdp}
+                    disabled={ocupado}
+                    onClick={() =>
+                      hacer(
+                        () => contratacionService.actualizarCategoriaDocumento(c.id, { guardaCdp: !c.guardaCdp }),
+                        c.guardaCdp ? 'El CDP irá a «Sin categoría»' : `El CDP irá a «${carpetaDe(c)}»`,
+                      )
+                    }
+                    className={`rounded-md p-1 disabled:opacity-40 ${
+                      c.guardaCdp ? 'text-[#003DA5] bg-blue-50' : 'text-gray-400 hover:bg-gray-100 hover:text-[#003DA5]'
+                    }`}
+                  >
+                    <Landmark className="w-3.5 h-3.5" />
+                  </button>
                   <button
                     type="button"
                     title="Renombrar o cambiar el orden"

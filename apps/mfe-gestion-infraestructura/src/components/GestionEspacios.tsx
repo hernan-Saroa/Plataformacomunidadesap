@@ -19,22 +19,28 @@ import {
   MapPin,
   Sparkles,
   RotateCcw,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
-import { EspacioFisico, Sede } from '../services/infraestructuraService';
+import { EspacioFisico, Sede, infraestructuraService } from '../services/infraestructuraService';
 import { ModalNuevoEspacio } from './ModalNuevoEspacio';
 
 interface GestionEspaciosProps {
   espacios: EspacioFisico[];
   sedes: Sede[];
+  esSuperAdmin?: boolean;
   onEspacioCreada?: (nuevoEspacio: EspacioFisico) => void;
   onEspacioActualizada?: (actualizado: EspacioFisico) => void;
+  onEspacioEliminada?: (idEspacio: string) => void;
 }
 
 export const GestionEspacios: React.FC<GestionEspaciosProps> = ({
   espacios,
   sedes,
+  esSuperAdmin = false,
   onEspacioCreada,
   onEspacioActualizada,
+  onEspacioEliminada,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filtroTipo, setFiltroTipo] = useState('TODOS');
@@ -53,6 +59,10 @@ export const GestionEspacios: React.FC<GestionEspaciosProps> = ({
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [espacioAEditar, setEspacioAEditar] = useState<EspacioFisico | null>(null);
+  const [espacioAEliminar, setEspacioAEliminar] = useState<EspacioFisico | null>(null);
+  const [eliminandoEspacio, setEliminandoEspacio] = useState(false);
+  const [errorEliminacion, setErrorEliminacion] = useState<string | null>(null);
+  const [ofrecerDesactivar, setOfrecerDesactivar] = useState(false);
   const [toast, setToast] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
 
   useEffect(() => {
@@ -527,16 +537,34 @@ export const GestionEspacios: React.FC<GestionEspaciosProps> = ({
                         </span>
                       </td>
 
-                      <td className="px-6 py-3.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => abrirEditar(espacio)}
-                          aria-label={`Editar espacio ${espacio.nombre}`}
-                          title="Editar espacio"
-                          className="inline-flex items-center justify-center p-2 rounded-lg hover:bg-indigo-50 text-indigo-600 hover:text-indigo-800 transition-colors"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
+                      <td className="px-6 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => abrirEditar(espacio)}
+                            aria-label={`Editar espacio ${espacio.nombre}`}
+                            title="Editar espacio"
+                            className="inline-flex items-center justify-center p-2 rounded-lg hover:bg-blue-50 text-blue-600 hover:text-blue-800 transition-colors"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          {esSuperAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEspacioAEliminar(espacio);
+                                setErrorEliminacion(null);
+                                setOfrecerDesactivar(false);
+                              }}
+                              aria-label={`Eliminar espacio ${espacio.nombre}`}
+                              title="Eliminar espacio (solo Super Administrador)"
+                              style={{ color: '#dc2626' }}
+                              className="inline-flex items-center justify-center p-2 rounded-lg hover:bg-red-50 text-red-600 hover:text-red-800 transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -649,6 +677,144 @@ export const GestionEspacios: React.FC<GestionEspaciosProps> = ({
           setToast({ tipo: 'err', texto: msg });
         }}
       />
+
+      {espacioAEliminar && (
+        <div className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div
+              className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-red-50"
+              style={{ backgroundColor: '#fef2f2' }}
+            >
+              <div className="flex items-center gap-2.5">
+                <div
+                  className="w-9 h-9 rounded-xl bg-red-600 text-white flex items-center justify-center shadow-sm shrink-0"
+                  style={{ backgroundColor: '#dc2626', color: '#ffffff' }}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h4 className="font-black text-slate-900 text-sm">Eliminar Espacio Físico</h4>
+                  <p className="text-[11px] text-slate-600">Acción restringida a Super Administrador</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={eliminandoEspacio}
+                onClick={() => {
+                  setEspacioAEliminar(null);
+                  setErrorEliminacion(null);
+                  setOfrecerDesactivar(false);
+                }}
+                className="p-1.5 rounded-lg hover:bg-white text-slate-500 disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs">
+              <p className="text-slate-700 leading-relaxed">
+                ¿Confirmas que deseas eliminar del inventario el siguiente espacio físico? Esta acción no se puede deshacer si no tiene solicitudes asociadas.
+              </p>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1">
+                <div className="font-bold text-slate-900 text-sm">{espacioAEliminar.nombre}</div>
+                <div className="font-mono text-[11px] text-slate-600">
+                  Código: {espacioAEliminar.codigo} · Piso {espacioAEliminar.piso} · {espacioAEliminar.tipo}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {espacioAEliminar.bloque?.sede?.nombre || 'Sede'} — Bloque {espacioAEliminar.bloque?.codigo || espacioAEliminar.bloque?.nombre || ''}
+                </div>
+              </div>
+
+              {errorEliminacion && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900 font-semibold">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span>{errorEliminacion}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={eliminandoEspacio}
+                onClick={() => {
+                  setEspacioAEliminar(null);
+                  setErrorEliminacion(null);
+                  setOfrecerDesactivar(false);
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              {ofrecerDesactivar ? (
+                <button
+                  type="button"
+                  disabled={eliminandoEspacio}
+                  onClick={async () => {
+                    if (!espacioAEliminar) return;
+                    setEliminandoEspacio(true);
+                    try {
+                      const updated = await infraestructuraService.toggleEspacioActivo(espacioAEliminar.idEspacio);
+                      if (updated.isActivo === false) {
+                        onEspacioEliminada?.(espacioAEliminar.idEspacio);
+                      } else {
+                        onEspacioActualizada?.(updated);
+                      }
+                      setToast({
+                        tipo: 'ok',
+                        texto: `Espacio ${espacioAEliminar.codigo} desactivado correctamente (se conserva su historial).`,
+                      });
+                      setEspacioAEliminar(null);
+                      setErrorEliminacion(null);
+                      setOfrecerDesactivar(false);
+                    } catch (err: any) {
+                      setErrorEliminacion(err?.message || 'No se pudo desactivar el espacio.');
+                    } finally {
+                      setEliminandoEspacio(false);
+                    }
+                  }}
+                  style={{ backgroundColor: '#d97706', color: '#ffffff' }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black shadow-sm disabled:opacity-50"
+                >
+                  {eliminandoEspacio ? 'Desactivando…' : 'Desactivar espacio en su lugar'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={eliminandoEspacio}
+                  onClick={async () => {
+                    if (!espacioAEliminar) return;
+                    setEliminandoEspacio(true);
+                    setErrorEliminacion(null);
+                    try {
+                      await infraestructuraService.eliminarEspacio(espacioAEliminar.idEspacio);
+                      onEspacioEliminada?.(espacioAEliminar.idEspacio);
+                      setToast({
+                        tipo: 'ok',
+                        texto: `Espacio ${espacioAEliminar.codigo} eliminado correctamente.`,
+                      });
+                      setEspacioAEliminar(null);
+                    } catch (err: any) {
+                      const msg = err?.message || 'No se pudo eliminar el espacio.';
+                      setErrorEliminacion(msg);
+                      if (msg.toLowerCase().includes('solicitud') || msg.toLowerCase().includes('desactivarlo')) {
+                        setOfrecerDesactivar(true);
+                      }
+                    } finally {
+                      setEliminandoEspacio(false);
+                    }
+                  }}
+                  style={{ backgroundColor: '#dc2626', color: '#ffffff' }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black shadow-sm disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {eliminandoEspacio ? 'Eliminando…' : 'Eliminar espacio'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -268,7 +268,15 @@ export function ContenidoEstudioPrevio({ procesoId, onCambio, onRevisar, corrigi
       {/* La modalidad va arriba y fuera de las pestañas: de ella depende la
           lista de documentos, y el abogado la ratifica con el estudio previo.
           Viene del PAA y aquí solo se muestra. */}
-      <ModalidadDelEstudioPrevio proceso={datos.proceso} />
+      <ModalidadDelEstudioPrevio
+        proceso={datos.proceso}
+        onCorregido={async () => {
+          // Cambian la lista de documentos y las actividades del riel.
+          await cargar();
+          setTokenLista((t) => t + 1);
+          onCambio?.();
+        }}
+      />
 
       {/* El CDP va aparte del formulario y de sus pestañas: es un trámite de la
           Dirección Financiera, que va por fuera, y cargarlo no es guardar ni

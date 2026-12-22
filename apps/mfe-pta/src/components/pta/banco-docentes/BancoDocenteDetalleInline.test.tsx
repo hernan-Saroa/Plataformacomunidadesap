@@ -10,6 +10,9 @@ vi.mock('../../../contexts/AuthContext', () => ({
 vi.mock('../../../services/api/ptaApi', () => ({ getBancoDocenteCabezote: vi.fn(), updateBancoDocenteContacto: vi.fn() }));
 vi.mock('../../../../../shell/src/services/api', () => ({ apiClient: { get: vi.fn().mockResolvedValue({ id: null, url: null }) } }));
 vi.mock('./RundValidationPanel', () => ({ RundValidationPanel: () => <div>Validación existente</div> }));
+vi.mock('./RundHistorialAcademicoPanel', () => ({
+  RundHistorialAcademicoPanel: ({ docenteId }: { docenteId?: string }) => <div>Historial académico de {docenteId}</div>,
+}));
 afterEach(cleanup);
 beforeEach(() => { vi.clearAllMocks(); permisos = []; });
 
@@ -35,6 +38,8 @@ describe('Integración del cabezote en el detalle RUND', () => {
     expect(screen.queryByRole('button', { name: 'Editar' })).toBeNull();
     expect(screen.queryByTitle('Cerrar detalle')).toBeNull();
     expect(screen.getByText('Validación existente')).toBeTruthy();
+    // REQ-RUND-F016: el historial académico del docente aparece en el detalle, con el id del docente de la fila.
+    expect(screen.getByText('Historial académico de docente-1')).toBeTruthy();
   });
 
   it('descarta respuestas de otro periodo que terminan después de la consulta actual', async () => {

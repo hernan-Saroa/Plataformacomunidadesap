@@ -8,6 +8,9 @@ import { ConFaltantes, faltantes } from '../shared/InfoAyuda';
 
 const NOMBRE: Record<string, string> = {
   CONTRATACION_GENERAL: 'Correo general de Contratación',
+  // La 8.3 los propone al enviar (lote QA #8, migración 176).
+  PRESUPUESTO_RP: 'Grupo de Presupuesto (solicitud del RP)',
+  PUBLICADOR_CONTRATOS: 'Publicador de contratos (aviso de inicio)',
 };
 
 const campo =
