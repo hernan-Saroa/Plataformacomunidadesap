@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
 
 import { GruposService, type ActualizarGrupoDto, type CrearGrupoDto } from './grupos.service.js';
 import { EscrituraEn, LecturaEn } from '../acceso/escritura.decorator.js';
@@ -19,7 +20,7 @@ export class GruposController {
   @Get()
   @LecturaEn({ asignatura: { query: 'asignatura' } })
   async listar(@Query('asignatura') idAsignatura: string, @Query('periodo') idPeriodo?: string) {
-    const data = await this.gruposService.listarPorAsignatura(idAsignatura, idPeriodo);
+    const data = await this.gruposService.listarConDocentes(idAsignatura, idPeriodo);
     return { success: true, data };
   }
 
@@ -46,7 +47,7 @@ export class GruposController {
   @Get(':id')
   @LecturaEn({ grupo: { param: 'id' } })
   async obtener(@Param('id', ParseUUIDPipe) id: string) {
-    return { success: true, data: await this.gruposService.obtener(id) };
+    return { success: true, data: await this.gruposService.obtenerConPeriodo(id) };
   }
 
   /** PATCH /grupos/:id — solo campos propios; no mueve de asignatura ni renumera. */
@@ -56,9 +57,18 @@ export class GruposController {
     return { success: true, data: await this.gruposService.actualizar(id, body) };
   }
 
+  /** GET /grupos/:id/impacto-eliminacion — qué se perdería y si se puede, antes de confirmar (QA-02). */
+  @Get(':id/impacto-eliminacion')
+  @LecturaEn({ grupo: { param: 'id' } })
+  async impactoEliminacion(@Param('id', ParseUUIDPipe) id: string) {
+    return { success: true, data: await this.gruposService.impactoEliminacion(id) };
+  }
+
+  /** DELETE /grupos/:id?confirmar=true — con sesiones o docente exige la confirmación; en concertación o aprobado, nunca. */
   @Delete(':id')
   @EscrituraEn({ grupo: { param: 'id' } }, { exigeNivel: true })
-  async eliminar(@Param('id', ParseUUIDPipe) id: string) {
-    return { success: true, data: await this.gruposService.eliminar(id) };
+  async eliminar(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string, @Query('confirmar') confirmar?: string) {
+    const idUser = String(req.headers['x-user-id'] || (req as any)?.user?.userId || '').trim() || null;
+    return { success: true, data: await this.gruposService.eliminar(id, { confirmar: confirmar === 'true' }, { idUser }) };
   }
 }

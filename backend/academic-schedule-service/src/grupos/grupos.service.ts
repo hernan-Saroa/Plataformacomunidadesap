@@ -1,6 +1,6 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { IsNull, Repository, type EntityManager } from 'typeorm';
 
 import { esSinAula, GrupoEntity, MODALIDADES_GRUPO, TIPOS_OFERTA, type ModalidadGrupo, type TipoOferta } from './grupo.entity.js';
 import { parsearPeriodo, type RefPeriodo } from '../periodos/periodo-ref.js';
@@ -10,6 +10,8 @@ import {
   aulasQueNoCoinciden, estadoOfertasCetap, ofertasCetapDe, validarOfertaDelGrupo,
   type EstadoOfertasCetap, type OfertaCetap,
 } from './oferta-cetap.js';
+import { tomarTurnoDeDocentes } from '../comun/en-transaccion.js';
+import { cicloDelPeriodo } from '../horarios/choque.js';
 
 export interface CrearGrupoDto {
   idAsignatura: string;
@@ -59,8 +61,33 @@ export interface ActualizarGrupoDto {
   observaciones?: string | null;
 }
 
+/** Docente del grupo, visto desde sus sesiones (QA-06): `grupo.id_docente` es un campo antiguo que ya no se llena. */
+export interface DocentesDelGrupo {
+  docentes: string[];
+  sesiones: number;
+  sesionesSinDocente: number;
+}
+
+/** Qué se pierde al eliminar un grupo, y si se puede (QA-02). */
+export interface ImpactoEliminacionGrupo {
+  idGrupo: string;
+  numeroGrupo: number;
+  asignatura: string;
+  codigoAsignatura: string | null;
+  periodo: string | null;
+  modalidad: string;
+  sesiones: number;
+  docentes: string[];
+  publicadas: number;
+  eliminable: boolean;
+  motivo: string | null;
+  requiereConfirmacion: boolean;
+}
+
 @Injectable()
 export class GruposService {
+  private readonly logger = new Logger(GruposService.name);
+
   constructor(
     @InjectRepository(GrupoEntity)
     private readonly grupoRepo: Repository<GrupoEntity>,
@@ -158,10 +185,38 @@ export class GruposService {
     return this.grupoRepo.find({ where, order: { numeroGrupo: 'ASC' } });
   }
 
+  /**
+   * Los grupos con sus docentes REALES (QA-06). El docente vive en la franja, y en `asignacion_docente` cuando
+   * el grupo entero es de uno solo —incluido el virtual que aún no tiene horario—.
+   */
+  async listarConDocentes(idAsignatura: string, idPeriodo?: string): Promise<Array<GrupoEntity & DocentesDelGrupo>> {
+    const grupos = await this.listarPorAsignatura(idAsignatura, idPeriodo);
+    if (!grupos.length) return [];
+    const filas: Array<{ idGrupo: string } & DocentesDelGrupo> = await this.grupoRepo.query(
+      `SELECT g.id_grupo::text AS "idGrupo",
+              (SELECT COUNT(*)::int FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo) AS sesiones,
+              (SELECT COUNT(*)::int FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo AND f.id_docente IS NULL) AS "sesionesSinDocente",
+              ARRAY(SELECT p.nom_largo FROM auth.personas p WHERE p.id_person IN (${SQL_DOCENTES_DEL_GRUPO}) ORDER BY p.nom_largo) AS docentes
+         FROM "academic-schedule".grupo g WHERE g.id_grupo = ANY($1::uuid[])`, [grupos.map((g) => g.idGrupo)]);
+    const porId = new Map(filas.map((f) => [f.idGrupo, f]));
+    return grupos.map((g) => {
+      const f = porId.get(g.idGrupo);
+      return Object.assign(g, { docentes: f?.docentes ?? [], sesiones: f?.sesiones ?? 0, sesionesSinDocente: f?.sesionesSinDocente ?? 0 });
+    });
+  }
+
   async obtener(idGrupo: string): Promise<GrupoEntity> {
     const grupo = await this.grupoRepo.findOne({ where: { idGrupo } });
     if (!grupo) throw new NotFoundException('Grupo no encontrado.');
     return grupo;
+  }
+
+  /** El grupo con las fechas de su periodo: el horario limita el ciclo con ellas (QA-05). */
+  async obtenerConPeriodo(idGrupo: string): Promise<GrupoEntity & { periodoInicio: string | null; periodoFin: string | null }> {
+    const grupo = await this.obtener(idGrupo);
+    const ref = parsearPeriodo(grupo.idPeriodoAcademico ?? grupo.idPeriodo);
+    const p = ref ? await cicloDelPeriodo(this.grupoRepo.manager, ref) : null;
+    return Object.assign(grupo, { periodoInicio: p?.cicloInicio ?? null, periodoFin: p?.cicloFin ?? null });
   }
 
   /**
@@ -241,10 +296,81 @@ export class GruposService {
     return estadoOfertasCetap(this.grupoRepo.manager, String(idAsignatura), String(ref.id));
   }
 
-  /** Elimina el grupo. Sus franjas caen con él (ON DELETE CASCADE): son suyas. */
-  async eliminar(idGrupo: string): Promise<{ eliminado: true }> {
-    const grupo = await this.obtener(idGrupo);
-    await this.grupoRepo.remove(grupo);
+  /** Lo que la pantalla muestra antes de confirmar. Es el MISMO cálculo que decide en `eliminar`. */
+  impactoEliminacion(idGrupo: string): Promise<ImpactoEliminacionGrupo> {
+    return this.calcularImpacto(this.grupoRepo.manager, idGrupo);
+  }
+
+  private async calcularImpacto(q: Pick<EntityManager, 'query'>, idGrupo: string): Promise<ImpactoEliminacionGrupo> {
+    const [g] = await q.query(
+      `SELECT g.id_grupo::text AS "idGrupo", g.numero_grupo AS "numeroGrupo", g.modalidad, a.nombre AS asignatura, a.codigo AS "codigoAsignatura",
+              COALESCE(pa.codigo, pp.codigo) AS periodo,
+              (SELECT COUNT(*)::int FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo) AS sesiones,
+              (SELECT COUNT(*)::int FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo AND f.estado = 'PUBLICADA') AS publicadas,
+              ARRAY(SELECT p.nom_largo FROM auth.personas p WHERE p.id_person IN (${SQL_DOCENTES_DEL_GRUPO}) ORDER BY p.nom_largo) AS docentes,
+              EXISTS (SELECT 1 FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo AND f.estado = 'APROBADA') AS aprobada,
+              (SELECT c.estado FROM "academic-schedule".concertacion_docencia c, jsonb_array_elements(c.franjas) e
+                WHERE c.estado IN ('ENVIADA', 'REVISADA', 'POR_ACEPTAR', 'ACEPTADA', 'APROBADA')
+                  AND e->>'idFranja' IN (SELECT f.id_franja::text FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo)
+                ORDER BY c.estado IN ('ACEPTADA', 'APROBADA') DESC LIMIT 1) AS concertacion
+         FROM "academic-schedule".grupo g
+         LEFT JOIN academic_work_plan.asignatura a ON a.id = g.id_asignatura
+         LEFT JOIN academic_work_plan.periodo_academico pa ON pa.id = g.id_periodo_academico
+         LEFT JOIN "academic-schedule".periodo_programacion pp ON pp.id_periodo = g.id_periodo
+        WHERE g.id_grupo = $1`, [idGrupo]);
+    if (!g) throw new NotFoundException('Grupo no encontrado.');
+    const { aprobada, concertacion, ...datos } = g;
+    const motivo = aprobada || ['ACEPTADA', 'APROBADA'].includes(concertacion)
+      ? `El grupo ${g.numeroGrupo} tiene docencia aprobada en una concertación (aplicada al PTA): no se elimina. Reabra la concertación primero.`
+      : concertacion
+        ? `El grupo ${g.numeroGrupo} está en una concertación ${concertacion}: no se elimina. Pida que la devuelvan primero.`
+        : null;
+    return { ...datos, eliminable: !motivo, motivo, requiereConfirmacion: datos.sesiones > 0 || datos.docentes.length > 0 };
+  }
+
+  /**
+   * Elimina el grupo con sus sesiones y su asignación (ON DELETE CASCADE): son suyas. QA-02: se borraba con un
+   * clic, con docente y todo. El servidor protege lo que está en concertación o aprobado y, si el grupo ya
+   * tiene horario o docente, exige la confirmación explícita. Queda auditado con lo que había.
+   */
+  async eliminar(idGrupo: string, opciones: { confirmar?: boolean } = {}, actor: { idUser: string | null } = { idUser: null }): Promise<{ eliminado: true }> {
+    const impacto = await this.grupoRepo.manager.transaction(async (m) => {
+      const docentes: Array<{ id: string }> = await m.query(
+        `SELECT p.id_person::text AS id FROM auth.personas p, "academic-schedule".grupo g WHERE g.id_grupo = $1 AND p.id_person IN (${SQL_DOCENTES_DEL_GRUPO})`, [idGrupo]);
+      // Nadie asigna, programa ni mueve las fechas de este grupo mientras se decide.
+      await tomarTurnoDeDocentes(m, docentes.map((d) => d.id), idGrupo);
+      await m.query(`SELECT 1 FROM "academic-schedule".grupo WHERE id_grupo = $1 FOR UPDATE`, [idGrupo]);
+      const actual = await this.calcularImpacto(m, idGrupo); // 404 si otro lo eliminó antes
+      if (!actual.eliminable) {
+        throw new ConflictException({ statusCode: 409, code: 'GRUPO_EN_CONCERTACION', message: actual.motivo, impacto: actual });
+      }
+      if (actual.requiereConfirmacion && opciones.confirmar !== true) {
+        throw new ConflictException({ statusCode: 409, code: 'CONFIRMAR_ELIMINACION', impacto: actual,
+          message: `El grupo ${actual.numeroGrupo} tiene ${actual.sesiones} sesión(es)${actual.docentes.length ? ` y docente asignado (${actual.docentes.join(', ')})` : ''}: confirme para eliminarlo.` });
+      }
+      await m.query(`DELETE FROM "academic-schedule".grupo WHERE id_grupo = $1`, [idGrupo]);
+      return actual;
+    });
+    await this.auditarEliminacion(impacto, actor.idUser);
     return { eliminado: true };
   }
+
+  /** Auditoría en el audit-service; si no responde, queda en el log (el grupo ya se eliminó). */
+  private async auditarEliminacion(impacto: ImpactoEliminacionGrupo, idUser: string | null): Promise<void> {
+    const ruta = '/programacion-academica/api/v1/grupos';
+    try {
+      const res = await fetch(`${process.env.AUDIT_SERVICE_URL || 'http://audit-service:3011'}/logs`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ method: 'DELETE', url: ruta, path: ruta, module: 'academic-schedule', submodule: 'grupos', action: 'eliminar_grupo',
+          statusCode: 200, responseTimeMs: 0, entityName: 'grupo', entityId: impacto.idGrupo, previousData: impacto, newData: { eliminado: true, usuario: idUser } }),
+      });
+      if (!res.ok) throw new Error(`audit-service respondió ${res.status}`);
+    } catch (e: any) {
+      this.logger.error(`No se pudo registrar la auditoría de eliminar_grupo ${impacto.idGrupo}: ${e?.message ?? e}`);
+    }
+  }
 }
+
+/** Docentes del grupo `g`: los de sus franjas y el de su asignación. */
+const SQL_DOCENTES_DEL_GRUPO = `SELECT f.id_docente FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = g.id_grupo
+  UNION SELECT ad.id_docente FROM "academic-schedule".asignacion_docente ad WHERE ad.id_grupo = g.id_grupo`;
