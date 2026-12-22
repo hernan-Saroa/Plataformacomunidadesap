@@ -4,12 +4,14 @@ import { useRevisionProgramacion, invalidarProgramacion } from '../services/actu
 import {
   getPeriodos, crearPeriodoPlataforma, getImpactoActivacion, activarPeriodoPlataforma,
   getImpactoEliminacion, eliminarPeriodoPlataforma, type ImpactoEliminacion,
+  getReactivaciones, type Reactivacion,
   type PeriodoPlataforma, type RespuestaPeriodos,
   type ImpactoActivacion,
 } from '../services/api/periodosApi';
 import { ConsumoDocente } from './ConsumoDocente';
 import { CargaAsignaturasPeriodo } from './CargaAsignaturasPeriodo';
 import { ModalConfirmacion } from './ModalConfirmacion';
+import { HistorialReactivaciones, ReactivarPeriodo } from './ReactivarPeriodo';
 import { accionesDePublicacion } from './useEstadoPublicacion';
 import { OPCIONES_ALCANCE, ReutilizarPeriodo } from './ReutilizarPeriodo';
 import type { AlcanceReutilizacion } from '../services/api/cargaProgramacionApi';
@@ -68,6 +70,10 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
     | null
   >(null);
   const [confirmando, setConfirmando] = useState(false);
+  // EFDS-2370 — Reactivar un periodo cerrado y ver el historial de reactivaciones.
+  const [reactivar, setReactivar] = useState<PeriodoPlataforma | null>(null);
+  const [reactivaciones, setReactivaciones] = useState<Reactivacion[]>([]);
+  const [verHistorial, setVerHistorial] = useState<string | null>(null);
   const disparadorConfirmacion = useRef<HTMLButtonElement | null>(null);
 
   const cargarPubs = (lista: PeriodoPlataforma[]) =>
@@ -79,9 +85,14 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
       setPubs(map);
     });
 
+  // Solo lo consulta quien gestiona periodos; si falla, la pantalla sigue y no ofrece el historial.
+  const cargarReactivaciones = async (datos: RespuestaPeriodos) =>
+    setReactivaciones(datos.permisos.crear ? await getReactivaciones().catch(() => []) : []);
+
   const recargar = async () => {
     const datos = await getPeriodos();
     setPeriodos(datos);
+    void cargarReactivaciones(datos);
     await cargarPubs(datos.periodos);
     return datos;
   };
@@ -252,6 +263,7 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
       .then(async (data) => {
         if (!vigente) return;
         setPeriodos(data);
+        void cargarReactivaciones(data);
         await cargarPubs(data.periodos);
       })
       .catch((e) => { if (vigente) setError(e?.message || 'No se pudieron cargar los periodos.'); })
@@ -304,6 +316,15 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
           {confirmacion.tipo === 'excepcion' && <p>¿Confirmas que esta franja debe quedar como excepción?</p>}
         </ModalConfirmacion>
       )}
+      {reactivar && (
+        <ReactivarPeriodo periodo={reactivar} retornarFoco={disparadorConfirmacion.current} onCerrar={() => setReactivar(null)}
+          alReactivar={async () => {
+            const { codigo } = reactivar;
+            setReactivar(null);
+            setAvisoAdmin(`Periodo ${codigo} reactivado: quedó en planeación.`);
+            await recargar().catch(() => setAvisoAdmin(`El periodo ${codigo} se reactivó, pero no se pudo actualizar la lista. Vuelva a consultarla.`));
+          }} />
+      )}
       <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
         <h3 className="font-bold text-slate-800 text-sm mb-1 flex items-center gap-2">
           <CalendarDays className="w-4 h-4 text-[#003DA5]" /> Periodos
@@ -344,8 +365,6 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
                 <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${o.programable ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>
                   {o.programable ? 'Programable' : 'Solo consulta'}
                 </span>
-                {/* El PTA permite reactivar un periodo cerrado; el impacto se
-                    confirma antes de cambiar el periodo activo. */}
                 {periodos?.permisos.crear && !o.esActivo && o.estadoPlataforma !== 'en_curso' && (
                   <button
                     type="button"
@@ -355,7 +374,18 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
                     Eliminar
                   </button>
                 )}
-                {periodos?.permisos.activar && !o.esActivo && (
+                {/* Un periodo cerrado primero se reactiva (justificación y soporte); «Activar» queda
+                    para después, con la confirmación de su impacto. */}
+                {periodos?.permisos.crear && o.estadoPlataforma === 'cerrado' && (
+                  <button
+                    type="button"
+                    onClick={(e) => { disparadorConfirmacion.current = e.currentTarget; setAvisoAdmin(''); setReactivar(o); }}
+                    className="px-2.5 py-1 rounded-lg bg-[#003DA5] text-white text-[11px] font-bold hover:bg-blue-800 active:scale-95 transition-all"
+                  >
+                    Reactivar
+                  </button>
+                )}
+                {periodos?.permisos.activar && !o.esActivo && o.estadoPlataforma !== 'cerrado' && (
                   <button
                     type="button"
                     onClick={(e) => { disparadorConfirmacion.current = e.currentTarget; activar(o.idPeriodo); }}
@@ -365,6 +395,19 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
                   </button>
                 )}
               </div>
+
+              {(() => {
+                const propias = reactivaciones.filter((r) => r.idPeriodo === o.idPeriodo);
+                if (!propias.length) return null;
+                const abierto = verHistorial === o.idPeriodo;
+                return <>
+                  <button type="button" aria-expanded={abierto} onClick={() => setVerHistorial(abierto ? null : o.idPeriodo)}
+                    className="text-xs font-bold text-[#003DA5] underline">
+                    {abierto ? 'Ocultar reactivaciones' : `Ver reactivaciones (${propias.length})`}
+                  </button>
+                  {abierto && <HistorialReactivaciones reactivaciones={propias} />}
+                </>;
+              })()}
 
               {/* NUEVA-1 — Publicación de la programación del periodo. Publicar
                   valida sin cruces; retirar solo si nadie tomó franjas. */}
