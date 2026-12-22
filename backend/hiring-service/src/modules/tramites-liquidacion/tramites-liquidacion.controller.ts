@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -30,7 +31,7 @@ import {
   RecibirLiquidacionPasadoDto,
   ReenviarLiquidacionDto,
 } from './dto/tramites-liquidacion.dto';
-import { AsignarPuestosDto, DecidirEnTramiteDto } from '../tramites-cadena/dto';
+import { AsignarPuestosDto, DecidirEnTramiteDto, ReasignarPuestoDto } from '../tramites-cadena/dto';
 import { ArchivoSubido, TramitesLiquidacionService } from './tramites-liquidacion.service';
 
 const CARGA = opcionesDeCarga(MIME_DOCUMENTOS, 'Los documentos se cargan en PDF, Word o Excel');
@@ -94,16 +95,24 @@ export class TramitesLiquidacionController {
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
     summary: 'Radicar la liquidación o el cierre',
-    description: 'Cada documento va en un campo cuyo nombre es el id del requisito; `observaciones` es opcional. Abre la etapa 10.',
+    description:
+      'Cada documento va en un campo cuyo nombre es el id del requisito; los adicionales en `adicional`, con `descripcionAdicionales` opcional; `observaciones` es opcional. Abre la etapa 10.',
   })
   radicar(
     @Param('procesoId', ParseUUIDPipe) procesoId: string,
     @Body('observaciones') observaciones: string | undefined,
+    @Body('descripcionAdicionales') descripcionAdicionales: string | undefined,
     @UploadedFiles() files: any[] = [],
     @Req() req: any,
   ) {
     return conArchivos(files, (archivos) =>
-      this.service.radicar(procesoId, observaciones?.trim() || null, archivos, getHiringAccess(req)),
+      this.service.radicar(
+        procesoId,
+        observaciones?.trim() || null,
+        archivos,
+        getHiringAccess(req),
+        descripcionAdicionales?.trim().slice(0, 200) || null,
+      ),
     );
   }
 
@@ -191,6 +200,34 @@ export class TramitesLiquidacionController {
     return conArchivos([file], ([archivo]) => this.service.subirDocumento(id, requisitoId, archivo, getHiringAccess(req)));
   }
 
+  @Post('tramites-liquidacion/:id/adicionales')
+  @UseInterceptors(AnyFilesInterceptor(CARGA))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Adjuntar documentos adicionales, los que ninguna fila pide (BUG-018)',
+    description: 'Los archivos en cualquier campo; `descripcion`, opcional, es su nombre en el trámite.',
+  })
+  adjuntar(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body('descripcion') descripcion: string | undefined,
+    @UploadedFiles() files: any[] = [],
+    @Req() req: any,
+  ) {
+    return conArchivos(files ?? [], (archivos) =>
+      this.service.adjuntar(id, archivos, getHiringAccess(req), descripcion?.trim().slice(0, 200) || null),
+    );
+  }
+
+  @Delete('tramites-liquidacion/:id/adicionales/:documentoId')
+  @ApiOperation({ summary: 'Retirar un documento adicional; solo quien lo cargó' })
+  retirarAdicional(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('documentoId', ParseUUIDPipe) documentoId: string,
+    @Req() req: any,
+  ) {
+    return this.service.retirarAdicional(id, documentoId, getHiringAccess(req));
+  }
+
   @Post('tramites-liquidacion/:id/recibir')
   @UseInterceptors(AnyFilesInterceptor(CARGA))
   @ApiConsumes('multipart/form-data', 'application/json')
@@ -217,6 +254,15 @@ export class TramitesLiquidacionController {
   @ApiOperation({ summary: 'El asignador líder ocupa los puestos del trámite; en la liquidación abre la revisión' })
   asignar(@Param('id', ParseUUIDPipe) id: string, @Body() dto: AsignarPuestosDto, @Req() req: any) {
     return this.service.asignar(id, dto, getHiringAccess(req));
+  }
+
+  @Post('tramites-liquidacion/:id/reasignar')
+  @ApiOperation({
+    summary: 'Cambiar a quien ocupa un puesto de la liquidación o del cierre (BUG-017)',
+    description: 'Con el trámite asignado y en curso; exige motivo y queda en el historial.',
+  })
+  reasignar(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ReasignarPuestoDto, @Req() req: any) {
+    return this.service.reasignar(id, dto, getHiringAccess(req));
   }
 
   @Post('tramites-liquidacion/:id/devolver')
@@ -304,7 +350,7 @@ export class TramitesLiquidacionController {
     const acta = files.acta?.[0];
     const pazYSalvo = files.soportePazYSalvo?.[0] ?? null;
     exigirArchivo(acta, 'el acta firmada');
-    if (dto.pazYSalvo && !pazYSalvo) throw new BadRequestException('Adjunta el soporte del paz y salvo');
+    // BUG-021 (lote 9): el soporte del paz y salvo ya no se exige; si llega, se guarda.
     return conArchivos([acta, ...(pazYSalvo ? [pazYSalvo] : [])], ([a, p]) =>
       this.service.perfeccionar(id, dto, a, p ?? null, getHiringAccess(req)),
     );

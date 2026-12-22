@@ -36,7 +36,7 @@ import { Campana } from '../notificaciones/campana';
 import { CampoContratoPasado } from '../../entities/tramite-modificacion.entity';
 import { camposPara, validarDatosPasado } from '../tramites-modificacion/contrato-pasado';
 import { PuestoDeTramite } from '../../entities/tramite-cadena.entity';
-import { AsignarPuestosDto, CorregirEnRevisionDto, DecidirEnTramiteDto } from '../tramites-cadena/dto';
+import { AsignarPuestosDto, CorregirEnRevisionDto, DecidirEnTramiteDto, ReasignarPuestoDto } from '../tramites-cadena/dto';
 import {
   accionesQuePuede,
   anularPendientes,
@@ -48,6 +48,7 @@ import {
   pendienteDe,
 } from '../tramites-cadena/motor';
 import { TramitesCadenaService } from '../tramites-cadena/tramites-cadena.service';
+import { avisoDeDevolucion, destinatariosDeDevolucion, quienesDecidieron } from '../tramites-cadena/aviso-de-devolucion';
 import {
   DesistirLiquidacionDto,
   DevolverAlAreaDto,
@@ -95,6 +96,18 @@ export interface ArchivoSubido {
  *
  * Los dos pueden terminar DESISTIDA, antes de la firma.
  */
+/**
+ * El campo del multipart de radicar que lleva los documentos adicionales
+ * (BUG-018 de QA, lote 7): el mismo que en la modificación.
+ */
+export const CAMPO_ADICIONAL_LIQUIDACION = 'adicional';
+
+/**
+ * Cuándo el área carga o reemplaza los documentos de la lista: antes de la
+ * asignación, devuelta y, para dejar los definitivos, en la firma (BUG-022).
+ */
+const ESTADOS_CON_DOCUMENTOS_DEL_AREA = ['RADICADA', 'DEVUELTA', 'EN_FIRMA'];
+
 @Injectable()
 export class TramitesLiquidacionService {
   private readonly logger = new Logger(TramitesLiquidacionService.name);
@@ -366,7 +379,13 @@ export class TramitesLiquidacionService {
           documento: cargado ? this.verDocumento(cargado) : null,
         };
       }),
-      documentos: documentos.map((d) => this.verDocumento(d)),
+      // Para advertir al asignar o reasignar a quien ya ocupa ese puesto en el proceso (MEJ-019).
+      puestosDelProceso: await this.cadenas.puestosDelProceso(tramite.procesoId),
+      // Un adicional (BUG-018) lo retira quien lo cargó: se dice aquí para no ofrecérselo a otros.
+      documentos: documentos.map((d) => ({
+        ...this.verDocumento(d),
+        ...(d.clase === 'OTRO' ? { retirable: d.subidoPor === acceso.userName || esSuperAdmin(acceso) } : {}),
+      })),
       rondas: rondas.map((r) => ({
         id: r.id,
         fase: r.fase,
@@ -403,12 +422,21 @@ export class TramitesLiquidacionService {
   async candidatos(clase: ClaseTramiteLiquidacion) {
     const codigo = TRAMITE_DE_LA_CLASE[clase];
     const { elaboraId, puestos } = await this.cadenas.puestosQuePide(this.dataSource.manager, codigo);
-    return { elaboraId, puestos, candidatos: await this.cadenas.candidatos(codigo) };
+    return { elaboraId, puestos, candidatos: await this.cadenas.candidatosConCarga(codigo) };
   }
 
   // ------------------------------------------------------------ radicar --
 
-  async radicar(procesoId: string, observaciones: string | null, archivos: ArchivoSubido[], acceso: HiringAccess) {
+  async radicar(
+    procesoId: string,
+    observaciones: string | null,
+    todos: ArchivoSubido[],
+    acceso: HiringAccess,
+    descripcionAdicionales: string | null = null,
+  ) {
+    // Los adicionales (BUG-018) no responden a ningún requisito ni cuentan para radicar.
+    const adicionales = todos.filter((a) => a.fieldname === CAMPO_ADICIONAL_LIQUIDACION);
+    const archivos = todos.filter((a) => a.fieldname !== CAMPO_ADICIONAL_LIQUIDACION);
     const id = await this.dataSource.transaction(async (em) => {
       const proceso = await em.getRepository(Proceso).findOne({ where: { id: procesoId } });
       if (!proceso) throw new NotFoundException('El proceso no existe o fue eliminado');
@@ -454,6 +482,7 @@ export class TramitesLiquidacionService {
         const requisito = requisitos.find((r) => r.id === archivo.fieldname)!;
         await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
       }
+      await this.guardarAdicionales(em, tramite.id, adicionales, acceso, descripcionAdicionales);
 
       // Un PSPAG no se liquida: la 10.2 queda dicha como «no aplica» para que
       // la etapa siga sin esperarla.
@@ -542,7 +571,9 @@ export class TramitesLiquidacionService {
    * completo —asignar, devolver, cerrar en SECOP II—, porque no toca nada del
    * contrato en la plataforma; también se puede rechazar antes de asignarlo.
    */
-  async radicarPasado(dto: RadicarLiquidacionPasadoDto, archivos: ArchivoSubido[], acceso: HiringAccess) {
+  async radicarPasado(dto: RadicarLiquidacionPasadoDto, todos: ArchivoSubido[], acceso: HiringAccess) {
+    const adicionales = todos.filter((a) => a.fieldname === CAMPO_ADICIONAL_LIQUIDACION);
+    const archivos = todos.filter((a) => a.fieldname !== CAMPO_ADICIONAL_LIQUIDACION);
     const clase = dto.clase;
     if (!esSuperAdmin(acceso) && !(await this.puede(acceso, 'editar', clase))) {
       throw new ForbiddenException(`Radica la ${NOMBRE_CLASE[clase].toLowerCase()} de un contrato pasado el área radicadora`);
@@ -607,6 +638,7 @@ export class TramitesLiquidacionService {
         const requisito = requisitos.find((r) => r.id === archivo.fieldname)!;
         await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
       }
+      await this.guardarAdicionales(em, tramite.id, adicionales, acceso, dto.descripcionAdicionales ?? null);
       await this.evento(em, tramite.id, 'RADICAR', acceso, tramite.observaciones, { clase, contratoPasado: true });
       return tramite.id;
     });
@@ -692,13 +724,19 @@ export class TramitesLiquidacionService {
     return tramite;
   }
 
-  /** Reemplaza o agrega el documento de un requisito mientras el área puede corregir. */
+  /**
+   * Reemplaza o agrega el documento de un requisito mientras el área puede
+   * corregir y, en la firma, para dejar los definitivos (BUG-022 de QA, lote
+   * 9). La versión anterior se conserva no vigente, con quién y cuándo.
+   */
   async subirDocumento(id: string, requisitoId: string, archivo: ArchivoSubido, acceso: HiringAccess) {
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       await this.exigirArea(tramite, acceso);
-      if (!['RADICADA', 'DEVUELTA'].includes(tramite.estado)) {
-        throw new ConflictException('Los documentos se corrigen antes de la asignación o cuando el trámite vuelve al área');
+      if (!ESTADOS_CON_DOCUMENTOS_DEL_AREA.includes(tramite.estado)) {
+        throw new ConflictException(
+          'Los documentos se cargan antes de la asignación, cuando el trámite vuelve al área o en la firma, para dejar los definitivos',
+        );
       }
       const requisito = requisitosPara(await this.requisitos(em), tramite.clase, !tramite.contratoId).find(
         (r) => r.id === requisitoId,
@@ -706,9 +744,71 @@ export class TramitesLiquidacionService {
       if (!requisito) throw new NotFoundException('Ese documento no se pide en este trámite');
 
       await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
-      await this.evento(em, tramite.id, 'CORREGIR_DOCUMENTO', acceso, null, { documento: requisito.nombre });
+      await this.evento(
+        em,
+        tramite.id,
+        tramite.estado === 'EN_FIRMA' ? 'CARGAR_DEFINITIVO' : 'CORREGIR_DOCUMENTO',
+        acceso,
+        null,
+        { documento: requisito.nombre },
+      );
     });
     return this.detalle(id, acceso);
+  }
+
+  // ---------------------------------------------- documentos adicionales --
+
+  /**
+   * Documentos adicionales (BUG-018 de QA, lote 7): lo que ninguna fila pide
+   * —un concepto, un soporte de pago—, como en la modificación (MEJ-006). No
+   * cuentan para radicar ni para reenviar. Los adjunta quien participa en el
+   * trámite mientras no haya terminado.
+   */
+  async adjuntar(id: string, archivos: ArchivoSubido[], acceso: HiringAccess, descripcion: string | null = null) {
+    if (!archivos.length) throw new BadRequestException('Elige al menos un documento');
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirTramite(em, id, true);
+      await this.exigirParticipa(em, tramite, acceso);
+      const guardados = await this.guardarAdicionales(em, tramite.id, archivos, acceso, descripcion);
+      await this.evento(em, tramite.id, 'ADJUNTAR', acceso, null, { documentos: guardados.map((d) => d.nombre) });
+    });
+    return this.detalle(id, acceso);
+  }
+
+  /** Retirar un adicional: solo quien lo cargó, mientras el trámite siga. Se conserva, no vigente. */
+  async retirarAdicional(id: string, documentoId: string, acceso: HiringAccess) {
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirTramite(em, id, true);
+      await this.exigirParticipa(em, tramite, acceso);
+      const repo = em.getRepository(DocumentoTramiteLiquidacion);
+      const documento = await repo.findOne({ where: { id: documentoId, tramiteId: id, clase: 'OTRO', vigente: true } });
+      if (!documento) throw new NotFoundException('Ese documento adicional no está en el trámite');
+      if (documento.subidoPor !== acceso.userName && !esSuperAdmin(acceso)) {
+        throw new ForbiddenException('Un documento adicional lo retira quien lo cargó');
+      }
+      documento.vigente = false;
+      await repo.save(documento);
+      await this.evento(em, tramite.id, 'RETIRAR_ADICIONAL', acceso, null, { documento: documento.nombre });
+    });
+    return this.detalle(id, acceso);
+  }
+
+  /** Quien participa: el área, el líder, quien elabora o un ocupante de los puestos, con el trámite en curso. */
+  private async participa(em: EntityManager, tramite: TramiteLiquidacion, acceso: HiringAccess) {
+    if (ESTADOS_FINALES.includes(tramite.estado)) return false;
+    if (esSuperAdmin(acceso) || [tramite.abogadoId, tramite.liderId].includes(acceso.userId)) return true;
+    if (await this.esArea(tramite, acceso)) return true;
+    const ocupantes = await this.cadenas.ocupantes(em, { liquidacionId: tramite.id });
+    return ocupantes.some((o) => o.usuarioId === acceso.userId);
+  }
+
+  private async exigirParticipa(em: EntityManager, tramite: TramiteLiquidacion, acceso: HiringAccess) {
+    if (ESTADOS_FINALES.includes(tramite.estado)) {
+      throw new ConflictException('El trámite ya terminó: no se le adjuntan documentos');
+    }
+    if (!(await this.participa(em, tramite, acceso))) {
+      throw new ForbiddenException('Adjuntan documentos quienes participan en el trámite');
+    }
   }
 
   // ------------------------------------------------------- la asignación --
@@ -757,6 +857,47 @@ export class TramitesLiquidacionService {
   }
 
   /**
+   * Cambiar a quien ocupa un puesto de la liquidación o del cierre ya
+   * asignado (BUG-017 de QA, lote 7): vacaciones, incapacidad o reparto de
+   * cargas. Lo hace el asignador líder mientras el trámite siga; exige motivo
+   * y queda en el historial. Si el puesto es el que elabora el acta (o revisa
+   * el cierre), el trámite pasa a ese abogado.
+   */
+  async reasignar(id: string, dto: ReasignarPuestoDto, acceso: HiringAccess) {
+    let nuevo: { id: string; puesto: string } | null = null;
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirTramite(em, id, true);
+      await this.exigirAccion(acceso, 'decidir', tramite.clase, `Reasigna la ${NOMBRE_CLASE[tramite.clase].toLowerCase()} el asignador líder`);
+      if (ESTADOS_FINALES.includes(tramite.estado)) throw new ConflictException('El trámite ya terminó: no se reasigna');
+      if (tramite.estado === 'RADICADA') throw new ConflictException('El trámite todavía no está asignado: asígnalo');
+
+      const codigo = TRAMITE_DE_LA_CLASE[tramite.clase];
+      const { puesto, antes } = await this.cadenas.reasignarPuesto(em, { liquidacionId: id }, codigo, dto.puestoId, dto.usuarioId, acceso);
+      const { elaboraId } = await this.cadenas.puestosQuePide(em, codigo);
+      if (puesto.puestoId === elaboraId) {
+        tramite.abogadoId = puesto.usuarioId;
+        tramite.abogadoNombre = puesto.usuarioNombre;
+        await this.guardar(em, tramite);
+      }
+      await this.evento(em, tramite.id, 'REASIGNAR', acceso, dto.motivo.trim(), {
+        puesto: puesto.puestoNombre,
+        antes: antes.nombre,
+        ahora: puesto.usuarioNombre,
+      });
+      nuevo = { id: puesto.usuarioId, puesto: puesto.puestoNombre };
+    });
+
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    await this.avisarA(
+      [nuevo!.id],
+      `Te reasignaron ${tramite.clase === 'CIERRE' ? 'un cierre' : 'una liquidación'}`,
+      `${tramite.radicado}: ${acceso.userName} te asignó como ${nuevo!.puesto}. Motivo: ${dto.motivo.trim()}`,
+      tramite,
+    );
+    return this.detalle(id, acceso);
+  }
+
+  /**
    * Devolver al área sin pasar por una cadena: el asignador antes de asignar y,
    * en el cierre, el abogado mientras revisa. En la liquidación las
    * devoluciones de la revisión van por la cadena (`decidir`).
@@ -786,12 +927,7 @@ export class TramitesLiquidacionService {
     });
 
     const tramite = await this.exigirTramite(this.dataSource.manager, id);
-    await this.avisarA(
-      [tramite.radicadaPorId],
-      `${NOMBRE_CLASE[tramite.clase]} devuelta`,
-      `${tramite.radicado}: te devolvieron la ${NOMBRE_CLASE[tramite.clase].toLowerCase()} para corregir.`,
-      tramite,
-    );
+    await this.avisarDevolucion(tramite, acceso, dto.observaciones.trim(), 'al área radicadora');
     return this.detalle(id, acceso);
   }
 
@@ -815,6 +951,7 @@ export class TramitesLiquidacionService {
 
     let resultado: ReturnType<typeof decidirEnTramite> | null = null;
     let fase: FaseCadenaLiquidacion | null = null;
+    let devueltaA: string | null = null;
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       const ronda = await this.rondaEnCurso(em, id);
@@ -856,6 +993,13 @@ export class TramitesLiquidacionService {
       else if (tras.resultado === 'DEVUELTA') tramite.estado = ronda.fase === 'REVISION' ? 'DEVUELTA' : 'ACTA';
       await this.guardar(em, tramite);
       const devueltoA = tras.devueltoA ? ronda.escalones.find((e) => e.orden === tras.devueltoA)?.nombre : null;
+      if (dto.accion === 'DEVOLVER') {
+        devueltaA = devueltoA
+          ? `al escalón «${devueltoA}»`
+          : ronda.fase === 'REVISION'
+            ? 'al área radicadora'
+            : 'a quien ajusta el acta';
+      }
       const guardados = await this.guardarSoportes(em, tramite.id, soportes, acceso);
       await this.evento(
         em,
@@ -876,24 +1020,23 @@ export class TramitesLiquidacionService {
 
     const tramite = await this.exigirTramite(this.dataSource.manager, id);
     const t = resultado as ReturnType<typeof decidirEnTramite> | null;
-    if (t?.resultado === 'SIGUE') {
-      if (t.activado !== null) await this.avisarPendiente(id);
-    } else if (tramite.estado === 'DEVUELTA' || tramite.estado === 'EN_FIRMA') {
+    if (t?.resultado === 'SIGUE' && t.activado !== null) await this.avisarPendiente(id);
+    if (devueltaA) {
+      // Una devolución, a donde vaya, se le cuenta a todos los que participan
+      // (MEJ-025), también a quien la recibe de vuelta.
+      await this.avisarDevolucion(tramite, acceso, observaciones, devueltaA);
+    } else if (tramite.estado === 'EN_FIRMA') {
       await this.avisarA(
         [tramite.radicadaPorId],
-        tramite.estado === 'EN_FIRMA' ? 'Acta de liquidación lista para firma' : 'Liquidación devuelta',
+        'Acta de liquidación lista para firma',
         `${tramite.radicado}: ${NOMBRE_ESTADO[tramite.estado]}.`,
         tramite,
       );
-    } else if (tramite.estado === 'ACTA') {
+    } else if (tramite.estado === 'ACTA' && fase === 'REVISION') {
       await this.avisarA(
         [tramite.abogadoId],
-        fase === 'VISTO_BUENO' ? 'Acta devuelta en el visto bueno' : 'Ajusta el acta de liquidación',
-        `${tramite.radicado}: ${
-          fase === 'VISTO_BUENO'
-            ? 'el visto bueno devolvió el acta'
-            : 'la revisión quedó aprobada; incorpora los ajustes y envíala al visto bueno'
-        }.`,
+        'Ajusta el acta de liquidación',
+        `${tramite.radicado}: la revisión quedó aprobada; incorpora los ajustes y envíala al visto bueno.`,
         tramite,
       );
     }
@@ -1051,6 +1194,7 @@ export class TramitesLiquidacionService {
         pazYSalvo,
         pazYSalvo?.hash ?? null,
         acceso,
+        false,
       );
 
       tramite.estado = 'PERFECCIONADA';
@@ -1341,6 +1485,7 @@ export class TramitesLiquidacionService {
         recibir: asigna && pendiente,
         rechazar: asigna && pendiente,
         asignar: false,
+        reasignar: false,
         devolverAlArea: false,
         ...sinCadena,
         escalonPendiente: null,
@@ -1351,6 +1496,7 @@ export class TramitesLiquidacionService {
         publicar: false,
         cerrarEnSecop: false,
         desistir: esArea && pendiente,
+        adjuntar: await this.participa(this.dataSource.manager, tramite, acceso),
       };
     }
 
@@ -1359,19 +1505,22 @@ export class TramitesLiquidacionService {
       // El cierre de un contrato pasado también se rechaza antes de asignarlo.
       rechazar: !tramite.contratoId && asigna && tramite.estado === 'RADICADA',
       asignar: asigna && tramite.estado === 'RADICADA',
+      // Reasignar un puesto (BUG-017): quien asigna, con el trámite asignado y en curso.
+      reasignar: asigna && ocupantes.length > 0 && tramite.estado !== 'RADICADA' && !ESTADOS_FINALES.includes(tramite.estado),
       devolverAlArea:
         (cierre && asigna && tramite.estado === 'RADICADA') || (cierre && esAbogado && tramite.estado === 'EN_REVISION'),
       decidir: decide ? accionesQuePuede(viva!.escalones, viva!.permiteMismoAprobador, quien) : [],
       ...aQuienDevuelve(decide ? escalon : undefined, viva?.escalones ?? []),
       corregirEnRevision: decide && motivoParaNoCorregirEnTramite(viva!.escalones, quien) === null,
       escalonPendiente: escalon ? { nombre: escalon.nombre, fase: viva!.fase } : null,
-      corregirDocumentos: esArea && ['RADICADA', 'DEVUELTA'].includes(tramite.estado),
+      corregirDocumentos: esArea && ESTADOS_CON_DOCUMENTOS_DEL_AREA.includes(tramite.estado),
       reenviar: esArea && tramite.estado === 'DEVUELTA',
       enviarActa: esAbogado && tramite.estado === 'ACTA',
       perfeccionar: esArea && tramite.estado === 'EN_FIRMA',
       publicar: esAbogado && tramite.estado === 'PERFECCIONADA',
       cerrarEnSecop: cierre && esAbogado && tramite.estado === 'EN_REVISION',
       desistir: esArea && SE_PUEDE_DESISTIR.includes(tramite.estado),
+      adjuntar: await this.participa(this.dataSource.manager, tramite, acceso),
     };
   }
 
@@ -1482,7 +1631,51 @@ export class TramitesLiquidacionService {
     );
   }
 
-  private async avisarA(cuentas: (string | null)[], titulo: string, mensaje: string, tramite: TramiteLiquidacion) {
+  /**
+   * El aviso de una devolución (MEJ-025 de QA, lote 9): a la campana y al
+   * correo de todos los que participan —el área, el abogado, el líder, los
+   * puestos y quienes ya decidieron en la cadena—, menos quien devuelve.
+   */
+  private async avisarDevolucion(tramite: TramiteLiquidacion, acceso: HiringAccess, motivo: string | null, aQuien: string) {
+    const em = this.dataSource.manager;
+    const [ocupantes, rondas] = await Promise.all([
+      this.cadenas.ocupantes(em, { liquidacionId: tramite.id }),
+      em.getRepository(RondaLiquidacion).find({ where: { tramiteId: tramite.id } }),
+    ]);
+    const destinos = destinatariosDeDevolucion(
+      [
+        tramite.radicadaPorId,
+        tramite.abogadoId,
+        tramite.liderId,
+        ...ocupantes.map((o) => o.usuarioId),
+        ...quienesDecidieron(rondas),
+      ],
+      acceso.userId,
+    );
+    // El trámite de un contrato de la plataforma no guarda el número: se lee del contrato.
+    const contrato =
+      tramite.contratoNumero ??
+      (tramite.contratoId ? (await em.getRepository(Contrato).findOne({ where: { id: tramite.contratoId } }))?.numero : null) ??
+      null;
+    const { titulo, mensaje } = avisoDeDevolucion({
+      tramite: tramite.clase === 'CIERRE' ? 'cierre' : 'liquidación',
+      radicado: tramite.radicado,
+      contrato,
+      por: acceso.userName,
+      at: new Date(),
+      aQuien,
+      motivo,
+    });
+    await this.avisarA(destinos, titulo, mensaje, tramite, { porCorreo: true });
+  }
+
+  private async avisarA(
+    cuentas: (string | null)[],
+    titulo: string,
+    mensaje: string,
+    tramite: TramiteLiquidacion,
+    opciones: { porCorreo?: boolean } = {},
+  ) {
     const destinos = [...new Set(cuentas.filter((c): c is string => !!c))];
     if (!destinos.length) return;
     try {
@@ -1495,6 +1688,7 @@ export class TramitesLiquidacionService {
           prioridad: 'Media' as const,
           datos_adicionales: { tramiteLiquidacionId: tramite.id, procesoId: tramite.procesoId, radicado: tramite.radicado },
         })),
+        opciones,
       );
     } catch (error: any) {
       // Un aviso que no sale no deshace el trámite.
@@ -1698,6 +1892,39 @@ export class TramitesLiquidacionService {
             clase: 'SOPORTE',
             requisitoId: null,
             nombre: archivo.originalname,
+            archivoUrl: `hiring/files/${archivo.filename}`,
+            archivoNombreOriginal: archivo.originalname,
+            archivoMimeType: archivo.mimetype,
+            archivoTamano: archivo.size,
+            hashSha256: archivo.hash,
+            version: 1,
+            vigente: true,
+            subidoPor: acceso.userName,
+          }),
+        ),
+      );
+    }
+    return guardados;
+  }
+
+  /** Los adicionales (BUG-018): la descripción es su nombre en el trámite; sin ella, el del archivo. */
+  private async guardarAdicionales(
+    em: EntityManager,
+    tramiteId: string,
+    archivos: ArchivoSubido[],
+    acceso: HiringAccess,
+    descripcion: string | null = null,
+  ) {
+    const repo = em.getRepository(DocumentoTramiteLiquidacion);
+    const guardados: DocumentoTramiteLiquidacion[] = [];
+    for (const archivo of archivos) {
+      guardados.push(
+        await repo.save(
+          repo.create({
+            tramiteId,
+            clase: 'OTRO',
+            requisitoId: null,
+            nombre: descripcion?.trim() || archivo.originalname,
             archivoUrl: `hiring/files/${archivo.filename}`,
             archivoNombreOriginal: archivo.originalname,
             archivoMimeType: archivo.mimetype,

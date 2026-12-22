@@ -4,6 +4,7 @@ import { useAuth } from '../../../contexts/AuthContext';
 import { hasRundPermission } from '../../../../../shared/rund-permissions';
 import { useAnchoVisible } from '../../../utils/useAnchoVisible';
 import { RundValidationPanel } from './RundValidationPanel';
+import { RundHistorialAcademicoPanel } from './RundHistorialAcademicoPanel';
 import { PerfilDocenteCabezote, type EdicionContactoCabezote } from './PerfilDocenteCabezote';
 
 interface Props {
@@ -78,6 +79,9 @@ export function BancoDocenteDetalleInline({ docente, periodoCarga, onUpdated, co
             ) : (
               <PerfilDocenteCabezote docente={actual.data} compacto edicionContacto={edicionContacto} />
             )}
+          </div>
+          <div style={{ padding: '20px 20px 0' }}>
+            <RundHistorialAcademicoPanel docenteId={docenteId} />
           </div>
           <div style={{ padding: '20px 20px 0' }}>
             <RundValidationPanel

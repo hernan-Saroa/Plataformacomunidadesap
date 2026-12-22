@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Trash2,
   RefreshCw,
@@ -18,8 +18,11 @@ import {
   ShieldCheck,
   RotateCcw,
   Calendar,
+  Bell,
 } from 'lucide-react';
 import { AdminPlanesPreventivos } from './AdminPlanesPreventivos';
+import { AdminNotificacionesYAns } from './AdminNotificacionesYAns';
+import { mostrarUmiToast } from '../utils/umiToast';
 import {
   infraestructuraService,
   CatalogoItem,
@@ -29,7 +32,7 @@ import {
   SolicitudPendienteConformidad,
 } from '../services/infraestructuraService';
 
-type TabActiva = 'tiempo' | 'reglas' | 'tecnicos' | 'vobo' | 'conformidad' | 'preventivos';
+type TabActiva = 'tiempo' | 'reglas' | 'tecnicos' | 'vobo' | 'conformidad' | 'notificaciones_ans' | 'preventivos';
 
 type ModalModoTecnico = 'crear' | 'editar' | null;
 
@@ -64,7 +67,12 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
   readOnly = false,
 }) => {
   const [tab, setTab] = useState<TabActiva>('tiempo');
-  const [toast, setToast] = useState<{ tipo: 'ok' | 'err'; texto: string } | null>(null);
+  const setToast = useCallback(
+    (payload: { tipo: 'ok' | 'err'; texto: string; titulo?: string } | null) => {
+      if (payload) mostrarUmiToast(payload);
+    },
+    [],
+  );
   const [guardadoExitosoId, setGuardadoExitosoId] = useState<number | null>(null);
 
   // Tab Tiempo
@@ -132,12 +140,6 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
 
   const inputBase =
     'w-full rounded-xl border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all ';
-
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3000);
-    return () => clearTimeout(t);
-  }, [toast]);
 
   // ---------------- Tab Tiempo cargar ----------------
   const MAPA_CS_DEFAULT: Record<number, { cod: string; nombre: string }> = {
@@ -534,30 +536,13 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
     return clasificarSLA(fechaFutura);
   };
 
-  const ToastGlobal = toast ? (
-    <div
-      role="status"
-      className={`fixed top-5 right-5 z-[9999] max-w-md px-4 py-3 rounded-xl text-xs md:text-sm font-bold border shadow-xl flex items-center gap-2.5 animate-in slide-in-from-top fade-in ${
-        toast.tipo === 'ok'
-          ? 'bg-emerald-50 border-emerald-300 text-emerald-900 shadow-emerald-500/10'
-          : 'bg-red-50 border-red-300 text-red-900 shadow-red-500/10'
-      }`}
-    >
-      {toast.tipo === 'ok' ? (
-        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-      ) : (
-        <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
-      )}
-      <span className="leading-snug">{toast.texto}</span>
-    </div>
-  ) : null;
-
   const tabs: Array<{ k: TabActiva; label: string; icono: any; desc: string }> = [
     { k: 'tiempo', label: 'Tiempo respuesta', icono: Clock, desc: 'Configurar parametros por categoría' },
     { k: 'reglas', label: 'Reglas escalamiento', icono: Wand2, desc: 'Configurar reglas de escalamiento' },
     { k: 'tecnicos', label: 'Técnicos', icono: Users, desc: 'Configurar tecnicos' },
     { k: 'vobo', label: 'Visto Bueno (VoBo)', icono: BadgeCheck, desc: 'Configuración y reglas de obligatoriedad del VoBo' },
     { k: 'conformidad', label: 'Conformidad y Cierre', icono: CheckCircle2, desc: 'Plazos de confirmación del usuario y cierre automático' },
+    { k: 'notificaciones_ans', label: 'Notificaciones y ANS', icono: Bell, desc: 'Umbral de alerta ANS (70%) y canales de notificación exclusivos de Infraestructura' },
     { k: 'preventivos', label: 'Plan Preventivo', icono: Calendar, desc: 'Cronograma recurrente de mantenimientos preventivos UMI' },
   ];
 
@@ -947,11 +932,17 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
         <div className="space-y-4 pt-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-col gap-2 w-full md:w-auto">
-              <div className="rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-white to-slate-50 px-4 py-3 flex items-start gap-3">
-                <div className="w-9 h-9 shrink-0 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-sm ring-1 ring-indigo-500">
+              <div className="rounded-xl border border-blue-200 bg-blue-50/50 px-4 py-3 flex items-center gap-3">
+                <div
+                  className="w-9 h-9 shrink-0 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-sm"
+                  style={{ backgroundColor: '#2563eb', color: '#ffffff' }}
+                >
                   <Users className="w-4 h-4" />
                 </div>
-                
+                <div>
+                  <div className="text-xs font-black text-slate-900">Personal técnico de mantenimiento (P3 / P4)</div>
+                  <div className="text-[11px] text-slate-600">Sincronizado en tiempo real desde Gestión de Personas.</div>
+                </div>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -1182,7 +1173,10 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
           <div className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50/80 via-white to-blue-50/40 p-5 md:p-6 shadow-sm space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="flex items-start gap-3">
-                <div className="w-11 h-11 shrink-0 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md ring-4 ring-indigo-100">
+                <div
+                  className="w-11 h-11 shrink-0 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-md"
+                  style={{ backgroundColor: '#2563eb', color: '#ffffff' }}
+                >
                   <BadgeCheck className="w-6 h-6" />
                 </div>
                 <div>
@@ -1190,9 +1184,6 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
                     <h3 className="font-black text-slate-900 text-base md:text-lg tracking-tight">
                       Visto Bueno (VoBo) Configurable sobre Valoración Técnica
                     </h3>
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-black bg-indigo-100 text-indigo-700 border border-indigo-200 uppercase tracking-wider">
-                      Fase 3 · Req. #3
-                    </span>
                   </div>
                   <p className="text-xs md:text-sm text-slate-600 font-medium mt-1 leading-relaxed">
                     Define las políticas y reglas institucionales que determinan si una solicitud requiere el visto bueno obligatorio de la Coordinación o Jefatura UMI (sobre diagnóstico, alcance, materiales y tiempos) antes de que el técnico inicie los trabajos de ejecución.
@@ -1870,6 +1861,11 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
         </div>
       )}
 
+      {/* TAB NOTIFICACIONES Y CONSUMO ANS */}
+      {tab === 'notificaciones_ans' && (
+        <AdminNotificacionesYAns readOnly={readOnly} onToast={setToast} />
+      )}
+
       {/* TAB PLAN PREVENTIVO */}
       {tab === 'preventivos' && (
         <AdminPlanesPreventivos readOnly={readOnly} onToast={setToast} />
@@ -2061,7 +2057,7 @@ export const AdminParametrosUMI: React.FC<{ readOnly?: boolean }> = ({
         </div>
       )}
 
-      {ToastGlobal}
+      {/* Notificaciones delegadas al Toaster oficial (Sonner) del Shell */}
     </div>
   );
 };

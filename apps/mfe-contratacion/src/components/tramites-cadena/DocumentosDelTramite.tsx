@@ -1,10 +1,12 @@
-import React, { useRef, useState } from 'react';
-import { FileText, Plus, Trash2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { FileText, Plus, Trash2, X } from 'lucide-react';
 
 import { DocumentoDeLaActividad, VersionSustituida } from '../../types';
 import { AccionesArchivo, FilaDocumento, HistorialDeVersiones } from '../shared/ListaDeDocumentos';
 import { NombrePersona } from '../shared/NombrePersona';
 import { DocumentoVisible } from '../shared/VisorDocumento';
+import { ElegirSoportes } from '../shared/ElegirSoportes';
+import { Boton, campo } from '../shared/PiezasPanel';
 import { DocumentoDeTramite } from './PiezasDeCadena';
 
 /** Lo que un trámite pide para radicar, en lo que comparten la modificación y la liquidación. */
@@ -104,16 +106,20 @@ export function DocumentosDelTramite({
    */
   adicionales?: {
     puede: boolean;
-    onAdjuntar: (archivos: File[]) => Promise<unknown>;
+    /** La descripción (BUG-018), opcional, es el nombre de los adicionales en el trámite. */
+    onAdjuntar: (archivos: File[], descripcion?: string) => Promise<unknown>;
     onRetirar: (documentoId: string) => Promise<unknown>;
   };
 }) {
   const [subiendo, setSubiendo] = useState<string | null>(null);
-  const inputAdicional = useRef<HTMLInputElement>(null);
-  const adjuntar = async (archivos: File[]) => {
+  /** El formulario de los adicionales: qué son y los archivos (BUG-018 de QA, lote 7). */
+  const [nuevo, setNuevo] = useState<{ descripcion: string; archivos: File[] } | null>(null);
+  const adjuntar = async () => {
+    if (!nuevo?.archivos.length) return;
     setSubiendo('adicional');
     try {
-      await adicionales!.onAdjuntar(archivos);
+      // false: falló y quien adjunta ya lo avisó; el formulario queda para reintentar.
+      if ((await adicionales!.onAdjuntar(nuevo.archivos, nuevo.descripcion.trim() || undefined)) !== false) setNuevo(null);
     } finally {
       setSubiendo(null);
     }
@@ -198,8 +204,9 @@ export function DocumentosDelTramite({
             <div key={d.id} className="flex items-center gap-2.5 rounded-lg border border-gray-200 bg-white px-3 py-2">
               <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
               <div className="min-w-0 flex-1">
-                <p className="text-[11.5px] font-semibold text-slate-800 m-0 truncate">{d.archivoNombreOriginal ?? d.nombre}</p>
+                <p className="text-[11.5px] font-semibold text-slate-800 m-0 truncate">{d.nombre || d.archivoNombreOriginal}</p>
                 <p className="text-[10.5px] text-slate-500 m-0 tabular-nums">
+                  {d.archivoNombreOriginal && d.archivoNombreOriginal !== d.nombre ? `${d.archivoNombreOriginal} · ` : ''}
                   {dia(d.createdAt)}
                   {d.subidoPor ? <> · <NombrePersona correo={d.subidoPor} /></> : null}
                 </p>
@@ -227,32 +234,61 @@ export function DocumentosDelTramite({
         </div>
       )}
 
-      {adicionales?.puede && (
-        <div className="pt-0.5">
-          <input
-            ref={inputAdicional}
-            type="file"
-            multiple
-            className="hidden"
-            accept=".pdf,.doc,.docx,.xls,.xlsx"
-            aria-label="Documentos adicionales"
-            onChange={(e) => {
-              const elegidos = Array.from(e.target.files ?? []);
-              e.target.value = '';
-              if (elegidos.length) adjuntar(elegidos);
-            }}
-          />
-          <button
-            type="button"
-            disabled={subiendo !== null}
-            onClick={() => inputAdicional.current?.click()}
-            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-500 hover:text-[#003DA5] transition-colors disabled:opacity-50"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            {subiendo === 'adicional' ? 'Cargando…' : 'Añadir documentos adicionales'}
-          </button>
-        </div>
-      )}
+      {adicionales?.puede &&
+        (nuevo ? (
+          <div className="rounded-lg border border-gray-200 bg-slate-50 px-3 py-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-gray-700 m-0">Documentos adicionales</p>
+              <button
+                type="button"
+                title="Cancelar"
+                disabled={subiendo !== null}
+                onClick={() => setNuevo(null)}
+                className="rounded-md p-1 text-gray-500 hover:bg-gray-100 disabled:opacity-50"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            <div>
+              <label htmlFor="tramite-adicional-descripcion" className="block text-xs text-gray-600 mb-1">
+                Qué son (opcional)
+              </label>
+              <input
+                id="tramite-adicional-descripcion"
+                className={campo}
+                maxLength={200}
+                placeholder="Ej.: Concepto financiero"
+                value={nuevo.descripcion}
+                onChange={(e) => setNuevo({ ...nuevo, descripcion: e.target.value })}
+              />
+            </div>
+            <ElegirSoportes
+              archivos={nuevo.archivos}
+              onCambio={(archivos) => setNuevo({ ...nuevo, archivos })}
+              etiqueta="Elegir los archivos"
+              nombreAccesible="Documentos adicionales"
+            />
+            <Boton
+              icono={<Plus className="w-3.5 h-3.5" />}
+              disabled={subiendo !== null || nuevo.archivos.length === 0}
+              onClick={adjuntar}
+            >
+              {subiendo === 'adicional' ? 'Cargando…' : 'Adjuntar'}
+            </Boton>
+          </div>
+        ) : (
+          <div className="pt-0.5">
+            <button
+              type="button"
+              disabled={subiendo !== null}
+              onClick={() => setNuevo({ descripcion: '', archivos: [] })}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-[#003DA5] transition-colors disabled:opacity-50"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              Añadir documentos adicionales
+            </button>
+          </div>
+        ))}
     </div>
   );
 }

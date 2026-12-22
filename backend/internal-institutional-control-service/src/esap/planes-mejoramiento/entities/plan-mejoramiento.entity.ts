@@ -12,6 +12,7 @@ import { Hallazgo } from '../../hallazgos/entities/hallazgo.entity';
 import { Auditoria } from '../../auditorias/entities/auditoria.entity';
 import { AccionCorrectiva } from './accion-correctiva.entity';
 import { SeguimientoTrimestral } from './seguimiento-trimestral.entity';
+import type { FirmaAuditado } from '../firma-auditado';
 
 export enum PlanMejoramientoEstado {
   BORRADOR = 'borrador',
@@ -81,6 +82,10 @@ export class PlanMejoramiento {
 
   @Column({ name: 'motivo_rechazo', type: 'text', nullable: true })
   motivoRechazo?: string;
+
+  /** Firma del responsable del área auditada; null mientras no haya firmado (EFDS-1638) */
+  @Column({ name: 'firma_auditado', type: 'jsonb', nullable: true })
+  firmaAuditado?: FirmaAuditado | null;
 
   @OneToMany(() => AccionCorrectiva, (accion) => accion.plan, { cascade: true })
   acciones: AccionCorrectiva[];

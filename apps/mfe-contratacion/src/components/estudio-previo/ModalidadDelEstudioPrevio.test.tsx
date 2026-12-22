@@ -1,6 +1,11 @@
 import React from 'react';
-import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const corregirTipoPersona = vi.fn();
+vi.mock('../../services/contratacionService', () => ({
+  contratacionService: { corregirTipoPersona: (...a: unknown[]) => corregirTipoPersona(...a) },
+}));
 
 import { ModalidadDelEstudioPrevio } from './ModalidadDelEstudioPrevio';
 import { EstudioPrevio } from '../../types';
@@ -35,5 +40,42 @@ describe('ModalidadDelEstudioPrevio', () => {
 
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByRole('combobox')).toBeNull();
+  });
+
+  describe('tipo de persona en la Directa (lote QA #8)', () => {
+    const directa: EstudioPrevio['proceso'] = {
+      ...proceso,
+      modalidad: 'CONTRATACION_DIRECTA',
+      modalidadNombre: 'Contratación Directa',
+      tipoPersona: 'JURIDICA',
+      tipoPersonaCorregible: true,
+      documentosCargados: 2,
+    };
+
+    beforeEach(() => corregirTipoPersona.mockReset());
+
+    it('fuera de la Directa no lo muestra', () => {
+      render(<ModalidadDelEstudioPrevio proceso={proceso} />);
+      expect(screen.queryByText(/Tipo de persona/)).toBeNull();
+    });
+
+    it('sin poder corregirlo, solo lo muestra', () => {
+      render(<ModalidadDelEstudioPrevio proceso={{ ...directa, tipoPersonaCorregible: false }} />);
+      expect(screen.getByText('Persona Jurídica')).toBeInTheDocument();
+      expect(screen.queryByRole('button')).toBeNull();
+    });
+
+    it('lo corrige advirtiendo de los documentos cargados', async () => {
+      corregirTipoPersona.mockResolvedValue({});
+      const onCorregido = vi.fn();
+      render(<ModalidadDelEstudioPrevio proceso={directa} onCorregido={onCorregido} />);
+
+      fireEvent.click(screen.getByRole('button', { name: /Corregir: es Persona Natural/ }));
+      expect(await screen.findByText('Ya hay 2 documentos cargados')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cambiar a Persona Natural' }));
+      await waitFor(() => expect(corregirTipoPersona).toHaveBeenCalledWith('p-1', 'NATURAL', undefined));
+      await waitFor(() => expect(onCorregido).toHaveBeenCalled());
+    });
   });
 });

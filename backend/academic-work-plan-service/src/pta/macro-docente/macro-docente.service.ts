@@ -10,7 +10,10 @@ import { RundAccesoExternoEntity } from '../entities/rund-acceso-externo.entity'
 import { RundMacroDocenteConsultaLogEntity } from '../entities/rund-macro-docente-consulta-log.entity';
 import { PtaNotificationsService } from '../notifications/pta-notifications.service';
 import { cargarPersonasDocentes } from './macro-docente-personas';
-import { normalizarFiltroMacroDocente, opcionesHistorialPeriodo, paginarHistorialPeriodo } from './macro-docente-historial';
+import {
+  claveHistorial, leerHistorialRund, normalizarFiltroMacroDocente, opcionesHistorialPeriodo, paginarHistorialPeriodo,
+  periodosHistorialRund,
+} from './macro-docente-historial';
 
 /** Ruta pública (a través del API Gateway) del endpoint de consulta externa. */
 const RUTA_PUBLICA_MACRO_DOCENTE = '/pta/api/v1/pta/macro-docente';
@@ -195,7 +198,7 @@ export class MacroDocenteService {
       [...new Set(valores.map((v) => String(v ?? '').trim()).filter(Boolean))].sort((a, b) =>
         descendente ? b.localeCompare(a, 'es') : a.localeCompare(b, 'es'),
       );
-    const periodos = ordenar(periodosRaw.map((r) => r.periodo), true);
+    const periodos = ordenar([...periodosRaw.map((r) => r.periodo), ...(await periodosHistorialRund(this.dataSource))], true);
 
     if (!filters.docenteId && !filters.periodo) {
       return { periodos, territoriales: [], cetaps: [], programas: [], nucleosTematicos: [] };
@@ -265,8 +268,10 @@ export class MacroDocenteService {
     qb.orderBy('pta.periodo', 'DESC');
 
     const ptas = await qb.getMany();
-    if (ptas.length === 0) return [];
-    const docenteMap = await this.resolveDocentes(ptas.map(pta => pta.docenteId));
+    // REQ-RUND-F016: también el historial que el PTA escribió en el RUND (sin repetir lo que ya sale de un PTA en firme).
+    const delRund = await leerHistorialRund(this.dataSource, filters);
+    if (ptas.length === 0 && delRund.length === 0) return [];
+    const docenteMap = await this.resolveDocentes([...ptas.map(pta => pta.docenteId), ...delRund.map(fila => fila.docente_id)]);
 
     // Resolución de programa por id solo quedan como respaldo cuando el PTA
     // no trae el nombre embebido (PTAs legacy). Territorial/CETAP se toman
@@ -315,6 +320,27 @@ export class MacroDocenteService {
             : null,
         });
       }
+    }
+
+    const yaListadas = new Set(rows.map(r => claveHistorial(r.docente_id, r.periodo, r.programa, r.asignatura_codigo, r.asignatura_nombre)));
+    for (const fila of delRund) {
+      const clave = claveHistorial(fila.docente_id, fila.periodo, fila.programa, fila.asignatura_codigo, fila.asignatura_nombre);
+      if (yaListadas.has(clave)) continue;
+      yaListadas.add(clave);
+      const docenteInfo = docenteMap.get(fila.docente_id);
+      rows.push({
+        docente_id: fila.docente_id,
+        docente_nombre: docenteInfo?.nombreCompleto || null,
+        documento_identidad: docenteInfo?.documento || null,
+        periodo: fila.periodo,
+        territorial: fila.territorial,
+        cetap: fila.cetap,
+        programa: fila.programa,
+        nucleo_tematico: fila.nucleo_tematico || docenteInfo?.nucleoTematico || null,
+        asignatura_codigo: fila.asignatura_codigo,
+        asignatura_nombre: fila.asignatura_nombre,
+        horas: null,
+      });
     }
 
     return this.applyPostFilters(rows, filters);

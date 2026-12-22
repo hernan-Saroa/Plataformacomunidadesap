@@ -38,7 +38,7 @@ import { ESTADOS_QUE_ADMITEN_MODIFICACION } from '../modificaciones/reglas-por-t
 import { Campana } from '../notificaciones/campana';
 import { camposPara, validarDatosPasado } from './contrato-pasado';
 import { PuestoDeTramite } from '../../entities/tramite-cadena.entity';
-import { AsignarPuestosDto, CorregirEnRevisionDto, DecidirEnTramiteDto } from '../tramites-cadena/dto';
+import { AsignarPuestosDto, CorregirEnRevisionDto, DecidirEnTramiteDto, ReasignarPuestoDto } from '../tramites-cadena/dto';
 import {
   accionesQuePuede,
   anularPendientes,
@@ -50,6 +50,7 @@ import {
   pendienteDe,
 } from '../tramites-cadena/motor';
 import { TramitesCadenaService } from '../tramites-cadena/tramites-cadena.service';
+import { avisoDeDevolucion, destinatariosDeDevolucion, quienesDecidieron } from '../tramites-cadena/aviso-de-devolucion';
 import {
   CambioDto,
   CerrarModificacionDto,
@@ -239,7 +240,7 @@ export class TramitesModificacionService {
    */
   async candidatos() {
     const { elaboraId, puestos } = await this.cadenas.puestosQuePide(this.dataSource.manager, 'MOD');
-    return { elaboraId, puestos, candidatos: await this.cadenas.candidatos('MOD') };
+    return { elaboraId, puestos, candidatos: await this.cadenas.candidatosConCarga('MOD') };
   }
 
   // ----------------------------------------------------------- consulta --
@@ -368,6 +369,8 @@ export class TramitesModificacionService {
           documento: cargado ? this.verDocumento(cargado) : null,
         };
       }),
+      // Para advertir al asignar o reasignar a quien ya ocupa ese puesto en el proceso (MEJ-019).
+      puestosDelProceso: await this.cadenas.puestosDelProceso(tramite.procesoId),
       // Un adicional (MEJ-006) lo retira quien lo cargó: se dice aquí para no ofrecérselo a otros.
       documentos: documentos.map((d) => ({
         ...this.verDocumento(d),
@@ -526,7 +529,7 @@ export class TramitesModificacionService {
         const requisito = requisitos.find((r) => r.id === archivo.fieldname)!;
         await this.guardarArchivo(em, tramite.id, 'REQUISITO', requisito.nombre, archivo, acceso, requisito.id);
       }
-      await this.guardarAdicionales(em, tramite.id, adicionales, acceso);
+      await this.guardarAdicionales(em, tramite.id, adicionales, acceso, dto.descripcionAdicionales ?? null);
 
       await this.evento(em, tramite.id, 'RADICAR', acceso, null, {
         vinculada: !!contrato,
@@ -666,12 +669,12 @@ export class TramitesModificacionService {
    * documentos» en las actividades. No cuentan para radicar ni para reenviar.
    * Los adjunta quien participa en el trámite mientras no haya terminado.
    */
-  async adjuntar(id: string, archivos: ArchivoSubido[], acceso: HiringAccess) {
+  async adjuntar(id: string, archivos: ArchivoSubido[], acceso: HiringAccess, descripcion: string | null = null) {
     if (!archivos.length) throw new BadRequestException('Elige al menos un documento');
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       await this.exigirParticipa(em, tramite, acceso);
-      const guardados = await this.guardarAdicionales(em, tramite.id, archivos, acceso);
+      const guardados = await this.guardarAdicionales(em, tramite.id, archivos, acceso, descripcion);
       await this.evento(em, tramite.id, 'ADJUNTAR', acceso, null, { documentos: guardados.map((d) => d.nombre) });
     });
     return this.detalle(id, acceso);
@@ -713,7 +716,18 @@ export class TramitesModificacionService {
     }
   }
 
-  private async guardarAdicionales(em: EntityManager, tramiteId: string, archivos: ArchivoSubido[], acceso: HiringAccess) {
+  /**
+   * La descripción (BUG-018 de QA, lote 7) es el nombre del adicional en el
+   * trámite —«Concepto financiero»—; sin ella, el del archivo. El archivo
+   * conserva su nombre original para descargarlo.
+   */
+  private async guardarAdicionales(
+    em: EntityManager,
+    tramiteId: string,
+    archivos: ArchivoSubido[],
+    acceso: HiringAccess,
+    descripcion: string | null = null,
+  ) {
     const repo = em.getRepository(DocumentoTramiteModificacion);
     const guardados: DocumentoTramiteModificacion[] = [];
     for (const archivo of archivos) {
@@ -723,7 +737,7 @@ export class TramitesModificacionService {
             tramiteId,
             clase: 'OTRO',
             requisitoId: null,
-            nombre: archivo.originalname,
+            nombre: descripcion?.trim() || archivo.originalname,
             archivoUrl: `hiring/files/${archivo.filename}`,
             archivoNombreOriginal: archivo.originalname,
             archivoMimeType: archivo.mimetype,
@@ -842,6 +856,54 @@ export class TramitesModificacionService {
   }
 
   /**
+   * Cambiar a quien ocupa un puesto de la modificación ya asignada (BUG-017
+   * de QA, lote 7). Lo hace quien asigna, en cualquier momento mientras el
+   * trámite siga; exige motivo y queda en el historial. Si el puesto es el
+   * que elabora la minuta, el trámite pasa a ese abogado.
+   */
+  async reasignar(id: string, dto: ReasignarPuestoDto, acceso: HiringAccess) {
+    let nuevo: { id: string; nombre: string } | null = null;
+    let tramiteRadicado = '';
+    await this.dataSource.transaction(async (em) => {
+      const tramite = await this.exigirTramite(em, id, true);
+      await this.exigirAccion(acceso, 'decidir', 'Reasigna las modificaciones quien tenga «decidir» en Modificaciones');
+      if (ESTADOS_FINALES.includes(tramite.estado)) throw new ConflictException('La modificación ya terminó: no se reasigna');
+      if (tramite.estado === 'RADICADA') throw new ConflictException('La modificación todavía no está asignada: asígnala');
+
+      const { puesto, antes } = await this.cadenas.reasignarPuesto(
+        em,
+        { modificacionId: id },
+        'MOD',
+        dto.puestoId,
+        dto.usuarioId,
+        acceso,
+      );
+      const { elaboraId } = await this.cadenas.puestosQuePide(em, 'MOD');
+      if (puesto.puestoId === elaboraId) {
+        tramite.abogadoId = puesto.usuarioId;
+        tramite.abogadoNombre = puesto.usuarioNombre;
+        await em.save(tramite);
+      }
+      await this.evento(em, tramite.id, 'REASIGNAR', acceso, dto.motivo.trim(), {
+        puesto: puesto.puestoNombre,
+        antes: antes.nombre,
+        ahora: puesto.usuarioNombre,
+      });
+      nuevo = { id: puesto.usuarioId, nombre: puesto.puestoNombre };
+      tramiteRadicado = tramite.radicado;
+    });
+
+    const tramite = await this.exigirTramite(this.dataSource.manager, id);
+    await this.avisarA(
+      [nuevo!.id],
+      'Te reasignaron una modificación',
+      `${tramiteRadicado}: ${acceso.userName} te asignó como ${nuevo!.nombre}. Motivo: ${dto.motivo.trim()}`,
+      tramite,
+    );
+    return this.detalle(id, acceso);
+  }
+
+  /**
    * Aprobar, devolver o negar el escalón pendiente de la ronda en curso.
    *
    * La cadena es la plantilla configurada (157): aprobar pasa al siguiente o
@@ -861,7 +923,7 @@ export class TramitesModificacionService {
     }
 
     let resultado: ReturnType<typeof decidirEnTramite> | null = null;
-    let fase: FaseCadenaModificacion | null = null;
+    let devueltaA: string | null = null;
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
       const ronda = await this.rondaEnCurso(em, id);
@@ -879,7 +941,6 @@ export class TramitesModificacionService {
       if (motivo) throw new ForbiddenException(motivo);
 
       const escalon = pendienteDe(ronda.escalones)!;
-      fase = ronda.fase;
       const tras = decidirEnTramite({
         escalones: ronda.escalones,
         vuelveA: ronda.vuelveA ?? [],
@@ -912,6 +973,13 @@ export class TramitesModificacionService {
       }
       await this.guardar(em, tramite);
       const devueltoA = tras.devueltoA ? ronda.escalones.find((e) => e.orden === tras.devueltoA)?.nombre : null;
+      if (dto.accion === 'DEVOLVER') {
+        devueltaA = devueltoA
+          ? `al escalón «${devueltoA}»`
+          : ronda.fase === 'REVISION'
+            ? 'al área radicadora'
+            : 'a quien elabora la minuta';
+      }
       const guardados = await this.guardarSoportes(em, tramite.id, soportes, acceso);
       await this.evento(
         em,
@@ -932,26 +1000,23 @@ export class TramitesModificacionService {
 
     const tramite = await this.exigirTramite(this.dataSource.manager, id);
     const t = resultado as ReturnType<typeof decidirEnTramite> | null;
-    if (t?.resultado === 'SIGUE') {
-      if (t.activado !== null) await this.avisarPendiente(id);
-    } else if (tramite.estado === 'DEVUELTA' || tramite.estado === 'NEGADA' || tramite.estado === 'EN_FIRMA') {
+    if (t?.resultado === 'SIGUE' && t.activado !== null) await this.avisarPendiente(id);
+    if (devueltaA) {
+      // Una devolución, a donde vaya, se le cuenta a todos los que participan
+      // (MEJ-025), también a quien la recibe de vuelta.
+      await this.avisarDevolucion(tramite, acceso, observaciones, devueltaA);
+    } else if (tramite.estado === 'NEGADA' || tramite.estado === 'EN_FIRMA') {
       await this.avisarA(
         [tramite.radicadaPorId],
-        tramite.estado === 'EN_FIRMA'
-          ? 'Modificación lista para firma'
-          : tramite.estado === 'NEGADA'
-            ? 'Modificación negada'
-            : 'Modificación devuelta',
+        tramite.estado === 'EN_FIRMA' ? 'Modificación lista para firma' : 'Modificación negada',
         `${tramite.radicado} (contrato ${tramite.contratoNumero}): ${NOMBRE_ESTADO[tramite.estado]}.`,
         tramite,
       );
-    } else if (tramite.estado === 'MINUTA') {
+    } else if (tramite.estado === 'MINUTA' && t?.resultado === 'APROBADA') {
       await this.avisarA(
         [tramite.abogadoId],
-        fase === 'VISTO_BUENO' ? 'Minuta devuelta' : 'Elabora la minuta',
-        `${tramite.radicado} (contrato ${tramite.contratoNumero}): ${
-          fase === 'VISTO_BUENO' ? 'el visto bueno devolvió la minuta' : 'la revisión quedó aprobada'
-        }.`,
+        'Elabora la minuta',
+        `${tramite.radicado} (contrato ${tramite.contratoNumero}): la revisión quedó aprobada.`,
         tramite,
       );
     }
@@ -1101,7 +1166,12 @@ export class TramitesModificacionService {
         );
       }
 
-      const firmada = await this.guardarArchivo(em, tramite.id, 'MINUTA_FIRMADA', `Minuta firmada · ${dto.numero}`, archivo, acceso);
+      // MEJ-024: el número llega con la publicación. Si un cliente viejo lo
+      // manda aquí, se usa; la fecha de los cambios es provisional —la de hoy—
+      // hasta que el estructurador registre la de suscripción.
+      const numero = dto.numero?.trim() || null;
+      const fechaSuscripcion = dto.fechaSuscripcion || this.hoy();
+      const firmada = await this.guardarArchivo(em, tramite.id, 'MINUTA_FIRMADA', numero ? `Minuta firmada · ${numero}` : 'Minuta firmada', archivo, acceso);
 
       // El acto firmado también va al expediente del proceso: es lo que la 9.5
       // y el expediente muestran de la modificación.
@@ -1112,7 +1182,7 @@ export class TramitesModificacionService {
           expedienteId: expediente.id,
           numeral: NUMERAL_MODIFICACIONES,
           tipo: 'ADJUNTO',
-          nombre: `Contrato ${contrato.numero} · ${dto.numero}`,
+          nombre: `Contrato ${contrato.numero} · ${numero ?? `Modificación ${tramite.radicado}`}`,
           archivoUrl: firmada.archivoUrl,
           archivoNombreOriginal: firmada.archivoNombreOriginal,
           archivoMimeType: firmada.archivoMimeType,
@@ -1130,7 +1200,7 @@ export class TramitesModificacionService {
             contrato.procesoId,
             contrato,
             cambio,
-            { numero: dto.numero, fechaSuscripcion: dto.fechaSuscripcion, documentoId: enExpediente.id },
+            { numero, fechaSuscripcion, documentoId: enExpediente.id },
             acceso,
           ),
         );
@@ -1138,12 +1208,12 @@ export class TramitesModificacionService {
       await this.modificaciones.reflejarEnLaActividad(em, contrato.procesoId, contrato.id, acceso);
 
       tramite.estado = 'PERFECCIONADA';
-      tramite.numeroModificacion = dto.numero.trim();
-      tramite.fechaSuscripcion = dto.fechaSuscripcion;
+      tramite.numeroModificacion = numero;
+      tramite.fechaSuscripcion = dto.fechaSuscripcion ?? null;
       tramite.perfeccionadaPor = acceso.userName;
       tramite.perfeccionadaAt = new Date();
       await this.guardar(em, tramite);
-      await this.evento(em, tramite.id, 'PERFECCIONAR', acceso, null, { numero: dto.numero, efectos });
+      await this.evento(em, tramite.id, 'PERFECCIONAR', acceso, null, { ...(numero ? { numero } : {}), efectos });
     });
 
     const tramite = await this.exigirTramite(this.dataSource.manager, id);
@@ -1156,7 +1226,12 @@ export class TramitesModificacionService {
     return this.detalle(id, acceso);
   }
 
-  /** El abogado carga la evidencia de SECOP y se le avisa al supervisor. */
+  /**
+   * El estructurador carga la publicación y se le avisa al supervisor. Aquí
+   * registra el número de la modificación y la fecha de suscripción (MEJ-024
+   * de QA, lote 9), que pasan también a los cambios que la minuta perfeccionó
+   * y al nombre del acto en el expediente.
+   */
   async publicar(id: string, dto: PublicarModificacionTramiteDto, archivo: ArchivoSubido, acceso: HiringAccess) {
     await this.dataSource.transaction(async (em) => {
       const tramite = await this.exigirTramite(em, id, true);
@@ -1164,22 +1239,39 @@ export class TramitesModificacionService {
         throw new ForbiddenException('La publicación en SECOP la carga el abogado asignado');
       }
       if (tramite.estado !== 'PERFECCIONADA') throw new ConflictException('La modificación todavía no está perfeccionada');
-      if (dto.fechaPublicacion > this.hoy()) throw new BadRequestException('La fecha de publicación no puede ser futura');
-      if (tramite.fechaSuscripcion && dto.fechaPublicacion < tramite.fechaSuscripcion) {
-        throw new BadRequestException('No se puede publicar antes de la firma');
+      const numero = dto.numero?.trim();
+      if (!numero) throw new BadRequestException('Escribe el número de la modificación');
+      const hoy = this.hoy();
+      if (dto.fechaSuscripcion > hoy) throw new BadRequestException('La fecha de suscripción no puede ser futura');
+      const fechaPublicacion = dto.fechaPublicacion ?? hoy;
+      if (fechaPublicacion > hoy) throw new BadRequestException('La fecha de publicación no puede ser futura');
+      if (fechaPublicacion < dto.fechaSuscripcion) throw new BadRequestException('No se puede publicar antes de la firma');
+
+      const cambios = await em.getRepository(ModificacionContrato).find({ where: { tramiteId: id } });
+      for (const cambio of cambios) {
+        cambio.numero = numero;
+        cambio.fechaSuscripcion = dto.fechaSuscripcion;
+        await em.save(cambio);
+      }
+      const actos = [...new Set(cambios.map((c) => c.documentoId).filter((d): d is string => !!d))];
+      if (actos.length && tramite.contratoNumero) {
+        await em.getRepository(Documento).update({ id: In(actos) }, { nombre: `Contrato ${tramite.contratoNumero} · ${numero}` });
       }
 
       await this.guardarArchivo(em, tramite.id, 'EVIDENCIA_SECOP', 'Evidencia de publicación en SECOP II', archivo, acceso);
       tramite.estado = 'PUBLICADA';
-      tramite.fechaPublicacion = dto.fechaPublicacion;
+      tramite.numeroModificacion = numero;
+      tramite.fechaSuscripcion = dto.fechaSuscripcion;
+      tramite.fechaPublicacion = fechaPublicacion;
       tramite.secopNumero = dto.secopNumero?.trim() || null;
       tramite.secopUrl = dto.secopUrl?.trim() || null;
       tramite.publicadaPor = acceso.userName;
       tramite.publicadaAt = new Date();
       await this.guardar(em, tramite);
       await this.evento(em, tramite.id, 'PUBLICAR', acceso, null, {
-        fechaPublicacion: dto.fechaPublicacion,
-        secopNumero: tramite.secopNumero,
+        numero,
+        fechaSuscripcion: dto.fechaSuscripcion,
+        fechaPublicacion,
       });
     });
 
@@ -1334,6 +1426,8 @@ export class TramitesModificacionService {
       recibir: asigna && !tramite.contratoId && tramite.estado === 'RADICADA',
       rechazar: asigna && !tramite.contratoId && tramite.estado === 'RADICADA',
       asignar: asigna && !!tramite.contratoId && tramite.estado === 'RADICADA',
+      // Reasignar un puesto (BUG-017): quien asigna, con el trámite asignado y en curso.
+      reasignar: asigna && ocupantes.length > 0 && tramite.estado !== 'RADICADA' && !ESTADOS_FINALES.includes(tramite.estado),
       decidir: decide ? accionesQuePuede(viva!.escalones, viva!.permiteMismoAprobador, quien) : [],
       ...aQuienDevuelve(decide ? escalon : undefined, viva?.escalones ?? []),
       corregirEnRevision: decide && motivoParaNoCorregirEnTramite(viva!.escalones, quien) === null,
@@ -1454,7 +1548,46 @@ export class TramitesModificacionService {
     );
   }
 
-  private async avisarA(cuentas: (string | null)[], titulo: string, mensaje: string, tramite: TramiteModificacion) {
+  /**
+   * El aviso de una devolución (MEJ-025 de QA, lote 9): a la campana y al
+   * correo de todos los que participan —el área, el abogado, el revisor, los
+   * puestos y quienes ya decidieron en la cadena—, menos quien devuelve.
+   */
+  private async avisarDevolucion(tramite: TramiteModificacion, acceso: HiringAccess, motivo: string | null, aQuien: string) {
+    const em = this.dataSource.manager;
+    const [ocupantes, rondas] = await Promise.all([
+      this.cadenas.ocupantes(em, { modificacionId: tramite.id }),
+      em.getRepository(RondaModificacion).find({ where: { tramiteId: tramite.id } }),
+    ]);
+    const destinos = destinatariosDeDevolucion(
+      [
+        tramite.radicadaPorId,
+        tramite.abogadoId,
+        tramite.revisorId,
+        ...ocupantes.map((o) => o.usuarioId),
+        ...quienesDecidieron(rondas),
+      ],
+      acceso.userId,
+    );
+    const { titulo, mensaje } = avisoDeDevolucion({
+      tramite: 'modificación',
+      radicado: tramite.radicado,
+      contrato: tramite.contratoNumero,
+      por: acceso.userName,
+      at: new Date(),
+      aQuien,
+      motivo,
+    });
+    await this.avisarA(destinos, titulo, mensaje, tramite, { porCorreo: true });
+  }
+
+  private async avisarA(
+    cuentas: (string | null)[],
+    titulo: string,
+    mensaje: string,
+    tramite: TramiteModificacion,
+    opciones: { porCorreo?: boolean } = {},
+  ) {
     const destinos = [...new Set(cuentas.filter((c): c is string => !!c))];
     if (!destinos.length) return;
     try {
@@ -1467,6 +1600,7 @@ export class TramitesModificacionService {
           prioridad: 'Media' as const,
           datos_adicionales: { tramiteModificacionId: tramite.id, radicado: tramite.radicado },
         })),
+        opciones,
       );
     } catch (error: any) {
       // Un aviso que no sale no deshace el trámite.

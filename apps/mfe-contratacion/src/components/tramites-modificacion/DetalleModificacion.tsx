@@ -10,7 +10,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { DatosContratoPasado } from './ContratoPasado';
 import { useDialogo } from '../shared/useDialogo';
 import { faltantes } from '../shared/InfoAyuda';
-import { AsignarPuestos, CorregirEnRevision, AvisoDeDevolucion, DarPorRecibida, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { AsignarPuestos, CorregirEnRevision, AvisoDeDevolucion, DarPorRecibida, DecidirEscalon, avisoMismoDelProceso, HistorialDelTramite, mismosDelProceso, PuestosDelTramite, ReasignarPuesto, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
 import { DocumentosDelTramite } from '../tramites-cadena/DocumentosDelTramite';
 
@@ -49,6 +49,7 @@ const NOMBRE_ACCION: Record<string, string> = {
   CORREO_SUPERVISOR: 'Correo al supervisor',
   DESISTIR: 'Desistió',
   ADJUNTAR: 'Adjuntó documentos adicionales',
+  REASIGNAR: 'Reasignó un puesto',
   RETIRAR_ADICIONAL: 'Retiró un documento adicional',
 };
 
@@ -93,8 +94,9 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
   const [ocupado, setOcupado] = useState(false);
   const [visto, setVisto] = useState<DocumentoVisible | null>(null);
   const [archivo, setArchivo] = useState<File | null>(null);
-  const [firma, setFirma] = useState({ numero: '', fechaSuscripcion: hoyEnBogota(), rpNumero: '', rpFechaExpedicion: hoyEnBogota() });
-  const [publicacion, setPublicacion] = useState({ fechaPublicacion: hoyEnBogota(), secopNumero: '', secopUrl: '' });
+  const [firma, setFirma] = useState({ rpNumero: '', rpFechaExpedicion: hoyEnBogota() });
+  /** El paso final del estructurador (MEJ-024 de QA, lote 9): número y fecha de suscripción. */
+  const [publicacion, setPublicacion] = useState({ numero: '', fechaSuscripcion: hoyEnBogota() });
   const dialogo = useDialogo();
 
   const leer = () =>
@@ -116,8 +118,10 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
       setT(await accion());
       setArchivo(null);
       toast.success(exito);
+      return true;
     } catch (err: any) {
       toast.error(err.message);
+      return false;
     } finally {
       setOcupado(false);
     }
@@ -127,6 +131,18 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
   if (!t) return <p className="text-[11.5px] text-slate-400 m-0">Cargando la modificación…</p>;
 
   const a = t.acciones;
+
+  /**
+   * MEJ-019: si se elige a quien ya ocupa ese puesto en el proceso original
+   * —el mismo abogado estructurador—, se advierte y se deja seguir.
+   */
+  const seguirConLosMismos = async (
+    asignaciones: { puestoId: string; usuarioId: string }[],
+    accion: 'asignación' | 'reasignación',
+  ) => {
+    const repetidos = mismosDelProceso(asignaciones, t.puestosDelProceso ?? []);
+    return repetidos.length === 0 || dialogo.confirmar(avisoMismoDelProceso(repetidos, accion));
+  };
 
   const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null, soportes: File[] = []) =>
     hacer(
@@ -203,6 +219,18 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
           {!t.puestos?.length && t.revisorNombre ? ` · revisor ${t.revisorNombre}` : ''}
         </p>
         <PuestosDelTramite puestos={t.puestos} />
+        {a.reasignar && !!t.puestos?.length && (
+          <ReasignarPuesto
+            puestos={t.puestos}
+            cargar={contratacionService.candidatosModificacion}
+            ocupado={ocupado}
+            onReasignar={async (datos) =>
+              (await seguirConLosMismos([datos], 'reasignación'))
+                ? hacer(() => contratacionService.reasignarModificacion(t.id, datos), 'Puesto reasignado')
+                : false
+            }
+          />
+        )}
         <p className="text-[12px] text-slate-700 m-0 whitespace-pre-line">{t.justificacion}</p>
         {t.motivoCierre && <Aviso tono="error" titulo={t.estadoNombre}>{t.motivoCierre}</Aviso>}
         {t.estado === 'RECIBIDA' && (
@@ -253,7 +281,10 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
             <AsignarPuestos
               cargar={contratacionService.candidatosModificacion}
               ocupado={ocupado}
-              onAsignar={(asignaciones) => hacer(() => contratacionService.asignarModificacion(t.id, asignaciones), 'Asignada')}
+              onAsignar={async (asignaciones) => {
+                if (!(await seguirConLosMismos(asignaciones, 'asignación'))) return;
+                await hacer(() => contratacionService.asignarModificacion(t.id, asignaciones), 'Asignada');
+              }}
             />
           )}
 
@@ -301,47 +332,35 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
 
           {a.perfeccionar && (
             <div className="space-y-2">
-              <p className="text-[11.5px] text-slate-600 m-0">Al subir la minuta firmada la modificación queda perfeccionada y el contrato cambia.</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label htmlFor="firma-numero" className="block text-xs font-bold text-gray-600 mb-1.5">Número de la modificación <span className="text-red-600">*</span></label>
-                  <input id="firma-numero" className={campo} placeholder="Modificación No. 1" value={firma.numero} onChange={(e) => setFirma((f) => ({ ...f, numero: e.target.value }))} />
+              <p className="text-[11.5px] text-slate-600 m-0">
+                Al subir la minuta firmada la modificación queda perfeccionada y el contrato cambia. El número y la fecha de suscripción los
+                registra el abogado estructurador al cargar la publicación.
+              </p>
+              {a.pideRp && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label htmlFor="firma-rp" className="block text-xs font-bold text-gray-600 mb-1.5">Número del RP de la adición <span className="text-red-600">*</span></label>
+                    <input id="firma-rp" className={campo} value={firma.rpNumero} onChange={(e) => setFirma((f) => ({ ...f, rpNumero: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label htmlFor="firma-rp-fecha" className="block text-xs font-bold text-gray-600 mb-1.5">Fecha del RP <span className="text-red-600">*</span></label>
+                    <input id="firma-rp-fecha" type="date" max={hoyEnBogota()} className={campo} value={firma.rpFechaExpedicion} onChange={(e) => setFirma((f) => ({ ...f, rpFechaExpedicion: e.target.value }))} />
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="firma-fecha" className="block text-xs font-bold text-gray-600 mb-1.5">Fecha de suscripción <span className="text-red-600">*</span></label>
-                  <input id="firma-fecha" type="date" max={hoyEnBogota()} className={campo} value={firma.fechaSuscripcion} onChange={(e) => setFirma((f) => ({ ...f, fechaSuscripcion: e.target.value }))} />
-                </div>
-                {a.pideRp && (
-                  <>
-                    <div>
-                      <label htmlFor="firma-rp" className="block text-xs font-bold text-gray-600 mb-1.5">Número del RP de la adición <span className="text-red-600">*</span></label>
-                      <input id="firma-rp" className={campo} value={firma.rpNumero} onChange={(e) => setFirma((f) => ({ ...f, rpNumero: e.target.value }))} />
-                    </div>
-                    <div>
-                      <label htmlFor="firma-rp-fecha" className="block text-xs font-bold text-gray-600 mb-1.5">Fecha del RP <span className="text-red-600">*</span></label>
-                      <input id="firma-rp-fecha" type="date" max={hoyEnBogota()} className={campo} value={firma.rpFechaExpedicion} onChange={(e) => setFirma((f) => ({ ...f, rpFechaExpedicion: e.target.value }))} />
-                    </div>
-                  </>
-                )}
-              </div>
+              )}
               <SelectorArchivo etiqueta="Minuta firmada" archivo={archivo} onElegir={setArchivo} id="mod-firmada" />
               <Boton
                 icono={<Stamp className="w-3.5 h-3.5" />}
-                disabled={ocupado || !archivo || !firma.numero.trim() || (a.pideRp && !firma.rpNumero.trim())}
-                falta={faltantes([!!firma.numero.trim(), 'Escribir el número de la modificación'], [!a.pideRp || !!firma.rpNumero.trim(), 'Escribir el número del RP de la adición'], [!!archivo, 'Cargar la minuta firmada'])}
+                disabled={ocupado || !archivo || (a.pideRp && !firma.rpNumero.trim())}
+                falta={faltantes([!a.pideRp || !!firma.rpNumero.trim(), 'Escribir el número del RP de la adición'], [!!archivo, 'Cargar la minuta firmada'])}
                 onClick={() =>
                   hacer(
-                    () =>
-                      contratacionService.perfeccionarModificacion(
-                        t.id,
-                        a.pideRp ? firma : { numero: firma.numero, fechaSuscripcion: firma.fechaSuscripcion },
-                        archivo!,
-                      ),
+                    () => contratacionService.perfeccionarModificacion(t.id, a.pideRp ? firma : {}, archivo!),
                     'Modificación perfeccionada: el contrato ya cambió',
                   )
                 }
               >
-                Enviar minuta definitiva
+                Enviar documentos definitivos
               </Boton>
             </div>
           )}
@@ -350,33 +369,29 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
             <div className="space-y-2">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label htmlFor="pub-fecha" className="block text-xs font-bold text-gray-600 mb-1.5">Fecha de publicación <span className="text-red-600">*</span></label>
-                  <input id="pub-fecha" type="date" max={hoyEnBogota()} className={campo} value={publicacion.fechaPublicacion} onChange={(e) => setPublicacion((p) => ({ ...p, fechaPublicacion: e.target.value }))} />
+                  <label htmlFor="pub-numero" className="block text-xs font-bold text-gray-600 mb-1.5">Número de la modificación <span className="text-red-600">*</span></label>
+                  <input id="pub-numero" className={campo} placeholder="Modificación No. 1" value={publicacion.numero} onChange={(e) => setPublicacion((p) => ({ ...p, numero: e.target.value }))} />
                 </div>
                 <div>
-                  <label htmlFor="pub-numero" className="block text-xs font-bold text-gray-600 mb-1.5">Número en SECOP</label>
-                  <input id="pub-numero" className={campo} value={publicacion.secopNumero} onChange={(e) => setPublicacion((p) => ({ ...p, secopNumero: e.target.value }))} />
-                </div>
-                <div className="sm:col-span-2">
-                  <label htmlFor="pub-url" className="block text-xs font-bold text-gray-600 mb-1.5">Enlace en SECOP</label>
-                  <input id="pub-url" className={campo} value={publicacion.secopUrl} onChange={(e) => setPublicacion((p) => ({ ...p, secopUrl: e.target.value }))} />
+                  <label htmlFor="pub-fecha" className="block text-xs font-bold text-gray-600 mb-1.5">Fecha de suscripción <span className="text-red-600">*</span></label>
+                  <input id="pub-fecha" type="date" max={hoyEnBogota()} className={campo} value={publicacion.fechaSuscripcion} onChange={(e) => setPublicacion((p) => ({ ...p, fechaSuscripcion: e.target.value }))} />
                 </div>
               </div>
               <SelectorArchivo etiqueta="Evidencia de la publicación" archivo={archivo} onElegir={setArchivo} id="mod-secop" />
               <Boton
                 icono={<Upload className="w-3.5 h-3.5" />}
-                disabled={ocupado || !archivo}
-                falta={faltantes([!!archivo, 'Cargar la evidencia de la publicación'])}
+                disabled={ocupado || !archivo || !publicacion.numero.trim() || !publicacion.fechaSuscripcion}
+                falta={faltantes(
+                  [!!publicacion.numero.trim(), 'Escribir el número de la modificación'],
+                  [!!publicacion.fechaSuscripcion, 'Elegir la fecha de suscripción'],
+                  [!!archivo, 'Cargar la evidencia de la publicación'],
+                )}
                 onClick={() =>
                   hacer(
                     () =>
                       contratacionService.publicarModificacionTramite(
                         t.id,
-                        {
-                          fechaPublicacion: publicacion.fechaPublicacion,
-                          secopNumero: publicacion.secopNumero.trim() || undefined,
-                          secopUrl: publicacion.secopUrl.trim() || undefined,
-                        },
+                        { numero: publicacion.numero.trim(), fechaSuscripcion: publicacion.fechaSuscripcion },
                         archivo!,
                       ),
                     'Publicada; se le avisó al supervisor',
@@ -420,9 +435,9 @@ export function DetalleModificacion({ id, onVolver, onVerProceso }: { id: string
           onVer={(d) => verODescargar(d, setVisto)}
           adicionales={{
             puede: !!a.adjuntar,
-            onAdjuntar: (archivos) =>
+            onAdjuntar: (archivos, descripcion) =>
               hacer(
-                () => contratacionService.adjuntarAdicionalesModificacion(t.id, archivos),
+                () => contratacionService.adjuntarAdicionalesModificacion(t.id, archivos, descripcion),
                 archivos.length === 1 ? 'Documento adjuntado' : `${archivos.length} documentos adjuntados`,
               ),
             onRetirar: (documentoId) => hacer(() => contratacionService.retirarAdicionalModificacion(t.id, documentoId), 'Documento retirado'),

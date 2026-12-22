@@ -64,8 +64,35 @@ describe('DocumentosDelTramite', () => {
     expect(onRetirar).toHaveBeenCalledWith('c1');
 
     const cotizacion = new File(['x'], 'cotizacion.pdf', { type: 'application/pdf' });
+    await userEvent.click(screen.getByRole('button', { name: /Añadir documentos adicionales/ }));
     await userEvent.upload(screen.getByLabelText('Documentos adicionales'), [cotizacion]);
-    expect(onAdjuntar).toHaveBeenCalledWith([cotizacion]);
+    await userEvent.click(screen.getByRole('button', { name: 'Adjuntar' }));
+    expect(onAdjuntar).toHaveBeenCalledWith([cotizacion], undefined);
+  });
+
+  it('el adicional lleva su descripción y se muestra con ella, con el archivo debajo (BUG-018)', async () => {
+    const onAdjuntar = vi.fn().mockResolvedValue(undefined);
+    render(
+      <DocumentosDelTramite
+        requisitos={[]}
+        documentos={[{ ...doc('c1', 'OTRO', 1, true), nombre: 'Concepto financiero', retirable: true }]}
+        nombresDeClase={{}}
+        puedeCargar={false}
+        onSubir={vi.fn()}
+        onVer={() => undefined}
+        adicionales={{ puede: true, onAdjuntar, onRetirar: vi.fn() }}
+      />,
+    );
+    expect(screen.getByText('Concepto financiero')).toBeInTheDocument();
+    expect(screen.getByText(/c1\.pdf ·/)).toBeInTheDocument();
+
+    const soporte = new File(['x'], 'pago.pdf', { type: 'application/pdf' });
+    await userEvent.click(screen.getByRole('button', { name: /Añadir documentos adicionales/ }));
+    await userEvent.type(screen.getByLabelText('Qué son (opcional)'), 'Soporte de pago');
+    await userEvent.upload(screen.getByLabelText('Documentos adicionales'), [soporte]);
+    await userEvent.click(screen.getByRole('button', { name: 'Adjuntar' }));
+    expect(onAdjuntar).toHaveBeenCalledWith([soporte], 'Soporte de pago');
+    expect(screen.queryByLabelText('Qué son (opcional)')).not.toBeInTheDocument();
   });
 
   it('la minuta muestra la versión vigente y el historial empieza por la más reciente (MEJ-010)', async () => {

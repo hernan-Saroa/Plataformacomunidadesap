@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Ban, Check, ClipboardCheck, Inbox, Paperclip, PencilLine, RotateCcw, Undo2, Upload, UserCheck } from 'lucide-react';
+import { Ban, Check, ClipboardCheck, Inbox, Paperclip, PencilLine, RotateCcw, Undo2, Upload, UserCheck, UserCog, X } from 'lucide-react';
 
-import { AccionModificacion, ParaAsignarTramite, PuestoOcupado, RondaDeTramite } from '../../types';
+import { AccionModificacion, ParaAsignarTramite, PuestoDelProceso, PuestoOcupado, ReasignacionDePuesto, RondaDeTramite } from '../../types';
 import { Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
 import { momento } from '../shared/fechas';
 import { useOrdenDelHistorial } from '../shared/OrdenDelHistorial';
@@ -87,7 +87,7 @@ export function AsignarPuestos({
               <option value="">Elige…</option>
               {para.candidatos.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.nombre}
+                  {nombreConCarga(c)}
                 </option>
               ))}
             </select>
@@ -101,6 +101,178 @@ export function AsignarPuestos({
         onClick={() => onAsignar(para.puestos.map((p) => ({ puestoId: p.id, usuarioId: elegidos[p.id] })))}
       >
         Asignar
+      </Boton>
+    </div>
+  );
+}
+
+/**
+ * Las asignaciones que repiten a quien ya ocupa ese mismo puesto en el
+ * proceso original (MEJ-019 de QA, lote 7): el mismo abogado estructurador
+ * del contrato, por ejemplo. Puede serlo; solo se advierte.
+ */
+export function mismosDelProceso(
+  asignaciones: { puestoId: string; usuarioId: string }[],
+  delProceso: PuestoDelProceso[],
+): PuestoDelProceso[] {
+  return delProceso.filter((p) => asignaciones.some((a) => a.puestoId === p.puestoId && a.usuarioId === p.usuarioId));
+}
+
+/**
+ * La pregunta del aviso, con las palabras que pidió QA: «El profesional
+ * seleccionado es el mismo abogado estructurador del proceso original».
+ */
+export function avisoMismoDelProceso(repetidos: PuestoDelProceso[], accion: 'asignación' | 'reasignación') {
+  const cuales = repetidos.map((r) => r.puesto.toLowerCase());
+  const lista = cuales.length === 1 ? cuales[0] : `${cuales.slice(0, -1).join(', ')} y ${cuales[cuales.length - 1]}`;
+  return {
+    titulo: 'Mismo profesional del proceso original',
+    alerta: {
+      titulo: repetidos.map((r) => `${r.nombre} · ${r.puesto}`).join(' · '),
+      texto:
+        repetidos.length === 1
+          ? `El profesional seleccionado es el mismo ${lista} del proceso original. ¿Desea continuar con la ${accion}?`
+          : `Los profesionales seleccionados son los mismos del proceso original (${lista}). ¿Desea continuar con la ${accion}?`,
+    },
+    descripcion: 'Es un aviso para el control interno y el reparto de cargas: puede ser la misma persona.',
+    confirmar: `Continuar con la ${accion}`,
+  };
+}
+
+/** «Ana Pérez · 3 en curso»: la carga ayuda a repartir (BUG-017). */
+export const nombreConCarga = (c: { nombre: string; carga?: number }) =>
+  c.carga === undefined ? c.nombre : `${c.nombre} · ${c.carga === 0 ? 'sin trámites en curso' : `${c.carga} en curso`}`;
+
+/**
+ * Cambiar a quien ocupa un puesto del trámite ya asignado (BUG-017 de QA,
+ * lote 7): vacaciones, incapacidad o reparto de cargas, como en el flujo
+ * principal. Se elige el puesto, la persona —con cuántos trámites lleva— y
+ * el motivo, que queda en el historial.
+ */
+export function ReasignarPuesto({
+  puestos,
+  cargar,
+  onReasignar,
+  ocupado,
+}: {
+  puestos: PuestoOcupado[];
+  cargar: () => Promise<ParaAsignarTramite>;
+  /** false: falló, y quien reasigna ya lo avisó; el formulario queda abierto. */
+  onReasignar: (datos: ReasignacionDePuesto) => Promise<unknown>;
+  ocupado: boolean;
+}) {
+  const [abierto, setAbierto] = useState(false);
+  const [para, setPara] = useState<ParaAsignarTramite | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [puestoId, setPuestoId] = useState(puestos[0]?.puestoId ?? '');
+  const [usuarioId, setUsuarioId] = useState('');
+  const [motivo, setMotivo] = useState('');
+
+  useEffect(() => {
+    if (!abierto || para) return;
+    cargar()
+      .then(setPara)
+      .catch((e: any) => setError(e.message));
+  }, [abierto]);
+
+  if (!abierto) {
+    return (
+      <BotonSecundario icono={<UserCog className="w-3.5 h-3.5" />} disabled={ocupado} onClick={() => setAbierto(true)}>
+        Reasignar
+      </BotonSecundario>
+    );
+  }
+
+  const actual = puestos.find((p) => p.puestoId === puestoId);
+  /** Quien ya ocupa otro puesto del trámite no se ofrece: cada puesto, una persona distinta. */
+  const enOtro = new Set(puestos.filter((p) => p.puestoId !== puestoId).map((p) => p.usuarioId));
+  const opciones = (para?.candidatos ?? []).filter((c) => c.id !== actual?.usuarioId && !enOtro.has(c.id));
+  const listo = !!puestoId && !!usuarioId && motivo.trim().length > 0;
+
+  return (
+    <div className="rounded-lg border border-gray-200 bg-slate-50 px-3 py-2.5 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-bold text-gray-700 m-0">Reasignar un puesto</p>
+        <button
+          type="button"
+          title="Cancelar"
+          onClick={() => setAbierto(false)}
+          className="rounded-md p-1 text-gray-500 hover:bg-gray-100"
+        >
+          <X className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      </div>
+      {error && <p className="text-xs text-red-700 m-0">{error}</p>}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div>
+          <label htmlFor="reasignar-puesto" className="block text-xs font-bold text-gray-600 mb-1.5">
+            Puesto
+          </label>
+          <select
+            id="reasignar-puesto"
+            className={campo}
+            value={puestoId}
+            onChange={(e) => {
+              setPuestoId(e.target.value);
+              setUsuarioId('');
+            }}
+          >
+            {puestos.map((p) => (
+              <option key={p.puestoId} value={p.puestoId}>
+                {p.puesto} · hoy {p.nombre}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="reasignar-persona" className="block text-xs font-bold text-gray-600 mb-1.5">
+            Pasa a <span className="text-red-600">*</span>
+          </label>
+          <select
+            id="reasignar-persona"
+            className={campo}
+            value={usuarioId}
+            disabled={!para}
+            onChange={(e) => setUsuarioId(e.target.value)}
+          >
+            <option value="">{para ? 'Elige…' : 'Cargando…'}</option>
+            {opciones.map((c) => (
+              <option key={c.id} value={c.id}>
+                {nombreConCarga(c)}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <div>
+        <label htmlFor="reasignar-motivo" className="block text-xs font-bold text-gray-600 mb-1.5">
+          Motivo <span className="text-red-600">*</span>
+        </label>
+        <textarea
+          id="reasignar-motivo"
+          rows={2}
+          className={campo}
+          maxLength={1000}
+          placeholder="Ej.: vacaciones del abogado asignado"
+          value={motivo}
+          onChange={(e) => setMotivo(e.target.value)}
+        />
+      </div>
+      <Boton
+        icono={<UserCog className="w-3.5 h-3.5" />}
+        disabled={ocupado || !listo}
+        falta={faltantes([!!usuarioId, 'Elegir a quién pasa el puesto'], [motivo.trim().length > 0, 'Escribir el motivo'])}
+        onClick={async () => {
+          const hecho = await onReasignar({ puestoId, usuarioId, motivo: motivo.trim() });
+          if (hecho !== false) {
+            setAbierto(false);
+            setUsuarioId('');
+            setMotivo('');
+            setPara(null);
+          }
+        }}
+      >
+        Reasignar
       </Boton>
     </div>
   );
@@ -517,6 +689,16 @@ export function HistorialDelTramite({
           <p className="text-[11.5px] text-slate-700 m-0">
             <strong>{e.por}</strong> · {nombres[e.accion] ?? e.accion} · <span className="text-slate-500">{momento(e.at)}</span>
           </p>
+          {/* Quién tenía el puesto y quién lo tiene ahora (BUG-017). */}
+          {e.accion === 'REASIGNAR' && typeof e.detalle?.puesto === 'string' && (
+            <p className="text-xs text-slate-600 m-0 pl-3">
+              {String(e.detalle.puesto)}: {String(e.detalle.antes ?? '—')} → <strong>{String(e.detalle.ahora ?? '—')}</strong>
+            </p>
+          )}
+          {/* Qué documento se reemplazó (BUG-022): la versión anterior queda en su historial. */}
+          {(e.accion === 'CORREGIR_DOCUMENTO' || e.accion === 'CARGAR_DEFINITIVO') && typeof e.detalle?.documento === 'string' && (
+            <p className="text-xs text-slate-600 m-0 pl-3">{e.detalle.documento}</p>
+          )}
           {e.observaciones && <p className="text-[11.5px] text-slate-600 m-0 pl-3 whitespace-pre-line">{e.observaciones}</p>}
           <div className="pl-3">
             <SoportesDelEvento evento={e} documentos={documentos} onVer={onVer} />

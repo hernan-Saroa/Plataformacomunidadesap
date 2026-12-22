@@ -85,11 +85,19 @@ export class SedesService implements OnModuleInit {
   async findAllSedes(soloActivos: boolean = true): Promise<Sede[]> {
     const where: Record<string, any> = {};
     if (soloActivos === true) where.isActivo = true;
-    return this.sedeRepo.find({
+    const sedes = await this.sedeRepo.find({
       where: Object.keys(where).length ? where : undefined,
       relations: ['bloques'],
       order: { nombre: 'ASC' },
     });
+    if (soloActivos === true) {
+      for (const s of sedes) {
+        if (Array.isArray(s.bloques)) {
+          s.bloques = s.bloques.filter((b) => b.isActivo !== false);
+        }
+      }
+    }
+    return sedes;
   }
 
   async findSedeById(id: string): Promise<Sede> {
@@ -99,6 +107,14 @@ export class SedesService implements OnModuleInit {
     });
     if (!sede) {
       throw new NotFoundException(`Sede con ID ${id} no encontrada`);
+    }
+    if (Array.isArray(sede.bloques)) {
+      sede.bloques = sede.bloques
+        .filter((b) => b.isActivo !== false)
+        .map((b) => ({
+          ...b,
+          espacios: Array.isArray(b.espacios) ? b.espacios.filter((e) => e.isActivo !== false) : b.espacios,
+        }));
     }
     return sede;
   }
@@ -350,21 +366,47 @@ export class SedesService implements OnModuleInit {
   async listBloquesPorCetap(idCetap: number, soloActivos: boolean = true): Promise<BloqueEdificio[]> {
     const where: Record<string, any> = { idCetap };
     if (soloActivos === true) where.isActivo = true;
-    return this.bloqueRepo.find({ where, relations: ['espacios'], order: { codigo: 'ASC' } });
+    const bloques = await this.bloqueRepo.find({ where, relations: ['espacios'], order: { codigo: 'ASC' } });
+    if (soloActivos === true) {
+      for (const b of bloques) {
+        if (Array.isArray(b.espacios)) {
+          b.espacios = b.espacios.filter((e) => e.isActivo !== false);
+        }
+      }
+    }
+    return bloques;
+  }
+
+  private filtrarBloquesYEspaciosActivos(sedes: Sede[]): Sede[] {
+    for (const s of sedes) {
+      if (Array.isArray(s.bloques)) {
+        s.bloques = s.bloques
+          .filter((b) => b.isActivo !== false)
+          .map((b) => ({
+            ...b,
+            espacios: Array.isArray(b.espacios)
+              ? b.espacios.filter((e) => e.isActivo !== false)
+              : b.espacios,
+          }));
+      }
+    }
+    return sedes;
   }
 
   async obtenerTerritorialesConCetaps(): Promise<{
     sedesNivelCentral: any[];
     direccionesTerritoriales: any[];
   }> {
-    const sedesNivelCentral = await this.sedeRepo.find({
-      where: {
-        tipo: In(['SEDE_CENTRAL', 'SEDE_ALTERNA']),
-        isActivo: true,
-      },
-      relations: ['bloques', 'bloques.espacios'],
-      order: { nombre: 'ASC' },
-    });
+    const sedesNivelCentral = this.filtrarBloquesYEspaciosActivos(
+      await this.sedeRepo.find({
+        where: {
+          tipo: In(['SEDE_CENTRAL', 'SEDE_ALTERNA']),
+          isActivo: true,
+        },
+        relations: ['bloques', 'bloques.espacios'],
+        order: { nombre: 'ASC' },
+      }),
+    );
 
     let direccionesTerritoriales: any[] = [];
     try {
@@ -396,10 +438,11 @@ export class SedesService implements OnModuleInit {
             SELECT 
                 b.id_cetap, 
                 COUNT(DISTINCT b.id_bloque)::int AS total_bloques, 
-                COUNT(DISTINCT e.id_espacio)::int AS total_espacios
+                COUNT(DISTINCT e.id_espacio) FILTER (WHERE e.is_activo = true)::int AS total_espacios
             FROM "infrastructure-management".bloque_edificio b
             LEFT JOIN "infrastructure-management".espacio_fisico e ON e.id_bloque = b.id_bloque
             WHERE b.id_cetap IS NOT NULL
+              AND b.is_activo = true
             GROUP BY b.id_cetap
         ) b_info ON b_info.id_cetap = c.id
         WHERE c.activo = true
@@ -431,10 +474,13 @@ export class SedesService implements OnModuleInit {
     sedesActuales: any[];
     territorialesNacionales: any[];
   }> {
-    const sedesActuales = await this.sedeRepo.find({
-      relations: ['bloques', 'bloques.espacios'],
-      order: { nombre: 'ASC' },
-    });
+    const sedesActuales = this.filtrarBloquesYEspaciosActivos(
+      await this.sedeRepo.find({
+        where: { isActivo: true },
+        relations: ['bloques', 'bloques.espacios'],
+        order: { nombre: 'ASC' },
+      }),
+    );
 
     const info = await this.obtenerTerritorialesConCetaps();
 

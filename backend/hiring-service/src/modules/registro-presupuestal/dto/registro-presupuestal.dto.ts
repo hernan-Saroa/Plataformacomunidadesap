@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  IsArray,
   IsDateString,
   IsInt,
   IsNotEmpty,
@@ -8,6 +9,7 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -150,4 +152,85 @@ export class CargarRpDto {
   @ValidateNested()
   @Type(() => FirmaOtpDto)
   firma?: FirmaOtpDto;
+}
+
+/**
+ * Los ids llegan en multipart como texto: un JSON (`["…","…"]`), una lista
+ * separada por comas o el campo repetido.
+ */
+const aLista = ({ value }: { value: unknown }) => {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== 'string' || !value.trim()) return [];
+  const texto = value.trim();
+  if (texto.startsWith('[')) {
+    try {
+      return JSON.parse(texto);
+    } catch {
+      return [texto];
+    }
+  }
+  return texto.split(',').map((v) => v.trim()).filter(Boolean);
+};
+
+/**
+ * Solicitud del RP por correo al grupo de Presupuesto (lote QA #8, MEJ-021).
+ *
+ * Viaja en multipart: los `adjuntos` nuevos del equipo de quien envía quedan
+ * en el expediente, en la 8.3, además de salir en el correo.
+ */
+export class SolicitarRpPorCorreoDto {
+  @ApiProperty({ description: 'Correo(s) de Presupuesto, separados por coma', example: 'presupuesto@esap.edu.co' })
+  @IsString()
+  @IsNotEmpty({ message: 'Escribe a qué correo de Presupuesto va la solicitud' })
+  @MaxLength(1000)
+  para: string;
+
+  @ApiProperty({ description: 'El cuerpo del correo; la 8.3 propone uno y se puede cambiar' })
+  @IsString()
+  @IsNotEmpty({ message: 'El correo necesita un mensaje' })
+  @MaxLength(5000)
+  mensaje: string;
+
+  @ApiPropertyOptional({ description: 'Documentos del expediente que van adjuntos', type: [String] })
+  @IsOptional()
+  @Transform(aLista)
+  @IsArray()
+  @IsUUID('4', { each: true, message: 'Un documento elegido no es válido' })
+  documentoIds?: string[];
+}
+
+/**
+ * Aviso de inicio al publicador y al contratista (lote QA #8, MEJ-022).
+ *
+ * Solo en Contratación Directa – Persona Natural, y en un correo aparte del de
+ * Presupuesto.
+ */
+export class AvisarInicioDto {
+  @ApiProperty({ description: 'Correo(s) del publicador', example: 'publicacion@esap.edu.co' })
+  @IsString()
+  @IsNotEmpty({ message: 'Escribe el correo del publicador' })
+  @MaxLength(1000)
+  publicador: string;
+
+  @ApiPropertyOptional({ description: 'Correo del contratista; la 8.3 propone el del acto de la 7.3' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  contratista?: string;
+
+  @ApiPropertyOptional({ description: 'Otros correos que deban recibir el aviso (p. ej. quien tramita la ARL)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  otros?: string;
+
+  @ApiProperty({ description: 'Fecha de inicio prevista (YYYY-MM-DD)', example: '2027-01-15' })
+  @IsDateString({}, { message: 'La fecha de inicio debe tener formato AAAA-MM-DD' })
+  fechaInicio: string;
+
+  @ApiPropertyOptional({ description: 'Lo que se quiera agregar al aviso' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  mensaje?: string;
 }

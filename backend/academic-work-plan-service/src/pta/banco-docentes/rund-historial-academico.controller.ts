@@ -25,6 +25,19 @@ export class RundHistorialAcademicoController {
     return { success: true, data: await this.service.escribir(cedula, body, rundRequestActor(req)) };
   }
 
+  /**
+   * Reintento manual (QA / soporte): vuelve a escribir el historial de un PTA que ya está en firme.
+   * Es idempotente; sirve para PTAs aprobados antes de que existiera la sincronización automática.
+   */
+  @Post('sincronizar/:ptaId')
+  @HttpCode(200)
+  @RequireRundPermissions(RUND_HISTORIAL_PERMISSION)
+  @Header('Cache-Control', 'private, no-store')
+  async sincronizar(@Param('ptaId') ptaId: string, @Req() req: any) {
+    const data = await this.service.sincronizarDesdePta(ptaId, rundRequestActor(req));
+    return { success: true, data };
+  }
+
   @Get(':cedula')
   @Roles('GESTION_PROFESORAL', 'SUPER_ADMIN', 'ADMIN')
   @RequireRundPermissions(RUND_PERMISSIONS.VIEW, RUND_PERMISSIONS.MANAGE)

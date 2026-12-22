@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { ListaDeDocumentos } from './ListaDeDocumentos';
+import { ListaDeDocumentos, agruparPorCategoria } from './ListaDeDocumentos';
 import { contratacionService } from '../../services/contratacionService';
 import { DocumentoDeLaActividad, EstadoDocumentosActividad } from '../../types';
 
@@ -418,5 +418,26 @@ describe('ListaDeDocumentos', () => {
     expect(screen.getByText('certificado.pdf')).toBeInTheDocument();
     expect(screen.getByText('Obligatorios completos')).toBeInTheDocument();
     expect(screen.queryByTitle('Retirar del expediente')).toBeNull();
+  });
+});
+
+describe('agruparPorCategoria (MEJ-018)', () => {
+  it('sin categorías no parte la lista', () => {
+    const docs = [documento({ codigo: 'A' }), documento({ codigo: 'B' })];
+    expect(agruparPorCategoria(docs)).toEqual([{ titulo: null, documentos: docs }]);
+  });
+
+  it('agrupa bajo cada categoría en su orden y deja «Sin categoría» al final', () => {
+    const grupos = agruparPorCategoria([
+      documento({ codigo: 'SIN' }),
+      documento({ codigo: 'CONF', categoria: { nombre: 'CONFIDENCIALES', orden: 2 } }),
+      documento({ codigo: 'HV', categoria: { nombre: 'ANTECEDENTES', orden: 1 } }),
+      documento({ codigo: 'RUT', categoria: { nombre: 'ANTECEDENTES', orden: 1 } }),
+    ]);
+    expect(grupos.map((g) => [g.titulo, g.documentos.map((d) => d.codigo)])).toEqual([
+      ['1. ANTECEDENTES', ['HV', 'RUT']],
+      ['2. CONFIDENCIALES', ['CONF']],
+      ['Sin categoría', ['SIN']],
+    ]);
   });
 });

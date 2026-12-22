@@ -885,10 +885,20 @@ describe('Trámite de liquidación y cierre (151)', () => {
       expect(t.estado).toBe('EN_FIRMA');
       expect(await estadoDelContrato(proceso.id)).not.toBe('LIQUIDADO');
 
-      // Paso 12: el acta firmada es la 10.2 de siempre.
+      // En la firma el área deja los definitivos (BUG-022 de QA, lote 9): la
+      // versión anterior se conserva no vigente.
+      const requisito = t.requisitos.find((r: any) => r.documento)!;
+      t = await tramites.subirDocumento(radicada.id, requisito.id, subido('file', 'definitivo.pdf'), area);
+      const versiones = t.documentos.filter((d: any) => d.clase === 'REQUISITO' && d.requisitoId === requisito.id);
+      expect(versiones.filter((d: any) => d.vigente).map((d: any) => d.archivoNombreOriginal)).toEqual(['definitivo.pdf']);
+      expect(versiones.some((d: any) => !d.vigente)).toBe(true);
+      expect(t.eventos.some((e: any) => e.accion === 'CARGAR_DEFINITIVO')).toBe(true);
+
+      // Paso 12: el acta firmada es la 10.2 de siempre. Con paz y salvo y sin
+      // soporte (BUG-021 de QA, lote 9): en la firma solo se sube el acta.
       t = await tramites.perfeccionar(
         radicada.id,
-        { tipo: 'BILATERAL', fechaActa: hoy(), pazYSalvo: false } as any,
+        { tipo: 'BILATERAL', fechaActa: hoy(), pazYSalvo: true } as any,
         subido('acta', 'acta-firmada.pdf'),
         null,
         area,

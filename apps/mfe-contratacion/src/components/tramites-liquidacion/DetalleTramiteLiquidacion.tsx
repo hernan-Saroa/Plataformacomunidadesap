@@ -10,7 +10,7 @@ import { fechaLarga, hoyEnBogota, momento } from '../shared/fechas';
 import { useDialogo } from '../shared/useDialogo';
 import { DatosContratoPasado } from '../tramites-modificacion/ContratoPasado';
 import { faltantes } from '../shared/InfoAyuda';
-import { AsignarPuestos, AvisoDeDevolucion, CorregirEnRevision, DarPorRecibida, DecidirEscalon, HistorialDelTramite, PuestosDelTramite, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
+import { AsignarPuestos, AvisoDeDevolucion, CorregirEnRevision, DarPorRecibida, DecidirEscalon, avisoMismoDelProceso, HistorialDelTramite, mismosDelProceso, PuestosDelTramite, ReasignarPuesto, RondasDelTramite } from '../tramites-cadena/PiezasDeCadena';
 import { NombrePersona } from '../shared/NombrePersona';
 import { DocumentosDelTramite } from '../tramites-cadena/DocumentosDelTramite';
 
@@ -40,12 +40,16 @@ const NOMBRE_ACCION: Record<string, string> = {
   DEVOLVER: 'Devolvió al área',
   REENVIAR: 'Reenvió',
   CORREGIR_DOCUMENTO: 'Corrigió un documento',
+  CARGAR_DEFINITIVO: 'Cargó un documento definitivo',
   ENVIAR_ACTA: 'Envió el acta al visto bueno',
   PERFECCIONAR: 'Subió el acta firmada',
   PUBLICAR: 'Cargó la liquidación en SECOP',
   CERRAR_EN_SECOP: 'Cerró el contrato en SECOP',
   CORREO_SUPERVISOR: 'Correo al supervisor',
   DESISTIR: 'Desistió',
+  ADJUNTAR: 'Adjuntó documentos adicionales',
+  REASIGNAR: 'Reasignó un puesto',
+  RETIRAR_ADICIONAL: 'Retiró un documento adicional',
 };
 
 /** Lo que produce el trámite, con el nombre que se lee en Documentos. */
@@ -84,7 +88,6 @@ export function DetalleTramiteLiquidacion({
   const [ocupado, setOcupado] = useState(false);
   const [visto, setVisto] = useState<DocumentoVisible | null>(null);
   const [archivo, setArchivo] = useState<File | null>(null);
-  const [pazYSalvoArchivo, setPazYSalvoArchivo] = useState<File | null>(null);
   const [firma, setFirma] = useState({ tipo: 'BILATERAL' as 'BILATERAL' | 'UNILATERAL', fechaActa: hoyEnBogota(), pazYSalvo: false });
   const [secop, setSecop] = useState({ fecha: hoyEnBogota(), secopNumero: '', secopUrl: '' });
   const dialogo = useDialogo();
@@ -109,11 +112,12 @@ export function DetalleTramiteLiquidacion({
       const nuevo = await accion();
       setT(nuevo);
       setArchivo(null);
-      setPazYSalvoArchivo(null);
       onCambio?.(nuevo);
       toast.success(exito);
+      return true;
     } catch (err: any) {
       toast.error(err.message);
+      return false;
     } finally {
       setOcupado(false);
     }
@@ -123,6 +127,18 @@ export function DetalleTramiteLiquidacion({
   if (!t) return <p className="text-[11.5px] text-slate-400 m-0">Cargando el trámite…</p>;
 
   const a = t.acciones;
+
+  /**
+   * MEJ-019: si se elige a quien ya ocupa ese puesto en el proceso original
+   * —el mismo abogado estructurador—, se advierte y se deja seguir.
+   */
+  const seguirConLosMismos = async (
+    asignaciones: { puestoId: string; usuarioId: string }[],
+    accion: 'asignación' | 'reasignación',
+  ) => {
+    const repetidos = mismosDelProceso(asignaciones, t.puestosDelProceso ?? []);
+    return repetidos.length === 0 || dialogo.confirmar(avisoMismoDelProceso(repetidos, accion));
+  };
   const cierre = t.clase === 'CIERRE';
 
   const decidir = (accion: 'APROBAR' | 'DEVOLVER' | 'NEGAR', observaciones?: string, devolverA?: number | null, soportes: File[] = []) =>
@@ -207,14 +223,20 @@ export function DetalleTramiteLiquidacion({
         </Etiqueta>
         <input id={`${prefijo}-fecha`} type="date" max={hoyEnBogota()} className={campo} value={secop.fecha} onChange={(e) => setSecop((p) => ({ ...p, fecha: e.target.value }))} />
       </div>
-      <div>
-        <Etiqueta htmlFor={`${prefijo}-numero`}>Número en SECOP</Etiqueta>
-        <input id={`${prefijo}-numero`} className={campo} value={secop.secopNumero} onChange={(e) => setSecop((p) => ({ ...p, secopNumero: e.target.value }))} />
-      </div>
-      <div className="sm:col-span-2">
-        <Etiqueta htmlFor={`${prefijo}-url`}>Enlace en SECOP</Etiqueta>
-        <input id={`${prefijo}-url`} className={campo} value={secop.secopUrl} onChange={(e) => setSecop((p) => ({ ...p, secopUrl: e.target.value }))} />
-      </div>
+      {/* MEJ-026 de QA (lote 9): el cierre de persona natural no pide el número en SECOP. */}
+      {!cierre && (
+        <div>
+          <Etiqueta htmlFor={`${prefijo}-numero`}>Número en SECOP</Etiqueta>
+          <input id={`${prefijo}-numero`} className={campo} value={secop.secopNumero} onChange={(e) => setSecop((p) => ({ ...p, secopNumero: e.target.value }))} />
+        </div>
+      )}
+      {/* MEJ-024 de QA (lote 9): la publicación de la liquidación ya no pide el enlace. */}
+      {cierre && (
+        <div className="sm:col-span-2">
+          <Etiqueta htmlFor={`${prefijo}-url`}>Enlace en SECOP</Etiqueta>
+          <input id={`${prefijo}-url`} className={campo} value={secop.secopUrl} onChange={(e) => setSecop((p) => ({ ...p, secopUrl: e.target.value }))} />
+        </div>
+      )}
     </div>
   );
 
@@ -249,6 +271,18 @@ export function DetalleTramiteLiquidacion({
           {!t.puestos?.length && t.abogadoNombre ? ` · abogado ${t.abogadoNombre}` : ''}
         </p>
         <PuestosDelTramite puestos={t.puestos} />
+        {a.reasignar && !!t.puestos?.length && (
+          <ReasignarPuesto
+            puestos={t.puestos}
+            cargar={() => contratacionService.candidatosLiquidacion(t.clase)}
+            ocupado={ocupado}
+            onReasignar={async (datos) =>
+              (await seguirConLosMismos([datos], 'reasignación'))
+                ? hacer(() => contratacionService.reasignarLiquidacion(t.id, datos), 'Puesto reasignado')
+                : false
+            }
+          />
+        )}
         {t.observaciones && <p className="text-[12px] text-slate-700 m-0 whitespace-pre-line">{t.observaciones}</p>}
         {t.motivoCierre && <Aviso tono="error" titulo={t.estadoNombre}>{t.motivoCierre}</Aviso>}
         {t.estado === 'RECIBIDA' && (
@@ -308,7 +342,10 @@ export function DetalleTramiteLiquidacion({
             <AsignarPuestos
               cargar={() => contratacionService.candidatosLiquidacion(t.clase)}
               ocupado={ocupado}
-              onAsignar={(asignaciones) => hacer(() => contratacionService.asignarLiquidacion(t.id, asignaciones), 'Asignada')}
+              onAsignar={async (asignaciones) => {
+                if (!(await seguirConLosMismos(asignaciones, 'asignación'))) return;
+                await hacer(() => contratacionService.asignarLiquidacion(t.id, asignaciones), 'Asignada');
+              }}
             />
           )}
 
@@ -387,7 +424,8 @@ export function DetalleTramiteLiquidacion({
           {a.perfeccionar && (
             <div className="space-y-2">
               <p className="text-[11.5px] text-slate-600 m-0">
-                Sube el acta firmada en su última versión: el contrato queda liquidado y el balance se congela.
+                Sube el acta firmada en su última versión: el contrato queda liquidado y el balance se congela. Si algún documento de la
+                lista cambió, reemplázalo antes en Documentos con su versión definitiva.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
@@ -406,22 +444,20 @@ export function DetalleTramiteLiquidacion({
                 <input type="checkbox" checked={firma.pazYSalvo} onChange={(e) => setFirma((f) => ({ ...f, pazYSalvo: e.target.checked }))} />
                 Las partes quedan a paz y salvo
               </label>
+              {/* BUG-021 de QA (lote 9): en la firma solo se sube el acta; ella declara el paz y salvo. */}
               <SelectorArchivo etiqueta="Acta firmada" archivo={archivo} onElegir={setArchivo} id="liq-firmada" />
-              {firma.pazYSalvo && (
-                <SelectorArchivo etiqueta="Soporte del paz y salvo" archivo={pazYSalvoArchivo} onElegir={setPazYSalvoArchivo} id="liq-paz" />
-              )}
               <Boton
                 icono={<Stamp className="w-3.5 h-3.5" />}
-                disabled={ocupado || !archivo || (firma.pazYSalvo && !pazYSalvoArchivo)}
-                falta={faltantes([!!archivo, 'Cargar el acta firmada'], [!firma.pazYSalvo || !!pazYSalvoArchivo, 'Cargar el soporte del paz y salvo'])}
+                disabled={ocupado || !archivo}
+                falta={faltantes([!!archivo, 'Cargar el acta firmada'])}
                 onClick={() =>
                   hacer(
-                    () => contratacionService.perfeccionarLiquidacion(t.id, firma, archivo!, firma.pazYSalvo ? pazYSalvoArchivo : null),
+                    () => contratacionService.perfeccionarLiquidacion(t.id, firma, archivo!, null),
                     'Acta firmada: el contrato quedó liquidado',
                   )
                 }
               >
-                Subir el acta firmada
+                Enviar documentos definitivos
               </Boton>
             </div>
           )}
@@ -458,6 +494,16 @@ export function DetalleTramiteLiquidacion({
           puedeCargar={!!a.corregirDocumentos && !ocupado}
           onSubir={(requisitoId, f) => hacer(() => contratacionService.subirDocumentoLiquidacion(t.id, requisitoId, f), 'Documento cargado')}
           onVer={(d) => verODescargar(d, setVisto)}
+          adicionales={{
+            puede: !!a.adjuntar,
+            onAdjuntar: (archivos, descripcion) =>
+              hacer(
+                () => contratacionService.adjuntarAdicionalesLiquidacion(t.id, archivos, descripcion),
+                archivos.length === 1 ? 'Documento adjuntado' : `${archivos.length} documentos adjuntados`,
+              ),
+            onRetirar: (documentoId) =>
+              hacer(() => contratacionService.retirarAdicionalLiquidacion(t.id, documentoId), 'Documento retirado'),
+          }}
         />
       </Tarjeta>
 
