@@ -36,6 +36,7 @@ import {
   listarReactivaciones, reactivarPeriodo, soporteDeReactivacion, SoporteDemasiadoGrandeFilter, SOPORTE_MAX_BYTES,
   validarJustificacion, validarSoporte,
 } from './periodo-reactivacion';
+import { exigirProgramacionDentro } from './periodo-fechas';
 import { eliminarTodoDelPeriodo, impactoEliminacion, type ImpactoEliminacion } from './periodo-eliminacion';
 
 /** Auditoría del borrado en el audit-service (POST /logs); si no responde, queda en el log y el borrado ya se hizo. */
@@ -293,6 +294,7 @@ export class PeriodoAcademicoController {
       period.codigo = nextCode;
     }
 
+    const antes = { inicio: fechaCivilGuardada(period.fechaInicio), fin: fechaCivilGuardada(period.fechaFin) };
     if (fechaInicio) {
       period.fechaInicio = fechaCivil(fechaInicio, 'Fecha de inicio no válida.');
     }
@@ -311,6 +313,8 @@ export class PeriodoAcademicoController {
         fechaCivilGuardada(period.fechaFin),
         period.id,
       );
+      await exigirProgramacionDentro(this.repo, period, antes,
+        { inicio: fechaCivilGuardada(period.fechaInicio), fin: fechaCivilGuardada(period.fechaFin) });
     }
 
     if (estado) {
