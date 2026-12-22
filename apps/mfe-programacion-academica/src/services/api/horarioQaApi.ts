@@ -7,8 +7,9 @@ export interface LoteSesiones {
 }
 export interface ValidacionDias {
   valido: boolean;
-  dias: { diaSemana: string; ok: boolean; conflictos: { tipo: 'INTRA_GRUPO' | 'AULA' | 'FORMA'; mensaje: string }[] }[];
-  horas: { programadasDespues: number; requeridas: number; excede: boolean };
+  dias: { diaSemana: string; ok: boolean; conflictos: { tipo: 'INTRA_GRUPO' | 'AULA' | 'DOCENTE' | 'FORMA'; mensaje: string }[] }[];
+  /** `programadasDespues` es null sin ciclo; `requeridas`, si el catálogo no tiene las horas. */
+  horas: { programadasDespues: number | null; requeridas: number | null; excede: boolean };
 }
 export class ErrorHorario extends Error {
   constructor(message: string, readonly code: string | undefined, readonly datos: any) { super(message); }

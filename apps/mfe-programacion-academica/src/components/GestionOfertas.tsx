@@ -10,6 +10,7 @@ import {
 import { ConsumoDocente } from './ConsumoDocente';
 import { CargaAsignaturasPeriodo } from './CargaAsignaturasPeriodo';
 import { ModalConfirmacion } from './ModalConfirmacion';
+import { accionesDePublicacion } from './useEstadoPublicacion';
 import { OPCIONES_ALCANCE, ReutilizarPeriodo } from './ReutilizarPeriodo';
 import type { AlcanceReutilizacion } from '../services/api/cargaProgramacionApi';
 
@@ -20,6 +21,9 @@ import {
 } from '../services/api/catalogoApi';
 
 /** Periodos compartidos de la plataforma; las ofertas pasan a ser del grupo. */
+const ESTADO_PERIODO: Record<PeriodoPlataforma['estadoPlataforma'], string> = {
+  planeacion: 'En planeación', concertacion: 'En concertación', en_curso: 'En curso', cerrado: 'Cerrado',
+};
 
 interface GestionOfertasProps {
   puedeAbrirProgramasAcademicos?: boolean;
@@ -329,7 +333,7 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
               <div className="flex items-center justify-between">
                 <span className="font-bold text-slate-800 text-sm">{o.codigo}</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-[#003DA5] font-bold">
-                  {o.esActivo ? 'Activo' : o.estadoPlataforma.replace('_', ' ')}
+                  {o.esActivo ? 'Activo' : ESTADO_PERIODO[o.estadoPlataforma] ?? o.estadoPlataforma}
                 </span>
               </div>
               <p className="text-xs text-slate-600">Programación {o.programacion.estado}</p>
@@ -368,7 +372,7 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
                 const p = pubs[o.idPeriodo];
                 if (!p) return null;
                 const ocupado = pubOcupado === o.idPeriodo;
-                const publicado = p.publicada > 0 || p.tomada > 0;
+                const acciones = accionesDePublicacion(p);
                 return (
                   <div className="pt-2 border-t border-slate-100 space-y-1.5">
                     <div className="flex items-center gap-2 text-[11px] text-slate-500 flex-wrap">
@@ -380,22 +384,21 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
                     </div>
                     {o.programable && (
                     <div className="flex items-center gap-2 flex-wrap">
-                      {!publicado ? (
-                        <button type="button" disabled={ocupado || p.total === 0}
+                      {acciones.etiqueta && <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold">{acciones.etiqueta}</span>}
+                      {acciones.ofrecePublicar && (
+                        <button type="button" disabled={ocupado || !acciones.puedePublicar}
                           onClick={() => publicar(o.idPeriodo)}
                           className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 disabled:opacity-40 active:scale-95 transition-all">
                           {ocupado ? 'Publicando…' : 'Publicar programación'}
                         </button>
-                      ) : (
-                        <>
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold">Publicada</span>
-                          {/* Retirar se ofrece; el backend lo rechaza verbatim si ya hay franjas tomadas. */}
-                          <button type="button" disabled={ocupado}
-                            onClick={() => retirar(o.idPeriodo)}
-                            className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[11px] font-bold hover:bg-slate-50 disabled:opacity-40 active:scale-95 transition-all">
-                            {ocupado ? 'Retirando…' : 'Retirar'}
-                          </button>
-                        </>
+                      )}
+                      {/* Retirar se ofrece si hay algo publicado; el backend lo rechaza verbatim si ya hay franjas tomadas. */}
+                      {acciones.ofreceRetirar && (
+                        <button type="button" disabled={ocupado}
+                          onClick={() => retirar(o.idPeriodo)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[11px] font-bold hover:bg-slate-50 disabled:opacity-40 active:scale-95 transition-all">
+                          {ocupado ? 'Retirando…' : 'Retirar'}
+                        </button>
                       )}
                       {/* Cerrar: el backend exige todo aprobado o en excepción y lo
                           rechaza verbatim si algo queda pendiente. */}
