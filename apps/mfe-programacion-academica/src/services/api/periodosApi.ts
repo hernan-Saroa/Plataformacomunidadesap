@@ -126,6 +126,32 @@ export async function activarPeriodoPlataforma(idPeriodo: string): Promise<void>
   invalidarProgramacion('periodos', 'programacion');
 }
 
+/** Una reactivación de un periodo cerrado (EFDS-2370). El soporte se descarga aparte. */
+export interface Reactivacion {
+  id: string; idPeriodo: string | null; codigo: string; estadoAnterior: string; estadoResultante: string;
+  justificacion: string; soporteNombre: string; soporteBytes: number; usuarioNombre: string | null; creadoEn: string;
+}
+export const SOPORTE_MAX_MB = 10;
+export const JUSTIFICACION_MIN = 10;
+
+export const getReactivaciones = () => peticion<Reactivacion[]>(`${PTA}/reactivaciones`);
+
+/** Devuelve un periodo cerrado a planeación. Quién lo hace lo toma el servidor de la sesión. */
+export async function reactivarPeriodoPlataforma(idPeriodo: string, justificacion: string, soporte: File): Promise<void> {
+  const form = new FormData();
+  form.append('justificacion', justificacion.trim());
+  form.append('confirmar', 'true');
+  form.append('soporte', soporte);
+  await peticion(`${PTA}/${encodeURIComponent(idPeriodo)}/reactivar`, { method: 'POST', body: form });
+  invalidarProgramacion('periodos', 'programacion');
+}
+
+export async function descargarSoporteReactivacion(id: string): Promise<Blob> {
+  const res = await fetch(`${getApiGatewayBaseUrl()}${PTA}/reactivaciones/${encodeURIComponent(id)}/soporte`, { credentials: 'include' });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.message || 'No se pudo descargar el soporte.');
+  return res.blob();
+}
+
 export async function importarAsignaturas(
   codigo: string, archivo: File, dryRun: boolean,
 ): Promise<ResultadoImportacion> {

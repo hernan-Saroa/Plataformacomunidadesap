@@ -176,7 +176,7 @@ export async function exigirAulaDeLaOferta(
 ): Promise<void> {
   if (!aulaCodigo || (tipoSesion ?? 'presencial') !== 'presencial') return;
   const filas = await q.query(
-    `SELECT c.codigo AS cetap, au.codigo_cetap AS "cetapAula"
+    `SELECT c.codigo AS cetap, au.codigo_cetap AS "cetapAula", au.codigo IS NOT NULL AS existe
        FROM "academic-schedule".grupo g
        JOIN academic_work_plan.oferta_cetap_programa o ON o.id = g.id_oferta_cetap
        JOIN academic_work_plan.cetap c ON c.id = o.id_cetap
@@ -184,8 +184,11 @@ export async function exigirAulaDeLaOferta(
       WHERE g.id_grupo = $1`,
     [idGrupo, aulaCodigo]);
   if (!filas.length) return; // grupo sin oferta: se exige al concertar
+  if (filas[0].existe === false) {
+    throw new BadRequestException(`El aula ${aulaCodigo} no existe en el catálogo de aulas. Revise el código o créela en «Aulas».`);
+  }
   if (filas[0].cetapAula !== filas[0].cetap) {
     throw new BadRequestException(
-      `El aula ${aulaCodigo} es del CETAP ${filas[0].cetapAula ?? 'sin CETAP'} y el grupo se dicta en ${filas[0].cetap}.`);
+      `El aula ${aulaCodigo} ${filas[0].cetapAula ? `es del CETAP ${filas[0].cetapAula}` : 'no tiene CETAP registrado'} y el grupo se dicta en ${filas[0].cetap}.`);
   }
 }

@@ -56,7 +56,8 @@ export function PanelGrupos({ titulo, onCerrar, children }: { titulo: string; on
           <button ref={cierre} type="button" aria-label="Cerrar panel de grupos" onClick={() => solicitarCierre.current()} className="shrink-0 rounded-lg border p-2 text-slate-600"><X className="h-5 w-5" /></button>
         </header>
         <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain">{children}</div>
-        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t px-4 py-3">
+        {/* QA-12: el botón flotante del asistente del portal va por encima de todo en esa esquina; aquí solo se le deja sitio. */}
+        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t px-4 py-3" style={{ paddingRight: 96 }}>
           {aviso && <p role="status" className="text-sm text-amber-800">{aviso}</p>}
           <button type="button" onClick={() => solicitarCierre.current()} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700">Cerrar</button>
         </footer>

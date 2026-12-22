@@ -117,7 +117,7 @@ export class HorarioDocenteService {
     validarForma(dto);
     await this.precalentarHoras(idPerson, idGrupo, token);
     return this.dataSource.transaction(async (m) => {
-      await tomarTurnoDeDocentes(m, [idPerson]);
+      await tomarTurnoDeDocentes(m, [idPerson], idGrupo);
       const grupo = await this.grupoDelDocente(m, idPerson, idGrupo);
       const existentes = await this.franjasDelGrupo(m, idGrupo);
       const bloqueo = await this.motivoNoEditable(m, idGrupo, existentes.map((f) => f.idFranja));

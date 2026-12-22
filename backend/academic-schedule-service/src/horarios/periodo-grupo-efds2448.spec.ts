@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 
+import { GrupoEntity } from '../grupos/grupo.entity.js';
 import { HorariosService } from './horarios.service.js';
 
 /**
@@ -10,10 +11,12 @@ describe('EFDS-2448 :: guardar periodo del grupo', () => {
   const montar = (modalidad: string, sesiones: number) => {
     const grupo: any = { idGrupo: 'g-1', modalidad, fechaInicio: '2026-02-02', fechaFin: '2026-06-12' };
     const guardar = jest.fn((g: any) => Promise.resolve(g));
-    const service = new HorariosService(
-      { count: jest.fn(() => Promise.resolve(sesiones)) } as any,
-      { findOne: jest.fn(() => Promise.resolve(grupo)), save: guardar } as any,
-    );
+    // QA-01: el cambio va en una transacción que revalida. Aquí el grupo no tiene aulas ni docentes.
+    const grupos: any = { findOne: jest.fn(() => Promise.resolve(grupo)), save: guardar };
+    const manager: any = { query: jest.fn(async () => []), transaction: (cb: any) => cb(manager),
+      getRepository: (e: any) => (e === GrupoEntity ? grupos : { find: async () => [] }) };
+    const service = new HorariosService({ manager, count: jest.fn(() => Promise.resolve(sesiones)) } as any, grupos);
+    jest.spyOn(service as any, 'auditar').mockResolvedValue(undefined);
     return { service, grupo, guardar };
   };
   const ciclo = { fechaInicio: '2026-03-01', fechaFin: '2026-05-30' };
