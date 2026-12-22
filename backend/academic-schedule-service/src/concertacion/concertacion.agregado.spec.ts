@@ -101,9 +101,9 @@ describe('EFDS-2374 :: concertación en el orden nuevo (agregado real, en transa
         const cuenta = async (seccional: number | null, docente = false): Promise<Cuenta> => {
           const documento = `99000003${String(++n).padStart(2, '0')}`;
           const idPerson = (await q(
-            `INSERT INTO auth.personas (id_tercero, num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero, id_seccional)
-             VALUES ($1, $2, 'CC', $3, $3, 'N', $4) RETURNING id_person::text AS id`,
-            [Number(documento), documento, `Cuenta QA ${n} ${u}`, seccional]))[0].id;
+            `INSERT INTO auth.personas (num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero, id_seccional)
+             VALUES ($1, 'CC', $2, $2, 'N', $3) RETURNING id_person::text AS id`,
+            [documento, `Cuenta QA ${n} ${u}`, seccional]))[0].id;
           const idUser = (await q(
             `INSERT INTO auth."user" (id_user, username, password_hash, id_person) VALUES (gen_random_uuid(), $1, 'x', $2)
              RETURNING id_user::text AS id`, [`qa.concertacion.${n}.${u}`.toLowerCase(), idPerson]))[0].id;

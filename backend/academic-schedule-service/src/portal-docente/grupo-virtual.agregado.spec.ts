@@ -76,9 +76,9 @@ describe('063 :: grupo virtual, horario que define el docente (agregado real)', 
       const territorial = (await q(`SELECT "territorialId" FROM ${AW}."Docente" LIMIT 1`))[0]?.territorialId ?? 'QA';
       const persona = async (clave: string, cedula: string) => {
         const id = (await q(
-          `INSERT INTO auth.personas (id_tercero, num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
-           VALUES ($1, $2, 'CC', $3, $3, 'N') RETURNING id_person::text AS id`,
-          [Number(cedula), cedula, `Docente virtual QA ${clave} ${u}`]))[0].id;
+          `INSERT INTO auth.personas (num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
+           VALUES ($1, 'CC', $2, $2, 'N') RETURNING id_person::text AS id`,
+          [cedula, `Docente virtual QA ${clave} ${u}`]))[0].id;
         await q(`INSERT INTO ${AW}."Docente" ("personaId", "territorialId", "tipoVinculacion", dedicacion, "updatedAt",
                    "horasAsignables", "situacionCategoria")
                  VALUES ($1, $2, 'Cátedra', 'Cátedra', NOW(), 800, 'Servicio activo')`, [id, territorial]);

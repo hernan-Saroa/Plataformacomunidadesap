@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 
 import { PtaPermissionsService } from '../../pta/auth/pta-permissions.service';
 import { aplicarDecision, ESTADO_APAGADA, entradaPta, habilitadaLocal, regimenDocencia } from '../../pta/docencia-programacion';
+import { periodoReconocido } from '../../pta/interoperabilidad';
 
 export interface AsignaturaConcertadaDto {
   idGrupo: string; asignaturaId: string; codigo: string; nombre: string; programaId: string;
@@ -62,7 +63,8 @@ export class DocenciaDecisionesService {
         [String(ptaId)]))[0] ?? null;
       if (!pta) throw new NotFoundException('PTA no encontrado');
     } else {
-      if (!/^\d{4}-[12]$/.test(String(periodo ?? ''))) throw new BadRequestException('periodo debe tener la forma AAAA-S o enviarse ptaId');
+      // AAAA-S como siempre, o un periodo personalizado del catálogo (EFDS-2519: un interperiodo).
+      if (!(await periodoReconocido(periodo, this.dataSource))) throw new BadRequestException('periodo debe tener la forma AAAA-S o enviarse ptaId');
       pta = { periodo, estado: 'BORRADOR', datosEstructurados: null };
     }
     return { regimen: await regimenDocencia(pta) };
@@ -80,7 +82,7 @@ export class DocenciaDecisionesService {
    */
   async aprobadaDelUsuario(idUser: string | undefined, periodo: string | undefined) {
     const vacio = { asignaturas: [] as any[], horas: 0, ptaVigente: null as null | { id: string; estado: string } };
-    if (!/^\d{4}-[12]$/.test(String(periodo ?? ''))) throw new BadRequestException('periodo debe tener la forma AAAA-S');
+    if (!(await periodoReconocido(periodo, this.dataSource))) throw new BadRequestException('periodo debe tener la forma AAAA-S');
     if (!idUser || !UUID.test(String(idUser))) return vacio;
     const persona = (await this.dataSource.query(
       `SELECT p.num_identificacion AS documento
