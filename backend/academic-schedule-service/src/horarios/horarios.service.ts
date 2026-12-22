@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { comoLiberarla, estadoEnPalabras, YA_EN_EL_PTA } from '../concertacion/mensajes';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, type EntityManager } from 'typeorm';
 
@@ -317,11 +318,11 @@ export class HorariosService {
       [idGrupo, [...ESTADOS_EN_CURSO, 'ACEPTADA', 'APROBADA']]) ?? [];
     if (f?.aprobada || ['ACEPTADA', 'APROBADA'].includes(f?.concertacion)) {
       throw new ConflictException({ statusCode: 409, code: 'CONCERTACION_ACEPTADA',
-        message: `El grupo tiene docencia aprobada en una concertación (aplicada al PTA): no se puede ${accion}. Reabra la concertación antes de cambiarlo.` });
+        message: `No se puede ${accion}. ${YA_EN_EL_PTA}` });
     }
     if (f?.concertacion) {
       throw new ConflictException({ statusCode: 409, code: 'EN_CONCERTACION',
-        message: `El grupo está en una concertación ${f.concertacion}: no se puede ${accion}. Pida que la devuelvan antes de cambiarlo.` });
+        message: `No se puede ${accion}: la programación del grupo está ${estadoEnPalabras(f.concertacion)}. ${comoLiberarla(f.concertacion)}` });
     }
   }
 
@@ -410,11 +411,11 @@ export class HorariosService {
     const concertacion = c ? { id: c.id, docente: c.docente ?? null, estado: c.estado } : null;
     if (f.estado === 'APROBADA' || (c && ['ACEPTADA', 'APROBADA'].includes(c.estado))) {
       return { idDocente, concertacion, bloqueo: { code: 'CONCERTACION_ACEPTADA', confirmable: false,
-        message: 'La sesión ya está aprobada en una concertación aceptada (aplicada al PTA): no se modifica. Reabra la concertación antes de cambiarla.' } };
+        message: YA_EN_EL_PTA } };
     }
     if (c) {
       return { idDocente, concertacion, bloqueo: { code: 'EN_CONCERTACION', confirmable: true,
-        message: `La sesión está en una concertación ${c.estado}${c.docente ? ` de ${c.docente}` : ''}. Si continúa, la concertación se devuelve al programador.` } };
+        message: `La programación${c.docente ? ` de ${c.docente}` : ''} está ${estadoEnPalabras(c.estado)}. Si continúa, la concertación se devuelve al programador.` } };
     }
     if (f.estado === 'TOMADA' && idDocente) {
       return { idDocente, concertacion: null, bloqueo: { code: 'FRANJA_TOMADA', confirmable: true,

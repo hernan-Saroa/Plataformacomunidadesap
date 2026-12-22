@@ -28,7 +28,7 @@ it('una franja APROBADA se abre en consulta y no permite guardar ni eliminar', a
   vi.mocked(getSesiones).mockResolvedValue([{ ...sesion, estado: 'APROBADA' }] as any);
   render(<CalendarioHorario {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Editar sesión 07:45–08:45' }));
-  expect(screen.getByRole('note').textContent).toContain('Debe reabrirse');
+  expect(screen.getByRole('note').textContent).toContain('por ahora no se puede modificar');
   expect((screen.getByRole('button', { name: 'Guardar cambios' }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole('button', { name: 'Eliminar sesión' }) as HTMLButtonElement).disabled).toBe(true);
   expect(editarSesion).not.toHaveBeenCalled(); expect(borrarSesion).not.toHaveBeenCalled();
@@ -66,7 +66,7 @@ it('edita con datos precargados, pide confirmación de devolución y solo entonc
   await waitFor(() => expect(editarSesion).toHaveBeenLastCalledWith('f1', 'g1', { confirmarDevolucion: true, horaFin: '09:45' }));
 });
 it('no fuerza cambios sobre una concertación aceptada y conserva el formulario', async () => {
-  vi.mocked(editarSesion).mockRejectedValue(new ErrorHorario('La docencia ya fue aplicada al PTA; debe reabrirse.', 'CONCERTACION_ACEPTADA', {}));
+  vi.mocked(editarSesion).mockRejectedValue(new ErrorHorario('La docencia ya fue aplicada al PTA.', 'CONCERTACION_ACEPTADA', {}));
   render(<CalendarioHorario {...props} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Editar sesión 07:45–08:45' }));
   fireEvent.change(screen.getByLabelText('Fin'), { target: { value: '09:45' } });

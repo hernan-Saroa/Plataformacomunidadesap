@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CalendarDays, Loader2 } from 'lucide-react';
 import { useRevisionProgramacion, invalidarProgramacion } from '../services/actualizacionProgramacion';
 import {
-  getPeriodos, crearPeriodoPlataforma, getImpactoActivacion, activarPeriodoPlataforma,
+  getPeriodos, crearPeriodoPlataforma, getImpactoActivacion, activarPeriodoPlataforma, cerrarPeriodoPlataforma,
   getImpactoEliminacion, eliminarPeriodoPlataforma, type ImpactoEliminacion,
   getReactivaciones, type Reactivacion,
   type PeriodoPlataforma, type RespuestaPeriodos,
@@ -11,6 +11,7 @@ import {
 import { ConsumoDocente } from './ConsumoDocente';
 import { CargaAsignaturasPeriodo } from './CargaAsignaturasPeriodo';
 import { ModalConfirmacion } from './ModalConfirmacion';
+import { ActivarExtraordinario } from './ActivarExtraordinario';
 import { HistorialReactivaciones, ReactivarPeriodo } from './ReactivarPeriodo';
 import { accionesDePublicacion } from './useEstadoPublicacion';
 import { OPCIONES_ALCANCE, ReutilizarPeriodo } from './ReutilizarPeriodo';
@@ -65,6 +66,7 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
   const [confirmacion, setConfirmacion] = useState<
     | { tipo: 'excepcion'; id: string; idFranja: string }
     | { tipo: 'cierre'; periodo: PeriodoPlataforma }
+    | { tipo: 'cierre-extraordinario'; periodo: PeriodoPlataforma }
     | { tipo: 'activacion'; id: string; impacto: ImpactoActivacion }
     | { tipo: 'eliminacion'; impacto: ImpactoEliminacion }
     | null
@@ -72,6 +74,8 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
   const [confirmando, setConfirmando] = useState(false);
   // EFDS-2370 — Reactivar un periodo cerrado y ver el historial de reactivaciones.
   const [reactivar, setReactivar] = useState<PeriodoPlataforma | null>(null);
+  // EFDS-2346 — Un extraordinario en curso a la vez que el principal, uno por vez.
+  const [extraordinario, setExtraordinario] = useState<PeriodoPlataforma | null>(null);
   const [reactivaciones, setReactivaciones] = useState<Reactivacion[]>([]);
   const [verHistorial, setVerHistorial] = useState<string | null>(null);
   const disparadorConfirmacion = useRef<HTMLButtonElement | null>(null);
@@ -245,6 +249,16 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
     }
   };
 
+  const cerrarExtraordinario = async (p: PeriodoPlataforma) => {
+    try {
+      await cerrarPeriodoPlataforma(p.idPeriodo);
+      setAvisoAdmin(`Periodo extraordinario ${p.codigo} cerrado.`);
+      await recargar();
+    } catch (err: any) {
+      setAvisoAdmin(err?.message || 'No se pudo cerrar el periodo.');
+    }
+  };
+
   const ejecutarConfirmacion = async () => {
     if (!confirmacion || confirmando) return;
     const actual = confirmacion;
@@ -252,6 +266,7 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
     try {
       if (actual.tipo === 'excepcion') await excepcion(actual.id, actual.idFranja);
       if (actual.tipo === 'cierre') await cerrar(actual.periodo);
+      if (actual.tipo === 'cierre-extraordinario') await cerrarExtraordinario(actual.periodo);
       if (actual.tipo === 'activacion') await confirmarActivacion(actual.id);
       if (actual.tipo === 'eliminacion') await confirmarEliminacion(actual.impacto);
     } finally { setConfirmando(false); setConfirmacion(null); }
@@ -276,12 +291,14 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
       {confirmacion && (
         <ModalConfirmacion
           retornarFoco={disparadorConfirmacion.current}
-          titulo={confirmacion.tipo === 'eliminacion' ? `Eliminar el periodo ${confirmacion.impacto.codigo}` : confirmacion.tipo === 'activacion' ? `Activar periodo ${confirmacion.impacto.codigo}` : confirmacion.tipo === 'cierre' ? `Cerrar programación de ${confirmacion.periodo.codigo}` : 'Marcar franja como excepción'}
+          titulo={confirmacion.tipo === 'eliminacion' ? `Eliminar el periodo ${confirmacion.impacto.codigo}` : confirmacion.tipo === 'activacion' ? `Activar periodo ${confirmacion.impacto.codigo}` : confirmacion.tipo === 'cierre' ? `Cerrar programación de ${confirmacion.periodo.codigo}` : confirmacion.tipo === 'cierre-extraordinario' ? `Cerrar el periodo extraordinario ${confirmacion.periodo.codigo}` : 'Marcar franja como excepción'}
           onCancelar={() => setConfirmacion(null)} onConfirmar={ejecutarConfirmacion} ocupado={confirmando}
           advertencia={confirmacion.tipo === 'eliminacion'
             ? 'Esta acción no se puede deshacer: se borra el periodo y todo lo que se programó en él.'
             : confirmacion.tipo === 'activacion'
             ? (confirmacion.impacto.advertencia || 'La activación cambiará el estado de los periodos indicados.')
+            : confirmacion.tipo === 'cierre-extraordinario'
+            ? 'El periodo quedará solo para consulta en Programación Académica y no se podrán crear PTA nuevos en él. Los PTA que ya tiene se conservan como están. El periodo principal no cambia.'
             : confirmacion.tipo === 'cierre'
               ? 'Esta acción no se puede deshacer. Después no se podrán crear grupos en esta programación.'
               : 'La franja no pasará por aprobación y no impedirá cerrar la programación.'}
@@ -313,8 +330,19 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
             </>;
           })()}
           {confirmacion.tipo === 'cierre' && <p>Se cerrará la programación del periodo <strong>{confirmacion.periodo.codigo}</strong>.</p>}
+          {confirmacion.tipo === 'cierre-extraordinario' && <p>¿Confirma el cierre de <strong>{confirmacion.periodo.codigo}</strong>?</p>}
           {confirmacion.tipo === 'excepcion' && <p>¿Confirmas que esta franja debe quedar como excepción?</p>}
         </ModalConfirmacion>
+      )}
+      {extraordinario && (
+        <ActivarExtraordinario periodo={extraordinario} principal={periodos?.periodos.find((p) => p.esActivo)?.codigo}
+          retornarFoco={disparadorConfirmacion.current} onCerrar={() => setExtraordinario(null)}
+          alActivar={async () => {
+            const { codigo } = extraordinario;
+            setExtraordinario(null);
+            setAvisoAdmin(`Periodo ${codigo} activado como extraordinario.`);
+            await recargar().catch(() => setAvisoAdmin(`El periodo ${codigo} se activó, pero no se pudo actualizar la lista. Vuelva a consultarla.`));
+          }} />
       )}
       {reactivar && (
         <ReactivarPeriodo periodo={reactivar} retornarFoco={disparadorConfirmacion.current} onCerrar={() => setReactivar(null)}
@@ -354,14 +382,14 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
               <div className="flex items-center justify-between">
                 <span className="font-bold text-slate-800 text-sm">{o.codigo}</span>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-[#003DA5] font-bold">
-                  {o.esActivo ? 'Activo' : ESTADO_PERIODO[o.estadoPlataforma] ?? o.estadoPlataforma}
+                  {o.esActivo ? 'Activo' : o.esExtraordinario ? 'Extraordinario en curso' : ESTADO_PERIODO[o.estadoPlataforma] ?? o.estadoPlataforma}
                 </span>
               </div>
               <p className="text-xs text-slate-600">Programación {o.programacion.estado}</p>
               <p className="text-[11px] text-slate-400">
                 {o.fechaInicio || '—'} a {o.fechaFin || '—'}
               </p>
-              <div className="flex items-center justify-between pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
                 <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${o.programable ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>
                   {o.programable ? 'Programable' : 'Solo consulta'}
                 </span>
@@ -385,7 +413,26 @@ export function GestionOfertas({ puedeAbrirProgramasAcademicos = false, abrirPro
                     Reactivar
                   </button>
                 )}
-                {periodos?.permisos.activar && !o.esActivo && o.estadoPlataforma !== 'cerrado' && (
+                {periodos?.permisos.activarExtraordinario && !['en_curso', 'cerrado'].includes(o.estadoPlataforma)
+                  && !periodos.periodos.some((p) => p.esExtraordinario) && (
+                  <button
+                    type="button"
+                    onClick={(e) => { disparadorConfirmacion.current = e.currentTarget; setAvisoAdmin(''); setExtraordinario(o); }}
+                    className="px-2.5 py-1 rounded-lg border border-[#003DA5] text-[#003DA5] text-[11px] font-bold hover:bg-blue-50 active:scale-95 transition-all"
+                  >
+                    Activar como extraordinario
+                  </button>
+                )}
+                {periodos?.permisos.crear && o.esExtraordinario && (
+                  <button
+                    type="button"
+                    onClick={(e) => { disparadorConfirmacion.current = e.currentTarget; setAvisoAdmin(''); setConfirmacion({ tipo: 'cierre-extraordinario', periodo: o }); }}
+                    className="px-2.5 py-1 rounded-lg border border-slate-300 text-slate-700 text-[11px] font-bold hover:bg-slate-50 active:scale-95 transition-all"
+                  >
+                    Cerrar extraordinario
+                  </button>
+                )}
+                {periodos?.permisos.activar && !o.esActivo && !o.esExtraordinario && o.estadoPlataforma !== 'cerrado' && (
                   <button
                     type="button"
                     onClick={(e) => { disparadorConfirmacion.current = e.currentTarget; activar(o.idPeriodo); }}

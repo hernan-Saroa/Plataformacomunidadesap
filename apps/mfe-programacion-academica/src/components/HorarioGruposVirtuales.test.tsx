@@ -61,9 +61,9 @@ describe('Mi programación: horario de los grupos virtuales (063)', () => {
 
   it('en concertación no se edita: se explica por qué y no hay formulario', async () => {
     vi.mocked(getGruposVirtuales).mockResolvedValue([grupo({ editable: false,
-      motivoNoEditable: 'Su programación está en concertación (ENVIADA): pida que se la devuelvan para cambiar el horario.' })] as any);
+      motivoNoEditable: 'Su programación está en revisión. Para cambiarla, quien la revisa o aprueba debe usar «Devolver».' })] as any);
     render(<HorarioGruposVirtuales />);
-    expect(await screen.findByText(/está en concertación \(ENVIADA\)/)).toBeTruthy();
+    expect(await screen.findByText(/está en revisión/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Agregar sesión/ })).toBeNull();
   });
 });

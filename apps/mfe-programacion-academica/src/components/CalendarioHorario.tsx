@@ -331,7 +331,7 @@ function CalendarioGrupoEditable({
 
   const borrar = async (s: Sesion, confirmarDevolucion = false) => {
     if (guardando) return;
-    if (s.estado === 'APROBADA') { setError('La sesión está aprobada. Debe reabrirse antes de modificarla o eliminarla.'); return; }
+    if (s.estado === 'APROBADA') { setError('El docente ya aceptó esta sesión y hace parte de su PTA; por ahora no se puede modificar ni eliminar.'); return; }
     setError(''); setGuardando(true);
     try {
       const r = await borrarSesion(s.idFranja, idGrupo, confirmarDevolucion);
@@ -629,7 +629,7 @@ function CalendarioGrupoEditable({
               </button>
             </div>
 
-            {edicionBloqueada && <p role="note" className="m-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">La sesión está aprobada. Debe reabrirse antes de modificarla o eliminarla.</p>}
+            {edicionBloqueada && <p role="note" className="m-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">El docente ya aceptó esta sesión y hace parte de su PTA; por ahora no se puede modificar ni eliminar.</p>}
             <fieldset disabled={guardando || edicionBloqueada} className="min-w-0 px-5 py-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
               {nueva.idFranja ? <label className="flex flex-col gap-1.5">Día<select value={nueva.diaSemana} onChange={e => setNueva({ ...nueva, diaSemana: e.target.value })}>{DIAS.map(d => <option key={d.valor} value={d.valor}>{d.largo}</option>)}</select></label> : <fieldset style={{ gridColumn: '1 / -1' }}><legend className="text-xs font-bold">Días</legend><div className="flex flex-wrap gap-2 mt-2">{DIAS.map((d,i) => <button key={d.valor} type="button" aria-label={d.largo} aria-pressed={(nueva.dias ?? []).includes(d.valor)} onClick={() => setNueva({ ...nueva, dias: (nueva.dias ?? []).includes(d.valor) ? nueva.dias?.filter(v => v !== d.valor) : [...(nueva.dias ?? []), d.valor] })} className={`rounded-lg border px-3 py-2 font-bold ${(nueva.dias ?? []).includes(d.valor) ? 'bg-blue-100 border-blue-500 text-blue-900' : ''}`}>{LETRA_DIA[i]}</button>)}<button type="button" onClick={() => setNueva({ ...nueva, dias: DIAS.map(d => d.valor) })} className="rounded-lg border px-3 py-2">Todos</button></div></fieldset>}
               <label className="flex flex-col gap-1.5">

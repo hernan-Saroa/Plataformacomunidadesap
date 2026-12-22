@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { avisoAlDocente } from '../concertacion/mensajes';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
@@ -230,7 +231,8 @@ export class HorarioDocenteService {
           WHERE c.estado = ANY($2::text[]) AND e->>'idFranja' = ANY($1::text[]) LIMIT 1`,
         [idsFranja, [...ESTADOS_EN_CURSO, 'ACEPTADA']]);
       if (enCurso.length) {
-        return `Su programación está en concertación (${enCurso[0].estado}): pida que se la devuelvan para cambiar el horario.`;
+        const { estado } = enCurso[0];
+        return avisoAlDocente(estado);
       }
     }
     const aprobada = await m.query(

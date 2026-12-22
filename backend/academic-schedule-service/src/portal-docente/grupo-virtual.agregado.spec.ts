@@ -195,7 +195,7 @@ describe('063 :: grupo virtual, horario que define el docente (agregado real)', 
     await client!.query(
       `INSERT INTO "${S}".concertacion_docencia (id_docente, periodo_ref, nivel, estado, horas, franjas, huella)
        VALUES ($1, $2, 'pregrado', 'ENVIADA', 32, $3::jsonb, 'qa')`, [ids.A, `qa-${ids.periodo}`, JSON.stringify([{ idFranja: f.id }])]);
-    await expect(horario().eliminarFranja(ids.A, ids.virtual, f.id)).rejects.toThrow(/está en concertación \(ENVIADA\)/);
+    await expect(horario().eliminarFranja(ids.A, ids.virtual, f.id)).rejects.toThrow(/está en revisión\. Si necesita un cambio/);
     await client!.query('ROLLBACK TO SAVEPOINT en_concertacion');
     await expect(horario().eliminarFranja(ids.A, ids.virtual, f.id)).resolves.toEqual({ eliminada: true });
     expect(await franjasDe(ids.virtual)).toEqual([]);

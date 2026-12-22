@@ -13,6 +13,9 @@ export interface PeriodoPlataforma {
   programacion: { estado: 'abierta' | 'cerrada'; cerradaEn: string | null };
   programable: boolean;
   esActivo: boolean;
+  /** En curso a la vez que el principal (EFDS-2346). */
+  esExtraordinario?: boolean;
+  motivoExtraordinario?: string | null;
 }
 
 export interface PeriodoLegado {
@@ -30,7 +33,7 @@ export type PeriodoVista = PeriodoPlataforma | PeriodoLegado;
 export interface RespuestaPeriodos {
   periodos: PeriodoPlataforma[];
   legado: PeriodoLegado[];
-  permisos: { crear: boolean; activar: boolean; cerrarProgramacion: boolean; importar: boolean };
+  permisos: { crear: boolean; activar: boolean; cerrarProgramacion: boolean; importar: boolean; activarExtraordinario?: boolean };
 }
 
 export interface ImpactoActivacion {
@@ -123,6 +126,17 @@ export async function activarPeriodoPlataforma(idPeriodo: string): Promise<void>
   await peticion(`${PTA}/${encodeURIComponent(idPeriodo)}`, {
     method: 'PATCH', body: JSON.stringify({ estado: 'en_curso' }),
   });
+  invalidarProgramacion('periodos', 'programacion');
+}
+
+/** Pone el periodo en curso a la vez que el principal: no cierra otros periodos ni termina ningún PTA (EFDS-2346). */
+export async function activarPeriodoExtraordinario(idPeriodo: string, motivo: string): Promise<void> {
+  await peticion(`${PTA}/${encodeURIComponent(idPeriodo)}/activar-extraordinario`, { method: 'POST', body: JSON.stringify({ motivo: motivo.trim() }) });
+  invalidarProgramacion('periodos', 'programacion');
+}
+
+export async function cerrarPeriodoPlataforma(idPeriodo: string): Promise<void> {
+  await peticion(`${PTA}/${encodeURIComponent(idPeriodo)}/cerrar`, { method: 'POST' });
   invalidarProgramacion('periodos', 'programacion');
 }
 

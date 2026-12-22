@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { comoLiberarla, estadoEnPalabras, YA_EN_EL_PTA } from '../concertacion/mensajes';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository, type EntityManager } from 'typeorm';
 
@@ -321,9 +322,9 @@ export class GruposService {
     if (!g) throw new NotFoundException('Grupo no encontrado.');
     const { aprobada, concertacion, ...datos } = g;
     const motivo = aprobada || ['ACEPTADA', 'APROBADA'].includes(concertacion)
-      ? `El grupo ${g.numeroGrupo} tiene docencia aprobada en una concertación (aplicada al PTA): no se elimina. Reabra la concertación primero.`
+      ? `El grupo ${g.numeroGrupo} no se puede eliminar. ${YA_EN_EL_PTA}`
       : concertacion
-        ? `El grupo ${g.numeroGrupo} está en una concertación ${concertacion}: no se elimina. Pida que la devuelvan primero.`
+        ? `El grupo ${g.numeroGrupo} no se puede eliminar: su programación está ${estadoEnPalabras(concertacion)}. ${comoLiberarla(concertacion)}`
         : null;
     return { ...datos, eliminable: !motivo, motivo, requiereConfirmacion: datos.sesiones > 0 || datos.docentes.length > 0 };
   }

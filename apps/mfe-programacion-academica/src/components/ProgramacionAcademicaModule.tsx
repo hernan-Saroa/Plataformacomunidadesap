@@ -42,6 +42,7 @@ import { GestionOfertas } from './GestionOfertas';
 import { CargaProgramacionExcel } from './CargaProgramacionExcel';
 import { getMisPermisos, type MisPermisos } from '../services/api/vistaApi';
 import { ConcertacionBandeja } from './ConcertacionBandeja';
+import { PorAtenderProgramador } from './PorAtenderProgramador';
 import { getConfiguracionConcertacion, type ConfiguracionConcertacion } from '../services/api/concertacionApi';
 import { useRevisionProgramacion } from '../services/actualizacionProgramacion';
 import { getCrucesVivos, type ConteoCrucesVivos } from '../services/api/crucesVivosApi';
@@ -519,6 +520,9 @@ export function ProgramacionAcademicaModule({
         abrirProgramasAcademicos={abrirProgramasAcademicos}
       />}
 
+      {seccion === 'concertacion' && concertacion?.habilitada && !!misPermisos?.asignar.length && periodoSel && (
+        <PorAtenderProgramador key={periodoSel} idPeriodo={periodoSel} />
+      )}
       {seccion === 'concertacion' && concertacion?.habilitada && (
         <ConcertacionBandeja idPeriodo={periodoSel || undefined} firmaSimulada={concertacion.firmaSimulada}
           interoperabilidadPtaApagada={concertacion.interoperabilidadPta?.habilitada === false} />

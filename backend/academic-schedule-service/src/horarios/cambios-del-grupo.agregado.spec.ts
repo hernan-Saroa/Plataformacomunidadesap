@@ -46,7 +46,7 @@ describe('QA 22-dic :: cambios de fechas y horario de un grupo con recursos (agr
   beforeAll(async () => {
     try {
       ds = new DataSource({ type: 'postgres', host: process.env.DB_HOST || 'localhost', port: Number(process.env.DB_PORT || 55432),
-        username: process.env.DB_USER || 'postgres', password: process.env.DB_PASS || process.env.DB_PASSWORD || 'esap_secure_password_2024',
+        username: process.env.DB_USER || 'postgres', password: process.env.DB_PASS || process.env.DB_PASSWORD || undefined,
         database: process.env.DB_NAME || 'esap_db', synchronize: false, entities: [FranjaHorariaEntity, GrupoEntity, AsignaturaCatalogoEntity] });
       await ds.initialize();
     } catch (e) { console.warn('  (sin base: omitido)', (e as Error).message); return; }
@@ -244,7 +244,7 @@ describe('QA 22-dic :: cambios de fechas y horario de un grupo con recursos (agr
       const d = await docente();
       const g = await grupo(PRIMERA); const f = await franja(g); await asignar(g, d.documento);
       await concertar(d.id, estado, [f]);
-      expect(await svc().grupos.impactoEliminacion(g)).toMatchObject({ eliminable: false, motivo: expect.stringMatching(/concertación/) });
+      expect(await svc().grupos.impactoEliminacion(g)).toMatchObject({ eliminable: false, motivo: expect.stringMatching(/Para cambiarla,|hace parte de su PTA/) });
       expect(await rechazado(g, () => svc().grupos.eliminar(g, { confirmar: true }))).toMatchObject({ status: 409, code: 'GRUPO_EN_CONCERTACION' });
     });
   }

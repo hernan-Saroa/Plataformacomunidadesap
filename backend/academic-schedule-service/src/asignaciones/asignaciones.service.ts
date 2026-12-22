@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { comoLiberarla, estadoEnPalabras } from '../concertacion/mensajes';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
 
@@ -882,6 +883,6 @@ async function exigirFueraDeConcertacion(m: Pick<EntityManager, 'query'>, idsFra
     [idsFranja, ESTADOS_EN_CURSO]);
   if (enCurso.length) {
     throw new ConflictException(
-      `La programación de este docente está en concertación (${enCurso[0].estado}): pida que se la devuelvan antes de cambiarla.`);
+      `La programación de este docente está ${estadoEnPalabras(enCurso[0].estado)}. ${comoLiberarla(enCurso[0].estado)}`);
   }
 }

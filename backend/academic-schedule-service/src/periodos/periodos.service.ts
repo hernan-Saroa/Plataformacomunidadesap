@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
-import { PERMISO_PROGRAMACION_ALL } from '../auth/programacion-permissions.js';
+import { PERMISO_ACTIVAR_EXTRAORDINARIO, PERMISO_PROGRAMACION_ALL } from '../auth/programacion-permissions.js';
 
 export type EstadoPlataforma = 'planeacion' | 'concertacion' | 'en_curso' | 'cerrado';
 
@@ -41,7 +41,7 @@ export interface PeriodoLegado {
 export interface RespuestaPeriodos {
   periodos: PeriodoPlataforma[];
   legado: PeriodoLegado[];
-  permisos: { crear: boolean; activar: boolean; cerrarProgramacion: boolean; importar: boolean };
+  permisos: { crear: boolean; activar: boolean; cerrarProgramacion: boolean; importar: boolean; activarExtraordinario: boolean };
 }
 
 /**
@@ -125,7 +125,8 @@ export class PeriodosService {
         motivo: p.motivo,
       })),
       // Crear, activar, cerrar e importar son del administrador del módulo.
-      permisos: { crear: admin, activar: admin, cerrarProgramacion: admin, importar: admin },
+      permisos: { crear: admin, activar: admin, cerrarProgramacion: admin, importar: admin,
+        activarExtraordinario: admin && permisos.has(PERMISO_ACTIVAR_EXTRAORDINARIO) },
     };
   }
 }

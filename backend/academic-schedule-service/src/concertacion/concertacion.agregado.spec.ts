@@ -290,8 +290,8 @@ describe('EFDS-2374 :: concertación en el orden nuevo (agregado real, en transa
     const svc = servicio();
     const [c] = await svc.enviar(f.programador, f.docente.documento, f.periodo, null);
     await expect(asignaciones().asignar({ idGrupo: f.grupo, documento: f.otroDocente.documento, franjas: [f.franjas[1]] }))
-      .rejects.toThrow(/en concertación \(ENVIADA\)/);
-    await expect(asignaciones().retirar(f.grupo)).rejects.toThrow(/en concertación/);
+      .rejects.toThrow(/está en revisión\. .*«Devolver»/);
+    await expect(asignaciones().retirar(f.grupo)).rejects.toThrow(/está en revisión/);
 
     await expect(svc.devolver(c.idConcertacion, f.revisor, REVISOR, '  ')).rejects.toBeInstanceOf(BadRequestException);
     const d = await svc.devolver(c.idConcertacion, f.revisor, REVISOR, 'El jueves debe ir con otro docente');
@@ -419,6 +419,13 @@ describe('EFDS-2374 :: concertación en el orden nuevo (agregado real, en transa
     expect(final.estado).toBe('ACEPTADA');
     expect(entregas).toHaveLength(1);
     expect(entregas[0]).toMatchObject({ periodo: '2049-INT', documentoDocente: f.docente.documento, horas: 66 });
+  });
+
+  caso('EFDS-2519: si el periodo de corte ya no está en el catálogo, el interperiodo posterior se concierta igual', async (f) => {
+    await personalizar(f, '2049-INT');
+    await configurar(true, '2047-2'); // ese semestre no existe en el catálogo
+    const id = await hastaPorAceptar(servicio(), f);
+    expect(id).toBeTruthy();
   });
 
   caso('EFDS-2519: un interperiodo ANTERIOR al corte no se concierta, aunque su nombre sea «posterior»', async (f) => {
