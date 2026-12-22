@@ -308,8 +308,28 @@ export class DocumentosRequeridosService {
     }
     if (dto.orden !== undefined) categoria.orden = dto.orden;
     if (dto.activa !== undefined) categoria.activa = dto.activa;
+    if (dto.guardaCdp === true && !categoria.activa) {
+      throw new ConflictException('Una categoría retirada no puede guardar el CDP: reactívala primero');
+    }
+    // Retirada, deja de guardar el CDP: si no, el CDP iría a una carpeta que
+    // ya no se ofrece y nadie vería por qué.
+    if (dto.guardaCdp !== undefined || dto.activa === false) {
+      categoria.guardaCdp = dto.activa === false ? false : !!dto.guardaCdp;
+    }
     categoria.updatedBy = quien;
-    return repo.save(categoria);
+    return this.dataSource.transaction(async (em) => {
+      if (categoria.guardaCdp) {
+        // A lo sumo una: la que la tenía la suelta en el mismo gesto.
+        await em
+          .getRepository(CategoriaDocumento)
+          .createQueryBuilder()
+          .update()
+          .set({ guardaCdp: false, updatedBy: quien })
+          .where('guarda_cdp AND id <> :id', { id })
+          .execute();
+      }
+      return em.getRepository(CategoriaDocumento).save(categoria);
+    });
   }
 
   private async exigirNombreDeCategoriaLibre(nombre: string) {

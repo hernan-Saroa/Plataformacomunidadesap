@@ -638,7 +638,7 @@ export class ModificacionesService {
     procesoId: string,
     contrato: Contrato,
     modificacion: ModificacionContrato,
-    datos: { numero: string; fechaSuscripcion: string; documentoId: string },
+    datos: { numero: string | null; fechaSuscripcion: string; documentoId: string },
     acceso: HiringAccess,
   ): Promise<Record<string, unknown>> {
     if (modificacion.estado !== 'EN_TRAMITE') {

@@ -11,7 +11,7 @@ import {
   TramiteModificacionDetalle,
 } from '../../types';
 import { Aviso, Boton, BotonSecundario, campo, SelectorArchivo } from '../shared/PiezasPanel';
-import { ElegirSoportes } from '../shared/ElegirSoportes';
+import { Adicionales, AdicionalesAlRadicar, SIN_ADICIONALES } from '../tramites-cadena/AdicionalesAlRadicar';
 import { hoyEnBogota } from '../shared/fechas';
 import { faltantes, InfoAyuda, minimoCaracteres } from '../shared/InfoAyuda';
 import { CamposContratoPasado, camposQueFaltan, datosParaEnviar, fechasFueraDeOrden, seLePide } from './ContratoPasado';
@@ -63,7 +63,7 @@ export function RadicarModificacion({
   const [elegidos, setElegidos] = useState<string[]>([]);
   const [cambios, setCambios] = useState<Record<string, CambioARadicar>>({});
   const [justificacion, setJustificacion] = useState('');
-  const [adicionales, setAdicionales] = useState<File[]>([]);
+  const [adicionales, setAdicionales] = useState<Adicionales>(SIN_ADICIONALES);
   const [origen, setOrigen] = useState<'PLATAFORMA' | 'PASADO'>('PLATAFORMA');
   const [valoresPasado, setValoresPasado] = useState<Record<string, string>>({});
   const [archivos, setArchivos] = useState<Record<string, File | null>>({});
@@ -161,9 +161,12 @@ export function RadicarModificacion({
           cambios: elegidos.map((c) => (vinculado ? cambio(c) : { tipo: c })),
           justificacion: justificacion.trim(),
           ...(pasado ? { datosContrato: datosParaEnviar(camposPasado, valoresPasado) } : {}),
+          ...(adicionales.archivos.length && adicionales.descripcion.trim()
+            ? { descripcionAdicionales: adicionales.descripcion.trim() }
+            : {}),
         },
         Object.fromEntries(Object.entries(archivos).filter(([id, f]) => f && requisitos.some((r) => r.id === id))) as Record<string, File>,
-        adicionales,
+        adicionales.archivos,
       );
       toast.success(`Modificación radicada: ${tramite.radicado}`);
       onRadicada(tramite);
@@ -522,15 +525,7 @@ export function RadicarModificacion({
           ))}
           {/* Lo que ninguna fila pide —una cotización, un concepto financiero—,
               como «Adjuntar otros documentos» en la etapa 3 (MEJ-006 de QA, 04/12). */}
-          <div className="pt-1 space-y-1">
-            <p className="text-xs font-bold text-gray-600 m-0">Documentos adicionales</p>
-            <ElegirSoportes
-              archivos={adicionales}
-              onCambio={setAdicionales}
-              etiqueta="Añadir documentos adicionales (opcional)"
-              nombreAccesible="Documentos adicionales"
-            />
-          </div>
+          <AdicionalesAlRadicar id="mod-adicionales" valor={adicionales} onCambio={setAdicionales} />
         </section>
       )}
 
