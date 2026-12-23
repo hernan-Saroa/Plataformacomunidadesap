@@ -55,6 +55,7 @@ import {
 import { CerrarTecnicamenteDto } from './dto/cerrar-tecnicamente.dto.js';
 import { ConfirmarConformidadDto } from './dto/confirmar-conformidad.dto.js';
 import { RechazarConformidadDto } from './dto/rechazar-conformidad.dto.js';
+import { CalificarSolicitudPublicaDto } from './dto/calificacion-publica.dto.js';
 import { Public } from '../auth/public.decorator.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { AuthUser } from '../auth/types.js';
@@ -1344,6 +1345,35 @@ export class MantenimientoController {
     res.setHeader('Content-Type', info.mimeType || 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${info.nombreOriginal}"; filename*=UTF-8''${safeFname}`);
     res.redirect(HttpStatus.FOUND, info.redirectUrl);
+  }
+
+  @Get('publico/calificacion')
+  @Public()
+  @ApiOperation({
+    summary:
+      'Consultar resumen público seguro de una solicitud cerrada mediante token firmado de correo para emitir calificación sin login.',
+  })
+  @ApiQuery({ name: 'token', required: true })
+  obtenerResumenCalificacionPublica(@Query('token') token: string) {
+    return this.mantenimientoService.obtenerResumenCalificacionPublica(token);
+  }
+
+  @Post('publico/calificacion')
+  @Public()
+  @ApiOperation({
+    summary:
+      'Registrar calificación del servicio (1 a 5 estrellas) y confirmación de cierre sin inicio de sesión usando token firmado de correo.',
+  })
+  registrarCalificacionPublica(@Body() dto: CalificarSolicitudPublicaDto, @Req() req: any) {
+    const xff = req?.headers?.['x-forwarded-for'];
+    const rawIp =
+      (Array.isArray(xff) ? xff[0] : typeof xff === 'string' ? xff.split(',')[0] : undefined) ||
+      req?.headers?.['x-real-ip'] ||
+      req?.ip ||
+      req?.socket?.remoteAddress ||
+      '';
+    const ipOrigen = String(rawIp || '').trim().slice(0, 45) || undefined;
+    return this.mantenimientoService.registrarCalificacionPublica(dto, ipOrigen);
   }
 
   @Post('publico')
