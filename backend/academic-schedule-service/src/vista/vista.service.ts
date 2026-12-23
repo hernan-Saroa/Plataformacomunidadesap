@@ -10,6 +10,7 @@ import { horasDelGrupo } from '../horarios/horas-grupo.js';
 import { SQL_CICLO_EFECTIVO } from '../horarios/choque.js';
 import { condicionPeriodoGrupo, parsearPeriodo, type RefPeriodo } from '../periodos/periodo-ref.js';
 import { topeDeDocencia } from '../asignaciones/tope.js';
+import { sqlCodigoPeriodoDeRef, sqlOrdenPerfilRund } from '../asignaciones/perfil-rund.js';
 import { normalizarVinculacion, type Vinculacion } from './vinculacion.js';
 import { esSinAula } from '../grupos/grupo.entity.js';
 
@@ -158,7 +159,7 @@ export class VistaService {
       params,
     );
 
-    const docentes = await this.docentes([...filas.map((f) => f.idDocente), ...filas.map((f) => f.idDocenteGrupo)]);
+    const docentes = await this.docentes([...filas.map((f) => f.idDocente), ...filas.map((f) => f.idDocenteGrupo)], ref);
     const ofertas = await ofertasCetapPorId(this.dataSource, filas.map((f) => f.idOfertaCetap));
     const horas = this.calculadorHoras(token);
 
@@ -272,7 +273,7 @@ export class VistaService {
   // ─── EFDS-2343 · Calendario del docente ───────────────────────────────────────
 
   /** Busca al docente por documento o id_person. 404 si no está en el banco. */
-  async docentePor(criterio: { documento?: string; idDocente?: string }): Promise<DocenteVista & { horasAsignables: number | null }> {
+  async docentePor(criterio: { documento?: string; idDocente?: string }, periodo?: string): Promise<DocenteVista & { horasAsignables: number | null }> {
     const porId = !!criterio.idDocente;
     const valor = String((porId ? criterio.idDocente : criterio.documento) ?? '').trim();
     if (!valor) throw new BadRequestException('Indique el documento o el idDocente.');
@@ -281,9 +282,9 @@ export class VistaService {
               d."tipoVinculacion" AS vinculacion, d."horasAsignables" AS "horasAsignables"
          FROM auth.personas p
          JOIN LATERAL (SELECT "tipoVinculacion", "horasAsignables" FROM academic_work_plan."Docente" x
-                        WHERE x."personaId" = p.id_person ORDER BY x."updatedAt" DESC NULLS LAST LIMIT 1) d ON TRUE
+                        WHERE x."personaId" = p.id_person ORDER BY ${sqlOrdenPerfilRund('x', sqlCodigoPeriodoDeRef('$2::text'))} LIMIT 1) d ON TRUE
         WHERE ${porId ? 'p.id_person::text = $1' : 'p.num_identificacion = $1'}`,
-      [valor]);
+      [valor, periodo || null]);
     if (!filas.length) throw new NotFoundException('El docente no está en el banco de docentes.');
     const f = filas[0];
     return {
@@ -378,16 +379,17 @@ export class VistaService {
           OR EXISTS (SELECT 1 FROM "academic-schedule".asignacion_docente ad
                        JOIN "academic-schedule".grupo g ON g.id_grupo = ad.id_grupo
                       WHERE ad.id_docente = p.id_person AND ${SQL_GRUPO_SIN_HORARIO} AND ${condicionPeriodoGrupo('g', ref, 1)})`, [ref.id]];
+    const codigo = sqlCodigoPeriodoDeRef(`$${params.length + 1}::text`);
     const docentes: any[] = await this.dataSource.query(
       `SELECT p.id_person::text AS "idDocente", p.num_identificacion AS documento, p.nom_largo AS nombre,
               d."tipoVinculacion" AS vinculacion
          FROM auth.personas p
          JOIN LATERAL (SELECT "tipoVinculacion" FROM academic_work_plan."Docente" x
-                        WHERE x."personaId" = p.id_person ORDER BY x."updatedAt" DESC NULLS LAST LIMIT 1) d ON TRUE
+                        WHERE x."personaId" = p.id_person ORDER BY ${sqlOrdenPerfilRund('x', codigo)} LIMIT 1) d ON TRUE
         WHERE ${filtro}
         ORDER BY p.nom_largo
         LIMIT 50`,
-      params);
+      [...params, ref.id]);
     if (!docentes.length) return [];
 
     const franjas: any[] = await this.dataSource.query(
@@ -496,7 +498,7 @@ export class VistaService {
     };
   }
 
-  private async docentes(ids: Array<string | null>): Promise<Map<string, DocenteVista>> {
+  private async docentes(ids: Array<string | null>, ref: RefPeriodo): Promise<Map<string, DocenteVista>> {
     const unicos = [...new Set(ids.filter(Boolean))] as string[];
     if (!unicos.length) return new Map();
     const filas: any[] = await this.dataSource.query(
@@ -504,9 +506,9 @@ export class VistaService {
               d."tipoVinculacion" AS vinculacion
          FROM auth.personas p
          LEFT JOIN LATERAL (SELECT "tipoVinculacion" FROM academic_work_plan."Docente" x
-                             WHERE x."personaId" = p.id_person ORDER BY x."updatedAt" DESC NULLS LAST LIMIT 1) d ON TRUE
+                             WHERE x."personaId" = p.id_person ORDER BY ${sqlOrdenPerfilRund('x', sqlCodigoPeriodoDeRef('$2::text'))} LIMIT 1) d ON TRUE
         WHERE p.id_person = ANY($1::uuid[])`,
-      [unicos]);
+      [unicos, ref.id]);
     return new Map(filas.map((f) => [f.idDocente, {
       idDocente: f.idDocente, documento: f.documento, nombre: f.nombre, vinculacion: normalizarVinculacion(f.vinculacion),
     }]));

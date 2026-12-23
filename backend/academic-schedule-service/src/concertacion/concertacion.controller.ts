@@ -123,7 +123,7 @@ export class ConcertacionController {
   async calendario(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
     const idUser = idUserDe(req);
     const c = await this.concertacion.paraDecidir(id, idUser, await this.permisosPta.resolver(idUser));
-    const docente = await this.vista.docentePor({ idDocente: c.idDocente });
+    const docente = await this.vista.docentePor({ idDocente: c.idDocente }, c.periodoRef);
     return { success: true, data: await this.vista.calendario(docente, c.periodoRef, [c.nivel], tokenDe(req)) };
   }
 

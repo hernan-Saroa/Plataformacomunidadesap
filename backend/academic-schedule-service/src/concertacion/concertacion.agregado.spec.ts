@@ -206,6 +206,41 @@ describe('EFDS-2374 :: concertación en el orden nuevo (agregado real, en transa
     expect(final.aplicacionPta).toBe('aplicada');
   });
 
+  caso('QA-19: las horas de cada sesión van por su duración y suman las del grupo', async (f) => {
+    await client!.query(
+      `INSERT INTO "${S}".franja_horaria (id_grupo,dia_semana,hora_inicio,hora_fin,tipo_sesion,id_docente,estado)
+       VALUES ($1,'MARTES','06:00','06:20','mediada_tecnologia',$2,'TOMADA')`, [f.grupo, f.docente.idPerson]);
+    const svc = servicio();
+    const id = await hastaPorAceptar(svc, f);
+    const [mia] = await svc.delDocente(f.docente.idPerson, f.periodo);
+    // 16 lunes × 2 h, 17 jueves × 2 h y 16 martes × 20 min.
+    expect(mia.franjas.map((x: any) => x.horas).sort((a: number, b: number) => a - b)).toEqual([5.3, 32, 34]);
+    expect(mia.horas).toBe(71.3);
+    await svc.aceptar(id, { idPerson: f.docente.idPerson, idUser: f.docente.idUser }, OTP, null);
+    expect(entregas[0]).toMatchObject({ horas: 71.3 });
+    expect(entregas[0].asignaturas[0].horas).toBe(71.3);
+  });
+
+  caso('QA-17 / QA-18: el docente ve quién firmó, y «aplicada» solo si el PTA aplicó ESTA docencia', async (f) => {
+    const svc = servicio();
+    const id = await hastaPorAceptar(svc, f);
+    await svc.aceptar(id, { idPerson: f.docente.idPerson, idUser: f.docente.idUser }, OTP, null);
+    const mia = async () => (await svc.delDocente(f.docente.idPerson, f.periodo))[0];
+    const firmas = (await mia()).firmas;
+    // En la prueba las tres firmas comparten instante (una sola transacción): se compara sin orden.
+    expect(firmas.map((x: any) => x.rol).sort()).toEqual(['aprobador', 'docente', 'revisor']);
+    for (const x of firmas) expect(x.nombre).toMatch(/^Cuenta QA \d/);
+    expect((await mia()).aplicadaPta).toBe(false);
+    // Lo que deja el PTA con la integración apagada y, después, al encenderla.
+    await client!.query(
+      `INSERT INTO academic_work_plan.docencia_concertada (id_concertacion, documento_docente, periodo, nivel, horas, huella, asignaturas, firmas, estado_aplicacion)
+       SELECT id_concertacion, $2, '2049-1', nivel, horas, huella, '[]', '[]', 'pendiente_interoperabilidad_apagada'
+         FROM "${S}".concertacion_docencia WHERE id_concertacion = $1`, [id, f.docente.documento]);
+    expect((await mia()).aplicadaPta).toBe(false);
+    await client!.query(`UPDATE academic_work_plan.docencia_concertada SET estado_aplicacion = 'aplicada' WHERE id_concertacion = $1`, [id]);
+    expect((await mia()).aplicadaPta).toBe(true);
+  });
+
   caso('EFDS-2347: dos lunes festivos bajan las horas y eso es lo que llega al PTA', async (f) => {
     // Festivos de la prueba (en la transacción): dos lunes del ciclo del grupo.
     await client!.query(

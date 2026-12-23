@@ -34,6 +34,7 @@ import { CalendarioHorario } from './CalendarioHorario';
 import { PanelGrupos } from './PanelGrupos';
 import { ModuleLayout, MenuGroup } from '../shared/ModuleLayout';
 import { SelectorCatalogo } from './SelectorCatalogo';
+import { nombreEstadoPeriodo } from './estadoPeriodo';
 import { accionesDePublicacion, useEstadoPublicacion } from './useEstadoPublicacion';
 import { ArbolProgramacion } from './ArbolProgramacion';
 import { DisponibilidadDocente } from './DisponibilidadDocente';
@@ -367,7 +368,7 @@ export function ProgramacionAcademicaModule({
             <optgroup label="Periodos de la plataforma">
             {periodos.filter((p) => p.modelo === 'plataforma').map((p) => (
               <option key={p.idPeriodo} value={p.idPeriodo}>
-                {p.codigo} — {p.esActivo ? 'Activo' : p.estadoPlataforma.replace('_', ' ')}{p.programacion.estado === 'cerrada' ? ' · programación cerrada' : ''}
+                {p.codigo} — {p.esActivo ? 'Activo' : nombreEstadoPeriodo(p.estadoPlataforma)}{p.programacion.estado === 'cerrada' ? ' · programación cerrada' : ''}
               </option>
             ))}
             </optgroup>

@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 
 import { categoriaVinculacion } from './situacion-docente.js';
 import { TOPE_CATEDRA, topeDeDocencia } from './tope.js';
+import { sqlCodigoPeriodoDeGrupo, sqlOrdenPerfilRund } from './perfil-rund.js';
 import { DocenciaService } from '../docencia/docencia.service.js';
 
 /**
@@ -58,10 +59,14 @@ export interface ConsumoPorPeriodo {
  * el tope (`COALESCE(id_periodo_academico, id_periodo)`, ver DocenciaService.total). Ordenado
  * por código de periodo.
  */
-export function consumoPorPeriodo(porOferta: readonly ConsumoPorOferta[], tope: number): ConsumoPorPeriodo[] {
+export function consumoPorPeriodo(
+  porOferta: readonly ConsumoPorOferta[], topeGeneral: number, topes: ReadonlyMap<string, number> = new Map(),
+): ConsumoPorPeriodo[] {
   const porId = new Map<string, ConsumoPorPeriodo>();
   for (const o of porOferta) {
     const clave = o.idPeriodo ?? '';
+    // Cada periodo con el tope de SU registro del RUND (QA-16).
+    const tope = topes.get(o.periodo ?? '') ?? topeGeneral;
     const actual = porId.get(clave)
       ?? { idPeriodo: o.idPeriodo, periodo: o.periodo, horas: 0, tope, disponible: tope, excedido: false, ofertas: [] };
     actual.horas = Math.round((actual.horas + Number(o.horas)) * 10) / 10;
@@ -102,6 +107,19 @@ export class AcumuladoService {
     private readonly docencia: DocenciaService,
   ) {}
 
+  /** Tope del docente en cada periodo, con el registro del RUND que vale en ese periodo (QA-16). */
+  private async topesPorPeriodo(idDocente: string, periodos: Array<string | null>): Promise<Map<string, number>> {
+    const codigos = [...new Set(periodos.filter((x): x is string => !!x))];
+    if (!codigos.length) return new Map();
+    const filas: any[] = await this.dataSource.query(
+      `SELECT DISTINCT ON (per.codigo) per.codigo, d."tipoVinculacion" AS vinculacion, d."horasAsignables" AS horas
+         FROM unnest($2::text[]) AS per(codigo)
+         JOIN academic_work_plan."Docente" d ON d."personaId" = $1
+        ORDER BY per.codigo, ${sqlOrdenPerfilRund('d', 'per.codigo')}`,
+      [idDocente, codigos]);
+    return new Map((filas ?? []).map((f) => [f.codigo, topeDeDocencia(f.vinculacion, f.horas)]));
+  }
+
   /**
    * `token` se reenvía al contrato PROG↔PTA, que calcula las horas de cada
    * asignatura (cálculo único). Sin él, el contrato responde 401 y esto falla
@@ -117,10 +135,11 @@ export class AcumuladoService {
               d."investigacion"       AS investigacion
          FROM academic_work_plan."Docente" d
          INNER JOIN auth.personas p ON p.id_person = d."personaId"
+        CROSS JOIN (SELECT ${sqlCodigoPeriodoDeGrupo('$2::uuid')}::text AS codigo) per
         WHERE p.num_identificacion = $1
-        ORDER BY d."updatedAt" DESC NULLS LAST
+        ORDER BY ${sqlOrdenPerfilRund('d', 'per.codigo')}
         LIMIT 1`,
-      [limpio],
+      [limpio, idGrupo ?? null],
     );
     if (!docFilas?.length) {
       throw new NotFoundException(`No existe un docente con documento ${limpio} en el RUND.`);
@@ -152,6 +171,7 @@ export class AcumuladoService {
     const porOferta = [...porClave.values()]
       .sort((a, b) => String(a.periodo ?? '').localeCompare(String(b.periodo ?? '')));
 
+    const topes = await this.topesPorPeriodo(drow.id_docente, porOferta.map((o) => o.periodo));
     const totalAsignado = Math.round(porOferta.reduce((s, o) => s + Number(o.horas), 0) * 10) / 10;
 
     return {
@@ -162,7 +182,7 @@ export class AcumuladoService {
       horasInvestigacion: Number(drow.investigacion ?? 0),
       totalAsignado,
       disponible: tope - totalAsignado,
-      porPeriodo: consumoPorPeriodo(porOferta, tope),
+      porPeriodo: consumoPorPeriodo(porOferta, tope, topes),
       porOferta,
     };
   }

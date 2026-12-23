@@ -14,7 +14,7 @@ export const estadoEnPalabras = (estado: string): string => EN_PALABRAS[estado] 
 
 /** Lo mismo, dicho al propio docente en su portal. */
 export function avisoAlDocente(estado: string): string {
-  if (estado === 'ACEPTADA') return 'Ya aceptó esta programación y hace parte de su PTA; por ahora no se puede cambiar desde Programación Académica.';
+  if (estado === 'ACEPTADA') return 'Ya aceptó esta programación y su docencia quedó aprobada; por ahora no se puede cambiar desde Programación Académica.';
   return estado === 'POR_ACEPTAR'
     ? 'Su programación está pendiente de su aceptación. Si necesita un cambio, use «Reportar novedad».'
     : `Su programación está ${estadoEnPalabras(estado)}. Si necesita un cambio, pídale a quien la revisa que la devuelva.`;

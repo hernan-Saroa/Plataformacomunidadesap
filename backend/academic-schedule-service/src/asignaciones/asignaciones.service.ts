@@ -17,6 +17,7 @@ import { DocenciaService } from '../docencia/docencia.service.js';
 import { cargarFranjasCruceables, cicloDelGrupo, type EjecutorSql } from '../horarios/choque.js';
 import { tomaDeFranjasHabilitada } from '../portal-docente/flujo-docente.js';
 import { areaDelGrupo, docentesDelArea, motivoDeArea, nucleosDeDocentes } from './area-docente.js';
+import { avisoDeRespaldo, motivosDelRund, sqlCodigoPeriodoDeGrupo, sqlOrdenPerfilRund, type VigenciaRund } from './perfil-rund.js';
 import { bloqueoTotal, type BloqueoTotal } from './bloqueo-total.js';
 import { ESTADOS_EN_CURSO } from '../concertacion/concertacion.service.js';
 import { esSinAula } from '../grupos/grupo.entity.js';
@@ -42,7 +43,7 @@ export interface AsignarDocenteDto {
   franjas?: string[];
 }
 
-type DocenteCargado = DocenteParaAsignar & {
+type DocenteCargado = DocenteParaAsignar & VigenciaRund & {
   documento: string;
   perfil: string | null;
   titulos: Record<'pregrado' | 'especializacion' | 'maestria' | 'doctorado' | 'posdoctorado', string | null>;
@@ -130,6 +131,10 @@ export function impedimentosDelCambio(antes: EvaluacionDocente[], despues: Evalu
   }).filter((d) => d.motivos.length > 0);
 }
 
+/** Avisos que no bloquean: el de la situación y el de datos tomados de otro periodo del RUND. */
+const avisosDe = (situacion: string | null, docente: VigenciaRund): string[] =>
+  [situacion, avisoDeRespaldo(docente)].filter((x): x is string => !!x);
+
 export interface ResultadoAsignacion {
   asignado: boolean;
   idAsignacion?: string;
@@ -189,8 +194,8 @@ export class AsignacionesService {
   ) {}
 
   /** Datos del docente, resueltos por documento a su identidad estable. */
-  private async cargarDocente(documento: string): Promise<DocenteCargado> {
-    const filas = await this.consultarDocentes('p.num_identificacion = $1', [String(documento).trim()]);
+  private async cargarDocente(documento: string, idGrupo?: string): Promise<DocenteCargado> {
+    const filas = await this.consultarDocentes('p.num_identificacion = $1', [String(documento).trim()], idGrupo);
     if (!filas.length) {
       throw new NotFoundException(`No existe un docente con documento ${documento} en el RUND.`);
     }
@@ -199,10 +204,10 @@ export class AsignacionesService {
 
   /**
    * Docentes del RUND con lo que necesita el panel: identidad, vinculación, situación
-   * y, para los candidatos (EFDS-2341), perfil y títulos. Una fila por persona (la
-   * más reciente del banco).
+   * y, para los candidatos (EFDS-2341), perfil y títulos. Una fila por persona: la
+   * que vale para el periodo del grupo (`perfil-rund.ts`), aunque esté eliminada: quien llama decide.
    */
-  private async consultarDocentes(filtro: string, params: unknown[]): Promise<DocenteCargado[]> {
+  private async consultarDocentes(filtro: string, params: unknown[], idGrupo?: string): Promise<DocenteCargado[]> {
     const filas = await this.dataSource.query(
       `SELECT DISTINCT ON (p.id_person)
               p.id_person                    AS id_docente,
@@ -216,12 +221,17 @@ export class AsignacionesService {
               d."fechaInicioVinculacion"     AS desde,
               d."fechaFinVinculacion"        AS hasta,
               d."situacionAdministrativa"    AS situacion,
-              d."situacionCategoria"         AS categoria
+              d."situacionCategoria"         AS categoria,
+              d."periodoCarga"               AS periodo_rund,
+              COALESCE(d."eliminadoRund", false) AS eliminado_rund,
+              UPPER(COALESCE(d.estado, '')) = 'INACTIVO' AS inactivo_rund,
+              per.codigo                     AS periodo_programado
          FROM academic_work_plan."Docente" d
+         CROSS JOIN (SELECT ${sqlCodigoPeriodoDeGrupo(`$${params.length + 1}::uuid`)}::text AS codigo) per
          INNER JOIN auth.personas p ON p.id_person = d."personaId"
         WHERE ${filtro}
-        ORDER BY p.id_person, d."updatedAt" DESC NULLS LAST`,
-      params,
+        ORDER BY p.id_person, ${sqlOrdenPerfilRund('d', 'per.codigo')}`,
+      [...params, idGrupo ?? null],
     );
     const iso = (v: any) => (v ? new Date(v).toISOString().slice(0, 10) : null);
     return (filas ?? []).map((f: any) => ({
@@ -248,6 +258,10 @@ export class AsignacionesService {
       situacionMotivo: null,
       situacionRaw: f.situacion ?? null,
       categoriaRaw: f.categoria ?? null,
+      periodoRund: f.periodo_rund ?? null,
+      periodoProgramado: f.periodo_programado ?? null,
+      eliminadoRund: f.eliminado_rund === true,
+      inactivoRund: f.inactivo_rund === true,
     }));
   }
 
@@ -373,12 +387,13 @@ export class AsignacionesService {
    * en seco las reglas de bloqueo y devuelve TODOS los motivos.
    */
   async consultarDocente(documento: string, idGrupo?: string, token?: string | null): Promise<DocenteConsulta> {
-    const docente = await this.cargarDocente(documento);
+    const docente = await this.cargarDocente(documento, idGrupo);
     const grupo = idGrupo ? await this.cargarGrupo(idGrupo, 0) : null;
     const situacion = grupo
       ? resolverSituacionEnGrupo(docente.categoriaRaw, docente.situacionRaw, grupo)
       : resolverSituacion(docente.categoriaRaw, docente.situacionRaw);
 
+    const rund = motivosDelRund(docente)[0]?.mensaje ?? null;
     const base: DocenteConsulta = {
       documento: String(documento).trim(),
       nombre: docente.nombre,
@@ -389,10 +404,10 @@ export class AsignacionesService {
       situacion: {
         descripcion: docente.situacionRaw,
         categoria: situacion.categoria,
-        asignable: situacion.asignable,
-        motivo: situacion.motivo,
+        asignable: situacion.asignable && !rund,
+        motivo: rund ?? situacion.motivo,
         vigenteHasta: situacion.vigenteHasta,
-        aviso: situacion.aviso,
+        aviso: avisosDe(situacion.aviso, docente).join(' ') || null,
       },
     };
 
@@ -418,7 +433,7 @@ export class AsignacionesService {
     grupo.horasRequeridas = await this.horasDeLaSeleccion(grupo, docente, token);
     const ocupadas = await this.franjasOcupadas(docente.idDocente);
     const consumidas = await this.horasConsumidas(docente, grupo.idGrupo, token);
-    const motivos = evaluarAsignacion(docente, grupo, ocupadas, consumidas);
+    const motivos = [...motivosDelRund(docente), ...evaluarAsignacion(docente, grupo, ocupadas, consumidas)];
     const areaGrupo = area !== undefined ? area : await areaDelGrupo(this.dataSource, grupo.idGrupo);
     const nucleos = (await nucleosDeDocentes(this.dataSource, [docente.idDocente])).get(docente.idDocente) ?? [];
     const porArea = motivoDeArea(areaGrupo, nucleos);
@@ -438,7 +453,7 @@ export class AsignacionesService {
       throw new BadRequestException('Debe indicar el grupo y el documento del docente.');
     }
 
-    const docente = await this.cargarDocente(dto.documento);
+    const docente = await this.cargarDocente(dto.documento, dto.idGrupo);
     return this.conTopeDeDocentes([docente], dto.idGrupo, token, (tx) => tx.asignarCargado(dto, docente, token));
   }
 
@@ -484,7 +499,7 @@ export class AsignacionesService {
   /** Horas del contrato que hará falta para evaluarlos, pedidas ANTES de abrir la transacción (EFDS-2515). */
   async precalentarDocentes(idGrupo: string, idsDocente: string[], token: string | null): Promise<void> {
     if (!idsDocente.length) return;
-    for (const d of await this.consultarDocentes('p.id_person = ANY($1::uuid[])', [idsDocente])) {
+    for (const d of await this.consultarDocentes('p.id_person = ANY($1::uuid[])', [idsDocente], idGrupo)) {
       await this.docencia.precalentar(d.idDocente, d.vinculacion, token, idGrupo);
     }
   }
@@ -496,7 +511,7 @@ export class AsignacionesService {
   async evaluarDocentesDelGrupo(idGrupo: string, token: string | null): Promise<EvaluacionDocente[]> {
     const ids = await this.docentesDelGrupo(idGrupo);
     if (!ids.length) return [];
-    const docentes = await this.consultarDocentes('p.id_person = ANY($1::uuid[])', [ids]);
+    const docentes = await this.consultarDocentes('p.id_person = ANY($1::uuid[])', [ids], idGrupo);
     const resultado: EvaluacionDocente[] = ids.filter((id) => !docentes.some((d) => d.idDocente === id)).map((idDocente) => ({
       idDocente, nombre: null, horas: 0,
       // Sin registro en el RUND no se puede afirmar que cumpla: se rechaza, como en la asignación.
@@ -535,7 +550,7 @@ export class AsignacionesService {
       // Bloqueo duro: no se guarda nada.
       return { asignado: false, motivos };
     }
-    const avisos = situacion.aviso ? [situacion.aviso] : [];
+    const avisos = avisosDe(situacion.aviso, docente);
 
     // Solo algunas franjas (EFDS-2341): se escriben en la franja, que es el registro único.
     if (!grupo.completo) {
@@ -603,7 +618,7 @@ export class AsignacionesService {
     }
 
     const docentes = new Map<string, DocenteCargado>();
-    for (const documento of pares.keys()) docentes.set(documento, await this.cargarDocente(documento)); // 404: nada se escribió
+    for (const documento of pares.keys()) docentes.set(documento, await this.cargarDocente(documento, dto.idGrupo)); // 404: nada se escribió
     return this.conTopeDeDocentes([...docentes.values()], dto.idGrupo, token, (tx) => tx.asignarMultipleCargado(dto, pares, docentes, token));
   }
 
@@ -628,7 +643,7 @@ export class AsignacionesService {
       }
       const { motivos } = await this.evaluar(docente, grupo, token ?? null);
       if (motivos.length) errores.push({ documento, nombre: docente.nombre ?? null, motivos });
-      else aplicar.push({ idDocente: docente.idDocente, documento, franjas, avisos: situacion.aviso ? [situacion.aviso] : [] });
+      else aplicar.push({ idDocente: docente.idDocente, documento, franjas, avisos: avisosDe(situacion.aviso, docente) });
     }
     // Un solo bloqueo basta para no guardar NADA.
     if (errores.length) return { asignado: false, errores };
@@ -730,7 +745,9 @@ export class AsignacionesService {
     }
 
     const ids = await docentesDelArea(this.dataSource, area.idArea);
-    const docentes = ids.length ? await this.consultarDocentes('p.id_person = ANY($1::uuid[])', [ids]) : [];
+    // El núcleo del docente se conserva al eliminarlo del RUND: aquí se descarta (QA-13).
+    const docentes = (ids.length ? await this.consultarDocentes('p.id_person = ANY($1::uuid[])', [ids], idGrupo) : [])
+      .filter((d) => !d.eliminadoRund);
     if (!docentes.length) {
       return { ...base, mensaje: `Ningún docente tiene núcleo temático en el área «${area.nombre}».` };
     }
@@ -757,7 +774,7 @@ export class AsignacionesService {
         tope: docente.tope ?? docente.horasPta,
         cruce: motivos.some((x) => x.regla === 'RN-07'),
         motivos,
-        avisos: situacion.aviso ? [situacion.aviso] : [],
+        avisos: avisosDe(situacion.aviso, docente),
         asignable: motivos.length === 0,
       });
     }

@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 
 import { AcumuladoService, type AcumuladoDocente } from '../asignaciones/acumulado.service.js';
 import { superaElTope, topeDeDocencia } from '../asignaciones/tope.js';
+import { sqlCodigoPeriodoDeGrupo, sqlOrdenPerfilRund } from '../asignaciones/perfil-rund.js';
 import { DocenciaService } from '../docencia/docencia.service.js';
 import { buscarChoque, cargarFranjasCruceables, type EjecutorSql } from '../horarios/choque.js';
 import { sqlPeriodoNoCerrado } from '../periodos/periodo-ref.js';
@@ -240,10 +241,11 @@ export class PortalDocenteService {
     const filas: Array<{ vinculacion: string | null; horasAsignables: string | number | null }> = await q.query(
       `SELECT d."tipoVinculacion" AS vinculacion, d."horasAsignables" AS "horasAsignables"
          FROM academic_work_plan."Docente" d
+        CROSS JOIN (SELECT ${sqlCodigoPeriodoDeGrupo('(SELECT f.id_grupo FROM "academic-schedule".franja_horaria f WHERE f.id_franja = $2::uuid)')}::text AS codigo) per
         WHERE d."personaId" = $1
-        ORDER BY d."updatedAt" DESC NULLS LAST
+        ORDER BY ${sqlOrdenPerfilRund('d', 'per.codigo')}
         LIMIT 1`,
-      [idPerson],
+      [idPerson, idFranja],
     );
     if (!filas.length) {
       throw new ForbiddenException('No se pudo verificar su tope de horas: su registro de docente no está en el RUND.');

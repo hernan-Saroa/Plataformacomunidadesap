@@ -29,6 +29,8 @@ import { decide, normalizarSeccional, PermisosPtaService, type ContextoTerritori
 import { TerritorialService } from '../acceso/territorial.service.js';
 import { SQL_MODALIDADES_SIN_AULA } from '../grupos/grupo.entity.js';
 import { modoDelPuente } from '../asignaciones/area-docente.js';
+import { sqlCodigoPeriodoDeRef, sqlOrdenPerfilRund } from '../asignaciones/perfil-rund.js';
+import { duracionHoras, repartirHoras } from './reparto-horas.js';
 import { sinDatoAsignable } from '../asignaciones/situacion-docente.js';
 import { tomaDeFranjasHabilitada } from '../portal-docente/flujo-docente.js';
 
@@ -43,6 +45,14 @@ export const ESTADOS_EN_CURSO: readonly EstadoConcertacion[] = ['ENVIADA', 'REVI
 
 /** Estados que el docente ve en «Mi programación»: lo anterior es interno. */
 const ESTADOS_DEL_DOCENTE: readonly EstadoConcertacion[] = ['POR_ACEPTAR', 'ACEPTADA', 'NOVEDAD', 'APROBADA'];
+
+/** Registro de firmas de la concertación `c`: rol, quién (QA-18), cuándo y modo del código. */
+const SQL_FIRMAS = `(SELECT COALESCE(json_agg(json_build_object('rol', f.rol, 'nombre', pf.nom_largo, 'firmadoEn', f.firmado_en,
+                        'modoOtp', f.modo_otp) ORDER BY f.firmado_en), '[]'::json)
+                 FROM "academic-schedule".concertacion_firma f
+                 LEFT JOIN auth."user" uf ON uf.id_user = f.id_user
+                 LEFT JOIN auth.personas pf ON pf.id_person = uf.id_person
+                WHERE f.id_concertacion = c.id_concertacion)`;
 
 interface FilaConcertacion {
   id_concertacion: string;
@@ -139,9 +149,11 @@ export class ConcertacionService implements OnModuleInit {
                  FROM "academic-schedule".concertacion_novedad n
                 WHERE n.id_concertacion = c.id_concertacion AND n.huella = c.huella
                 ORDER BY n.creada_en DESC LIMIT 1) AS novedad,
-              (SELECT COALESCE(json_agg(json_build_object('rol', f.rol, 'firmadoEn', f.firmado_en, 'modoOtp', f.modo_otp)
-                        ORDER BY f.firmado_en), '[]'::json)
-                 FROM "academic-schedule".concertacion_firma f WHERE f.id_concertacion = c.id_concertacion) AS firmas
+              -- QA-17: lo que el PTA hizo de verdad con ESTA docencia, no lo que se intentó.
+              EXISTS (SELECT 1 FROM academic_work_plan.docencia_concertada dc
+                       WHERE dc.id_concertacion = c.id_concertacion AND dc.huella = c.huella
+                         AND dc.estado_aplicacion = 'aplicada') AS "aplicadaPta",
+              ${SQL_FIRMAS} AS firmas
          FROM "academic-schedule".concertacion_docencia c
         WHERE c.id_docente = $1 AND c.periodo_ref = $2 AND c.estado = ANY($3::text[])
         ORDER BY c.nivel`,
@@ -186,8 +198,9 @@ export class ConcertacionService implements OnModuleInit {
       `SELECT p.id_person::text AS "idPerson", d."tipoVinculacion" AS vinculacion
          FROM auth.personas p
          JOIN academic_work_plan."Docente" d ON d."personaId" = p.id_person
+        CROSS JOIN (SELECT ${sqlCodigoPeriodoDeRef('$2::text')} AS codigo) per
         WHERE p.num_identificacion = $1
-        ORDER BY d."updatedAt" DESC NULLS LAST LIMIT 1`, [String(documento ?? '').trim()]);
+        ORDER BY ${sqlOrdenPerfilRund('d', 'per.codigo')} LIMIT 1`, [String(documento ?? '').trim(), periodoRef]);
     if (!filasDocente.length) throw new NotFoundException(`No existe un docente con documento ${documento} en el RUND.`);
     const docente = { idPerson: filasDocente[0].idPerson as string, vinculacion: (filasDocente[0].vinculacion ?? null) as string | null };
 
@@ -338,15 +351,19 @@ export class ConcertacionService implements OnModuleInit {
         ORDER BY f.id_franja`,
       [idDocente, grupos.map((g) => g.idGrupo)]);
 
+    // Cada sesión pesa por sus horas reales del ciclo; sin ciclo, por su duración (QA-19).
+    const pesos = new Map((await this.docencia.franjasConSesiones(grupos.map((g) => g.idGrupo)))
+      .map((f) => [f.idFranja, f.horasReales ?? duracionHoras(f.horaInicio, f.horaFin)]));
     for (const g of grupos) {
       const delGrupo = franjas.filter((f) => f.idGrupo === g.idGrupo);
       if (!delGrupo.length) continue; // ya aprobadas o sin tomar: no entran a esta foto
       const nivel = nivelDeProgramaTipo(delGrupo[0].tipo);
       const foto = fotos.get(nivel) ?? { horas: 0, franjas: [] };
-      for (const f of delGrupo) {
+      const horas = repartirHoras(g.horas, delGrupo.map((f) => pesos.get(f.idFranja) ?? 0));
+      for (const [i, f] of delGrupo.entries()) {
         foto.franjas.push({
           idFranja: f.idFranja, idGrupo: g.idGrupo, codigoAsignatura: g.codigoAsignatura,
-          asignatura: g.asignatura, horas: Math.round((g.horas / delGrupo.length) * 10) / 10,
+          asignatura: g.asignatura, horas: horas[i],
         });
       }
       foto.horas = Math.round((foto.horas + g.horas) * 10) / 10;
@@ -404,9 +421,7 @@ export class ConcertacionService implements OnModuleInit {
               (SELECT COALESCE(array_agg(r.tipo), '{}') FROM "academic-schedule".concertacion_revision r
                 WHERE r.id_concertacion = c.id_concertacion) AS revisiones,
               -- Registro de firmas (rol, cuándo, modo del código): el revisor y el aprobador ven quién firmó antes.
-              (SELECT COALESCE(json_agg(json_build_object('rol', f.rol, 'firmadoEn', f.firmado_en, 'modoOtp', f.modo_otp)
-                        ORDER BY f.firmado_en), '[]'::json)
-                 FROM "academic-schedule".concertacion_firma f WHERE f.id_concertacion = c.id_concertacion) AS firmas
+              ${SQL_FIRMAS} AS firmas
          FROM "academic-schedule".concertacion_docencia c
          JOIN auth.personas p ON p.id_person = c.id_docente
         WHERE c.estado IN ('ENVIADA', 'REVISADA')

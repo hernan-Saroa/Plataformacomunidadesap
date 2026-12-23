@@ -29,6 +29,8 @@ export interface ConfiguracionConcertacion {
 
 export interface FirmaConcertacion {
   rol: 'docente' | 'revisor' | 'aprobador';
+  /** Nombre de quien firmó (aditivo). */
+  nombre?: string | null;
   firmadoEn: string;
   modoOtp: 'simulado' | 'real';
 }
@@ -40,6 +42,8 @@ export interface ConcertacionDocente {
   horas: number;
   comentario: string | null;
   firmas: FirmaConcertacion[];
+  /** El PTA ya aplicó esta docencia (aditivo). Falso o ausente: sigue pendiente. */
+  aplicadaPta?: boolean;
   franjas?: { idFranja: string; idGrupo: string; codigoAsignatura: string; asignatura: string; horas: number }[];
   novedad?: { tipo: TipoNovedad; justificacion: string; creadaEn: string } | null;
   actualizadaEn?: string;

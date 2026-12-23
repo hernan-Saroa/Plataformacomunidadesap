@@ -55,7 +55,7 @@ export function EtapasConcertacion({ estado }: { estado: EstadoConcertacion }) {
 
 const ROL: Record<FirmaConcertacion['rol'], string> = { docente: 'Docente', revisor: 'Revisor académico', aprobador: 'Aprobador' };
 
-/** Registro de firmas: quién (rol), cuándo y con qué modo de código. */
+/** Registro de firmas: quién (rol y nombre), cuándo y con qué modo de código. */
 export function RegistroFirmas({ firmas }: { firmas?: FirmaConcertacion[] }) {
   if (!firmas?.length) return null;
   return (
@@ -64,7 +64,7 @@ export function RegistroFirmas({ firmas }: { firmas?: FirmaConcertacion[] }) {
       <ul className="space-y-0.5">
         {firmas.map((f, i) => (
           <li key={`${f.rol}-${f.firmadoEn}-${i}`}>
-            <strong>{ROL[f.rol] ?? f.rol}</strong> · {new Date(f.firmadoEn).toLocaleString('es-CO')}
+            <strong>{ROL[f.rol] ?? f.rol}</strong>{f.nombre ? ` · ${f.nombre}` : ''} · {new Date(f.firmadoEn).toLocaleString('es-CO')}
             {f.modoOtp === 'simulado' && <span className="text-amber-700"> · código simulado</span>}
           </li>
         ))}

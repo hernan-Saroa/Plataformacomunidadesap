@@ -82,8 +82,8 @@ describe('EFDS-2341 :: candidatos por área y asignación por franja (agregado r
            VALUES ($1, 'CC', $2, $2, 'N') RETURNING id_person::text AS id`,
           [cedula, `Docente QA ${clave} ${u}`]))[0].id;
         await q(`INSERT INTO ${AW}."Docente" ("personaId", "territorialId", "tipoVinculacion", dedicacion, "updatedAt",
-                   "horasAsignables", "situacionCategoria", "perfilAcademico", maestria)
-                 VALUES ($1, $2, 'Cátedra', 'Cátedra', NOW(), 800, 'Servicio activo', $3, 'Magíster QA')`,
+                   "horasAsignables", "situacionCategoria", "perfilAcademico", maestria, "periodoCarga")
+                 VALUES ($1, $2, 'Cátedra', 'Cátedra', NOW(), 800, 'Servicio activo', $3, 'Magíster QA', '2050-1')`,
         [id, territorial, `Perfil QA ${clave}`]);
         ids[clave] = id;
         doc[clave] = cedula;

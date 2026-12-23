@@ -9,6 +9,7 @@ import { buscarChoque, cargarFranjasCruceables, cicloDelGrupo, type EjecutorSql 
 import { FACTOR_TOPE_HORAS, horasDelGrupo } from '../horarios/horas-grupo.js';
 import { sqlPeriodoNoCerrado } from '../periodos/periodo-ref.js';
 import { superaElTope, topeDeDocencia } from '../asignaciones/tope.js';
+import { sqlCodigoPeriodoDeGrupo, sqlOrdenPerfilRund } from '../asignaciones/perfil-rund.js';
 import { DocenciaService } from '../docencia/docencia.service.js';
 import { ESTADOS_EN_CURSO } from '../concertacion/concertacion.service.js';
 import { esSinAula, SQL_MODALIDADES_SIN_AULA } from '../grupos/grupo.entity.js';
@@ -190,8 +191,9 @@ export class HorarioDocenteService {
     const [d]: Array<{ vinculacion: string | null }> = await this.dataSource.query(
       `SELECT d."tipoVinculacion" AS vinculacion
          FROM academic_work_plan."Docente" d
+        CROSS JOIN (SELECT ${sqlCodigoPeriodoDeGrupo('$2::uuid')}::text AS codigo) per
         WHERE d."personaId" = $1
-        ORDER BY d."updatedAt" DESC NULLS LAST LIMIT 1`, [idPerson]);
+        ORDER BY ${sqlOrdenPerfilRund('d', 'per.codigo')} LIMIT 1`, [idPerson, idGrupo]);
     if (d) await this.docencia.precalentar(idPerson, d.vinculacion, token, idGrupo);
   }
 
@@ -250,8 +252,10 @@ export class HorarioDocenteService {
   ): Promise<void> {
     const filas: Array<{ vinculacion: string | null; horasAsignables: string | number | null }> = await m.query(
       `SELECT d."tipoVinculacion" AS vinculacion, d."horasAsignables" AS "horasAsignables"
-         FROM academic_work_plan."Docente" d WHERE d."personaId" = $1
-        ORDER BY d."updatedAt" DESC NULLS LAST LIMIT 1`, [idPerson]);
+         FROM academic_work_plan."Docente" d
+        CROSS JOIN (SELECT ${sqlCodigoPeriodoDeGrupo('$2::uuid')}::text AS codigo) per
+        WHERE d."personaId" = $1
+        ORDER BY ${sqlOrdenPerfilRund('d', 'per.codigo')} LIMIT 1`, [idPerson, idGrupo]);
     if (!filas.length) {
       throw new ForbiddenException('No se pudo verificar su tope de horas: su registro de docente no está en el RUND.');
     }
