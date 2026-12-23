@@ -1,5 +1,6 @@
 import { getApiGatewayBaseUrl } from '../../../config/environment';
 import { invalidarProgramacion } from '../actualizacionProgramacion';
+import type { CalendarioDocente } from './vistaApi';
 
 /**
  * Cliente de la concertación de la docencia — EFDS-2315.
@@ -90,6 +91,11 @@ export function getMiConcertacion(idPeriodo: string): Promise<ConcertacionDocent
 
 export function getBandejaConcertacion(idPeriodo?: string): Promise<ConcertacionBandeja[]> {
   return pedir(`/bandeja${idPeriodo ? `?periodo=${encodeURIComponent(idPeriodo)}` : ''}`);
+}
+
+/** EFDS-2433 · horario del docente, para quien revisa o aprueba su concertación. */
+export function getCalendarioConcertacion(id: string): Promise<CalendarioDocente> {
+  return pedir(`/${encodeURIComponent(id)}/calendario`);
 }
 
 export async function revisarConcertacion(id: string, codigo: string, tipo = 'academica') {

@@ -334,6 +334,9 @@ describe('EFDS-2374 :: concertación en el orden nuevo (agregado real, en transa
     const [c] = await svc.enviar(f.programador, f.docente.documento, f.periodo, null);
     await expect(svc.revisar(c.idConcertacion, 'academica', f.tolima, REVISOR, OTP)).rejects.toBeInstanceOf(ForbiddenException);
     expect(await svc.bandeja(REVISOR, f.tolima, f.periodo)).toEqual([]);
+    // EFDS-2433: el horario del docente lo ve quien puede decidir, y nadie más.
+    await expect(svc.paraDecidir(c.idConcertacion, f.tolima, REVISOR)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(await svc.paraDecidir(c.idConcertacion, f.sedeCentral, REVISOR)).toMatchObject({ periodoRef: f.periodo, nivel: 'pregrado' });
     const enBandeja = await svc.bandeja(REVISOR, f.sedeCentral, f.periodo);
     expect(enBandeja.map((x: any) => x.idConcertacion)).toEqual([c.idConcertacion]);
     expect(enBandeja[0].periodoCodigo).toBe('2049-1');

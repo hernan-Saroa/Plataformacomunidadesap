@@ -12,6 +12,7 @@ import { tokenDe } from '../acceso/token.js';
 import { ConcertacionService } from './concertacion.service.js';
 import { NivelesRequestService } from '../acceso/niveles-request.service.js';
 import { PermisosPtaService } from './permisos-pta.service.js';
+import { VistaService } from '../vista/vista.service.js';
 
 /**
  * Concertación de la docencia — EFDS-2315. Apagada por defecto.
@@ -30,6 +31,7 @@ export class ConcertacionController {
     private readonly permisos: ProgramacionPermissionsService,
     private readonly niveles: NivelesRequestService,
     @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly vista: VistaService,
   ) {}
 
   /** El docente del usuario autenticado (identidad y vinculación del RUND). */
@@ -111,6 +113,18 @@ export class ConcertacionController {
   async bandeja(@Req() req: Request, @Query('periodo') periodo?: string) {
     const permisos = await this.permisosPta.resolver(idUserDe(req));
     return { success: true, data: await this.concertacion.bandeja(permisos, idUserDe(req), periodo || undefined) };
+  }
+
+  /**
+   * GET /concertacion/:id/calendario — EFDS-2433: el horario del docente para quien revisa o aprueba.
+   * Solo si puede decidir ESTA concertación; lo de otro nivel sale como «reservada» (RN-07).
+   */
+  @Get(':id/calendario')
+  async calendario(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    const idUser = idUserDe(req);
+    const c = await this.concertacion.paraDecidir(id, idUser, await this.permisosPta.resolver(idUser));
+    const docente = await this.vista.docentePor({ idDocente: c.idDocente });
+    return { success: true, data: await this.vista.calendario(docente, c.periodoRef, [c.nivel], tokenDe(req)) };
   }
 
   /** GET /concertacion/:id — detalle con firmas y revisiones. */

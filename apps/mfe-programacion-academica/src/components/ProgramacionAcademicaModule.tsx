@@ -44,7 +44,7 @@ import { getMisPermisos, type MisPermisos } from '../services/api/vistaApi';
 import { ConcertacionBandeja } from './ConcertacionBandeja';
 import { PorAtenderProgramador } from './PorAtenderProgramador';
 import { getConfiguracionConcertacion, type ConfiguracionConcertacion } from '../services/api/concertacionApi';
-import { useRevisionProgramacion } from '../services/actualizacionProgramacion';
+import { invalidarProgramacion, useRevisionProgramacion } from '../services/actualizacionProgramacion';
 import { getCrucesVivos, type ConteoCrucesVivos } from '../services/api/crucesVivosApi';
 import { getPeriodos, type PeriodoVista } from '../services/api/periodosApi';
 
@@ -346,7 +346,12 @@ export function ProgramacionAcademicaModule({
       moduleColor="#003DA5"
       groups={gruposNav}
       activeSection={seccion}
-      onSectionChange={(s) => setSeccion(s as Seccion)}
+      onSectionChange={(s) => {
+        // EFDS-2311: lo que cambió otra persona (el docente acepta) también debe verse al volver; sin esto el
+        // árbol se releía y la barra de conteos no, y la misma pantalla mostraba dos cifras distintas.
+        if (s === 'horarios') invalidarProgramacion('programacion');
+        setSeccion(s as Seccion);
+      }}
     >
       {/* ── PERIODO ACTIVO (§1.0) — contexto de todo lo de abajo. El perfil de revisión no lo usa. ── */}
       {!soloRevision && (<>
