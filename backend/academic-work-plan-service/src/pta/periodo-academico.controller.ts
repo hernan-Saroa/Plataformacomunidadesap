@@ -58,8 +58,9 @@ async function auditarEliminacionPeriodo(idUser: string, impacto: ImpactoElimina
   }
 }
 
-/** Permiso propio de activar un periodo extraordinario (migración 672, EFDS-2346). */
+/** Permiso propio de activar un periodo extraordinario (EFDS-2346): el del PTA (672) o el de Programación Académica (083 de ese servicio). */
 export const PERMISO_ACTIVAR_EXTRAORDINARIO = 'pta.periodos.activar_extraordinario';
+export const PERMISOS_ACTIVAR_EXTRAORDINARIO = [PERMISO_ACTIVAR_EXTRAORDINARIO, 'programacion-academica.periodos.activar_extraordinario'];
 
 /** Permiso de crear periodos (migración 080, EFDS-2427). `programacion-academica.all` también lo concede. */
 export const PERMISOS_CREAR_PERIODO = ['programacion-academica.periodos.gestionar', 'programacion-academica.all'];
@@ -112,9 +113,8 @@ export class PeriodoAcademicoController {
   @Post(':id/activar-extraordinario')
   async activarExtraordinario(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     const idUser = String(req?.user?.userId ?? req?.user?.sub ?? '');
-    const ctx = await this.permisos.resolveForUser(idUser);
-    if (!ctx.isSuperUser && !ctx.permissions.has(PERMISO_ACTIVAR_EXTRAORDINARIO)) {
-      throw new ForbiddenException('Activar un periodo extraordinario requiere el permiso «Periodos — Activar periodo extraordinario».');
+    if (!(await this.permisos.userHasAnyPermission(idUser, PERMISOS_ACTIVAR_EXTRAORDINARIO))) {
+      throw new ForbiddenException('Activar un periodo extraordinario requiere el permiso «Programación — Activar periodo extraordinario».');
     }
     const motivo = String(body?.motivo ?? '').trim();
     if (motivo.length < 10) throw new BadRequestException('Explique el motivo del periodo extraordinario (mínimo 10 caracteres).');
