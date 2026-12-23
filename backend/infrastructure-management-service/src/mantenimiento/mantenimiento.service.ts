@@ -7,6 +7,7 @@ import { CreateMantenimientoDto, CreateMantenimientoPublicoDto, UpdateMantenimie
 import { CerrarTecnicamenteDto, CierreTecnicoResponse } from './dto/cerrar-tecnicamente.dto.js';
 import { ConfirmarConformidadDto } from './dto/confirmar-conformidad.dto.js';
 import { RechazarConformidadDto } from './dto/rechazar-conformidad.dto.js';
+import { CalificarSolicitudPublicaDto } from './dto/calificacion-publica.dto.js';
 import { Sede } from '../sedes/sede.entity.js';
 import { CatalogoItem } from './catalogo-item.entity.js';
 import { SolicitudEvidencia } from './solicitud-evidencia.entity.js';
@@ -19,6 +20,7 @@ import { StorageService } from './storage.service.js';
 import { NotificationClientService, SendNotificationDto } from '../common/notification-client.service.js';
 import { buildSolicitudInfraestructuraUrl } from '../common/url-resolver.util.js';
 import { buildEmailTemplateAvisoESAP, envolverEmailEnPlantillaESAP } from '../common/umi-email-template.util.js';
+import { buildCalificacionPublicaUrl, verificarTokenCalificacionPublica } from '../common/public-rating-token.util.js';
 import { AuthUser } from '../auth/types.js';
 import { requirePermission, userHasPermission } from '../auth/permissions.helper.js';
 import {
@@ -375,9 +377,11 @@ export class MantenimientoService implements OnModuleInit, OnModuleDestroy {
   // Control anti-abuso en memoria para radicaciones públicas (ventana deslizante de 1 hora)
   private readonly publicRateLimitByIp = new Map<string, number[]>();
   private readonly publicRateLimitByEmail = new Map<string, number[]>();
+  private readonly publicRatingRateLimitByIp = new Map<string, number[]>();
   private static readonly PUBLIC_RATE_WINDOW_MS = 60 * 60 * 1000;
   private static readonly PUBLIC_RATE_MAX_IP = 15;
   private static readonly PUBLIC_RATE_MAX_EMAIL = 8;
+  private static readonly PUBLIC_RATING_RATE_MAX_IP = 25;
   private static readonly PUBLIC_EMAIL_ESAP_RE = /^[a-zA-Z0-9._%+-]+@esap\.edu\.co$/i;
 
   constructor(
@@ -5221,6 +5225,20 @@ ${insumosDesc ? `<p><strong>Materiales relacionados:</strong> ${insumosDesc}</p>
     }
   }
 
+  private esSolicitudRadicadaExternamente(solicitud: SolicitudMantenimiento): boolean {
+    return (
+      String(solicitud.origenRadicacion || '').trim().toUpperCase() === 'PORTAL_PUBLICO' ||
+      !String(solicitud.usuarioSolicitanteId || '').trim()
+    );
+  }
+
+  private urlCalificacionPublicaSiAplica(solicitud: SolicitudMantenimiento): string | null {
+    if (!this.esSolicitudRadicadaExternamente(solicitud)) return null;
+    const email = String(solicitud.solicitanteEmail || solicitud.usuarioSolicitanteEmail || '').trim().toLowerCase();
+    if (!email) return null;
+    return buildCalificacionPublicaUrl(solicitud.idSolicitud, email);
+  }
+
   private async notificarAlSolicitante(
     solicitud: SolicitudMantenimiento,
     payload: {
@@ -5231,6 +5249,7 @@ ${insumosDesc ? `<p><strong>Materiales relacionados:</strong> ${insumosDesc}</p>
       color?: string;
       prioridad?: SendNotificationDto['prioridad'];
       textoAccion?: string;
+      urlAccionOverride?: string;
       emailHtml: string;
       emailSubject: string;
     },
@@ -5251,7 +5270,7 @@ ${insumosDesc ? `<p><strong>Materiales relacionados:</strong> ${insumosDesc}</p>
         return;
       }
       const descripcion = `Solicitud #${solicitud.consecutivo ?? solicitud.idSolicitud.slice(0, 8)} · Radicada: ${String(solicitud.createdAt ?? '').slice(0, 10) || 'N/A'}`;
-      const url = this.solicitudAccionUrl(solicitud);
+      const url = payload.urlAccionOverride || this.solicitudAccionUrl(solicitud);
       const emailHtmlInstitucional = envolverEmailEnPlantillaESAP({
         titulo: payload.titulo,
         contenidoHtml: payload.emailHtml,
@@ -5717,26 +5736,44 @@ ${insumosDesc ? `<p><strong>Materiales relacionados:</strong> ${insumosDesc}</p>
           resumen: motivoResumen,
           plazoH: PLAZO_CONFORMIDAD_HORAS_DEFAULT,
         });
+        const urlCalifPublica = this.urlCalificacionPublicaSiAplica(recienCerrada);
+        const rad = recienCerrada.consecutivo ?? recienCerrada.idSolicitud.slice(0, 8);
+        const htmlSolicitante = urlCalifPublica
+          ? `<div style="font-family:Segoe UI,Segoe,sans-serif;max-width:720px">
+<p style="margin:0 0 8px"><strong>Solicitud:</strong> #${rad}</p>
+<p style="margin:0 0 8px"><strong>Técnico responsable:</strong> ${displayTecnico}</p>
+<p style="margin:0 0 8px"><strong>Resumen del cierre:</strong> ${motivoResumen}</p>
+${recienCerrada.trabajoRealizado ? `<p style="margin:0 0 8px"><strong>Trabajo realizado:</strong> ${recienCerrada.trabajoRealizado}</p>` : ''}
+<p style="margin:0 0 12px">Tu solicitud ha sido atendida. Puedes <strong>calificar el servicio recibido (1 a 5 estrellas)</strong> y confirmar el cierre directamente desde el siguiente botón, sin necesidad de iniciar sesión.</p>
+</div>`
+          : email.html;
         await this.notificarAlSolicitante(recienCerrada, {
           tipo: 'UMI_CONFORMIDAD_CIERRE_TECNICO_PENDIENTE',
-          titulo: 'Cierre técnico registrado — Revisa y da conformidad',
-          mensaje: `La solicitud #${recienCerrada.consecutivo ?? recienCerrada.idSolicitud.slice(0, 8)} fue marcada como COMPLETADA por ${displayTecnico}. Dispones de ${PLAZO_CONFORMIDAD_HORAS_DEFAULT}h para confirmar o rechazar la conformidad.`,
+          titulo: urlCalifPublica
+            ? `Cierre técnico registrado — Califica el servicio (#${rad})`
+            : 'Cierre técnico registrado — Revisa y da conformidad',
+          mensaje: urlCalifPublica
+            ? `La solicitud #${rad} fue atendida por ${displayTecnico}. Califica el servicio recibido sin iniciar sesión.`
+            : `La solicitud #${rad} fue marcada como COMPLETADA por ${displayTecnico}. Dispones de ${PLAZO_CONFORMIDAD_HORAS_DEFAULT}h para confirmar o rechazar la conformidad.`,
           icono: 'ClipboardCheck',
           color: '#0f766e',
           prioridad: 'Alta',
-          textoAccion: 'Dar conformidad / Rechazar',
-          emailHtml: email.html,
-          emailSubject: email.subject,
+          textoAccion: urlCalifPublica ? 'Calificar servicio' : 'Dar conformidad / Rechazar',
+          urlAccionOverride: urlCalifPublica || undefined,
+          emailHtml: htmlSolicitante,
+          emailSubject: urlCalifPublica
+            ? `[UMI] Solicitud #${rad} atendida — Califica el servicio recibido`
+            : email.subject,
         });
         await this.notificarEncargadosUMI(recienCerrada, {
           tipo: 'UMI_CIERRE_TECNICO_REGISTRADO_ENCARGADO',
-          titulo: `Cierre técnico registrado para solicitud #${recienCerrada.consecutivo ?? recienCerrada.idSolicitud.slice(0, 8)}`,
+          titulo: `Cierre técnico registrado para solicitud #${rad}`,
           mensaje: `El técnico ${displayTecnico} completó los trabajos. Solicitud avanza a PENDIENTE_CONFORMIDAD del usuario solicitante.`,
           icono: 'ClipboardCheck',
           color: '#0f766e',
           prioridad: 'Media',
           textoAccion: 'Ver cierre técnico',
-          emailSubject: `[UMI] Cierre técnico registrado: Solicitud #${recienCerrada.consecutivo ?? recienCerrada.idSolicitud.slice(0, 8)}`,
+          emailSubject: `[UMI] Cierre técnico registrado: Solicitud #${rad}`,
           emailHtml: email.html,
         });
       } catch (err: any) {
@@ -6047,6 +6084,9 @@ ${insumosDesc ? `<p><strong>Materiales relacionados:</strong> ${insumosDesc}</p>
         try {
           const cerrada = await this.findById(s.idSolicitud);
           const email = this.plantillaEmailSinRespuesta(cerrada);
+          const urlCalifPublica = !cerrada.calificacionServicio
+            ? this.urlCalificacionPublicaSiAplica(cerrada)
+            : null;
           await this.notificarAlSolicitante(cerrada, {
             tipo: 'UMI_CONFORMIDAD_SIN_RESPUESTA_SOLICITANTE',
             titulo: 'Solicitud cerrada automáticamente (sin respuesta)',
@@ -6054,8 +6094,11 @@ ${insumosDesc ? `<p><strong>Materiales relacionados:</strong> ${insumosDesc}</p>
             icono: 'Clock',
             color: '#475569',
             prioridad: 'Media',
-            textoAccion: 'Consultar solicitud cerrada',
-            emailHtml: email.html,
+            textoAccion: urlCalifPublica ? 'Calificar atención recibida' : 'Consultar solicitud cerrada',
+            urlAccionOverride: urlCalifPublica || undefined,
+            emailHtml: urlCalifPublica
+              ? `${email.html}<p style="margin:8px 0 0">Aún puedes compartir tu calificación del servicio (1 a 5 estrellas) desde el botón inferior, sin necesidad de iniciar sesión.</p>`
+              : email.html,
             emailSubject: email.subject,
           });
         } catch (err: any) {
@@ -6064,6 +6107,211 @@ ${insumosDesc ? `<p><strong>Materiales relacionados:</strong> ${insumosDesc}</p>
       })();
     }
     return { actualizadas: ids.length, ids, consecutivos, configUsada: config };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Calificación pública sin inicio de sesión (solicitudes radicadas desde portal público)
+  // ---------------------------------------------------------------------------
+
+  private construirResumenPublicoCalificacion(solicitud: any) {
+    const estadoUpper = String(solicitud.estado || '').toUpperCase();
+    const yaCalificada = esCalificacionValida(solicitud.calificacionServicio);
+    const estadosCalificables = new Set(['COMPLETADA', 'CERRADA', 'CERRADA_SIN_RESPUESTA']);
+    const estadoFormulario: 'DISPONIBLE' | 'YA_CALIFICADA' | 'NO_DISPONIBLE' = yaCalificada
+      ? 'YA_CALIFICADA'
+      : estadosCalificables.has(estadoUpper)
+        ? 'DISPONIBLE'
+        : 'NO_DISPONIBLE';
+
+    return {
+      estadoFormulario,
+      puedeCalificar: estadoFormulario === 'DISPONIBLE',
+      solicitud: {
+        consecutivo: solicitud.consecutivo || solicitud.idSolicitud?.slice(0, 8),
+        estado: solicitud.estado,
+        fechaRadicacion: solicitud.fechaRadicacion ?? null,
+        fechaCierreTecnico: solicitud.fechaCierreTecnico ?? null,
+        ubicacion:
+          solicitud.nombreUbicacionDisplay ||
+          solicitud.sede?.nombre ||
+          solicitud.ubicacionAdicionalTexto ||
+          'Sede ESAP',
+        espacio: solicitud.espacio?.nombre || solicitud.salon || null,
+        piso: solicitud.piso || null,
+        descripcion: solicitud.descripcion || '',
+        trabajoRealizado: solicitud.trabajoRealizado || null,
+        responsableCierre: solicitud.responsableCierreDisplay || null,
+        solicitanteNombre: solicitud.solicitanteNombre || 'Solicitante',
+        calificacionServicio: solicitud.calificacionServicio ?? null,
+        fechaCalificacion: solicitud.fechaCalificacion ?? null,
+        observacionesConformidad: solicitud.observacionesConformidad ?? null,
+        resultadoConformidad: solicitud.resultadoConformidad ?? null,
+      },
+    };
+  }
+
+  private async validarTokenYSolicitudCalificacionPublica(token: string): Promise<{
+    solicitud: SolicitudMantenimiento;
+    emailSolicitante: string;
+  }> {
+    const verif = verificarTokenCalificacionPublica(token);
+    if (!verif.valid) {
+      if (verif.motivo === 'EXPIRADO') {
+        throw new GoneException(
+          'El enlace de calificación ha expirado. Si necesitas soporte adicional, comunícate con la Unidad de Mantenimiento e Infraestructura (UMI).',
+        );
+      }
+      throw new BadRequestException(
+        'El enlace de calificación no es válido o está incompleto. Verifica el vínculo recibido en tu correo institucional.',
+      );
+    }
+
+    const solicitud = await this.findById(verif.payload.sub);
+    const emailSolicitud = String(
+      solicitud.solicitanteEmail || solicitud.usuarioSolicitanteEmail || '',
+    )
+      .trim()
+      .toLowerCase();
+
+    if (!emailSolicitud || emailSolicitud !== verif.payload.email) {
+      throw new ForbiddenException(
+        'El enlace de calificación no corresponde al solicitante registrado en esta solicitud.',
+      );
+    }
+
+    return { solicitud, emailSolicitante: emailSolicitud };
+  }
+
+  async obtenerResumenCalificacionPublica(token: string) {
+    const { solicitud } = await this.validarTokenYSolicitudCalificacionPublica(token);
+    return this.construirResumenPublicoCalificacion(solicitud);
+  }
+
+  async registrarCalificacionPublica(
+    dto: CalificarSolicitudPublicaDto,
+    ipOrigen?: string,
+  ) {
+    let tsRateIp: number | null = null;
+    if (ipOrigen) {
+      tsRateIp = this.verificarYRegistrarRateLimitPublico(
+        this.publicRatingRateLimitByIp,
+        ipOrigen,
+        MantenimientoService.PUBLIC_RATING_RATE_MAX_IP,
+        'Has superado el límite temporal de envíos de calificación desde esta conexión. Intenta nuevamente más tarde.',
+      );
+    }
+
+    try {
+      const { solicitud, emailSolicitante } = await this.validarTokenYSolicitudCalificacionPublica(
+        dto.token,
+      );
+
+      if (!esCalificacionValida(dto.calificacionServicio)) {
+        throw new BadRequestException('La calificación debe ser un número entero entre 1 y 5.');
+      }
+
+      if (esCalificacionValida(solicitud.calificacionServicio)) {
+        throw new ConflictException(
+          `Esta solicitud ya fue calificada anteriormente con ${solicitud.calificacionServicio}/5 estrellas.`,
+        );
+      }
+
+      const estadoActual = String(solicitud.estado || '').toUpperCase();
+      if (!['COMPLETADA', 'CERRADA', 'CERRADA_SIN_RESPUESTA'].includes(estadoActual)) {
+        throw new ConflictException(
+          `La solicitud aún no se encuentra cerrada técnicamente para ser calificada (estado actual: ${solicitud.estado}).`,
+        );
+      }
+
+      const ahora = new Date();
+      const eraCompletada = estadoActual === 'COMPLETADA';
+      const obsLimpia = dto.observacionesConformidad?.trim() || undefined;
+      const actorDisplay = `${solicitud.solicitanteNombre || 'Solicitante'} (${emailSolicitante}) · Portal Público`.slice(0, 200);
+      const userAuditoria: AuthUser = {
+        userId: userIdUuidOrNull(solicitud.usuarioSolicitanteId) || '00000000-0000-0000-0000-000000000000',
+        username: actorDisplay,
+        name: solicitud.solicitanteNombre || 'Solicitante',
+        email: emailSolicitante,
+        roles: ['PORTAL_PUBLICO'],
+      };
+
+      if (eraCompletada) {
+        solicitud.estado = 'CERRADA';
+        solicitud.fechaConformidad = ahora;
+        solicitud.usuarioConformidadId = userIdUuidOrNull(solicitud.usuarioSolicitanteId) || undefined;
+        solicitud.responsableConformidadDisplay = actorDisplay;
+        solicitud.resultadoConformidad = 'CONFIRMADA';
+        solicitud.observacionesConformidad = obsLimpia;
+      } else if (obsLimpia && !solicitud.observacionesConformidad) {
+        solicitud.observacionesConformidad = obsLimpia;
+      }
+
+      solicitud.calificacionServicio = dto.calificacionServicio;
+      solicitud.fechaCalificacion = ahora;
+      solicitud.usuarioCalificacionId = userIdUuidOrNull(solicitud.usuarioSolicitanteId) || undefined;
+      solicitud.responsableCalificacionDisplay = actorDisplay;
+
+      const obsTraza = [
+        obsLimpia,
+        `Calificación ${dto.calificacionServicio}/5 (Portal Público sin login)`,
+      ]
+        .filter((x): x is string => Boolean(x))
+        .join(' | ');
+
+      this.pushAsignacion(solicitud, {
+        accion: (eraCompletada ? 'CONFORMIDAD_CONFIRMADA' : 'CALIFICACION_SERVICIO_PUBLICA') as any,
+        tecnicoCodigo: null,
+        tecnicoNombreDisplay: null,
+        motivo: eraCompletada
+          ? 'Conformidad y calificación registradas desde el enlace público de correo.'
+          : 'Calificación del servicio registrada desde el enlace público de correo.',
+        observaciones: obsTraza,
+        user: userAuditoria,
+      });
+
+      await this.mantenimientoRepo.save(solicitud);
+      const final = await this.findById(solicitud.idSolicitud);
+
+      if (eraCompletada) {
+        void (async () => {
+          try {
+            const rad = final.consecutivo ?? final.idSolicitud.slice(0, 8);
+            await this.notificarTecnicoAsignado(final, {
+              tipo: 'UMI_CONFORMIDAD_CONFIRMADA_TECNICO',
+              titulo: 'Solicitud cerrada — conformidad y calificación registradas',
+              mensaje: `El solicitante (${solicitud.solicitanteNombre || emailSolicitante}) confirmó el cierre de #${rad} con calificación ${dto.calificacionServicio}/5.`,
+              icono: 'CircleCheckBig',
+              color: '#115e59',
+              prioridad: 'Media',
+              textoAccion: 'Ver solicitud cerrada',
+              emailSubject: `[UMI] Conformidad y calificación (${dto.calificacionServicio}/5) - Solicitud #${rad}`,
+              emailHtml: `<div style="font-family:Segoe UI,Segoe,sans-serif;max-width:720px"><p style="margin:0 0 8px">El solicitante (<strong>${solicitud.solicitanteNombre || emailSolicitante}</strong>) confirmó el cierre técnico con una calificación de <strong>${dto.calificacionServicio}/5 estrellas</strong>.</p>${obsLimpia ? `<p style="margin:0 0 8px"><strong>Observaciones:</strong> ${obsLimpia}</p>` : ''}</div>`,
+            });
+            await this.notificarEncargadosUMI(final, {
+              tipo: 'UMI_CONFORMIDAD_CONFIRMADA_ENCARGADO',
+              titulo: `Conformidad y calificación (${dto.calificacionServicio}/5) - #${rad}`,
+              mensaje: `El solicitante externo cerró y calificó la solicitud #${rad} con ${dto.calificacionServicio}/5 estrellas.`,
+              icono: 'CheckCircle2',
+              color: '#115e59',
+              prioridad: 'Baja',
+              textoAccion: 'Ver solicitud',
+              emailSubject: `[UMI] Solicitud #${rad} calificada (${dto.calificacionServicio}/5) y cerrada`,
+              emailHtml: `<div style="font-family:Segoe UI,Segoe,sans-serif;max-width:720px"><p style="margin:0 0 8px">La solicitud <strong>#${rad}</strong> fue cerrada a satisfacción desde el enlace público con calificación <strong>${dto.calificacionServicio}/5 estrellas</strong>.</p>${obsLimpia ? `<p style="margin:0 0 8px"><strong>Observaciones:</strong> ${obsLimpia}</p>` : ''}</div>`,
+            });
+          } catch (err: any) {
+            this.notifLogger.warn(`[${final.idSolicitud}] notificación calificación pública falló: ${err?.message ?? err}`);
+          }
+        })();
+      }
+
+      return {
+        ok: true,
+        ...this.construirResumenPublicoCalificacion(final),
+      };
+    } catch (err) {
+      this.revertirIntentoRateLimitPublico(this.publicRatingRateLimitByIp, ipOrigen, tsRateIp);
+      throw err;
+    }
   }
 
   // ---------------------------------------------------------------------------
