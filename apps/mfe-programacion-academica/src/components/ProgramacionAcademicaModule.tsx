@@ -34,7 +34,7 @@ import { CalendarioHorario } from './CalendarioHorario';
 import { PanelGrupos } from './PanelGrupos';
 import { ModuleLayout, MenuGroup } from '../shared/ModuleLayout';
 import { SelectorCatalogo } from './SelectorCatalogo';
-import { useEstadoPublicacion } from './useEstadoPublicacion';
+import { accionesDePublicacion, useEstadoPublicacion } from './useEstadoPublicacion';
 import { ArbolProgramacion } from './ArbolProgramacion';
 import { DisponibilidadDocente } from './DisponibilidadDocente';
 import { DisponibilidadAulas } from './DisponibilidadAulas';
@@ -42,8 +42,9 @@ import { GestionOfertas } from './GestionOfertas';
 import { CargaProgramacionExcel } from './CargaProgramacionExcel';
 import { getMisPermisos, type MisPermisos } from '../services/api/vistaApi';
 import { ConcertacionBandeja } from './ConcertacionBandeja';
+import { PorAtenderProgramador } from './PorAtenderProgramador';
 import { getConfiguracionConcertacion, type ConfiguracionConcertacion } from '../services/api/concertacionApi';
-import { useRevisionProgramacion } from '../services/actualizacionProgramacion';
+import { invalidarProgramacion, useRevisionProgramacion } from '../services/actualizacionProgramacion';
 import { getCrucesVivos, type ConteoCrucesVivos } from '../services/api/crucesVivosApi';
 import { getPeriodos, type PeriodoVista } from '../services/api/periodosApi';
 
@@ -345,7 +346,12 @@ export function ProgramacionAcademicaModule({
       moduleColor="#003DA5"
       groups={gruposNav}
       activeSection={seccion}
-      onSectionChange={(s) => setSeccion(s as Seccion)}
+      onSectionChange={(s) => {
+        // EFDS-2311: lo que cambió otra persona (el docente acepta) también debe verse al volver; sin esto el
+        // árbol se releía y la barra de conteos no, y la misma pantalla mostraba dos cifras distintas.
+        if (s === 'horarios') invalidarProgramacion('programacion');
+        setSeccion(s as Seccion);
+      }}
     >
       {/* ── PERIODO ACTIVO (§1.0) — contexto de todo lo de abajo. El perfil de revisión no lo usa. ── */}
       {!soloRevision && (<>
@@ -402,7 +408,7 @@ export function ProgramacionAcademicaModule({
           <div>
             <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Horarios Confirmados</p>
             <h3 className="text-2xl font-black text-slate-800 mt-1">{totalConfirmados}</h3>
-            <p className="text-xs text-emerald-600 font-medium mt-1">100% Sin traslapes</p>
+            <p className="text-xs text-emerald-600 font-medium mt-1">Aprobados en la concertación</p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
             <CheckCircle2 className="w-6 h-6" />
@@ -462,19 +468,20 @@ export function ProgramacionAcademicaModule({
                 className="px-3 py-2 rounded-lg border border-[#003DA5] text-[#003DA5] text-xs font-bold hover:bg-blue-50 active:scale-95 transition-all">
                 {verCargaExcel ? 'Ocultar carga desde Excel' : 'Cargar desde Excel'}
               </button>
-              {estadoPub.publicada === 0 && estadoPub.tomada === 0 && estadoPub.aprobada === 0 ? (
-                <button type="button" disabled={pubOcupado || estadoPub.total === 0} onClick={publicar}
+              {accionesDePublicacion(estadoPub).etiqueta && (
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold">{accionesDePublicacion(estadoPub).etiqueta}</span>
+              )}
+              {accionesDePublicacion(estadoPub).ofrecePublicar && (
+                <button type="button" disabled={pubOcupado || !accionesDePublicacion(estadoPub).puedePublicar} onClick={publicar}
                   className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-40 active:scale-95 transition-all">
                   {pubOcupado ? 'Publicando…' : 'Publicar programación'}
                 </button>
-              ) : (
-                <>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold">Publicada</span>
-                  <button type="button" disabled={pubOcupado} onClick={retirarPub}
-                    className="px-3 py-2 rounded-lg border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50 disabled:opacity-40 active:scale-95 transition-all">
-                    {pubOcupado ? 'Retirando…' : 'Retirar publicación'}
-                  </button>
-                </>
+              )}
+              {accionesDePublicacion(estadoPub).ofreceRetirar && (
+                <button type="button" disabled={pubOcupado} onClick={retirarPub}
+                  className="px-3 py-2 rounded-lg border border-slate-200 text-slate-600 text-xs font-bold hover:bg-slate-50 disabled:opacity-40 active:scale-95 transition-all">
+                  {pubOcupado ? 'Retirando…' : 'Retirar publicación'}
+                </button>
               )}
             </div>
           </div>
@@ -518,6 +525,9 @@ export function ProgramacionAcademicaModule({
         abrirProgramasAcademicos={abrirProgramasAcademicos}
       />}
 
+      {seccion === 'concertacion' && concertacion?.habilitada && !!misPermisos?.asignar.length && periodoSel && (
+        <PorAtenderProgramador key={periodoSel} idPeriodo={periodoSel} />
+      )}
       {seccion === 'concertacion' && concertacion?.habilitada && (
         <ConcertacionBandeja idPeriodo={periodoSel || undefined} firmaSimulada={concertacion.firmaSimulada}
           interoperabilidadPtaApagada={concertacion.interoperabilidadPta?.habilitada === false} />

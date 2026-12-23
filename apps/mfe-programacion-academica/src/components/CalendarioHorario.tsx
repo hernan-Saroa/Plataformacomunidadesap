@@ -137,9 +137,14 @@ function CalendarioConsulta({ calendario: c }: { calendario: CalendarioDocente }
 }
 
 function CalendarioGrupoEditable({
-  idGrupo, numeroGrupo, nombreAsignatura, onOfertaActualizada, modalidad = 'presencial',
+  idGrupo, numeroGrupo, nombreAsignatura, onOfertaActualizada, modalidad: modalidadInicial = 'presencial',
 }: Props) {
+  // QA-04: manda la modalidad GUARDADA del grupo; la prop solo sirve mientras se lee (no todos los padres la conocen).
+  const [modalidadGuardada, setModalidadGuardada] = useState<NonNullable<Props['modalidad']> | null>(null);
+  const modalidad = modalidadGuardada ?? modalidadInicial;
   const virtual = esSinAula(modalidad);
+  /** Fechas del periodo: el ciclo del grupo va dentro (QA-05). La regla la aplica el servidor. */
+  const [limites, setLimites] = useState<{ inicio: string | null; fin: string | null }>({ inicio: null, fin: null });
   const [sesiones, setSesiones] = useState<Sesion[]>([]);
   const horaDesde = Math.min(HORA_DESDE, ...sesiones.map(s => Math.floor(aMinutos(s.horaInicio) / 60)));
   const horaHasta = Math.max(HORA_HASTA, ...sesiones.map(s => Math.ceil(aMinutos(s.horaFin) / 60)));
@@ -172,6 +177,8 @@ function CalendarioGrupoEditable({
       setCicloPersistido(`${grupo.fechaInicio?.slice(0, 10) ?? ''}|${grupo.fechaFin?.slice(0, 10) ?? ''}`);
       setCicloCargado(idGrupo);
       setOfertaGrupo(grupo.idOfertaCetap);
+      setModalidadGuardada(grupo.modalidad ?? null);
+      setLimites({ inicio: grupo.periodoInicio ?? null, fin: grupo.periodoFin ?? null });
     }).catch((e) => {
       if (vigente) setAvisoPeriodo(e?.message || 'No se pudo consultar el ciclo guardado.');
     });
@@ -324,7 +331,7 @@ function CalendarioGrupoEditable({
 
   const borrar = async (s: Sesion, confirmarDevolucion = false) => {
     if (guardando) return;
-    if (s.estado === 'APROBADA') { setError('La sesión está aprobada. Debe reabrirse antes de modificarla o eliminarla.'); return; }
+    if (s.estado === 'APROBADA') { setError('El docente ya aceptó esta sesión y hace parte de su PTA; por ahora no se puede modificar ni eliminar.'); return; }
     setError(''); setGuardando(true);
     try {
       const r = await borrarSesion(s.idFranja, idGrupo, confirmarDevolucion);
@@ -351,6 +358,12 @@ function CalendarioGrupoEditable({
       const lista = faltan.length === 1 ? faltan[0] : `${faltan.slice(0, -1).join(', ')} y ${faltan[faltan.length - 1]}`;
       setAlertaPeriodo(true);
       setAvisoPeriodo(`No se guardó el periodo del grupo: falta ${lista}.`);
+      return;
+    }
+    const cambio = `${fechaInicio}|${fechaFin}` !== cicloPersistido;
+    if (cambio && [fechaInicio, fechaFin].some((f) => (limites.inicio && f < limites.inicio) || (limites.fin && f > limites.fin))) {
+      setAlertaPeriodo(true);
+      setAvisoPeriodo(`El ciclo del grupo debe estar dentro del periodo académico (${limites.inicio ?? 'sin inicio'} a ${limites.fin ?? 'sin fin'}).`);
       return;
     }
     setGuardandoCiclo(true);
@@ -427,11 +440,13 @@ function CalendarioGrupoEditable({
         <label className="flex flex-col gap-1.5">
           <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Inicio del ciclo</span>
           <input type="date" disabled={cicloCargado !== idGrupo || guardandoCiclo} value={fechaInicio} onChange={(e) => setFechaInicio(e.target.value)}
+            min={limites.inicio ?? undefined} max={limites.fin ?? undefined}
             className="border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 outline-none focus:ring-2 focus:ring-blue-500/20" />
         </label>
         <label className="flex flex-col gap-1.5">
           <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Fin del ciclo</span>
           <input type="date" disabled={cicloCargado !== idGrupo || guardandoCiclo} value={fechaFin} onChange={(e) => setFechaFin(e.target.value)}
+            min={limites.inicio ?? undefined} max={limites.fin ?? undefined}
             className="border border-slate-200 rounded-lg px-3 py-2 text-sm text-slate-700 outline-none focus:ring-2 focus:ring-blue-500/20" />
         </label>
         <button onClick={guardarPeriodo} disabled={cicloCargado !== idGrupo || guardandoCiclo}
@@ -614,7 +629,7 @@ function CalendarioGrupoEditable({
               </button>
             </div>
 
-            {edicionBloqueada && <p role="note" className="m-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">La sesión está aprobada. Debe reabrirse antes de modificarla o eliminarla.</p>}
+            {edicionBloqueada && <p role="note" className="m-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">El docente ya aceptó esta sesión y hace parte de su PTA; por ahora no se puede modificar ni eliminar.</p>}
             <fieldset disabled={guardando || edicionBloqueada} className="min-w-0 px-5 py-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
               {nueva.idFranja ? <label className="flex flex-col gap-1.5">Día<select value={nueva.diaSemana} onChange={e => setNueva({ ...nueva, diaSemana: e.target.value })}>{DIAS.map(d => <option key={d.valor} value={d.valor}>{d.largo}</option>)}</select></label> : <fieldset style={{ gridColumn: '1 / -1' }}><legend className="text-xs font-bold">Días</legend><div className="flex flex-wrap gap-2 mt-2">{DIAS.map((d,i) => <button key={d.valor} type="button" aria-label={d.largo} aria-pressed={(nueva.dias ?? []).includes(d.valor)} onClick={() => setNueva({ ...nueva, dias: (nueva.dias ?? []).includes(d.valor) ? nueva.dias?.filter(v => v !== d.valor) : [...(nueva.dias ?? []), d.valor] })} className={`rounded-lg border px-3 py-2 font-bold ${(nueva.dias ?? []).includes(d.valor) ? 'bg-blue-100 border-blue-500 text-blue-900' : ''}`}>{LETRA_DIA[i]}</button>)}<button type="button" onClick={() => setNueva({ ...nueva, dias: DIAS.map(d => d.valor) })} className="rounded-lg border px-3 py-2">Todos</button></div></fieldset>}
               <label className="flex flex-col gap-1.5">
@@ -670,7 +685,9 @@ function CalendarioGrupoEditable({
               </label>
             </fieldset>
 
-            {validacionActual && <div role="status" className="mx-5 mb-3 rounded-lg border p-3 text-sm"><p className="font-bold">Validación por día</p><ul>{validacionActual.dias.map(d => <li key={d.diaSemana}>{DIAS.find(v => v.valor === d.diaSemana)?.largo}: {d.ok ? 'Sin conflictos' : d.conflictos.map(c => c.mensaje).join('; ')}</li>)}</ul><p>Después de guardar: {validacionActual.horas.programadasDespues} h / {validacionActual.horas.requeridas} h del plan{validacionActual.horas.excede ? ' · Excede las horas del plan' : ''}</p></div>}
+            {validacionActual && <div role="status" className="mx-5 mb-3 rounded-lg border p-3 text-sm"><p className="font-bold">Validación por día</p><ul>{validacionActual.dias.map(d => <li key={d.diaSemana}>{DIAS.find(v => v.valor === d.diaSemana)?.largo}: {d.ok ? 'Sin conflictos' : d.conflictos.map(c => c.mensaje).join('; ')}</li>)}</ul><p>{validacionActual.horas.programadasDespues == null
+              ? `Defina el ciclo del grupo para calcular las horas${validacionActual.horas.requeridas == null ? '.' : ` (plan: ${validacionActual.horas.requeridas} h).`}`
+              : `Después de guardar: ${validacionActual.horas.programadasDespues} h${validacionActual.horas.requeridas == null ? '' : ` / ${validacionActual.horas.requeridas} h del plan`}${validacionActual.horas.excede ? ' · Excede las horas del plan' : ''}`}</p></div>}
             {nueva.idFranja && <button type="button" onClick={() => setSesionEliminar(sesiones.find(s => s.idFranja === nueva.idFranja) ?? null)} disabled={guardando || edicionBloqueada} className="mx-5 mb-3 rounded-lg border border-red-300 px-3 py-2 text-sm text-red-700">Eliminar sesión</button>}
             {error && (
               <div role="alert" className="mx-5 mb-3 p-3 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-sm">{error}</div>

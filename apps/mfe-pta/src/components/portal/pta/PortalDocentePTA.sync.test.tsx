@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PortalDocentePTA } from './PortalDocentePTA';
-import { getPTAsByDocente, getPTAById, getComponentesAprobacion, getAprobacionTerritorial, getMisSolicitudesPTA, getBancoDocenteById } from '../../../services/api/ptaApi';
+import { getPTAsByDocente, getPTAById, getComponentesAprobacion, getAprobacionTerritorial, getMisSolicitudesPTA, getBancoDocenteById, getMisPeriodosPTA } from '../../../services/api/ptaApi';
 
 const sync = vi.hoisted(() => ({ options: null as any, solicitudModal: null as any }));
 vi.mock('./SolicitudPTAModal', () => ({
@@ -16,7 +16,8 @@ vi.mock('../../../hooks/usePTARealtimeSync', () => ({
 vi.mock('../../pta/PTASyncIndicator', () => ({ PTASyncIndicator: () => null }));
 vi.mock('../../../../../shell/src/services/api', () => ({ getBaseURL: () => 'http://localhost' }));
 vi.mock('../../esap/NotificationsContext', () => ({ useNotifications: () => ({ addNotification: vi.fn() }) }));
-vi.mock('./PTAForm', () => ({ PTAForm: () => <textarea aria-label="Borrador local" /> }));
+vi.mock('./PTAForm', () => ({ PTAForm: ({ periodoInicial, ptaId }: any) =>
+  <textarea aria-label="Borrador local" data-periodo={periodoInicial} data-pta={ptaId ?? 'nuevo'} /> }));
 vi.mock('./VistasV11V15PTA', () => ({}));
 vi.mock('./IdentificacionDocentePanel', () => ({ IdentificacionDocentePanel: () => null }));
 vi.mock('./ReportePTAInstitucional', () => ({
@@ -35,11 +36,15 @@ vi.mock('../../../services/api/ptaApi', () => ({
   getAprobacionTerritorial: vi.fn(),
   getMisSolicitudesPTA: vi.fn().mockResolvedValue({ success: true, data: [] }),
   getBancoDocenteById: vi.fn().mockResolvedValue({ success: false }),
+  getMisPeriodosPTA: vi.fn().mockResolvedValue({ success: false, data: [] }),
 }));
 
 const pta = { id: 'pta-1', periodo: '2026-1', estado: 'Pendiente Jefatura', docente_nombre: 'Docente de prueba', total_horas_programadas: 192, horas_docencia: 192, asignaturas: [] };
 beforeEach(() => {
   vi.clearAllMocks();
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+  vi.mocked(getMisPeriodosPTA).mockResolvedValue({ success: false, data: [] });
   vi.mocked(getPTAsByDocente).mockResolvedValue({ success: true, data: [pta] });
   vi.mocked(getPTAById).mockResolvedValue({ success: true, data: pta });
   vi.mocked(getComponentesAprobacion).mockResolvedValue({ success: true, data: [{ componente: 'academica_pregrado', estado: 'pendiente' }] });
@@ -57,6 +62,70 @@ async function approveRemotely() {
   await act(async () => { sync.options.onRefresh(); });
 }
 
+describe('un PTA por periodo', () => {
+  const futuro = { ...pta, id: 'pta-futuro', periodo: '2026-2', estado: 'Borrador' };
+  const periodos = [
+    { codigo: '2026-1', tipo: 'semestral', estado: 'en_curso', fechaInicio: '2026-02-01', fechaFin: '2026-06-10', ptas: [{ id: 'pta-1', estado: 'Pendiente Jefatura' }], puede_crear: false, motivo_no_crear: 'Ya tiene un Plan de Trabajo del periodo 2026-1.' },
+    { codigo: '2026-INT', nombre: 'Interperiodo', tipo: 'personalizado', extraordinario: true, estado: 'en_curso', fechaInicio: '2026-06-15', fechaFin: '2026-07-20', ptas: [], puede_crear: true, motivo_no_crear: null },
+    { codigo: '2026-2', tipo: 'semestral', estado: 'planeacion', fechaInicio: '2026-08-01', fechaFin: '2026-12-10', ptas: [{ id: 'pta-futuro', estado: 'Borrador' }], puede_crear: false, motivo_no_crear: 'Ya tiene un Plan de Trabajo del periodo 2026-2.' },
+  ];
+  beforeEach(() => {
+    vi.mocked(getMisPeriodosPTA).mockResolvedValue({ success: true, data: periodos });
+    vi.mocked(getPTAsByDocente).mockResolvedValue({ success: true, data: [pta, futuro] });
+  });
+  const boton = (codigo: string) => screen.findByRole('button', { name: new RegExp(`^Periodo ${codigo}`) });
+
+  it('muestra cada periodo con nombre, fechas y estado del PTA, y empieza en el institucional', async () => {
+    mount();
+    expect((await boton('2026-1')).getAttribute('aria-pressed')).toBe('true');
+    const inter = await boton('2026-INT');
+    expect(inter.textContent).toContain('Interperiodo');
+    expect(inter.textContent).toContain('15 jun 2026 al 20 jul 2026');
+    expect(inter.textContent).toContain('extraordinario');
+    expect(inter.textContent).toContain('Sin PTA');
+    expect((await boton('2026-1')).textContent).toContain('Pendiente de aprobación');
+    expect((await boton('2026-2')).textContent).toContain('Borrador');
+  });
+
+  it('con un borrador de otro periodo se crea el del interperiodo, y el formulario queda en ese periodo', async () => {
+    mount();
+    fireEvent.click(await boton('2026-INT'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Crear PTA 2026-INT' }));
+    const formulario = screen.getByRole('textbox', { name: 'Borrador local' });
+    expect(formulario.getAttribute('data-periodo')).toBe('2026-INT');
+    expect(formulario.getAttribute('data-pta')).toBe('nuevo');
+  });
+
+  it('recuerda el periodo al recargar; la pestaña manda sobre el último usado en otra', async () => {
+    const { unmount } = mount();
+    fireEvent.click(await boton('2026-2'));
+    await waitFor(async () => expect((await boton('2026-2')).getAttribute('aria-pressed')).toBe('true'));
+    unmount();
+    window.localStorage.setItem('pta-periodo:docente-1', '2026-INT'); // lo cambió otra pestaña
+    mount();
+    expect((await boton('2026-2')).getAttribute('aria-pressed')).toBe('true');
+    cleanup();
+    window.sessionStorage.clear(); // sesión nueva: vuelve al último usado
+    mount();
+    expect((await boton('2026-INT')).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('un periodo recordado que ya no existe no deja la pantalla vacía', async () => {
+    window.localStorage.setItem('pta-periodo:docente-1', '2019-1');
+    mount();
+    expect((await boton('2026-1')).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('explica por qué no se puede crear en el periodo elegido', async () => {
+    vi.mocked(getMisPeriodosPTA).mockResolvedValue({ success: true, data: [periodos[0],
+      { ...periodos[1], puede_crear: false, motivo_no_crear: 'Se requiere un perfil RUND vigente para crear un PTA del período 2026-INT.' }] });
+    mount();
+    fireEvent.click(await boton('2026-INT'));
+    expect(await screen.findByText(/perfil RUND vigente/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Crear PTA/ })).toBeNull();
+  });
+});
+
 describe('portal docente sin recarga manual', () => {
   it('habilita Crear PTA a un docente de planta del período activo', async () => {
     vi.mocked(getPTAsByDocente).mockResolvedValue({ success: true, data: [] });
@@ -64,7 +133,7 @@ describe('portal docente sin recarga manual', () => {
       periodo_carga: '2026-1', clase_docente: 'PLANTA', estado: 'ACTIVO', dedicacion_codigo: 'TC', horas_programables: 720,
     } } as any);
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Crear PTA' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Crear PTA 2026-1' }));
     expect(screen.getByRole('textbox', { name: 'Borrador local' })).toBeTruthy();
   });
 
@@ -78,7 +147,7 @@ describe('portal docente sin recarga manual', () => {
     ] });
     mount();
     expect(await screen.findByText('La creación de PTA está habilitada para docentes de planta.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Crear PTA' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Crear PTA/ })).toBeNull();
   });
 
   it('conserva la solicitud de edición conocida ante un fallo y aplica su autorización sin recargar', async () => {
@@ -183,6 +252,17 @@ describe('portal docente sin recarga manual', () => {
     await waitFor(() => expect(screen.getByTestId(testId).textContent).toBe('Pendiente Jefatura|pendiente|pendiente'));
     await approveRemotely();
     await waitFor(() => expect(screen.getByTestId(testId).textContent).toBe('Aprobado|aprobado|aprobado'));
+  });
+
+  it('si la consulta falla no dice que el docente no tiene PTA, y permite reintentar', async () => {
+    vi.mocked(getPTAsByDocente).mockResolvedValueOnce({ success: false, data: [] });
+    mount();
+    expect(await screen.findByText('No pudimos consultar tus planes de trabajo')).toBeTruthy();
+    expect(screen.queryByText('Aún no tienes PTAs registrados')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Crear PTA/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByText('Periodo 2026-1')).toBeTruthy();
+    expect(screen.queryByText('No pudimos consultar tus planes de trabajo')).toBeNull();
   });
 
   it('no oculta los PTA pendientes ni cierra el detalle ante un fallo de red', async () => {

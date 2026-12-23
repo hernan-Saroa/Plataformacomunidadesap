@@ -71,11 +71,15 @@ export async function periodoEnCorte(q: Consultable, codigo: string | null | und
   return f[0]?.enCorte === true;
 }
 
-/** $1 = código del periodo personalizado, $2 = código del periodo de corte. Sin fila o sin fechas: no. */
+/**
+ * $1 = código del periodo personalizado, $2 = código del periodo de corte. Sin fila o sin fechas: no.
+ * Si el periodo de corte no está en el catálogo se usa el inicio de su semestre: que falte no saca del
+ * corte a todos los interperiodos.
+ */
 export const SQL_PERSONALIZADO_EN_CORTE = `
-  SELECT p.fecha_inicio >= c.fecha_inicio AS "enCorte"
+  SELECT p.fecha_inicio >= COALESCE(c.fecha_inicio, to_date(replace(replace($2, '-1', '-01'), '-2', '-07'), 'YYYY-MM')) AS "enCorte"
     FROM academic_work_plan.periodo_academico p
-    JOIN academic_work_plan.periodo_academico c ON c.codigo = $2
+    LEFT JOIN academic_work_plan.periodo_academico c ON c.codigo = $2
    WHERE p.codigo = $1 AND p.tipo = 'personalizado'`;
 
 export function firmaSimulada(): boolean {

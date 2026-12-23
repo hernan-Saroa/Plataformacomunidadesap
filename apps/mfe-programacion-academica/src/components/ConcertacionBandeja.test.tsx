@@ -2,11 +2,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConcertacionBandeja } from './ConcertacionBandeja';
-import { aprobarConcertacion, getBandejaConcertacion, revisarConcertacion } from '../services/api/concertacionApi';
+import { aprobarConcertacion, getBandejaConcertacion, getCalendarioConcertacion, revisarConcertacion } from '../services/api/concertacionApi';
 import { invalidarProgramacion } from '../services/actualizacionProgramacion';
 
 vi.mock('../services/api/concertacionApi', () => ({
-  getBandejaConcertacion: vi.fn(), revisarConcertacion: vi.fn(), aprobarConcertacion: vi.fn(), devolverConcertacion: vi.fn(),
+  getBandejaConcertacion: vi.fn(), revisarConcertacion: vi.fn(), aprobarConcertacion: vi.fn(), devolverConcertacion: vi.fn(), getCalendarioConcertacion: vi.fn(),
 }));
 
 /**
@@ -33,6 +33,22 @@ const montar = async (filas: any[]) => {
 const boton = (nombre: RegExp) => screen.queryByRole('button', { name: nombre }) as HTMLButtonElement | null;
 
 describe('bandeja de concertación: cada perfil ve su acción según la etapa', () => {
+  it('EFDS-2433: el revisor y el aprobador abren el horario del docente y lo pliegan sin perder el resumen', async () => {
+    vi.mocked(getCalendarioConcertacion).mockRejectedValueOnce(new Error('Sin conexión')).mockResolvedValue({
+      docente: { idDocente: 'd', documento: '1', nombre: 'Pedro', vinculacion: null }, periodo: { id: '499', codigo: '2026-2', estado: null, fechaInicio: null, fechaFin: null },
+      horas: { total: 96, programadas: 96, porDefinir: 0, tope: 400 }, horasPorGrupo: {}, gruposPorDefinir: [], franjas: [] } as any);
+    await montar([item('REVISADA', JEFATURA)]);
+    expect(getCalendarioConcertacion).not.toHaveBeenCalled();
+    fireEvent.click(boton(/Ver horario del docente/)!);
+    expect((await screen.findByRole('alert')).textContent).toBe('Sin conexión');
+    fireEvent.click(boton(/Ver horario del docente/)!);
+    const plegar = await screen.findByRole('button', { name: /Ocultar horario/ });
+    expect(getCalendarioConcertacion).toHaveBeenLastCalledWith('c-1');
+    fireEvent.click(plegar);
+    expect(boton(/Ver horario/)!.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText(/Horas: 96 · Tope: 400/)).toBeTruthy();
+  });
+
   it('ENVIADA, superadmin: «Revisar y firmar» activo; «Aprobar» visible pero deshabilitado con el motivo', async () => {
     await montar([item('ENVIADA', SUPERADMIN)]);
     expect(boton(/Revisar y firmar/)!.disabled).toBe(false);

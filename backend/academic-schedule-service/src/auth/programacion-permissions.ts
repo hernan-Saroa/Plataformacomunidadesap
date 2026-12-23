@@ -27,6 +27,13 @@ export const PERMISO_DISPONIBILIDAD_DOCENTE = 'programacion-academica.docentes.d
 export const PERMISO_PROGRAMACION_ALL = 'programacion-academica.all';
 
 /**
+ * Activar un periodo extraordinario junto al principal (EFDS-2346). Lo exige el servicio del PTA, con
+ * cualquiera de los dos: el del módulo (migración 083) o el del PTA (migración global 672).
+ */
+export const PERMISO_ACTIVAR_EXTRAORDINARIO = 'pta.periodos.activar_extraordinario';
+export const PERMISOS_ACTIVAR_EXTRAORDINARIO = ['programacion-academica.periodos.activar_extraordinario', PERMISO_ACTIVAR_EXTRAORDINARIO];
+
+/**
  * Publicar y retirar la publicación de los niveles que se programan
  * (EFDS-2303, migración 034). Lo tienen los programadores y el administrador.
  */

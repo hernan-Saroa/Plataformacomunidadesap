@@ -101,9 +101,9 @@ describe('EFDS-2374 :: concertación en el orden nuevo (agregado real, en transa
         const cuenta = async (seccional: number | null, docente = false): Promise<Cuenta> => {
           const documento = `99000003${String(++n).padStart(2, '0')}`;
           const idPerson = (await q(
-            `INSERT INTO auth.personas (id_tercero, num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero, id_seccional)
-             VALUES ($1, $2, 'CC', $3, $3, 'N', $4) RETURNING id_person::text AS id`,
-            [Number(documento), documento, `Cuenta QA ${n} ${u}`, seccional]))[0].id;
+            `INSERT INTO auth.personas (num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero, id_seccional)
+             VALUES ($1, 'CC', $2, $2, 'N', $3) RETURNING id_person::text AS id`,
+            [documento, `Cuenta QA ${n} ${u}`, seccional]))[0].id;
           const idUser = (await q(
             `INSERT INTO auth."user" (id_user, username, password_hash, id_person) VALUES (gen_random_uuid(), $1, 'x', $2)
              RETURNING id_user::text AS id`, [`qa.concertacion.${n}.${u}`.toLowerCase(), idPerson]))[0].id;
@@ -290,8 +290,8 @@ describe('EFDS-2374 :: concertación en el orden nuevo (agregado real, en transa
     const svc = servicio();
     const [c] = await svc.enviar(f.programador, f.docente.documento, f.periodo, null);
     await expect(asignaciones().asignar({ idGrupo: f.grupo, documento: f.otroDocente.documento, franjas: [f.franjas[1]] }))
-      .rejects.toThrow(/en concertación \(ENVIADA\)/);
-    await expect(asignaciones().retirar(f.grupo)).rejects.toThrow(/en concertación/);
+      .rejects.toThrow(/está en revisión\. .*«Devolver»/);
+    await expect(asignaciones().retirar(f.grupo)).rejects.toThrow(/está en revisión/);
 
     await expect(svc.devolver(c.idConcertacion, f.revisor, REVISOR, '  ')).rejects.toBeInstanceOf(BadRequestException);
     const d = await svc.devolver(c.idConcertacion, f.revisor, REVISOR, 'El jueves debe ir con otro docente');
@@ -334,6 +334,9 @@ describe('EFDS-2374 :: concertación en el orden nuevo (agregado real, en transa
     const [c] = await svc.enviar(f.programador, f.docente.documento, f.periodo, null);
     await expect(svc.revisar(c.idConcertacion, 'academica', f.tolima, REVISOR, OTP)).rejects.toBeInstanceOf(ForbiddenException);
     expect(await svc.bandeja(REVISOR, f.tolima, f.periodo)).toEqual([]);
+    // EFDS-2433: el horario del docente lo ve quien puede decidir, y nadie más.
+    await expect(svc.paraDecidir(c.idConcertacion, f.tolima, REVISOR)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(await svc.paraDecidir(c.idConcertacion, f.sedeCentral, REVISOR)).toMatchObject({ periodoRef: f.periodo, nivel: 'pregrado' });
     const enBandeja = await svc.bandeja(REVISOR, f.sedeCentral, f.periodo);
     expect(enBandeja.map((x: any) => x.idConcertacion)).toEqual([c.idConcertacion]);
     expect(enBandeja[0].periodoCodigo).toBe('2049-1');
@@ -419,6 +422,13 @@ describe('EFDS-2374 :: concertación en el orden nuevo (agregado real, en transa
     expect(final.estado).toBe('ACEPTADA');
     expect(entregas).toHaveLength(1);
     expect(entregas[0]).toMatchObject({ periodo: '2049-INT', documentoDocente: f.docente.documento, horas: 66 });
+  });
+
+  caso('EFDS-2519: si el periodo de corte ya no está en el catálogo, el interperiodo posterior se concierta igual', async (f) => {
+    await personalizar(f, '2049-INT');
+    await configurar(true, '2047-2'); // ese semestre no existe en el catálogo
+    const id = await hastaPorAceptar(servicio(), f);
+    expect(id).toBeTruthy();
   });
 
   caso('EFDS-2519: un interperiodo ANTERIOR al corte no se concierta, aunque su nombre sea «posterior»', async (f) => {

@@ -65,7 +65,7 @@ describe('EFDS-1376: candidatos, consulta y escrituras evalúan el mismo ciclo',
       ] });
       expect(multiple.asignado).toBe(asignable);
       // Las dos escrituras validan el tope bajo el bloqueo del docente.
-      expect(bloqueo).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), [['tope-docente:docente']]);
+      expect(bloqueo).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), [['tope-docente:docente', 'franjas-grupo:grupo']]);
       expect(bloqueo.mock.calls.filter(([sql]) => sql.includes('pg_advisory_xact_lock'))).toHaveLength(2);
       if (asignable) expect(guardar).toHaveBeenCalledTimes(2);
       else {

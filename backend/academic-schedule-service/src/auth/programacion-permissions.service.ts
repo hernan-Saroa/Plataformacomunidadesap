@@ -2,6 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
+import { PERMISO_ACTIVAR_EXTRAORDINARIO } from './programacion-permissions.js';
+
 /**
  * Resuelve los permisos reales del usuario desde `auth.role_permissions`.
  *
@@ -27,8 +29,8 @@ export class ProgramacionPermissionsService {
            INNER JOIN auth.permission p ON p.id_permission = rp.id_permission
           WHERE COALESCE(rp.is_active, true) = true
             AND r.code = ANY($1::text[])
-            AND p.code LIKE 'programacion-academica.%'`,
-        [codes],
+            AND (p.code LIKE 'programacion-academica.%' OR p.code = $2)`,
+        [codes, PERMISO_ACTIVAR_EXTRAORDINARIO],
       );
       return new Set((rows || []).map((r) => String(r.code)).filter(Boolean));
     } catch (error: any) {

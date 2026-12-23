@@ -14,6 +14,8 @@ interface SolicitudPTAModalProps {
   docenteNombre: string;
   docenteEmail?: string;
   ptas?: any[];
+  /** Periodo de los PTA recibidos: la solicitud es de ese periodo. */
+  periodo?: string;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -136,7 +138,7 @@ export function haySolicitudDisponible(
   );
 }
 
-export function SolicitudPTAModal({ docenteId, docenteNombre, docenteEmail, ptas = [], onClose, onSuccess }: SolicitudPTAModalProps) {
+export function SolicitudPTAModal({ docenteId, docenteNombre, docenteEmail, ptas = [], periodo, onClose, onSuccess }: SolicitudPTAModalProps) {
   const hasPtaCreado = useMemo(
     () => ptas.some(pta => Boolean(pta?.id)),
     [ptas],
@@ -148,7 +150,7 @@ export function SolicitudPTAModal({ docenteId, docenteNombre, docenteEmail, ptas
         - new Date(a.updatedAt || a.updated_at || a.createdAt || a.created_at || 0).getTime()),
     [ptas],
   );
-  // El portal ya entrega únicamente los PTA del periodo activo. Mientras la
+  // El portal ya entrega únicamente los PTA del periodo elegido. Mientras la
   // experiencia sea de un solo plan vigente, se selecciona internamente el más
   // reciente y se mantiene el identificador explícito en la petición al backend.
   const ptaId = String(ptasEditables[0]?.id || '');
@@ -285,7 +287,7 @@ export function SolicitudPTAModal({ docenteId, docenteNombre, docenteEmail, ptas
         {/* Header */}
         <div style={{ padding: 'clamp(16px, 4vw, 20px) clamp(14px, 5vw, 24px)', borderBottom: '1px solid #E5E7EB', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
           <div>
-            <h3 id="solicitudes-pta-title" style={{ fontSize: '1.05rem', fontWeight: 800, color: '#111827', margin: 0 }}>Solicitudes PTA</h3>
+            <h3 id="solicitudes-pta-title" style={{ fontSize: '1.05rem', fontWeight: 800, color: '#111827', margin: 0 }}>Solicitudes PTA{periodo ? ` · Periodo ${periodo}` : ''}</h3>
             <p style={{ fontSize: '0.75rem', color: '#6B7280', margin: '4px 0 0' }}>Solicita habilitar la edición de un PTA ya aprobado</p>
           </div>
           <button type="button" aria-label="Cerrar solicitudes PTA" onClick={onClose} style={{ width: 32, height: 32, borderRadius: 8, border: '1px solid #E5E7EB', background: 'white', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -307,7 +309,7 @@ export function SolicitudPTAModal({ docenteId, docenteNombre, docenteEmail, ptas
                 <AlertTriangle style={{ width: 18, height: 18, color: '#2563EB', flexShrink: 0, marginTop: 1 }} />
                 <div style={{ fontSize: '0.75rem', color: '#1E40AF', lineHeight: 1.45 }}>
                   <strong style={{ display: 'block', marginBottom: 2 }}>PTA no creado</strong>
-                  Aún no tienes un Plan de Trabajo Académico registrado en este periodo. Todos los motivos de solicitud y la carga de documentos de soporte permanecen deshabilitados hasta que crees tu PTA.
+                  Aún no tienes un Plan de Trabajo Académico registrado en {periodo ? `el periodo ${periodo}` : 'este periodo'}. Todos los motivos de solicitud y la carga de documentos de soporte permanecen deshabilitados hasta que crees tu PTA.
                 </div>
               </div>
             )}

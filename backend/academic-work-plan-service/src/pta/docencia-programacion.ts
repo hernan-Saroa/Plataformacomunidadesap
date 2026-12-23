@@ -195,8 +195,9 @@ export async function aplicarDecision(q: Queryable, idConcertacion: string): Pro
       ORDER BY p."updatedAt" DESC`, [d.documento_docente, d.periodo]);
   if (!ptas.length) return marcar('pendiente_sin_pta', 'El docente aún no crea su PTA: se precarga al crearlo.', null);
 
-  const vigente = ptas.find((p) => !ESTADOS_CERRADOS.has(String(p.estado).toUpperCase())) ?? ptas[0];
-  const estado = String(vigente.estado ?? '').toUpperCase().replace(/\s+/g, '_');
+  const normalizado = (p: any) => String(p.estado ?? '').toUpperCase().replace(/\s+/g, '_');
+  const vigente = ptas.find((p) => !ESTADOS_CERRADOS.has(normalizado(p))) ?? ptas[0];
+  const estado = normalizado(vigente);
   if (ESTADOS_CERRADOS.has(estado)) {
     return marcar('pendiente_pta_firmado', `El PTA está ${vigente.estado}: no se modifica automáticamente.`, vigente.id);
   }
@@ -257,7 +258,7 @@ export async function aplicarDecision(q: Queryable, idConcertacion: string): Pro
 }
 
 /** Seccionales (ids) que NO son Sede Central, comparando como el PTA (nombre normalizado). */
-async function seccionalesNoCentrales(q: Queryable, ids: unknown[]): Promise<Set<string>> {
+export async function seccionalesNoCentrales(q: Queryable, ids: unknown[]): Promise<Set<string>> {
   const unicos = [...new Set(ids.filter(Boolean).map(String))];
   if (!unicos.length) return new Set();
   const filas: Array<{ id: string; nombre: string | null }> = await q.query(

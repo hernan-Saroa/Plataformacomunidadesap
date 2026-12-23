@@ -109,6 +109,20 @@ export interface Grupo {
   fechaFin: string | null;
   /** Virtual (migración 063): sesiones mediadas por tecnología, sin aula; horario opcional. */
   modalidad?: ModalidadGrupo;
+  /** Solo en la lista: docentes reales (de las sesiones o de la asignación del grupo entero). */
+  docentes?: string[];
+  sesiones?: number;
+  sesionesSinDocente?: number;
+  /** Solo al consultar UN grupo: fechas de su periodo, límite del ciclo. */
+  periodoInicio?: string | null;
+  periodoFin?: string | null;
+}
+
+/** Qué se pierde al eliminar un grupo y si se puede (lo decide el servidor). */
+export interface ImpactoEliminacionGrupo {
+  idGrupo: string; numeroGrupo: number; asignatura: string; codigoAsignatura: string | null; periodo: string | null;
+  modalidad: string; sesiones: number; docentes: string[]; publicadas: number;
+  eliminable: boolean; motivo: string | null; requiereConfirmacion: boolean;
 }
 
 export type ModalidadGrupo = 'presencial' | 'virtual' | 'distancia';
@@ -205,8 +219,13 @@ export function actualizarOfertaCetapGrupo(idGrupo: string, idOfertaCetap: strin
   });
 }
 
+export function getImpactoEliminacionGrupo(idGrupo: string): Promise<ImpactoEliminacionGrupo> {
+  return pedirJson(`${BASE_GRUPOS}/${encodeURIComponent(idGrupo)}/impacto-eliminacion`, { method: 'GET' });
+}
+
+/** Se llama DESPUÉS de que la persona confirma con el impacto a la vista. */
 export function eliminarGrupo(idGrupo: string): Promise<{ eliminado: true }> {
-  return pedirJson(`${BASE_GRUPOS}/${encodeURIComponent(idGrupo)}`, { method: 'DELETE' });
+  return pedirJson(`${BASE_GRUPOS}/${encodeURIComponent(idGrupo)}?confirmar=true`, { method: 'DELETE' });
 }
 
 // ─── Horario / sesiones (EFDS-1371) ─────────────────────────────────────────

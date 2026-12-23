@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { comoLiberarla, estadoEnPalabras, YA_EN_EL_PTA } from '../concertacion/mensajes';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, type EntityManager } from 'typeorm';
 
@@ -9,12 +10,14 @@ import {
 import {
   buscarSolapeIntraGrupo, esMultiploDeGranularidad, jornadaSugerida, aMinutos,
 } from './solapamiento.js';
-import { buscarChoque, cargarFranjasCruceables, cicloDelGrupo } from './choque.js';
-import { esSinAula, GrupoEntity } from '../grupos/grupo.entity.js';
+import { buscarChoque, cargarFranjasCruceables, cicloDelGrupo, cicloDelPeriodo } from './choque.js';
+import { esSinAula, GrupoEntity, SQL_MODALIDADES_SIN_AULA } from '../grupos/grupo.entity.js';
 import { exigirAulaDeLaOferta } from '../grupos/oferta-cetap.js';
 import { condicionNivelSql, type NivelAcademico } from '../catalogo/nivel-academico.js';
 import { condicionPeriodoGrupo, parsearPeriodo } from '../periodos/periodo-ref.js';
-import { tomarTurnoDeFranjas } from '../comun/en-transaccion.js';
+import { llaveDeAula, llaveDeGrupo, llavesDeDocentes, tomarTurnoDeFranjas, tomarTurnos } from '../comun/en-transaccion.js';
+import { AsignacionesService, impedimentosDelCambio, type EvaluacionDocente } from '../asignaciones/asignaciones.service.js';
+import { ESTADOS_EN_CURSO } from '../concertacion/concertacion.service.js';
 
 /**
  * Margen del tope de horas del grupo (§1.3). Se publica solo si las horas
@@ -77,6 +80,8 @@ export class HorariosService {
     private readonly franjaRepo: Repository<FranjaHorariaEntity>,
     @InjectRepository(GrupoEntity)
     private readonly grupoRepo: Repository<GrupoEntity>,
+    /** Reglas de la asignación, para revalidar a los docentes que el grupo ya tiene (QA-01, QA-03). */
+    private readonly asignaciones?: AsignacionesService,
   ) {}
 
   /**
@@ -228,7 +233,97 @@ export class HorariosService {
       }
     }
 
+    // QA-03: en un grupo virtual con docente, la sesión nueva nace con él: tampoco puede cruzarse con lo que ya dicta.
+    if (!idFranjaExcluir) {
+      const idDocente = await this.docenteQueHereda(m, dto.idGrupo);
+      if (idDocente) {
+        const suyas = await cargarFranjasCruceables(m, 'f.id_docente = $1 AND f.dia_semana = $2 AND f.id_grupo IS DISTINCT FROM $3', [idDocente, dto.diaSemana, dto.idGrupo]);
+        const cruce = buscarChoque({ diaSemana: dto.diaSemana, horaInicio: dto.horaInicio, horaFin: dto.horaFin, ...await cicloDelGrupo(m, dto.idGrupo) }, suyas);
+        if (cruce) {
+          throw new BadRequestException(
+            `El docente del grupo ya tiene una franja ocupada el ${dto.diaSemana.toLowerCase()} de ${cruce.horaInicio} a ${cruce.horaFin}.`);
+        }
+      }
+    }
+
     return dto;
+  }
+
+  // ── QA-03 · definir el horario de un grupo virtual que ya tiene docente ─────────────────────────
+
+  /**
+   * Docente con el que nacen las sesiones nuevas del grupo: el de su asignación, si el grupo es virtual o a
+   * distancia (se asigna sin horario y el horario se define después, 063). En uno presencial la asignación
+   * es siempre sobre franjas que ya existen: una franja nueva nace sin docente, como hasta ahora.
+   */
+  private async docenteQueHereda(m: Pick<EntityManager, 'query'>, idGrupo: string): Promise<string | null> {
+    const filas = await m.query(
+      `SELECT ad.id_docente::text AS id_docente
+         FROM "academic-schedule".asignacion_docente ad
+         JOIN "academic-schedule".grupo g ON g.id_grupo = ad.id_grupo
+        WHERE g.id_grupo = $1 AND g.modalidad IN (${SQL_MODALIDADES_SIN_AULA})`, [idGrupo]);
+    return filas?.[0]?.id_docente ?? null;
+  }
+
+  /**
+   * Crea sesiones y, si el grupo tiene docente que heredar, se las da en la MISMA transacción: antes nacían
+   * sin docente y el grupo quedaba «asignado» pero sin nada que dictar ni enviar a concertación. Si con el
+   * horario nuevo el docente deja de cumplir (cruce, tope, vinculación, situación), no se crea nada.
+   */
+  private async crearConDocenteDelGrupo<T>(
+    idGrupo: string, aulaCodigo: string | null | undefined, dias: readonly string[], token: string | null,
+    crear: (m: EntityManager) => Promise<{ ids: string[]; resultado: T }>,
+  ): Promise<{ resultado: T; idDocente: string | null }> {
+    const previo = await this.docenteQueHereda(this.franjaRepo.manager, idGrupo);
+    if (previo) await this.reglasDeAsignacion().precalentarDocentes(idGrupo, [previo], token);
+    return this.enTransaccion(async (m) => {
+      await tomarTurnoDeFranjas(m, idGrupo, aulaCodigo, dias, previo ? [previo] : []);
+      const idDocente = await this.docenteQueHereda(m, idGrupo);
+      if (idDocente !== previo) throw new ConflictException('El docente del grupo cambió mientras se guardaba. Intente de nuevo.');
+      if (!idDocente) return { resultado: (await crear(m)).resultado, idDocente };
+
+      await this.exigirFueraDeConcertacion(m, idGrupo, 'agregar sesiones');
+      const reglas = this.reglasDeAsignacion().ligadoA(m);
+      const antes = await reglas.evaluarDocentesDelGrupo(idGrupo, token);
+      const { ids, resultado } = await crear(m);
+      await m.query(
+        `UPDATE "academic-schedule".franja_horaria SET id_docente = $2::uuid, estado = 'TOMADA', updated_at = NOW() WHERE id_franja = ANY($1::uuid[])`,
+        [ids, idDocente]);
+      this.exigirSinImpedimentos(impedimentosDelCambio(antes, await reglas.evaluarDocentesDelGrupo(idGrupo, token)),
+        'No se guardó el horario', 'HORARIO_CON_CONFLICTOS');
+      return { resultado, idDocente };
+    });
+  }
+
+  private reglasDeAsignacion(): AsignacionesService {
+    if (!this.asignaciones) throw new Error('HorariosService necesita las reglas de asignación para un grupo con docente.');
+    return this.asignaciones;
+  }
+
+  private exigirSinImpedimentos(impedidos: EvaluacionDocente[], que: string, code: string): void {
+    if (!impedidos.length) return;
+    const detalle = impedidos.map((d) => `${d.nombre ?? 'Docente'}: ${d.motivos.map((x) => x.mensaje).join('; ')}`).join('. ');
+    throw new ConflictException({ statusCode: 409, code, message: `${que}: ${detalle}.`, docentes: impedidos.map((d) => ({ nombre: d.nombre, motivos: d.motivos })) });
+  }
+
+  /** Con docencia aprobada, aceptada o en concertación el grupo no cambia: hay que devolverla primero (no se devuelve sola). */
+  private async exigirFueraDeConcertacion(m: Pick<EntityManager, 'query'>, idGrupo: string, accion: string): Promise<void> {
+    const [f] = await m.query(
+      `SELECT COALESCE(bool_or(f.estado = 'APROBADA'), FALSE) AS aprobada,
+              (SELECT c.estado FROM "academic-schedule".concertacion_docencia c, jsonb_array_elements(c.franjas) e
+                WHERE c.estado = ANY($2::text[])
+                  AND e->>'idFranja' IN (SELECT id_franja::text FROM "academic-schedule".franja_horaria WHERE id_grupo = $1)
+                ORDER BY c.estado IN ('ACEPTADA', 'APROBADA') DESC LIMIT 1) AS concertacion
+         FROM "academic-schedule".franja_horaria f WHERE f.id_grupo = $1`,
+      [idGrupo, [...ESTADOS_EN_CURSO, 'ACEPTADA', 'APROBADA']]) ?? [];
+    if (f?.aprobada || ['ACEPTADA', 'APROBADA'].includes(f?.concertacion)) {
+      throw new ConflictException({ statusCode: 409, code: 'CONCERTACION_ACEPTADA',
+        message: `No se puede ${accion}. ${YA_EN_EL_PTA}` });
+    }
+    if (f?.concertacion) {
+      throw new ConflictException({ statusCode: 409, code: 'EN_CONCERTACION',
+        message: `No se puede ${accion}: la programación del grupo está ${estadoEnPalabras(f.concertacion)}. ${comoLiberarla(f.concertacion)}` });
+    }
   }
 
   /**
@@ -241,13 +336,12 @@ export class HorariosService {
   }
 
   /** EFDS-2520 — Valida y escribe con el turno del grupo y del aula en ese día: sin dobles reservas. */
-  async crearSesion(entrada: CrearSesionDto): Promise<FranjaHorariaEntity> {
+  async crearSesion(entrada: CrearSesionDto, token: string | null = null): Promise<FranjaHorariaEntity> {
     this.validarForma(entrada);
-    return this.enTransaccion(async (m) => {
-      await tomarTurnoDeFranjas(m, entrada.idGrupo, entrada.aulaCodigo, [entrada.diaSemana]);
+    const { resultado, idDocente } = await this.crearConDocenteDelGrupo(entrada.idGrupo, entrada.aulaCodigo, [entrada.diaSemana], token, async (m) => {
       const dto = await this.validarSesion(entrada, undefined, m);
       const franjas = m.getRepository(FranjaHorariaEntity);
-      return franjas.save(franjas.create({
+      const creada = await franjas.save(franjas.create({
         idGrupo: dto.idGrupo,
         diaSemana: dto.diaSemana,
         horaInicio: dto.horaInicio,
@@ -260,7 +354,10 @@ export class HorariosService {
         aulaCodigo: dto.aulaCodigo ?? null,
         estado: 'PROGRAMADO',
       }));
+      return { ids: [creada.idFranja], resultado: creada };
     });
+    if (idDocente) resultado.estado = 'TOMADA';
+    return resultado;
   }
 
   /**
@@ -314,11 +411,11 @@ export class HorariosService {
     const concertacion = c ? { id: c.id, docente: c.docente ?? null, estado: c.estado } : null;
     if (f.estado === 'APROBADA' || (c && ['ACEPTADA', 'APROBADA'].includes(c.estado))) {
       return { idDocente, concertacion, bloqueo: { code: 'CONCERTACION_ACEPTADA', confirmable: false,
-        message: 'La sesión ya está aprobada en una concertación aceptada (aplicada al PTA): no se modifica. Reabra la concertación antes de cambiarla.' } };
+        message: YA_EN_EL_PTA } };
     }
     if (c) {
       return { idDocente, concertacion, bloqueo: { code: 'EN_CONCERTACION', confirmable: true,
-        message: `La sesión está en una concertación ${c.estado}${c.docente ? ` de ${c.docente}` : ''}. Si continúa, la concertación se devuelve al programador.` } };
+        message: `La programación${c.docente ? ` de ${c.docente}` : ''} está ${estadoEnPalabras(c.estado)}. Si continúa, la concertación se devuelve al programador.` } };
     }
     if (f.estado === 'TOMADA' && idDocente) {
       return { idDocente, concertacion: null, bloqueo: { code: 'FRANJA_TOMADA', confirmable: true,
@@ -456,7 +553,7 @@ export class HorariosService {
 
   private async validarLoteCon(dto: Parameters<HorariosService['validarLote']>[0], m: EntityManager) {
     const dias = this.diasDelLote(dto);
-    const resultado: Array<{ diaSemana: string; ok: boolean; conflictos: Array<{ tipo: 'INTRA_GRUPO' | 'AULA' | 'FORMA'; mensaje: string }> }> = [];
+    const resultado: Array<{ diaSemana: string; ok: boolean; conflictos: Array<{ tipo: 'INTRA_GRUPO' | 'AULA' | 'DOCENTE' | 'FORMA'; mensaje: string }> }> = [];
     for (const dia of dias) {
       try {
         await this.validarSesion({ ...dto, diaSemana: dia }, undefined, m);
@@ -465,7 +562,7 @@ export class HorariosService {
         // Un grupo que no existe o una regla del grupo (virtual con aula) no es «conflicto de un día»: aplica a todos.
         if (e instanceof NotFoundException) throw e;
         const mensaje = String(e?.response?.message ?? e?.message ?? 'No se puede crear la sesión.');
-        const tipo = /se cruza con otra del mismo grupo/.test(mensaje) ? 'INTRA_GRUPO' : /ya está ocupada|ocupada/.test(mensaje) ? 'AULA' : 'FORMA';
+        const tipo = /se cruza con otra del mismo grupo/.test(mensaje) ? 'INTRA_GRUPO' : /docente del grupo ya tiene/.test(mensaje) ? 'DOCENTE' : /ya está ocupada|ocupada/.test(mensaje) ? 'AULA' : 'FORMA';
         resultado.push({ diaSemana: dia, ok: false, conflictos: [{ tipo, mensaje }] });
       }
     }
@@ -479,10 +576,9 @@ export class HorariosService {
    * EFDS-2520: con el turno del grupo y de cada (aula, día) del lote —tomados en orden determinista—,
    * la validación y la escritura van en la misma transacción y por su conexión (EFDS-2515).
    */
-  async crearLote(dto: Parameters<HorariosService['validarLote']>[0], actor: { idUser: string | null } = { idUser: null }) {
+  async crearLote(dto: Parameters<HorariosService['validarLote']>[0], actor: { idUser: string | null } = { idUser: null }, token: string | null = null) {
     const dias = this.diasDelLote(dto);
-    const creadas = await this.enTransaccion(async (m) => {
-      await tomarTurnoDeFranjas(m, dto.idGrupo, dto.aulaCodigo, dias);
+    const { resultado, idDocente } = await this.crearConDocenteDelGrupo(dto.idGrupo, dto.aulaCodigo, dias, token, async (m) => {
       const previa = await this.validarLoteCon(dto, m);
       if (!previa.valido) {
         throw new ConflictException({ statusCode: 409, code: 'LOTE_CON_CONFLICTOS', message: 'Algún día tiene conflicto: no se creó ninguna sesión.', ...previa });
@@ -497,8 +593,9 @@ export class HorariosService {
           [v.idGrupo, v.diaSemana, v.horaInicio, v.horaFin, v.tipoSesion ?? 'presencial', v.jornada ?? jornadaSugerida(v.diaSemana, v.horaInicio),
             v.sedeCodigo ?? null, v.aulaCodigo ?? null]))[0]);
       }
-      return filas;
+      return { ids: filas.map((f: any) => f?.id_franja), resultado: filas };
     });
+    const creadas = idDocente ? resultado.map((f) => ({ ...f, estado: 'TOMADA', id_docente: idDocente })) : resultado;
     await this.auditar('crear_sesiones_lote', dto.idGrupo, actor.idUser, null, { dias, horaInicio: dto.horaInicio, horaFin: dto.horaFin, tipoSesion: dto.tipoSesion ?? 'presencial', aulaCodigo: dto.aulaCodigo ?? null });
     return { creadas, horas: await this.horasGrupo(dto.idGrupo) };
   }
@@ -526,7 +623,7 @@ export class HorariosService {
   }
 
   /** Auditoría en el audit-service (POST /logs) con valor anterior y nuevo; si no responde, queda en el log y el cambio ya se hizo. */
-  private async auditar(accion: string, idEntidad: string, idUser: string | null, anterior: unknown, nuevo: unknown): Promise<void> {
+  private async auditar(accion: string, idEntidad: string, idUser: string | null, anterior: unknown, nuevo: unknown, entidad = 'franja_horaria'): Promise<void> {
     const base = process.env.AUDIT_SERVICE_URL || 'http://audit-service:3011';
     const ruta = '/programacion-academica/api/v1/horarios';
     try {
@@ -535,7 +632,7 @@ export class HorariosService {
         body: JSON.stringify({
           method: accion.startsWith('eliminar') ? 'DELETE' : accion.startsWith('crear') ? 'POST' : 'PATCH', url: ruta, path: ruta,
           module: 'academic-schedule', submodule: 'horarios', action: accion, statusCode: 200, responseTimeMs: 0,
-          entityName: 'franja_horaria', entityId: idEntidad, previousData: anterior ?? undefined,
+          entityName: entidad, entityId: idEntidad, previousData: anterior ?? undefined,
           newData: { ...(nuevo as object), usuario: idUser },
         }),
       });
@@ -582,7 +679,9 @@ export class HorariosService {
    * La carga desde Excel y «reutilizar periodo» fijan el ciclo ANTES de crear las sesiones del
    * grupo nuevo, por eso llaman a `definirPeriodo` y no pasan por esta regla.
    */
-  async guardarPeriodoDelGrupo(idGrupo: string, dto: PeriodoGrupoDto): Promise<GrupoEntity> {
+  async guardarPeriodoDelGrupo(
+    idGrupo: string, dto: PeriodoGrupoDto, actor: { idUser: string | null; token?: string | null } = { idUser: null },
+  ): Promise<GrupoEntity> {
     const grupo = await this.grupoRepo.findOne({ where: { idGrupo } });
     if (!grupo) throw new NotFoundException('El grupo no existe.');
     const fecha = (v: unknown) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
@@ -596,18 +695,96 @@ export class HorariosService {
       const lista = faltan.length === 1 ? faltan[0] : `${faltan.slice(0, -1).join(', ')} y ${faltan[faltan.length - 1]}`;
       throw new BadRequestException(`No se guardó el periodo del grupo: falta ${lista}.`);
     }
-    return this.definirPeriodo(idGrupo, dto);
+    const anterior = { fechaInicio: fechaIso((grupo as any).fechaInicio), fechaFin: fechaIso((grupo as any).fechaFin) };
+    // Guardar sin cambiar nada no revalida: un grupo antiguo no se vuelve inválido por abrirlo y guardarlo.
+    if (anterior.fechaInicio === dto.fechaInicio && anterior.fechaFin === dto.fechaFin) return grupo;
+
+    const guardado = await this.cambiarCiclo(idGrupo, dto, actor.token ?? null);
+    await this.auditar('actualizar_ciclo_grupo', idGrupo, actor.idUser, anterior, { fechaInicio: dto.fechaInicio, fechaFin: dto.fechaFin }, 'grupo');
+    return guardado;
   }
 
-  async definirPeriodo(idGrupo: string, dto: PeriodoGrupoDto): Promise<GrupoEntity> {
-    const grupo = await this.grupoRepo.findOne({ where: { idGrupo } });
+  /** Lo que el grupo ocupa: sus docentes y sus aulas por día. */
+  private async recursosDelGrupo(m: Pick<EntityManager, 'query'>, idGrupo: string): Promise<{ docentes: string[]; llaves: string[] }> {
+    const filas: Array<{ id_docente: string | null; aula: string | null; dia: string | null }> = await m.query(
+      `SELECT id_docente::text AS id_docente, aula_codigo AS aula, dia_semana AS dia FROM "academic-schedule".franja_horaria WHERE id_grupo = $1
+        UNION
+       SELECT id_docente::text, NULL, NULL FROM "academic-schedule".asignacion_docente WHERE id_grupo = $1`, [idGrupo]) ?? [];
+    const docentes = [...new Set(filas.map((f) => f.id_docente).filter((x): x is string => !!x))];
+    return { docentes, llaves: [llaveDeGrupo(idGrupo), ...llavesDeDocentes(docentes), ...filas.filter((f) => f.aula).map((f) => llaveDeAula(f.aula!, f.dia!))] };
+  }
+
+  /**
+   * QA-01 — Cambiar las fechas de un grupo que ya tiene horario mueve TODAS sus sesiones en el calendario:
+   * puede chocar un aula, cruzar a un docente, pasarlo de su tope o sacarlo de su vinculación. Se guardaba
+   * sin comprobarlo. Ahora, en una sola transacción y con los turnos de todo lo que el grupo ocupa
+   * (EFDS-2515/2520), se cambian las fechas y se aplican las reglas de siempre —las de crear una sesión y las
+   * de asignar un docente—. Si algo no cumple se revierte: quedan las fechas anteriores, el horario, los
+   * docentes y las aprobaciones como estaban. Nunca se retira a nadie ni se devuelve una concertación sola.
+   */
+  private async cambiarCiclo(idGrupo: string, dto: PeriodoGrupoDto, token: string | null): Promise<GrupoEntity> {
+    const previos = await this.recursosDelGrupo(this.franjaRepo.manager, idGrupo);
+    if (previos.docentes.length) await this.reglasDeAsignacion().precalentarDocentes(idGrupo, previos.docentes, token);
+    return this.enTransaccion(async (m) => {
+      await tomarTurnos(m, previos.llaves, 'Otra operación está cambiando este grupo, su aula o su docente. Intente de nuevo en un momento.');
+      const ahora = await this.recursosDelGrupo(m, idGrupo);
+      if (ahora.llaves.some((k) => !previos.llaves.includes(k))) {
+        throw new ConflictException('El horario del grupo cambió mientras se guardaba. Intente de nuevo.');
+      }
+      await this.exigirFueraDeConcertacion(m, idGrupo, 'cambiar sus fechas');
+
+      const reglas = ahora.docentes.length ? this.reglasDeAsignacion().ligadoA(m) : null;
+      const antes = reglas ? await reglas.evaluarDocentesDelGrupo(idGrupo, token) : [];
+      const grupo = await this.definirPeriodo(idGrupo, dto, m);
+
+      const franjas = await m.getRepository(FranjaHorariaEntity).find({ where: { idGrupo }, order: { diaSemana: 'ASC', horaInicio: 'ASC' } });
+      const ocupadas: string[] = [];
+      for (const f of franjas.filter((x) => x.aulaCodigo)) {
+        const choque = await this.buscarChoqueAula(m, idGrupo, f.aulaCodigo!, f.diaSemana, String(f.horaInicio).slice(0, 5), String(f.horaFin).slice(0, 5), f.idFranja);
+        if (choque) ocupadas.push(`el aula ${f.aulaCodigo} ya está ocupada el ${f.diaSemana.toLowerCase()} de ${choque.horaInicio} a ${choque.horaFin}`);
+      }
+      if (ocupadas.length) {
+        throw new ConflictException({ statusCode: 409, code: 'CICLO_CON_CONFLICTOS', message: `No se cambiaron las fechas del grupo: con el ciclo nuevo ${ocupadas.join('; ')}.` });
+      }
+      if (reglas) {
+        this.exigirSinImpedimentos(impedimentosDelCambio(antes, await reglas.evaluarDocentesDelGrupo(idGrupo, token)),
+          'No se cambiaron las fechas del grupo', 'CICLO_CON_CONFLICTOS');
+      }
+      return grupo;
+    });
+  }
+
+  /**
+   * Fija el ciclo del grupo. Regla ÚNICA del ciclo (QA-05) para la pantalla, la carga desde Excel y «reutilizar
+   * periodo»: fin no anterior a inicio y las dos fechas dentro de las del periodo del grupo, extremos incluidos.
+   * Un periodo sin fechas, o un grupo sin periodo, no pone límite.
+   */
+  async definirPeriodo(idGrupo: string, dto: PeriodoGrupoDto, m?: EntityManager): Promise<GrupoEntity> {
+    const repo = m ? m.getRepository(GrupoEntity) : this.grupoRepo;
+    const grupo = await repo.findOne({ where: { idGrupo } });
     if (!grupo) throw new NotFoundException('El grupo no existe.');
 
     if (dto.fechaInicio && dto.fechaFin && new Date(dto.fechaFin) < new Date(dto.fechaInicio)) {
       throw new BadRequestException('La fecha de fin no puede ser anterior a la de inicio.');
     }
+    const ref = parsearPeriodo((grupo as any).idPeriodoAcademico ?? (grupo as any).idPeriodo ?? undefined);
+    if (ref) {
+      const p = await cicloDelPeriodo(m ?? this.franjaRepo.manager, ref);
+      const fuera = [dto.fechaInicio, dto.fechaFin].some((f) => f && ((p.cicloInicio && f < p.cicloInicio) || (p.cicloFin && f > p.cicloFin)));
+      if (fuera) {
+        throw new BadRequestException(
+          `El ciclo del grupo debe estar dentro del periodo académico (${p.cicloInicio ?? 'sin inicio'} a ${p.cicloFin ?? 'sin fin'}).`);
+      }
+    }
     (grupo as any).fechaInicio = dto.fechaInicio ?? null;
     (grupo as any).fechaFin = dto.fechaFin ?? null;
-    return this.grupoRepo.save(grupo);
+    return repo.save(grupo);
   }
+}
+
+/** Fecha `AAAA-MM-DD`, venga como texto (TypeORM) o como `Date` local (driver). */
+function fechaIso(v: unknown): string | null {
+  if (!v) return null;
+  if (v instanceof Date) return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+  return String(v).slice(0, 10);
 }
