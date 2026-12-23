@@ -313,4 +313,83 @@ export const infraestructuraPublicService = {
 
     return (await res.json()) as SolicitudPublicaRadicada;
   },
+
+  async consultarCalificacionPublica(token: string): Promise<ResumenCalificacionPublica> {
+    const res = await fetch(
+      `${getInfraBaseUrl()}/mantenimiento/publico/calificacion?token=${encodeURIComponent(token)}`,
+      { method: 'GET' },
+    );
+
+    if (!res.ok) {
+      let mensaje = 'No fue posible validar el enlace de calificación.';
+      try {
+        const errorBody = await res.json();
+        if (errorBody?.message) {
+          mensaje = Array.isArray(errorBody.message)
+            ? errorBody.message.join(', ')
+            : String(errorBody.message);
+        }
+      } catch {
+        // ignore
+      }
+      const err: any = new Error(mensaje);
+      err.status = res.status;
+      throw err;
+    }
+
+    return (await res.json()) as ResumenCalificacionPublica;
+  },
+
+  async registrarCalificacionPublica(payload: {
+    token: string;
+    calificacionServicio: 1 | 2 | 3 | 4 | 5;
+    observacionesConformidad?: string;
+  }): Promise<ResumenCalificacionPublica & { ok: boolean }> {
+    const res = await fetch(`${getInfraBaseUrl()}/mantenimiento/publico/calificacion`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      let mensaje = 'No fue posible registrar tu calificación. Intenta nuevamente.';
+      try {
+        const errorBody = await res.json();
+        if (errorBody?.message) {
+          mensaje = Array.isArray(errorBody.message)
+            ? errorBody.message.join(', ')
+            : String(errorBody.message);
+        }
+      } catch {
+        // ignore
+      }
+      const err: any = new Error(mensaje);
+      err.status = res.status;
+      throw err;
+    }
+
+    return (await res.json()) as ResumenCalificacionPublica & { ok: boolean };
+  },
 };
+
+export interface ResumenCalificacionPublica {
+  estadoFormulario: 'DISPONIBLE' | 'YA_CALIFICADA' | 'NO_DISPONIBLE';
+  puedeCalificar: boolean;
+  solicitud: {
+    consecutivo: string;
+    estado: string;
+    fechaRadicacion: string | null;
+    fechaCierreTecnico: string | null;
+    ubicacion: string;
+    espacio: string | null;
+    piso: string | null;
+    descripcion: string;
+    trabajoRealizado: string | null;
+    responsableCierre: string | null;
+    solicitanteNombre: string;
+    calificacionServicio: 1 | 2 | 3 | 4 | 5 | null;
+    fechaCalificacion: string | null;
+    observacionesConformidad: string | null;
+    resultadoConformidad: string | null;
+  };
+}
