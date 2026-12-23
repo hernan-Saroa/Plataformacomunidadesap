@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, Layers3, Loader2, Plus, Trash2, User, Users } from 'lucide-react';
 
 import {
-  actualizarOfertaCetapGrupo, crearGrupos, eliminarGrupo, getEstadoOfertasCetap, getGrupos, getOfertasCetapGrupo,
+  actualizarOfertaCetapGrupo, crearGrupos, eliminarGrupo, getEstadoOfertasCetap, getGrupos, getImpactoEliminacionGrupo, getOfertasCetapGrupo,
   esSinAula, etiquetaModalidad,
-  type EstadoOfertasCetap, type Grupo, type ModalidadGrupo, type OfertaCetapGrupo,
+  type EstadoOfertasCetap, type Grupo, type ImpactoEliminacionGrupo, type ModalidadGrupo, type OfertaCetapGrupo,
 } from '../services/api/catalogoApi';
 import { CalendarioHorario } from './CalendarioHorario';
 import { useBorradorGrupo, useHayBorradoresGrupo } from './PanelGrupos';
@@ -13,6 +13,15 @@ import { ModalConfirmacion } from './ModalConfirmacion';
 function nombreOferta(oferta: OfertaCetapGrupo): string {
   const territorial = oferta.territorial.nombre || oferta.territorial.codigo || 'Territorial sin identificar';
   return `${territorial} · ${oferta.cetap.nombre} (${oferta.cetap.codigo})`;
+}
+
+/** Quién dicta el grupo (QA-06): el docente está en las sesiones, no en el grupo. */
+export function textoDocentes(g: Pick<Grupo, 'docentes' | 'sesionesSinDocente'>): string {
+  const n = g.docentes?.length ?? 0;
+  if (!n) return 'Sin docente';
+  const base = n === 1 ? 'Docente asignado' : `${n} docentes asignados`;
+  const faltan = g.sesionesSinDocente ?? 0;
+  return faltan ? `${base} · ${faltan} ${faltan === 1 ? 'sesión' : 'sesiones'} sin docente` : base;
 }
 
 function SelectorOfertaCetap({ id, label, ofertas, valor, onChange, disabled, nota }: {
@@ -110,9 +119,9 @@ export function GestionGrupos({ idAsignatura, nombreAsignatura, codigoAsignatura
     setTimeout(() => horarioRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }), 60);
   };
 
-  const recargar = () => {
+  const recargar = (conservarError = false) => {
     setCargando(true);
-    setError('');
+    if (!conservarError) setError('');
     getGrupos(idAsignatura, idPeriodo)
       .then((lista) => {
         setGrupos(lista);
@@ -123,7 +132,7 @@ export function GestionGrupos({ idAsignatura, nombreAsignatura, codigoAsignatura
       .finally(() => setCargando(false));
   };
 
-  useEffect(recargar, [idAsignatura, idPeriodo]);
+  useEffect(() => recargar(), [idAsignatura, idPeriodo]);
 
   useEffect(() => {
     let vigente = true;
@@ -159,15 +168,32 @@ export function GestionGrupos({ idAsignatura, nombreAsignatura, codigoAsignatura
     }
   };
 
-  const onEliminar = async (g: Grupo) => {
+  // QA-02: primero se muestra qué se pierde; el servidor decide si se puede y exige la confirmación.
+  const [aEliminar, setAEliminar] = useState<ImpactoEliminacionGrupo | null>(null);
+  const [eliminando, setEliminando] = useState(false);
+  const pedirEliminar = async (g: Grupo) => {
     setError('');
     try {
-      // Se cierra su horario ANTES de borrar: si no, el calendario relee un grupo que ya no existe (404).
-      if (grupoSel?.idGrupo === g.idGrupo) setGrupoSel(null);
-      await eliminarGrupo(g.idGrupo);
-      recargar();
+      const impacto = await getImpactoEliminacionGrupo(g.idGrupo);
+      if (impacto.eliminable) setAEliminar(impacto);
+      else setError(impacto.motivo || 'Este grupo no se puede eliminar.');
+    } catch (e: any) {
+      setError(e?.message || 'No se pudo consultar qué se eliminaría.');
+    }
+  };
+  const confirmarEliminar = async () => {
+    if (!aEliminar || eliminando) return;
+    setEliminando(true);
+    // Se cierra su horario ANTES de borrar: si no, el calendario relee un grupo que ya no existe (404).
+    if (grupoSel?.idGrupo === aEliminar.idGrupo) setGrupoSel(null);
+    try {
+      await eliminarGrupo(aEliminar.idGrupo);
     } catch (e: any) {
       setError(e?.message || 'No se pudo eliminar el grupo.');
+    } finally {
+      setEliminando(false);
+      setAEliminar(null);
+      recargar(true);
     }
   };
 
@@ -307,7 +333,7 @@ export function GestionGrupos({ idAsignatura, nombreAsignatura, codigoAsignatura
                   <p className="text-xs text-slate-400 font-medium flex items-center gap-3">
                     <span className="flex items-center gap-1">
                       <User className="w-3 h-3" />
-                      {g.idDocente ? 'Docente asignado' : 'Sin docente'}
+                      <span title={g.docentes?.join(', ') || undefined}>{textoDocentes(g)}</span>
                     </span>
                     <span className="flex items-center gap-1">
                       <Users className="w-3 h-3" /> {g.cupoMaximo} cupos
@@ -320,8 +346,9 @@ export function GestionGrupos({ idAsignatura, nombreAsignatura, codigoAsignatura
                   {g.estado}
                 </span>
                 <button
-                  onClick={(e) => { e.stopPropagation(); onEliminar(g); }}
+                  onClick={(e) => { e.stopPropagation(); pedirEliminar(g); }}
                   title="Eliminar grupo"
+                  aria-label={`Eliminar grupo ${g.numeroGrupo}`}
                   className="p-2 rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-red-600 hover:border-red-200 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -376,6 +403,18 @@ export function GestionGrupos({ idAsignatura, nombreAsignatura, codigoAsignatura
             modalidad={grupoSel.modalidad ?? 'presencial'}
           />
         </div>
+      )}
+      {aEliminar && (
+        <ModalConfirmacion titulo={`Eliminar el grupo ${aEliminar.numeroGrupo}`} ocupado={eliminando}
+          advertencia="Esta acción no se puede deshacer."
+          onCancelar={() => setAEliminar(null)} onConfirmar={confirmarEliminar}>
+          <p>Se eliminará el <strong>grupo {aEliminar.numeroGrupo}</strong> de <strong>{aEliminar.asignatura}</strong>
+            {aEliminar.codigoAsignatura ? ` (${aEliminar.codigoAsignatura})` : ''}{aEliminar.periodo ? `, periodo ${aEliminar.periodo}` : ''}.</p>
+          {aEliminar.requiereConfirmacion ? <ul className="list-disc space-y-1 pl-5" aria-label="Qué se elimina">
+            <li><strong>{aEliminar.sesiones}</strong> {aEliminar.sesiones === 1 ? 'sesión' : 'sesiones'} de su horario{aEliminar.publicadas > 0 ? ` (${aEliminar.publicadas} publicadas)` : ''}</li>
+            <li>{aEliminar.docentes.length ? <>La asignación de <strong>{aEliminar.docentes.join(', ')}</strong>: esas horas dejan de contar en su programación</> : 'No tiene docente asignado'}</li>
+          </ul> : <p>No tiene horario ni docente.</p>}
+        </ModalConfirmacion>
       )}
       {cambioHorario && <ModalConfirmacion titulo="¿Descartar cambios del horario?" advertencia="Los cambios sin guardar del horario se perderán." onCancelar={() => setCambioHorario(null)} onConfirmar={() => { setGrupoSel(cambioHorario.siguiente); setCambioHorario(null); }}><p>El horario tiene información pendiente. Los datos ya guardados se conservan.</p></ModalConfirmacion>}
     </div>

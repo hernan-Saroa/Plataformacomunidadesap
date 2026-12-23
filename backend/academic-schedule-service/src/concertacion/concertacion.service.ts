@@ -422,6 +422,17 @@ export class ConcertacionService implements OnModuleInit {
     return visibles;
   }
 
+  /** De quién y de qué periodo es una concertación, solo para quien puede decidirla (misma regla de la bandeja). */
+  async paraDecidir(id: string, idUser: string, permisos: readonly PermisoPta[]): Promise<{ idDocente: string; periodoRef: string; nivel: NivelAcademico }> {
+    const [c] = await this.dataSource.query(
+      `SELECT id_docente::text AS "idDocente", periodo_ref AS "periodoRef", nivel, franjas
+         FROM "academic-schedule".concertacion_docencia WHERE id_concertacion = $1`, [id]);
+    if (!c) throw new NotFoundException('La concertación no existe.');
+    const ctx = await this.contexto(c.franjas, await this.permisosPta.seccionalesDeUsuario(idUser));
+    if (!this.puede(permisos, c.nivel, ctx).devolver) throw new ForbiddenException('No puede decidir la docencia de este docente.');
+    return { idDocente: c.idDocente, periodoRef: c.periodoRef, nivel: c.nivel };
+  }
+
   private async cargar(m: EntityManager, id: string): Promise<FilaConcertacion> {
     const filas = await m.query(
       `SELECT * FROM "academic-schedule".concertacion_docencia WHERE id_concertacion = $1 FOR UPDATE`, [id]);

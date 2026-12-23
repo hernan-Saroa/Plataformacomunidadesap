@@ -1,6 +1,7 @@
 import { PtaService } from './pta.service';
 import * as interoperabilidad from './interoperabilidad';
 import { DocenteEntity } from './entities/docente.entity';
+import { SolicitudPtaEntity } from './entities/solicitud-pta.entity';
 
 const periodo = '2026-2';
 const docenteId = 'docente-1';
@@ -14,12 +15,17 @@ function prepararGuardado(perfil: any, borrador: any = null, perfilAlGuardar = p
   service.docenteRepo = { findOne: jest.fn().mockResolvedValue(perfil) };
   service.ptaRepo = {
     findOne: jest.fn().mockResolvedValue(borrador),
+    find: jest.fn().mockResolvedValue(borrador ? [borrador] : []),
     create: jest.fn(value => value),
     save: jest.fn(async value => value),
   };
   const perfilBloqueado = { findOne: jest.fn().mockResolvedValue(perfilAlGuardar) };
-  service.ptaRepo.manager = { transaction: jest.fn(async callback => callback({
-    getRepository: (entity: any) => entity === DocenteEntity ? perfilBloqueado : service.ptaRepo,
+  service.solicitudRepo = { findOne: jest.fn().mockResolvedValue(null), save: jest.fn() };
+  const query = jest.fn().mockResolvedValue([]); // periodo fuera del catálogo; bloqueo de creación
+  service.ptaRepo.manager = { query, transaction: jest.fn(async callback => callback({
+    query,
+    getRepository: (entity: any) => entity === DocenteEntity ? perfilBloqueado
+      : entity === SolicitudPtaEntity ? service.solicitudRepo : service.ptaRepo,
   })) };
   service.historialRepo = { create: jest.fn(value => value), save: jest.fn() };
   service.logEvento = jest.fn();

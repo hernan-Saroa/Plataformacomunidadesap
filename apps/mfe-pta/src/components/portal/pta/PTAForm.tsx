@@ -14,6 +14,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  CalendarDays,
   ChevronLeft, ChevronRight, Save, Send, AlertCircle, Plus, Trash2, Calculator,
   BookOpen, FlaskConical, Globe, Briefcase, CheckCircle2, Info,
   ChevronDown, RotateCcw, AlertTriangle, Search, Shield, Clock, MessageSquare,
@@ -34,6 +35,7 @@ import { getBancoDocenteById } from '../../../services/api/ptaApi';
 import { toast as systemToast } from 'sonner';
 import { docentePtaAlert } from './DocentePtaAlert';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
+import { PeriodoPtaBanda } from './PeriodoPta';
 import { useNotifications } from '../../esap/NotificationsContext';
 import { FirmaElectronicaModal } from './FirmaElectronicaModal';
 import { FirmaDigitalPTA, type FirmaData } from '../../pta/FirmaDigitalPTA';
@@ -149,6 +151,8 @@ interface PTAFormProps {
   onBack: () => void;
   userPersonId: string;
   ptaId?: string | null;
+  /** Periodo del PTA nuevo. Lo fija el selector del portal; dentro del formulario no se cambia. */
+  periodoInicial?: string;
   isAdminEdit?: boolean;
   jefaturaTerritorialId?: string; // bloquear asignaturas de otras territoriales
   allowedComponentKeys?: string[];
@@ -1992,7 +1996,7 @@ function componentKeyForExtensionSubsection(section: string): PTAComponentKey {
   return EXT_SUBSECTION_TO_COMPONENT[section] || 'ext_fortalecimiento';
 }
 
-export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit = false, jefaturaTerritorialId, allowedComponentKeys, componentEditScopeLabel, concertacionActorId, concertacionActorNombre }: PTAFormProps) {
+export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, periodoInicial, isAdminEdit = false, jefaturaTerritorialId, allowedComponentKeys, componentEditScopeLabel, concertacionActorId, concertacionActorNombre }: PTAFormProps) {
   // El mismo formulario se reutiliza en el backoffice. Solo el flujo docente
   // solicitado cambia sus avisos; la experiencia administrativa se conserva.
   const toast = isAdminEdit ? systemToast : docentePtaAlert;
@@ -2049,7 +2053,11 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
 
 
   // Form data
-  const [periodo, setPeriodo] = useState('2026-1');
+  const [periodo, setPeriodo] = useState(periodoInicial || '2026-1');
+  // Identifica este formulario ante el servidor: reintentar no crea otro PTA, y un segundo
+  // formulario del mismo periodo recibe un aviso en vez de escribir encima del borrador.
+  const [claveCreacion] = useState(() => globalThis.crypto?.randomUUID?.()
+    ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
   const [dedicacion, setDedicacion] = useState('Tiempo Completo');
   const [tipoVinculacion, setTipoVinculacion] = useState('CARRERA_003');
   const [semanasVinculacion, setSemanasVinculacion] = useState(20);
@@ -2074,7 +2082,7 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
 
   // ID interno que se actualiza tras el primer guardado (evita duplicados al guardar múltiples veces)
   const [currentPtaId, setCurrentPtaId] = useState<string | undefined>(ptaId || undefined);
-  const [periodoListo, setPeriodoListo] = useState(Boolean(ptaId));
+  const [periodoListo, setPeriodoListo] = useState(Boolean(ptaId || periodoInicial));
   const [periodoNoDisponible, setPeriodoNoDisponible] = useState(false);
   const [consultaRegimen, setConsultaRegimen] = useState<{ clave: string; valor: RegimenDocencia | 'error' } | null>(null);
   const claveRegimen = currentPtaId ? `pta:${currentPtaId}` : periodoListo ? `periodo:${periodo}` : '';
@@ -2945,7 +2953,7 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
 
   // Load active period codigo — solo para PTAs nuevos
   useEffect(() => {
-    if (ptaId) return;
+    if (ptaId || periodoInicial) return;
     (async () => {
       try {
         const activePer = await getActivePeriodoAcademico();
@@ -2960,7 +2968,7 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
         console.warn('[PTAForm] No se pudo obtener el período activo (codigo):', err?.message || err);
       }
     })();
-  }, [ptaId]);
+  }, [ptaId, periodoInicial]);
 
   // Rango de fechas para los date-pickers de los componentes.
   // Se deriva del PERÍODO DEL PTA (no de un único "período activo" global), de modo
@@ -4789,15 +4797,47 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
     return true;
   }, [asignaturas, defaultTerritorial]);
 
+  // Cambios sin guardar. La referencia se toma en la PRIMERA interacción, no al cargar: los
+  // catálogos y el propio PTA llegan después y completan campos sin que el docente toque nada.
+  const contenidoEditable = () => JSON.stringify([
+    asignaturas, invProyecto, invActividades, extActividades, complementarias, academicoAdmin,
+    observacionesDocente, respuestasDevolucionDocente, semanasProrrateo, semanasVinculacion,
+  ]);
+  const contenidoEditableRef = useRef(contenidoEditable);
+  contenidoEditableRef.current = contenidoEditable;
+  const contenidoGuardadoRef = useRef<string | null>(null);
+  const contenidoAlGuardarRef = useRef<string | null>(null);
+  const [confirmandoSalida, setConfirmandoSalida] = useState(false);
+  const registrarInteraccion = () => {
+    if (!isAdminEdit && contenidoGuardadoRef.current === null) contenidoGuardadoRef.current = contenidoEditableRef.current();
+  };
+  const hayCambiosSinGuardar = () => !isAdminEdit
+    && contenidoGuardadoRef.current !== null && contenidoGuardadoRef.current !== contenidoEditableRef.current();
+  const salir = () => { if (hayCambiosSinGuardar()) setConfirmandoSalida(true); else onBack(); };
+  useEffect(() => {
+    const avisar = (e: BeforeUnloadEvent) => {
+      if (!hayCambiosSinGuardar()) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', avisar);
+    return () => window.removeEventListener('beforeunload', avisar);
+  }, [isAdminEdit]);
+
   const finishSaving = (result: boolean) => {
     setSaving(false);
     savingRef.current = false;
+    // Lo que se escribió mientras se guardaba sigue contando como cambio pendiente.
+    if (result) {
+      contenidoGuardadoRef.current = contenidoEditableRef.current() === contenidoAlGuardarRef.current ? null : contenidoAlGuardarRef.current;
+    }
     return result;
   };
 
   const handleSave = async (enviar = false, silent = false): Promise<boolean> => {
     setSaving(true);
     savingRef.current = true;
+    contenidoAlGuardarRef.current = contenidoEditableRef.current();
     if (!silent) { autoSaveCountdownRef.current = 120; setAutoSaveCountdown(120); }
 
     if (enviar && !validateRequiredFieldsForSubmission()) {
@@ -4928,6 +4968,7 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
 
     const payload = {
       id: currentPtaId || undefined,
+      _clave_creacion: isAdminEdit ? undefined : claveCreacion,
       docente_id: isAdminEdit ? (docenteIdFromPta || userPersonId) : (userPersonId || docenteIdFromPta),
       docente_nombre: docenteName || undefined,
       periodo,
@@ -5073,7 +5114,7 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
           }
         }
       } else {
-        if (!silent) toast.info('Borrador guardado. Puedes continuar editando.');
+        if (!silent) toast.info(`${originalEstado && originalEstado !== 'Borrador' ? 'PTA' : 'Borrador'} del periodo ${periodo} guardado. Puedes continuar editando.`);
         return finishSaving(true);
       }
     } else {
@@ -5435,11 +5476,12 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
   };
 
   return (
-    <div className={`mx-auto w-full animate-in fade-in duration-500 ${isAdminEdit ? 'px-6 pt-2 pb-0' : 'pb-32'}`}>
+    <div className={`mx-auto w-full animate-in fade-in duration-500 ${isAdminEdit ? 'px-6 pt-2 pb-0' : 'pb-32'}`}
+      onPointerDownCapture={registrarInteraccion} onKeyDownCapture={registrarInteraccion}>
       {/* Header — solo título, sin botones de acción (movidos al sticky footer) */}
       <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 mb-6">
         <div>
-          <button onClick={onBack} className="flex items-center gap-1.5 bg-transparent border-none cursor-pointer text-[13px] text-gray-500 font-medium p-0 mb-1 hover:text-gray-700">
+          <button onClick={salir} className="flex items-center gap-1.5 bg-transparent border-none cursor-pointer text-[13px] text-gray-500 font-medium p-0 mb-1 hover:text-gray-700">
             <ChevronLeft className="w-4 h-4" /> Volver a mis PTAs
           </button>
           <h1 className="text-2xl md:text-3xl font-black text-gray-900 m-0 leading-tight tracking-tight">
@@ -5457,7 +5499,9 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
                       : 'Editar PTA'
               : 'Crear Nuevo PTA'}
           </h1>
-          <p className="text-[13px] text-gray-500 mt-2 font-medium">Periodo {periodo} • {dedicacion}</p>
+          <div className="mt-3">
+            <PeriodoPtaBanda periodo={periodoAcademicoIdentificacion} estadoPta={currentPtaId ? (originalEstado || estado) : null} />
+          </div>
           {isAdminComponentRestricted && (
             <p className="mt-2 inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-bold text-blue-700">
               Edicion limitada: {componentEditScopeLabel || 'componentes autorizados'}
@@ -5596,6 +5640,7 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
             </div>
 
             <div className="space-y-4 px-6 py-5 sm:px-6">
+              <PeriodoPtaBanda periodo={periodoAcademicoIdentificacion} />
               <div className="pta-submit-summary-overview rounded-2xl border border-slate-200 bg-slate-50 p-4 shadow-sm">
                 <div className="mb-3 flex items-end justify-between gap-3">
                   <div>
@@ -5898,7 +5943,7 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
             <div className={`grid grid-cols-1 gap-2 sm:grid-cols-2 ${isAdminEdit ? 'lg:grid-cols-6' : 'lg:grid-cols-5'}`}>
               <ReadonlyField compact label="Tipo de Vinculación" value={TIPOS_VINCULACION.find(t => t.codigo === tipoVinculacion)?.nombre || tipoVinculacion} />
               <ReadonlyField compact label="Dedicación" value={dedicacion} />
-              <FormSelect compact label="Periodo" value={periodo} disabled={!isEditable || !!ptaId}
+              <FormSelect compact label="Periodo" value={periodo} disabled={!isEditable || !!currentPtaId || !!periodoInicial}
                 required
                 onChange={v => setPeriodo(v)}
                 options={(() => {
@@ -6226,7 +6271,7 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
               regimenDocencia === 'programacion' ? (
                 <DocenciaConcertada asignaturas={asignaturas} aprobaciones={componentesAprobacion} aprobacionesCargadas={aprobacionesCargadas}
                   crucesIds={docenciaConflictIds}
-                  vistaPrevia={!currentPtaId} ptaVigente={currentPtaId ? null : ptaVigenteDelPeriodo} onIrAMisPtas={onBack} />
+                  vistaPrevia={!currentPtaId} ptaVigente={currentPtaId ? null : ptaVigenteDelPeriodo} onIrAMisPtas={salir} />
               ) : (
               <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
                 {regimenDocencia === 'error' && (
@@ -8017,6 +8062,10 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
             </div>
           </div>
 
+          <span className="flex items-center gap-1.5 rounded-xl border border-[#003DA5]/25 bg-blue-50 px-3 py-2 text-[12px] font-black text-[#003DA5] whitespace-nowrap">
+            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" /> Periodo {periodo}
+          </span>
+
           <div className="flex-1" />
 
           {isEditable && (
@@ -8097,6 +8146,32 @@ export function PTAForm({ syncVersion, onBack, userPersonId, ptaId, isAdminEdit 
           )}
         </div>
       </div>
+
+      {confirmandoSalida && createPortal(
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/50 p-4">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="pta-salida-titulo" aria-describedby="pta-salida-texto"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <h3 id="pta-salida-titulo" className="m-0 text-lg font-extrabold text-slate-900">Tienes cambios sin guardar</h3>
+            <p id="pta-salida-texto" className="mb-5 mt-2 text-[13px] leading-relaxed text-slate-600">
+              Hay cambios en el PTA del periodo <strong>{periodo}</strong> que aún no se guardan. Si sales sin guardar, se pierden.
+            </p>
+            <div className="flex flex-col gap-2">
+              <button type="button" autoFocus disabled={saving}
+                onClick={async () => { if (await handleSave(false, true)) onBack(); else setConfirmandoSalida(false); }}
+                className="rounded-xl border-none bg-[#003DA5] px-4 py-2.5 text-[13px] font-bold text-white cursor-pointer disabled:opacity-50">
+                {saving ? 'Guardando...' : 'Guardar y salir'}
+              </button>
+              <button type="button" disabled={saving} onClick={() => setConfirmandoSalida(false)}
+                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-[13px] font-bold text-slate-700 cursor-pointer disabled:opacity-50">
+                Seguir editando
+              </button>
+              <button type="button" disabled={saving} onClick={onBack}
+                className="rounded-xl border-none bg-transparent px-4 py-2 text-[13px] font-bold text-red-700 cursor-pointer disabled:opacity-50">
+                Salir sin guardar
+              </button>
+            </div>
+          </div>
+        </div>, document.body)}
 
       <ConfirmDialog
         isOpen={!!pendingDeleteAction}
@@ -8432,7 +8507,7 @@ function FormSelect({ label, value, onChange, options, disabled, placeholder, re
         {label}{required && <span className="text-red-500 ml-0.5" aria-hidden="true">*</span>}
       </label>
       <div className="relative group">
-        <select id={controlId} value={value} onChange={e => onChange(e.target.value)} disabled={disabled}
+        <select id={controlId} aria-label={controlId ? undefined : label} value={value} onChange={e => onChange(e.target.value)} disabled={disabled}
           required={required} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
           className={`${compact
             ? 'min-h-[18px] w-full appearance-none bg-transparent p-0 pr-5 text-[10px] font-semibold leading-[18px] text-slate-800 outline-none disabled:cursor-not-allowed disabled:text-slate-500'

@@ -24,10 +24,11 @@ import { dataSourceDe } from '../comun/en-transaccion.js';
  */
 export function serviciosEnTransaccion(m: EntityManager, contrato: ContratoClient) {
   const ds = dataSourceDe(m);
+  const asignaciones = new AsignacionesService(ds, contrato, new DocenciaService(ds, contrato));
   return {
     grupos: new GruposService(m.getRepository(GrupoEntity), m.getRepository(AsignaturaCatalogoEntity)),
-    horarios: new HorariosService(m.getRepository(FranjaHorariaEntity), m.getRepository(GrupoEntity)),
-    asignaciones: new AsignacionesService(ds, contrato, new DocenciaService(ds, contrato)),
+    horarios: new HorariosService(m.getRepository(FranjaHorariaEntity), m.getRepository(GrupoEntity), asignaciones),
+    asignaciones,
   };
 }
 export type ServiciosTx = ReturnType<typeof serviciosEnTransaccion>;

@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useRevisionProgramacion } from '../services/actualizacionProgramacion';
 import {
-  aprobarConcertacion, devolverConcertacion, getBandejaConcertacion, revisarConcertacion,
+  aprobarConcertacion, devolverConcertacion, getBandejaConcertacion, getCalendarioConcertacion, revisarConcertacion,
   type ConcertacionBandeja as Item,
 } from '../services/api/concertacionApi';
+import type { CalendarioDocente } from '../services/api/vistaApi';
+import { CalendarioHorario } from './CalendarioHorario';
 import { FirmaOtpModal } from './FirmaOtpModal';
 import { EtapasConcertacion, RegistroFirmas } from './EtapasConcertacion';
 
@@ -20,6 +22,29 @@ import { EtapasConcertacion, RegistroFirmas } from './EtapasConcertacion';
  * concertación estaba solo enviada, el aprobador no veía ningún botón de aprobar (solo «Devolver») y
  * parecía que no podía aprobar. Ahora lo ve, deshabilitado, con el motivo.
  */
+/** EFDS-2433 — El horario se consulta al pedirlo; después se oculta o se muestra desde el propio calendario. */
+function HorarioDelDocente({ idConcertacion }: { idConcertacion: string }) {
+  const [calendario, setCalendario] = useState<CalendarioDocente | null>(null);
+  const [cargando, setCargando] = useState(false);
+  const [error, setError] = useState('');
+  if (calendario) return <CalendarioHorario soloLectura calendario={calendario} />;
+  const consultar = async () => {
+    setCargando(true); setError('');
+    try { setCalendario(await getCalendarioConcertacion(idConcertacion)); }
+    catch (e: any) { setError(e?.message || 'No se pudo consultar el horario.'); }
+    finally { setCargando(false); }
+  };
+  return (
+    <div className="space-y-2">
+      <button type="button" disabled={cargando} onClick={consultar}
+        className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-[#003DA5] disabled:opacity-50">
+        {cargando ? 'Consultando horario…' : '▼ Ver horario del docente'}
+      </button>
+      {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+    </div>
+  );
+}
+
 type Accion = { item: Item; tipo: 'revisar'; revision: string } | { item: Item; tipo: 'aprobar' };
 
 export function ConcertacionBandeja({ idPeriodo, firmaSimulada, interoperabilidadPtaApagada = false }: { idPeriodo?: string; firmaSimulada: boolean; interoperabilidadPtaApagada?: boolean }) {
@@ -92,6 +117,7 @@ export function ConcertacionBandeja({ idPeriodo, firmaSimulada, interoperabilida
               {c.franjas.map((f) => <li key={f.idFranja}>{f.codigoAsignatura} · {f.asignatura} · {f.horas} h</li>)}
             </ul>
             <RegistroFirmas firmas={c.firmas} />
+            <HorarioDelDocente idConcertacion={c.idConcertacion} />
 
             <div className="flex flex-wrap items-center gap-2">
               {revisionesPendientes.map((tipo) => (

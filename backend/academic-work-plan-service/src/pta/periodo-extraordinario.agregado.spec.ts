@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException } from '@nes
 import { DataSource, QueryRunner } from 'typeorm';
 
 import { PeriodoAcademicoEntity } from './entities/periodo-academico.entity';
-import { PeriodoAcademicoController, PERMISO_ACTIVAR_EXTRAORDINARIO } from './periodo-academico.controller';
+import { PeriodoAcademicoController, PERMISO_ACTIVAR_EXTRAORDINARIO, PERMISOS_CREAR_PERIODO } from './periodo-academico.controller';
 import { PtaService } from './pta.service';
 
 /**
@@ -44,7 +44,7 @@ describe('EFDS-2346 :: periodo personalizado y extraordinario (agregado real, en
     return new PeriodoAcademicoController(
       qr.manager.getRepository(PeriodoAcademicoEntity),
       pta,
-      { resolveForUser: async () => ({ isSuperUser: false, permissions: new Set(permisos) }), userHasAnyPermission: async () => puedeCrear } as any,
+      { userHasAnyPermission: async (_: string, codigos: string[]) => (codigos === PERMISOS_CREAR_PERIODO ? puedeCrear : codigos.some((p) => permisos.includes(p))) } as any,
     );
   };
   const req = { user: { userId: '00000000-0000-4000-8000-000000002346' } };
@@ -118,13 +118,7 @@ describe('EFDS-2346 :: periodo personalizado y extraordinario (agregado real, en
   });
 
   caso('activar un nuevo principal cierra el anterior y termina sus PTA, pero no toca el extraordinario ni los suyos', async (qr) => {
-    // ⚠️ EFDS-2328, pendiente de decisión de Nicolás: en esta base la regla que termina
-    // los PTA al activar FALLA (SolicitudPTA."ptaId" es uuid y el id del PTA, texto), así
-    // que hoy activar no termina ningún PTA. Esta prueba NO depende de corregirla: dentro
-    // de su transacción (que se revierte) iguala el tipo de la columna, como en una base
-    // donde la regla corre, para probar la exclusión del extraordinario (EFDS-2346).
-    await qr.query(`ALTER TABLE academic_work_plan."SolicitudPTA" ALTER COLUMN "ptaId" TYPE text USING "ptaId"::text`);
-    const c = controlador(qr, [PERMISO_ACTIVAR_EXTRAORDINARIO]);
+    const c = controlador(qr, ['programacion-academica.periodos.activar_extraordinario']); // el del administrador del módulo (083)
     const inter = await c.create({ tipo: 'personalizado', anio: 2049, codigo: '2049-INT', nombre: 'Interperiodo 2049', fechaInicio: '2049-12-14', fechaFin: '2050-01-25' });
     await c.activarExtraordinario(inter.id, { motivo: 'Cursos intersemestrales de 2049' }, req);
     const docente = (await qr.query(`SELECT id FROM academic_work_plan."Docente" LIMIT 1`))[0].id;

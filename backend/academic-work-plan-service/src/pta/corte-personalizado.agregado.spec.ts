@@ -1,7 +1,8 @@
 import { Client } from 'pg';
 
 import { aplicarDecision, periodoEnCorte, regimenDocencia } from './docencia-programacion';
-import { CLAVE_INTEROPERABILIDAD, registrarFuenteInteroperabilidad } from './interoperabilidad';
+import { CLAVE_INTEROPERABILIDAD, periodoReconocido, registrarFuenteInteroperabilidad } from './interoperabilidad';
+import { DocenciaDecisionesService } from '../contrato-programacion/v1/docencia-decisiones.service';
 
 /**
  * EFDS-2519 :: el corte de la interoperabilidad con periodos PERSONALIZADOS (agregado real, en una
@@ -75,6 +76,9 @@ describe('EFDS-2519 :: corte de la interoperabilidad con periodos personalizados
     expect(await en('2090-XYZ')).toBe(false); // no está en el catálogo
     expect(await en('')).toBe(false);
     expect(await periodoEnCorte('2090-INT', null, q)).toBe(false); // sin corte
+    // El periodo de corte no está en el catálogo: vale el inicio de su semestre.
+    expect(await periodoEnCorte('2090-INT', '2088-2', q)).toBe(true);
+    expect(await periodoEnCorte('2090-INT', '2092-1', q)).toBe(false);
   });
 
   caso('periodos extraordinarios activos a la vez que el principal: decide la fecha, no el estado', async () => {
@@ -102,8 +106,9 @@ describe('EFDS-2519 :: corte de la interoperabilidad con periodos personalizados
   /** Docente de planta sintético con un PTA en borrador por periodo pedido. */
   const docenteConPtas = async (documento: string, periodos: string[]) => {
     const persona = (await client!.query(
-      `INSERT INTO auth.personas (id_tercero, num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
-       VALUES ($1::bigint, $1::text, 'CC', 'Docente QA 2519', 'Docente QA 2519', 'N') RETURNING id_person::text AS id`, [documento])).rows[0].id;
+      // Sin id_tercero: es una columna antigua que una base creada desde las migraciones ya no tiene.
+      `INSERT INTO auth.personas (num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
+       VALUES ($1::text, 'CC', 'Docente QA 2519', 'Docente QA 2519', 'N') RETURNING id_person::text AS id`, [documento])).rows[0].id;
     const ptas: Record<string, string> = {};
     // Un solo perfil: la aplicación ubica el PTA por documento y periodo del PTA, no por el perfil.
     const docente = (await client!.query(
@@ -162,5 +167,25 @@ describe('EFDS-2519 :: corte de la interoperabilidad con periodos personalizados
     await decision('00000000-0000-4000-8000-000000032519', '9925190002', '2090-INT', 32);
     expect(await aplicarDecision(q, '00000000-0000-4000-8000-000000032519')).toBe('pendiente_interoperabilidad_apagada');
     expect(await asignaturas(ptas['2090-INT'])).toEqual([]);
+  });
+caso('la pantalla del PTA reconoce un interperiodo del catálogo (régimen y docencia aprobada) y sigue rechazando lo inválido', async () => {
+    await interop(true);
+    const svc = new DocenciaDecisionesService(q as any, null as any);
+    // Semestrales: exactamente como antes, estén o no en el catálogo.
+    expect(await periodoReconocido('2090-2', q)).toBe(true);
+    expect(await periodoReconocido('2095-1', q)).toBe(true);
+    expect(await periodoReconocido('2090-INT', q)).toBe(true);   // personalizado del catálogo
+    expect(await periodoReconocido('2090-XYZ', q)).toBe(false);  // no existe
+    expect(await periodoReconocido('', q)).toBe(false);
+    expect(await periodoReconocido("2090-INT' OR '1'='1", q)).toBe(false);
+    expect(await svc.regimen('2090-INT', undefined)).toEqual({ regimen: 'programacion' }); // antes: 400
+    expect(await svc.regimen('2089-INT', undefined)).toEqual({ regimen: 'actual' });       // anterior al corte
+    expect(await svc.regimen(CORTE, undefined)).toEqual({ regimen: 'programacion' });
+    await expect(svc.regimen('2090-XYZ', undefined)).rejects.toThrow(/AAAA-S/);
+    await expect(svc.regimen(undefined, undefined)).rejects.toThrow(/AAAA-S/);
+    const vacio = { asignaturas: [], horas: 0, ptaVigente: null };
+    expect(await svc.aprobadaDelUsuario(undefined, '2090-INT')).toEqual(vacio);           // antes: 400
+    expect(await svc.aprobadaDelUsuario(undefined, '2090-2')).toEqual(vacio);
+    await expect(svc.aprobadaDelUsuario(undefined, '2090-XYZ')).rejects.toThrow(/AAAA-S/);
   });
 });

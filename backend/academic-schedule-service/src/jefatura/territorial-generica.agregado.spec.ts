@@ -32,9 +32,9 @@ describe('EFDS-2304 :: territorial de la jefatura por el código de la seccional
   const cuenta = async (codSeccional: string) => {
     const documento = `99000005${String(++n).padStart(2, '0')}`;
     const idPerson = (await client!.query(
-      `INSERT INTO auth.personas (id_tercero, num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero, id_seccional)
-       SELECT $1::bigint, $2, 'CC', 'Jefatura QA', 'Jefatura QA', 'N', sc.id_seccional FROM auth.seccionales sc WHERE sc.cod_seccional = $3
-       RETURNING id_person::text AS id`, [Number(documento), documento, codSeccional])).rows[0]?.id;
+      `INSERT INTO auth.personas (num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero, id_seccional)
+       SELECT $1, 'CC', 'Jefatura QA', 'Jefatura QA', 'N', sc.id_seccional FROM auth.seccionales sc WHERE sc.cod_seccional = $2
+       RETURNING id_person::text AS id`, [documento, codSeccional])).rows[0]?.id;
     // Sin la seccional en el catálogo, la prueba no prueba nada: que falle.
     expect(idPerson).toBeDefined();
     return (await client!.query(

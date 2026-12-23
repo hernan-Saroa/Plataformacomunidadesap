@@ -13,6 +13,9 @@ export interface PeriodoPlataforma {
   programacion: { estado: 'abierta' | 'cerrada'; cerradaEn: string | null };
   programable: boolean;
   esActivo: boolean;
+  /** En curso a la vez que el principal (EFDS-2346). */
+  esExtraordinario?: boolean;
+  motivoExtraordinario?: string | null;
 }
 
 export interface PeriodoLegado {
@@ -30,7 +33,7 @@ export type PeriodoVista = PeriodoPlataforma | PeriodoLegado;
 export interface RespuestaPeriodos {
   periodos: PeriodoPlataforma[];
   legado: PeriodoLegado[];
-  permisos: { crear: boolean; activar: boolean; cerrarProgramacion: boolean; importar: boolean };
+  permisos: { crear: boolean; activar: boolean; cerrarProgramacion: boolean; importar: boolean; activarExtraordinario?: boolean };
 }
 
 export interface ImpactoActivacion {
@@ -124,6 +127,43 @@ export async function activarPeriodoPlataforma(idPeriodo: string): Promise<void>
     method: 'PATCH', body: JSON.stringify({ estado: 'en_curso' }),
   });
   invalidarProgramacion('periodos', 'programacion');
+}
+
+/** Pone el periodo en curso a la vez que el principal: no cierra otros periodos ni termina ningún PTA (EFDS-2346). */
+export async function activarPeriodoExtraordinario(idPeriodo: string, motivo: string): Promise<void> {
+  await peticion(`${PTA}/${encodeURIComponent(idPeriodo)}/activar-extraordinario`, { method: 'POST', body: JSON.stringify({ motivo: motivo.trim() }) });
+  invalidarProgramacion('periodos', 'programacion');
+}
+
+export async function cerrarPeriodoPlataforma(idPeriodo: string): Promise<void> {
+  await peticion(`${PTA}/${encodeURIComponent(idPeriodo)}/cerrar`, { method: 'POST' });
+  invalidarProgramacion('periodos', 'programacion');
+}
+
+/** Una reactivación de un periodo cerrado (EFDS-2370). El soporte se descarga aparte. */
+export interface Reactivacion {
+  id: string; idPeriodo: string | null; codigo: string; estadoAnterior: string; estadoResultante: string;
+  justificacion: string; soporteNombre: string; soporteBytes: number; usuarioNombre: string | null; creadoEn: string;
+}
+export const SOPORTE_MAX_MB = 10;
+export const JUSTIFICACION_MIN = 10;
+
+export const getReactivaciones = () => peticion<Reactivacion[]>(`${PTA}/reactivaciones`);
+
+/** Devuelve un periodo cerrado a planeación. Quién lo hace lo toma el servidor de la sesión. */
+export async function reactivarPeriodoPlataforma(idPeriodo: string, justificacion: string, soporte: File): Promise<void> {
+  const form = new FormData();
+  form.append('justificacion', justificacion.trim());
+  form.append('confirmar', 'true');
+  form.append('soporte', soporte);
+  await peticion(`${PTA}/${encodeURIComponent(idPeriodo)}/reactivar`, { method: 'POST', body: form });
+  invalidarProgramacion('periodos', 'programacion');
+}
+
+export async function descargarSoporteReactivacion(id: string): Promise<Blob> {
+  const res = await fetch(`${getApiGatewayBaseUrl()}${PTA}/reactivaciones/${encodeURIComponent(id)}/soporte`, { credentials: 'include' });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.message || 'No se pudo descargar el soporte.');
+  return res.blob();
 }
 
 export async function importarAsignaturas(

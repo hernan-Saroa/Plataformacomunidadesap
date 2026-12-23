@@ -6,6 +6,7 @@ import {
   getTerritoriales, getCetaps, type Territorial, type Cetap,
   TIPOS_AULA, type Aula, type FranjaOcupadaAula,
 } from '../services/api/catalogoApi';
+import { ModalConfirmacion } from './ModalConfirmacion';
 
 /**
  * EFDS-1374 — Disponibilidad de aulas · EFDS-1942 — CRUD y capacidad.
@@ -132,19 +133,34 @@ export function DisponibilidadAulas({ idPeriodo }: { idPeriodo?: string } = {}) 
     }
   };
 
+  // QA-08: la papelera pide confirmación. El servidor protege las aulas con franjas asignadas.
+  const [aEliminar, setAEliminar] = useState<Aula | null>(null);
+  const [eliminando, setEliminando] = useState(false);
   const borrar = async (codigo: string) => {
+    if (eliminando) return;
     setAvisoAdmin('');
+    setEliminando(true);
     try {
       await eliminarAula(codigo);
       if (sel === codigo) setSel('');
       await recargar();
     } catch (err: any) {
       setAvisoAdmin(err?.message || 'No se pudo eliminar el aula.');
+    } finally {
+      setEliminando(false);
+      setAEliminar(null);
     }
   };
 
   return (
     <div className="space-y-4">
+      {aEliminar && (
+        <ModalConfirmacion titulo={`Eliminar el aula ${aEliminar.codigo}`} ocupado={eliminando} advertencia="Esta acción no se puede deshacer."
+          onCancelar={() => setAEliminar(null)} onConfirmar={() => borrar(aEliminar.codigo)}>
+          <p>Se eliminará <strong>{aEliminar.nombre}</strong> ({aEliminar.codigo}){aEliminar.cetap?.nombre ? ` de ${aEliminar.cetap.nombre}` : ''} del catálogo de aulas.</p>
+          <p>Si alguna sesión la tiene asignada, no se elimina.</p>
+        </ModalConfirmacion>
+      )}
       <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
         <h3 className="font-bold text-slate-800 text-sm mb-1 flex items-center gap-2">
           <Building className="w-4 h-4 text-[#003DA5]" /> Disponibilidad de Aulas
@@ -356,7 +372,7 @@ export function DisponibilidadAulas({ idPeriodo }: { idPeriodo?: string } = {}) 
                             <>
                               <button type="button" title="Editar" onClick={() => abrirEdicion(a)}
                                 className="p-1.5 rounded-lg text-[#003DA5] hover:bg-blue-50"><Pencil className="w-4 h-4" /></button>
-                              <button type="button" title="Eliminar" onClick={() => borrar(a.codigo)}
+                              <button type="button" title="Eliminar" aria-label={`Eliminar aula ${a.codigo}`} onClick={() => setAEliminar(a)}
                                 className="p-1.5 rounded-lg text-red-600 hover:bg-red-50"><Trash2 className="w-4 h-4" /></button>
                             </>
                           )}

@@ -128,6 +128,18 @@ export async function getPeriodosAcademicos() {
   }
 }
 
+/** Periodos del docente autenticado: su PTA en cada uno y si puede crear uno (la regla la aplica el servidor). */
+export async function getMisPeriodosPTA() {
+  try {
+    const raw = await apiClient.get<any>(`${PTA_BASE}/mis-periodos`, undefined, { cache: 'no-store', skipErrorToast: true } as any);
+    const normalized = normalizeResult<any[]>(raw, []);
+    return { success: normalized.success && Array.isArray(normalized.data), data: Array.isArray(normalized.data) ? normalized.data : [] };
+  } catch (error) {
+    console.error('[mfe-pta][getMisPeriodosPTA] Error:', error);
+    return { success: false, data: [] };
+  }
+}
+
 export async function getAllPTAs(filters?: {
   estado?: string;
   periodo?: string;

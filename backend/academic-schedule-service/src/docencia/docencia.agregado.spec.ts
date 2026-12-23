@@ -54,9 +54,9 @@ describe('EFDS-2306 / EFDS-2347 :: docencia desde la franja, con sesiones reales
       try {
         // Dos personas QA propias (cédulas en un rango que no usa nadie).
         const persona = async (doc: string) => (await client!.query(
-          `INSERT INTO auth.personas (id_tercero, num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
-           VALUES ($1::bigint, $2, 'CC', 'Docente QA 2347', 'Docente QA 2347', 'N') RETURNING id_person::text AS id`,
-          [Number(doc), doc])).rows[0].id;
+          `INSERT INTO auth.personas (num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
+           VALUES ($1, 'CC', 'Docente QA 2347', 'Docente QA 2347', 'N') RETURNING id_person::text AS id`,
+          [doc])).rows[0].id;
         const p = await client.query(
           `INSERT INTO "${S}".periodo_programacion (codigo,nombre,tipo,fecha_inicio,fecha_fin,estado)
            VALUES ('QA-2347-TX','QA docencia','periodo_regular',$1,$2,'activo') RETURNING id_periodo::text AS id`, ciclo);
