@@ -10,6 +10,7 @@ import { horasDelGrupo } from '../horarios/horas-grupo.js';
 import { SQL_CICLO_EFECTIVO } from '../horarios/choque.js';
 import { condicionPeriodoGrupo, parsearPeriodo, type RefPeriodo } from '../periodos/periodo-ref.js';
 import { topeDeDocencia } from '../asignaciones/tope.js';
+import { consumoComprometido, horasComprometidas } from '../asignaciones/horas-comprometidas.js';
 import { sqlCodigoPeriodoDeRef, sqlOrdenPerfilRund } from '../asignaciones/perfil-rund.js';
 import { normalizarVinculacion, type Vinculacion } from './vinculacion.js';
 import { esSinAula } from '../grupos/grupo.entity.js';
@@ -325,6 +326,8 @@ export class VistaService {
     const sinHorario = await this.gruposSinHorario([docente.idDocente], ref, () => vinculacion, token);
     const reservadas = sumarHoras(sinHorario);
     const tope = topeDeDocencia(docente.vinculacion?.texto ?? null, docente.horasAsignables);
+    // RN-06: también consumen el tope, pero no son docencia ni se dibujan.
+    const comprometidas = await horasComprometidas(this.dataSource, docente.idDocente, (periodo as any)?.codigo ?? null);
 
     const franjas = filas
       .sort((x, y) => ordenDia(x.diaSemana) - ordenDia(y.diaSemana) || x.horaInicio.localeCompare(y.horaInicio))
@@ -353,8 +356,9 @@ export class VistaService {
       [...new Set(franjas.filter((f) => !f.reservada).map((f) => f.idGrupo as string))].map((id) => [id, porGrupo[id] ?? null]));
     return {
       docente: datosDocente, periodo,
-      // total = asignadas = lo que consume el tope = programadas (en el calendario) + porDefinir (sin horario).
-      horas: { total: sumar(programadas, reservadas), programadas, porDefinir: reservadas, tope: tope > 0 ? tope : null },
+      // total = docencia asignada = programadas (en el calendario) + porDefinir (sin horario).
+      // comprometidas = investigación y extensión aprobadas: consumen el mismo tope, van aparte.
+      horas: { total: sumar(programadas, reservadas), programadas, porDefinir: reservadas, comprometidas: consumoComprometido(comprometidas), tope: tope > 0 ? tope : null },
       horasPorGrupo,
       // Solo los grupos de un nivel visible; los otros cuentan en las horas, sin detalle (RN-07).
       gruposPorDefinir: sinHorario

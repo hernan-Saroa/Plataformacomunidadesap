@@ -206,6 +206,110 @@ describe('EFDS-2374 :: concertación en el orden nuevo (agregado real, en transa
     expect(final.aplicacionPta).toBe('aplicada');
   });
 
+  // ── EFDS-2371: programación adicional después de aceptar ──
+  const aceptarPrimera = async (svc: ConcertacionService, f: Fixture) => {
+    const id = await hastaPorAceptar(svc, f);
+    const antes = await svc.aceptar(id, { idPerson: f.docente.idPerson, idUser: f.docente.idUser }, OTP, null);
+    // En la prueba todo comparte instante (una sola transacción): la primera se envió antes.
+    await client!.query(`UPDATE "${S}".concertacion_docencia SET created_at = created_at - interval '1 day' WHERE id_concertacion = $1`, [id]);
+    entregas.length = 0;
+    return { id, antes };
+  };
+  const agregarFranja = async (grupo: string, dia: string, idDocente: string) => (await client!.query(
+    `INSERT INTO "${S}".franja_horaria (id_grupo,dia_semana,hora_inicio,hora_fin,tipo_sesion,id_docente,estado)
+     VALUES ($1,$2,'06:00','08:00','mediada_tecnologia',$3,'TOMADA') RETURNING id_franja::text AS id`, [grupo, dia, idDocente])).rows[0].id as string;
+  const otroGrupo = async (f: Fixture, oferta: string, numero: number) => (await client!.query(
+    `INSERT INTO "${S}".grupo (id_asignatura,id_periodo_academico,tipo_oferta,numero_grupo,estado,fecha_inicio,fecha_fin,id_oferta_cetap)
+     SELECT id_asignatura,id_periodo_academico,tipo_oferta,$2,estado,fecha_inicio,fecha_fin,$3::bigint FROM "${S}".grupo WHERE id_grupo = $1
+     RETURNING id_grupo::text AS id`, [f.grupo, numero, oferta])).rows[0].id as string;
+
+  caso('EFDS-2371: lo asignado después de aceptar recorre sus etapas; lo aceptado, sus firmas e historial no cambian y el PTA recibe el acumulado', async (f) => {
+    const svc = servicio();
+    const yo = { idPerson: f.docente.idPerson, idUser: f.docente.idUser };
+    const { id, antes } = await aceptarPrimera(svc, f);
+    // Sin nada nuevo no hay qué enviar.
+    await expect(svc.enviar(f.programador, f.docente.documento, f.periodo, null)).rejects.toBeInstanceOf(BadRequestException);
+
+    const g2 = await otroGrupo(f, f.ofertas.sedeCentral, 982);
+    const nueva = await agregarFranja(g2, 'MARTES', f.docente.idPerson);
+    const lista = await svc.enviar(f.programador, f.docente.documento, f.periodo, null);
+    const adicional = lista.find((x: any) => x.idConcertacion !== id);
+    expect(lista).toHaveLength(2);
+    // Solo la franja nueva: 16 martes × 2 h.
+    expect(adicional).toMatchObject({ estado: 'ENVIADA', nivel: 'pregrado', horas: 32, numFranjas: 1 });
+    expect(await svc.detalle(id)).toEqual(antes);
+    // Una sola en trámite a la vez.
+    await expect(svc.enviar(f.programador, f.docente.documento, f.periodo, null)).rejects.toThrow(/ya fue enviada/);
+
+    // Cada etapa se exige otra vez; devolver o reportar novedad solo afecta lo nuevo.
+    await expect(svc.aprobar(adicional.idConcertacion, f.aprobador, APROBADOR, OTP)).rejects.toBeInstanceOf(ConflictException);
+    await svc.devolver(adicional.idConcertacion, f.revisor, REVISOR, 'Revise el horario del martes');
+    expect(await estados(f.franjas)).toEqual(['APROBADA', 'APROBADA']);
+    expect((await svc.enviar(f.programador, f.docente.documento, f.periodo, null)).map((x: any) => x.idConcertacion).sort())
+      .toEqual([id, adicional.idConcertacion].sort());
+    await svc.revisar(adicional.idConcertacion, 'academica', f.revisor, REVISOR, OTP);
+    await svc.aprobar(adicional.idConcertacion, f.aprobador, APROBADOR, OTP);
+    expect((await svc.delDocente(yo.idPerson, f.periodo)).map((x: any) => x.estado)).toEqual(['ACEPTADA', 'POR_ACEPTAR']);
+    expect(entregas).toHaveLength(0);
+    const final = await svc.aceptar(adicional.idConcertacion, yo, OTP, null);
+    expect(final).toMatchObject({ estado: 'ACEPTADA', horas: 32, aplicacionPta: 'aplicada' });
+    expect(await estados([...f.franjas, nueva])).toEqual(['APROBADA', 'APROBADA', 'APROBADA']);
+    expect(await svc.detalle(id)).toMatchObject({ estado: 'ACEPTADA', horas: 66, huella: antes.huella, firmas: antes.firmas, franjas: antes.franjas });
+
+    // Al PTA: una sola decisión, con el id de la primera y las horas de las dos.
+    expect(entregas).toHaveLength(1);
+    expect(entregas[0]).toMatchObject({ idConcertacion: id, horas: 98 });
+    expect(entregas[0].huella).toMatch(/^[0-9a-f]{64}$/);
+    expect(entregas[0].huella).not.toBe(antes.huella);
+    expect(entregas[0].asignaturas.map((a: any) => [a.idGrupo, a.horas]).sort()).toEqual([[f.grupo, 66], [g2, 32]].sort());
+    expect(entregas[0].firmas.map((x: any) => x.idConcertacion).sort()).toEqual([id, id, id, ...Array(3).fill(adicional.idConcertacion)].sort());
+    // Reintentar cualquiera de las dos entrega lo mismo.
+    await svc.notificarPta(id, null);
+    expect(entregas[1]).toEqual(entregas[0]);
+  });
+
+  caso('EFDS-2371: franja adicional del MISMO grupo: el grupo suma sus horas reales, no el doble', async (f) => {
+    const svc = servicio();
+    const { id } = await aceptarPrimera(svc, f);
+    await agregarFranja(f.grupo, 'MARTES', f.docente.idPerson);
+    const adicional = (await svc.enviar(f.programador, f.docente.documento, f.periodo, null)).find((x: any) => x.idConcertacion !== id);
+    expect(adicional.horas).toBe(32); // 98 h del grupo menos las 66 ya firmadas
+    await svc.revisar(adicional.idConcertacion, 'academica', f.revisor, REVISOR, OTP);
+    await svc.aprobar(adicional.idConcertacion, f.aprobador, APROBADOR, OTP);
+    await svc.aceptar(adicional.idConcertacion, { idPerson: f.docente.idPerson, idUser: f.docente.idUser }, OTP, null);
+    expect(entregas[0].horas).toBe(98);
+    expect(entregas[0].asignaturas).toHaveLength(1);
+    expect(entregas[0].asignaturas[0]).toMatchObject({ idGrupo: f.grupo, horas: 98 });
+  });
+
+  caso('EFDS-2371: si el PTA deja lo adicional en espera, lo primero sigue «en su PTA» y lo nuevo no', async (f) => {
+    const svc = servicio();
+    const { id } = await aceptarPrimera(svc, f);
+    ptaResponde = 'pendiente_pta_en_aprobacion';
+    // Territorial propia de la prueba: no depende de las que traiga cada base.
+    await client!.query(`INSERT INTO auth.seccionales (id_seccional, nom_seccional, cod_seccional) VALUES (990871, 'Territorial QA', 'QA-T1')`);
+    await client!.query(
+      `WITH dt AS (INSERT INTO academic_work_plan.direccion_territorial (codigo, nombre, nombre_normalizado) VALUES ('QA-T1', 'Territorial QA T1', 'territorial qa t1') RETURNING id)
+       UPDATE academic_work_plan.cetap SET id_direccion_territorial = (SELECT id FROM dt) WHERE codigo = 'CET-0135'`);
+    await agregarFranja(await otroGrupo(f, f.ofertas.neiva, 982), 'MARTES', f.docente.idPerson);
+    const nuevaId = (await svc.enviar(f.programador, f.docente.documento, f.periodo, null)).find((x: any) => x.idConcertacion !== id).idConcertacion;
+    await svc.revisar(nuevaId, 'academica', f.revisor, REVISOR_TERRITORIAL, OTP);
+    await svc.aprobar(nuevaId, f.revisor, APROBADOR_TERRITORIAL, OTP);
+    // La firma territorial es anterior en el tiempo; aun así va después de la de Sede Central.
+    await client!.query(`UPDATE "${S}".concertacion_docencia SET created_at = created_at - interval '9 day' WHERE id_concertacion = $1`, [nuevaId]);
+    await svc.aceptar(nuevaId, { idPerson: f.docente.idPerson, idUser: f.docente.idUser }, OTP, null);
+    const d = entregas[0];
+    expect(d.firmas.find((x: any) => x.rol === 'aprobador')).toMatchObject({ idUser: f.aprobador, idConcertacion: id });
+    await client!.query(
+      `INSERT INTO academic_work_plan.docencia_concertada (id_concertacion, documento_docente, periodo, nivel, horas, huella, asignaturas, firmas, estado_aplicacion)
+       VALUES ($1, $2, '2049-1', 'pregrado', $3, $4, '[]', $5::jsonb, 'pendiente_pta_en_aprobacion')`,
+      [d.idConcertacion, d.documentoDocente, d.horas, d.huella, JSON.stringify(d.firmas)]);
+    const enPta = async () => Object.fromEntries((await svc.delDocente(f.docente.idPerson, f.periodo)).map((x: any) => [x.idConcertacion, x.aplicadaPta]));
+    expect(await enPta()).toEqual({ [id]: true, [nuevaId]: false });
+    await client!.query(`UPDATE academic_work_plan.docencia_concertada SET estado_aplicacion = 'aplicada' WHERE id_concertacion = $1`, [d.idConcertacion]);
+    expect(await enPta()).toEqual({ [id]: true, [nuevaId]: true });
+  });
+
   caso('QA-19: las horas de cada sesión van por su duración y suman las del grupo', async (f) => {
     await client!.query(
       `INSERT INTO "${S}".franja_horaria (id_grupo,dia_semana,hora_inicio,hora_fin,tipo_sesion,id_docente,estado)

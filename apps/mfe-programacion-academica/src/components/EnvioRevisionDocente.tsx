@@ -26,7 +26,9 @@ export function EnvioRevisionDocente({ calendario, niveles, programable }: { cal
   const franjas = calendario.franjas.filter(f => !f.reservada && f.nivel && niveles.includes(f.nivel));
   const grupos = [...new Set(franjas.map(f => f.idGrupo).filter((g): g is string => !!g))];
   const nivelesPendientes = new Set(franjas.filter(f => f.estado === 'TOMADA').map(f => f.nivel));
-  const bloqueada = propias.find(r => nivelesPendientes.has(r.nivel) && !['DEVUELTA', 'NOVEDAD'].includes(r.estado));
+  const bloqueada = propias.find(r => nivelesPendientes.has(r.nivel) && !['DEVUELTA', 'NOVEDAD', 'ACEPTADA', 'APROBADA'].includes(r.estado));
+  // EFDS-2371: lo ya aceptado no se vuelve a enviar; lo nuevo va aparte, con todas sus etapas.
+  const adicional = !bloqueada && propias.some(r => nivelesPendientes.has(r.nivel) && ['ACEPTADA', 'APROBADA'].includes(r.estado));
   const puedeEnviar = !!documento && programable && nivelesPendientes.size > 0 && !bloqueada && !enviando;
   const enviar = async () => {
     if (!puedeEnviar || !documento) return;
@@ -58,6 +60,7 @@ export function EnvioRevisionDocente({ calendario, niveles, programable }: { cal
     {errorEnvio && <p role="alert" className="text-red-700">{errorEnvio}</p>}
     {aviso && <p role="status" className="text-emerald-800">{aviso}</p>}
     {bloqueada && <p className="text-sm text-slate-600">La docencia de {bloqueada.nivel} ya fue enviada: {ESTADOS[bloqueada.estado] ?? bloqueada.estado}.</p>}
+    {adicional && <p role="note" className="text-sm text-blue-900 bg-blue-50 rounded-lg p-3">El docente ya aceptó su programación de este periodo. Se envía solo la docencia nueva, que recorre revisión, aprobación y aceptación; lo aceptado, con sus firmas, no cambia.</p>}
     {!programable && <p className="text-sm text-slate-600">Este periodo no permite enviar la programación.</p>}
     {programable && !nivelesPendientes.size && <p className="text-sm text-slate-600">No hay franjas asignadas pendientes de enviar en tus niveles.</p>}
     <button type="button" disabled={!puedeEnviar} onClick={enviar} className="rounded-lg px-4 py-2 font-bold text-sm text-white disabled:opacity-50" style={{ backgroundColor: '#003DA5' }}>{enviando ? 'Enviando…' : 'Enviar a revisión'}</button>

@@ -10,7 +10,8 @@ import {
   type GrupoParaAsignar,
   type MotivoRechazo,
 } from './reglas-asignacion.js';
-import { resolverSituacion, resolverSituacionEnGrupo } from './situacion-docente.js';
+import { categoriaVinculacion, resolverSituacion, resolverSituacionEnGrupo } from './situacion-docente.js';
+import { consumoComprometido, horasComprometidas, type HorasComprometidas } from './horas-comprometidas.js';
 import { topeDeDocencia } from './tope.js';
 import { ContratoClient } from './contrato-client.js';
 import { DocenciaService } from '../docencia/docencia.service.js';
@@ -35,6 +36,8 @@ export interface AsignarDocenteDto {
    * (AC-03, EFDS-1376). Si viene, se registra con la fecha; si no, queda nulo.
    */
   disponibilidadConfirmadaPor?: string | null;
+  /** La operación viene de la pantalla: a un catedrático no se le asigna sin confirmar su disponibilidad. */
+  exigirConfirmacion?: boolean;
   /**
    * Franjas del grupo que se asignan a este docente (EFDS-2341). Sin `franjas`, todas:
    * un docente por grupo, como antes. Con un subconjunto, solo esas: el resto conserva
@@ -50,6 +53,7 @@ type DocenteCargado = DocenteParaAsignar & VigenciaRund & {
   situacionRaw: string | null;
   categoriaRaw: string | null;
   vinculacion: string | null;
+  dedicacion: string | null;
 };
 
 /** Franja del grupo con su docente actual: base del reparto y de la asignación por franja. */
@@ -73,8 +77,21 @@ export interface Candidato {
   nucleos: Array<{ area: string; origen: 'rund' | 'puente'; texto: string | null }>;
   /** Origen por el que es del área de la asignatura. */
   origenArea: 'rund' | 'puente';
+  /** Categoría del escalafón y dedicación, del RUND (EFDS-1372). */
+  escalafon: string | null;
+  dedicacion: string | null;
+  /** El RUND no registra si el docente es pensionado: siempre nulo («Sin información»), no se infiere. */
+  pensionado: null;
+  /** Docente de cátedra: hay que confirmar su disponibilidad antes de asignarlo (EFDS-1376). */
+  catedra: boolean;
+  /** Confirmación ya registrada para este grupo, si la hay. */
+  disponibilidadConfirmada: { por: string | null; en: string } | null;
   /** Horas de docencia ya programadas (cálculo único), sin este grupo. */
   horasProgramadas: number;
+  /** Investigación y extensión del PTA del periodo (RN-06, EFDS-1373): aprobadas y, aparte, en trámite. */
+  horasComprometidas: HorasComprometidas;
+  /** Lo que le queda del tope antes de esta asignación. Nulo si no tiene tope definido. */
+  horasDisponibles: number | null;
   /** Horas que le sumaría dictar las franjas pedidas. */
   horasImpacto: number;
   tope: number;
@@ -218,6 +235,7 @@ export class AsignacionesService {
               d."escalafon"                  AS escalafon,
               d."horasAsignables"            AS horas_pta,
               d."tipoVinculacion"            AS vinculacion,
+              COALESCE(NULLIF(BTRIM(d."dedicacionDisplay"), ''), d.dedicacion) AS dedicacion,
               d."fechaInicioVinculacion"     AS desde,
               d."fechaFinVinculacion"        AS hasta,
               d."situacionAdministrativa"    AS situacion,
@@ -251,6 +269,7 @@ export class AsignacionesService {
       // El tope que se hace cumplir es el MISMO que ve el docente en su portal.
       tope: topeDeDocencia(f.vinculacion, f.horas_pta),
       vinculacion: f.vinculacion ?? null,
+      dedicacion: f.dedicacion ?? null,
       vinculacionDesde: iso(f.desde),
       vinculacionHasta: iso(f.hasta),
       // Las llena el llamador con el clasificador del contrato.
@@ -429,16 +448,18 @@ export class AsignacionesService {
     grupo: Awaited<ReturnType<AsignacionesService['cargarGrupo']>>,
     token: string | null,
     area?: Awaited<ReturnType<typeof areaDelGrupo>>,
-  ): Promise<{ motivos: MotivoRechazo[]; consumidas: number }> {
+  ): Promise<{ motivos: MotivoRechazo[]; consumidas: number; comprometidas: HorasComprometidas }> {
     grupo.horasRequeridas = await this.horasDeLaSeleccion(grupo, docente, token);
     const ocupadas = await this.franjasOcupadas(docente.idDocente);
     const consumidas = await this.horasConsumidas(docente, grupo.idGrupo, token);
-    const motivos = [...motivosDelRund(docente), ...evaluarAsignacion(docente, grupo, ocupadas, consumidas)];
+    const comprometidas = await horasComprometidas(this.dataSource, docente.idDocente, docente.periodoProgramado);
+    const motivos = [...motivosDelRund(docente),
+      ...evaluarAsignacion(docente, grupo, ocupadas, consumidas, consumoComprometido(comprometidas))];
     const areaGrupo = area !== undefined ? area : await areaDelGrupo(this.dataSource, grupo.idGrupo);
     const nucleos = (await nucleosDeDocentes(this.dataSource, [docente.idDocente])).get(docente.idDocente) ?? [];
     const porArea = motivoDeArea(areaGrupo, nucleos);
     // El área va primero: es lo que decide si el docente siquiera es candidato.
-    return { motivos: porArea ? [porArea, ...motivos] : motivos, consumidas };
+    return { motivos: porArea ? [porArea, ...motivos] : motivos, consumidas, comprometidas };
   }
 
   /**
@@ -454,6 +475,7 @@ export class AsignacionesService {
     }
 
     const docente = await this.cargarDocente(dto.documento, dto.idGrupo);
+    if (dto.exigirConfirmacion) exigirDisponibilidad(docente, !!dto.disponibilidadConfirmadaPor);
     return this.conTopeDeDocentes([docente], dto.idGrupo, token, (tx) => tx.asignarCargado(dto, docente, token));
   }
 
@@ -554,7 +576,11 @@ export class AsignacionesService {
 
     // Solo algunas franjas (EFDS-2341): se escriben en la franja, que es el registro único.
     if (!grupo.completo) {
-      const r = await this.dataSource.transaction((m) => this.asignarFranjas(m, dto, docente.idDocente, grupo.seleccionadas));
+      const r = await this.dataSource.transaction(async (m) => {
+        const hecha = await this.asignarFranjas(m, dto, docente.idDocente, grupo.seleccionadas);
+        await registrarDisponibilidad(m, dto.idGrupo, docente.idDocente, dto.disponibilidadConfirmadaPor);
+        return hecha;
+      });
       return avisos.length ? { ...r, avisos } : r;
     }
 
@@ -582,6 +608,7 @@ export class AsignacionesService {
         await this.prepararFranjasParaAsignar(m, dto.idGrupo, docente.idDocente);
         return insertar(m);
       });
+    await registrarDisponibilidad(this.dataSource, dto.idGrupo, docente.idDocente, dto.disponibilidadConfirmadaPor);
 
     return avisos.length
       ? { asignado: true, idAsignacion: filas[0].id_asignacion, avisos }
@@ -595,7 +622,11 @@ export class AsignacionesService {
    * concertación (franja ya aprobada o en curso) también revierte todo.
    */
   async asignarMultiple(
-    dto: { idGrupo: string; asignaciones: Array<{ documento: string; franjas: string[] }>; asignadoPor?: string | null; observaciones?: string | null },
+    dto: {
+      idGrupo: string; asignadoPor?: string | null; observaciones?: string | null;
+      asignaciones: Array<{ documento: string; franjas: string[]; disponibilidadConfirmada?: boolean }>;
+      exigirConfirmacion?: boolean;
+    },
     token?: string | null,
   ): Promise<{ asignado: true; resultados: Array<{ documento: string; franjas: string[]; avisos: string[] }> }
     | { asignado: false; errores: Array<{ documento: string; nombre: string | null; motivos: MotivoRechazo[] }> }> {
@@ -617,15 +648,18 @@ export class AsignacionesService {
       pares.set(documento, [...(pares.get(documento) ?? []), ...franjas]);
     }
 
+    const confirmados = new Set(dto.asignaciones.filter((a) => a.disponibilidadConfirmada === true).map((a) => String(a.documento).trim()));
     const docentes = new Map<string, DocenteCargado>();
     for (const documento of pares.keys()) docentes.set(documento, await this.cargarDocente(documento, dto.idGrupo)); // 404: nada se escribió
-    return this.conTopeDeDocentes([...docentes.values()], dto.idGrupo, token, (tx) => tx.asignarMultipleCargado(dto, pares, docentes, token));
+    if (dto.exigirConfirmacion) for (const [documento, d] of docentes) exigirDisponibilidad(d, confirmados.has(documento));
+    return this.conTopeDeDocentes([...docentes.values()], dto.idGrupo, token, (tx) => tx.asignarMultipleCargado(dto, pares, docentes, confirmados, token));
   }
 
   private async asignarMultipleCargado(
     dto: { idGrupo: string; asignadoPor?: string | null; observaciones?: string | null },
     pares: Map<string, string[]>,
     docentes: Map<string, DocenteCargado>,
+    confirmados: ReadonlySet<string>,
     token?: string | null,
   ): Promise<{ asignado: true; resultados: Array<{ documento: string; franjas: string[]; avisos: string[] }> }
     | { asignado: false; errores: Array<{ documento: string; nombre: string | null; motivos: MotivoRechazo[] }> }> {
@@ -651,6 +685,7 @@ export class AsignacionesService {
     await this.dataSource.transaction(async (m) => {
       for (const a of aplicar) {
         await this.asignarFranjas(m, { idGrupo: dto.idGrupo, documento: a.documento, asignadoPor: dto.asignadoPor ?? undefined, observaciones: dto.observaciones ?? null }, a.idDocente, a.franjas);
+        await registrarDisponibilidad(m, dto.idGrupo, a.idDocente, confirmados.has(a.documento) ? dto.asignadoPor : null);
       }
     });
     return { asignado: true, resultados: aplicar.map((a) => ({ documento: a.documento, franjas: a.franjas, avisos: a.avisos })) };
@@ -753,13 +788,21 @@ export class AsignacionesService {
     }
     const nucleos = await nucleosDeDocentes(this.dataSource, docentes.map((d) => d.idDocente));
 
+    const confirmaciones = new Map<string, { por: string | null; en: string }>((await this.dataSource.query(
+      `SELECT cd.id_docente::text AS id, p.nom_largo AS por, cd.confirmada_en AS en
+         FROM "academic-schedule".confirmacion_disponibilidad cd
+         LEFT JOIN auth."user" u ON u.id_user::text = cd.confirmada_por
+         LEFT JOIN auth.personas p ON p.id_person = u.id_person
+        WHERE cd.id_grupo = $1`, [idGrupo])).map((x: any) => [x.id, { por: x.por ?? null, en: new Date(x.en).toISOString() }]));
+
     const candidatos: Candidato[] = [];
     for (const docente of docentes) {
       const situacion = resolverSituacionEnGrupo(docente.categoriaRaw, docente.situacionRaw, grupo);
       docente.situacionAsignable = situacion.asignable;
       docente.situacionMotivo = situacion.motivo;
       const evaluado = { ...grupo };
-      const { motivos, consumidas } = await this.evaluar(docente, evaluado, token, area);
+      const { motivos, consumidas, comprometidas } = await this.evaluar(docente, evaluado, token, area);
+      const tope = docente.tope ?? docente.horasPta;
       const propios = nucleos.get(docente.idDocente) ?? [];
       candidatos.push({
         documento: docente.documento,
@@ -769,9 +812,16 @@ export class AsignacionesService {
         titulos: docente.titulos,
         nucleos: propios.map((n) => ({ area: n.nombre, origen: n.origen, texto: n.texto })),
         origenArea: propios.find((n) => n.idArea === area.idArea)?.origen ?? 'rund',
+        escalafon: docente.escalafon,
+        dedicacion: docente.dedicacion,
+        pensionado: null,
+        catedra: categoriaVinculacion(docente.vinculacion) === 'CATEDRA',
+        disponibilidadConfirmada: confirmaciones.get(docente.idDocente) ?? null,
         horasProgramadas: consumidas,
+        horasComprometidas: comprometidas,
+        horasDisponibles: tope > 0 ? Math.round((tope - consumidas - consumoComprometido(comprometidas)) * 10) / 10 : null,
         horasImpacto: evaluado.horasRequeridas,
-        tope: docente.tope ?? docente.horasPta,
+        tope,
         cruce: motivos.some((x) => x.regla === 'RN-07'),
         motivos,
         avisos: avisosDe(situacion.aviso, docente),
@@ -881,6 +931,23 @@ export class AsignacionesService {
       return { retirado: (r?.length ?? 0) > 0 };
     });
   }
+}
+
+/** EFDS-1376 (AC-03): a un docente de cátedra se le contacta antes de asignarlo. */
+function exigirDisponibilidad(docente: Pick<DocenteCargado, 'nombre' | 'vinculacion'>, confirmada: boolean): void {
+  if (confirmada || categoriaVinculacion(docente.vinculacion) !== 'CATEDRA') return;
+  throw new BadRequestException(
+    `${docente.nombre} es docente de cátedra: confirme que la decanatura lo contactó y que está disponible antes de asignarlo.`);
+}
+
+/** Deja el registro de quién confirmó y cuándo, por grupo y docente (también si el grupo queda repartido). */
+async function registrarDisponibilidad(q: Pick<EntityManager, 'query'>, idGrupo: string, idDocente: string, por?: string | null): Promise<void> {
+  if (!por) return;
+  await q.query(
+    `INSERT INTO "academic-schedule".confirmacion_disponibilidad (id_grupo, id_docente, confirmada_por)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (id_grupo, id_docente) DO UPDATE SET confirmada_por = EXCLUDED.confirmada_por, confirmada_en = NOW()`,
+    [idGrupo, idDocente, por]);
 }
 
 const franjasDelGrupo = async (m: Pick<EntityManager, 'query'>, idGrupo: string): Promise<string[]> =>

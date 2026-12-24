@@ -6,6 +6,9 @@ import { categoriaVinculacion } from './situacion-docente.js';
 import { TOPE_CATEDRA, topeDeDocencia } from './tope.js';
 import { sqlCodigoPeriodoDeGrupo, sqlOrdenPerfilRund } from './perfil-rund.js';
 import { DocenciaService } from '../docencia/docencia.service.js';
+import {
+  SIN_COMPROMETER, consumoComprometido, horasComprometidasPorPeriodo, type HorasComprometidas,
+} from './horas-comprometidas.js';
 
 /**
  * Acumulado de horas del docente frente a su tope — RN-04, RN-05, RN-06 (EFDS-1373).
@@ -20,9 +23,8 @@ import { DocenciaService } from '../docencia/docencia.service.js';
  * de cualquier programa y territorial; no se filtra por programa. El tope del
  * catedrático (304 h) es sobre ese total, no por programa.
  *
- * ⚠️ RN-06. Las horas de investigación y extensión ya están descontadas de
- * `horasAsignables` (el tope de docencia). Se exponen como consumo inalterable,
- * y no se prorratean: el tope de docencia es fijo.
+ * ⚠️ RN-06. Las horas de investigación y extensión aprobadas en el PTA del periodo también
+ * consumen el tope, sin prorrateo (`horas-comprometidas.ts`). Van aparte de la docencia.
  */
 
 /** Tope transversal del catedrático, RN-04 (horas): vive en tope.ts, compartido. */
@@ -44,8 +46,12 @@ export interface ConsumoPorOferta {
 export interface ConsumoPorPeriodo {
   idPeriodo: string | null;
   periodo: string | null;
-  /** Suma de las ofertas del periodo. */
+  /** Lo que consume el tope: la docencia de sus ofertas más la investigación y extensión aprobadas. */
   horas: number;
+  /** Solo la docencia (suma de las ofertas). */
+  docencia: number;
+  /** Investigación y extensión del PTA de ese periodo (EFDS-1373). */
+  comprometidas: HorasComprometidas;
   tope: number;
   /** Cuánto queda en ESE periodo. Negativo = excedido. */
   disponible: number;
@@ -61,19 +67,33 @@ export interface ConsumoPorPeriodo {
  */
 export function consumoPorPeriodo(
   porOferta: readonly ConsumoPorOferta[], topeGeneral: number, topes: ReadonlyMap<string, number> = new Map(),
+  comprometidas: ReadonlyMap<string, HorasComprometidas> = new Map(),
+  /** Periodos sin docencia todavía, pero con horas de investigación o extensión que ya consumen. */
+  sinDocencia: ReadonlyArray<{ idPeriodo: string; periodo: string }> = [],
 ): ConsumoPorPeriodo[] {
   const porId = new Map<string, ConsumoPorPeriodo>();
-  for (const o of porOferta) {
-    const clave = o.idPeriodo ?? '';
+  const delPeriodo = (idPeriodo: string | null, periodo: string | null): ConsumoPorPeriodo => {
+    const previo = porId.get(idPeriodo ?? '');
+    if (previo) return previo;
     // Cada periodo con el tope de SU registro del RUND (QA-16).
-    const tope = topes.get(o.periodo ?? '') ?? topeGeneral;
-    const actual = porId.get(clave)
-      ?? { idPeriodo: o.idPeriodo, periodo: o.periodo, horas: 0, tope, disponible: tope, excedido: false, ofertas: [] };
-    actual.horas = Math.round((actual.horas + Number(o.horas)) * 10) / 10;
-    actual.disponible = Math.round((tope - actual.horas) * 10) / 10;
-    actual.excedido = actual.horas > tope;
+    const tope = topes.get(periodo ?? '') ?? topeGeneral;
+    const nuevo: ConsumoPorPeriodo = {
+      idPeriodo, periodo, horas: 0, docencia: 0, tope, disponible: tope, excedido: false, ofertas: [],
+      comprometidas: comprometidas.get(periodo ?? '') ?? SIN_COMPROMETER,
+    };
+    porId.set(idPeriodo ?? '', nuevo);
+    return nuevo;
+  };
+  for (const o of porOferta) {
+    const actual = delPeriodo(o.idPeriodo, o.periodo);
+    actual.docencia = Math.round((actual.docencia + Number(o.horas)) * 10) / 10;
     actual.ofertas.push(o);
-    porId.set(clave, actual);
+  }
+  for (const p of sinDocencia) delPeriodo(p.idPeriodo, p.periodo);
+  for (const p of porId.values()) {
+    p.horas = Math.round((p.docencia + consumoComprometido(p.comprometidas)) * 10) / 10;
+    p.disponible = Math.round((p.tope - p.horas) * 10) / 10;
+    p.excedido = p.horas > p.tope;
   }
   return [...porId.values()].sort((a, b) => String(a.periodo ?? '').localeCompare(String(b.periodo ?? '')));
 }
@@ -84,15 +104,15 @@ export interface AcumuladoDocente {
   categoriaVinculacion: string;
   /** Tope de docencia: 304 para cátedra (RN-04), `horasAsignables` en otro caso. */
   tope: number;
-  /** Horas de investigación/extensión ya comprometidas (RN-06), inalterables. */
+  /** Horas de investigación y extensión aprobadas (RN-06) en los periodos de `porPeriodo`. */
   horasInvestigacion: number;
   /**
-   * Suma de TODAS las asignaciones vigentes (todos los periodos, o solo el del grupo si se pidió
+   * Suma de la DOCENCIA de todas las asignaciones vigentes (todos los periodos, o solo el del grupo si se pidió
    * con `?grupo=`). Desde EFDS-1375 el tope es POR PERIODO: para comparar con el tope use
    * `porPeriodo`, no este total.
    */
   totalAsignado: number;
-  /** `tope - totalAsignado`. Solo es el disponible real cuando la respuesta es de un periodo. */
+  /** `tope - totalAsignado - horasInvestigacion`. Solo es el disponible real cuando la respuesta es de un periodo. */
   disponible: number;
   /** Consumo por periodo frente al tope: lo que valida el servidor (EFDS-1375). */
   porPeriodo: ConsumoPorPeriodo[];
@@ -132,7 +152,7 @@ export class AcumuladoService {
               p.nom_largo             AS nombre,
               d."tipoVinculacion"     AS vinculacion,
               d."horasAsignables"     AS horas_asignables,
-              d."investigacion"       AS investigacion
+              per.codigo              AS periodo_grupo
          FROM academic_work_plan."Docente" d
          INNER JOIN auth.personas p ON p.id_person = d."personaId"
         CROSS JOIN (SELECT ${sqlCodigoPeriodoDeGrupo('$2::uuid')}::text AS codigo) per
@@ -171,7 +191,16 @@ export class AcumuladoService {
     const porOferta = [...porClave.values()]
       .sort((a, b) => String(a.periodo ?? '').localeCompare(String(b.periodo ?? '')));
 
-    const topes = await this.topesPorPeriodo(drow.id_docente, porOferta.map((o) => o.periodo));
+    const comprometidas = await horasComprometidasPorPeriodo(this.dataSource, drow.id_docente, idGrupo ? drow.periodo_grupo : null);
+    const conConsumo = [...comprometidas].filter(([codigo, h]) => consumoComprometido(h) > 0 && !porOferta.some((o) => o.periodo === codigo));
+    const sinDocencia: Array<{ idPeriodo: string; periodo: string }> = conConsumo.length
+      ? await this.dataSource.query(
+        `SELECT id::text AS "idPeriodo", codigo AS periodo FROM academic_work_plan.periodo_academico
+          WHERE codigo = ANY($1::text[]) AND estado <> 'cerrado'`, [conConsumo.map(([codigo]) => codigo)])
+      : [];
+    const topes = await this.topesPorPeriodo(drow.id_docente, [...porOferta, ...sinDocencia].map((o) => o.periodo));
+    const porPeriodo = consumoPorPeriodo(porOferta, tope, topes, comprometidas, sinDocencia);
+    const horasInvestigacion = Math.round(porPeriodo.reduce((s, p) => s + consumoComprometido(p.comprometidas), 0) * 10) / 10;
     const totalAsignado = Math.round(porOferta.reduce((s, o) => s + Number(o.horas), 0) * 10) / 10;
 
     return {
@@ -179,10 +208,10 @@ export class AcumuladoService {
       nombre: drow.nombre,
       categoriaVinculacion: categoria,
       tope,
-      horasInvestigacion: Number(drow.investigacion ?? 0),
+      horasInvestigacion,
       totalAsignado,
-      disponible: tope - totalAsignado,
-      porPeriodo: consumoPorPeriodo(porOferta, tope, topes),
+      disponible: Math.round((tope - totalAsignado - horasInvestigacion) * 10) / 10,
+      porPeriodo,
       porOferta,
     };
   }

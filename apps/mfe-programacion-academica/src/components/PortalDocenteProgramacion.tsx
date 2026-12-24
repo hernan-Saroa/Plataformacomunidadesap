@@ -5,7 +5,7 @@ import { CalendarClock, Loader2, Gauge, Check, Hand, RotateCcw } from 'lucide-re
 import { ConcertacionDocente } from './ConcertacionDocente';
 import { GruposAsignados } from './GruposAsignados';
 import { HorarioGruposVirtuales } from './HorarioGruposVirtuales';
-import { detalleDeOfertas, elegirPeriodo, periodosDelAcumulado } from './consumoPorPeriodo';
+import { avisoEnTramite, detalleDeComprometidas, detalleDeOfertas, elegirPeriodo, periodosDelAcumulado } from './consumoPorPeriodo';
 import { getConfiguracionPortal } from '../services/api/vistaApi';
 import { getConfiguracionConcertacion } from '../services/api/concertacionApi';
 import { useRevisionProgramacion } from '../services/actualizacionProgramacion';
@@ -138,7 +138,7 @@ export default function PortalDocenteProgramacion() {
   // EFDS-2517: un periodo en el que solo hay grupos sin horario no tiene franjas, pero sí docencia asignada.
   const periodosAsignados = useMemo(() => {
     const porId = new Map(periodosConDocencia.map((p) => [p.idPeriodo, p.codigoPeriodo]));
-    for (const p of periodosDelAcumulado(acumulado)) if (p.idPeriodo && !porId.has(p.idPeriodo)) porId.set(p.idPeriodo, p.periodo);
+    for (const p of periodosDelAcumulado(acumulado)) if (p.idPeriodo && (p.docencia ?? p.horas) > 0 && !porId.has(p.idPeriodo)) porId.set(p.idPeriodo, p.periodo);
     return [...porId.entries()].map(([idPeriodo, codigoPeriodo]) => ({ idPeriodo, codigoPeriodo }))
       .sort((a, b) => String(a.codigoPeriodo ?? '').localeCompare(String(b.codigoPeriodo ?? '')));
   }, [periodosConDocencia, acumulado]);
@@ -206,6 +206,8 @@ export default function PortalDocenteProgramacion() {
           {consumo && consumo.ofertas.length > 1 && (
             <p className="text-[11px] text-slate-500">{detalleDeOfertas(consumo)} · las ofertas del mismo periodo comparten el tope.</p>
           )}
+          {consumo && detalleDeComprometidas(consumo) && <p className="text-[11px] text-slate-500">{detalleDeComprometidas(consumo)}</p>}
+          {avisoEnTramite(consumo?.comprometidas?.enTramite) && <p className="text-[11px] text-slate-500">{avisoEnTramite(consumo?.comprometidas?.enTramite)}</p>}
           {excedido && <p className="text-[11px] text-red-600 font-semibold">Estás por encima del tope en {consumo?.periodo ?? 'este periodo'}.</p>}
         </div>
       )}

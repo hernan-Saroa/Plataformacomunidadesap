@@ -53,6 +53,20 @@ export function detalleDeOfertas(periodo: ConsumoPorPeriodo): string {
   return [...porOferta.entries()].map(([nombre, horas]) => `${nombre} ${horas} h`).join(' · ');
 }
 
+/** «Docencia 64 h · Investigación 90 h · Extensión 30 h», o vacío si solo hay docencia (EFDS-1373). */
+export function detalleDeComprometidas(periodo: ConsumoPorPeriodo): string {
+  const c = periodo.comprometidas;
+  if (!c || !(c.investigacion > 0 || c.extension > 0)) return '';
+  return [`Docencia ${periodo.docencia ?? 0} h`,
+    c.investigacion > 0 && `Investigación ${c.investigacion} h`,
+    c.extension > 0 && `Extensión ${c.extension} h`].filter(Boolean).join(' · ');
+}
+
+/** Lo que el docente propuso en su PTA y aún no se aprueba: se informa, no consume. */
+export function avisoEnTramite(enTramite: number | undefined): string {
+  return Number(enTramite) > 0 ? `${enTramite} h de investigación y extensión en trámite en el PTA: aún no consumen el tope.` : '';
+}
+
 function redondear(n: number): number {
   return Math.round(n * 10) / 10;
 }
