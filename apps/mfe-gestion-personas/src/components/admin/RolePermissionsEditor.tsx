@@ -175,6 +175,7 @@ const LABOR_CERTIFICATE_ASSIGNABLE_PERMISSION_CODES = new Set([
   'certificados-laborales.export.report',
   'certificados-laborales.template.manage',
   'certificados-laborales.correction.manage',
+  'certificados-laborales.additional.manage',
   'certificados-laborales.functions.manage',
   'certificados-laborales.functions.view',
   'cl.certificate.deliver',
@@ -184,6 +185,7 @@ const LABOR_CERTIFICATE_ASSIGNABLE_PERMISSION_CODES = new Set([
   'cl.export.report',
   'cl.template.manage',
   'cl.correction.manage',
+  'cl.additional.manage',
   'cl.functions.manage',
   'cl.functions.view',
 ]);

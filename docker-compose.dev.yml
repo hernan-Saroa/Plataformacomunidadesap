@@ -268,6 +268,8 @@ services:
       NODE_ENV: production
       PORT: 3004
       CERTIFICATION_EMAIL_SAFE_MODE: "true"
+      ADDITIONAL_CERTIFICATES_EMAIL_SAFE_MODE: "false"
+      ADDITIONAL_CERTIFICATES_PUBLIC_ORIGINS: "${ADDITIONAL_CERTIFICATES_PUBLIC_ORIGINS:-https://esap-dev.fabricasoftware.co,http://4.156.71.181,${PUBLIC_APP_URL:-},${FRONTEND_URL:-}}"
       NOTIFICATION_SERVICE_URL: http://notifications-service:3009
 
       DB_HOST: db

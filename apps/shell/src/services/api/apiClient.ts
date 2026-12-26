@@ -370,6 +370,9 @@ export class ApiClient {
 
     // 🔴 MODO OFFLINE: Interceptar si no hay conexión
     if (!getAppOnlineStatus()) {
+      if (url.includes('/certificates/public/additional-requests')) {
+        throw new Error('Necesitas conexión para validar tu identidad y radicar la solicitud.');
+      }
       if (isRundRequest(url)) {
         throw new Error('RUND requiere conexión para verificar los permisos y registrar el acceso.');
       }

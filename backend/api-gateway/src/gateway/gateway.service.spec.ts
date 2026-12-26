@@ -3,6 +3,28 @@ import type { Request, Response } from 'express';
 import { GatewayService } from './gateway.service';
 
 describe('GatewayService', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['development', '::1', undefined, '1'],
+    ['development', '127.0.0.1', '192.0.2.10', undefined],
+    ['development', '192.0.2.10', '127.0.0.1', undefined],
+    ['production', '127.0.0.1', undefined, undefined],
+  ] as const)('no confía en la marca local del cliente (%s, %s, %s)', async (env, peer, forwarded, expected) => {
+    jest.replaceProperty(process, 'env', { ...process.env, NODE_ENV: env });
+    const request = jest.fn().mockReturnValue(of({ status: 201, headers: {}, data: Buffer.from('{}') }));
+    const service = new GatewayService({ request } as any);
+    const req = {
+      originalUrl: '/certificados/api/v1/certificates/public/additional-requests/code',
+      method: 'POST',
+      headers: { 'x-esap-local-certificates': '1', 'x-forwarded-for': forwarded },
+      socket: { remoteAddress: peer },
+    } as unknown as Request;
+    const res = { locals: {}, status: jest.fn().mockReturnThis(), send: jest.fn(), json: jest.fn() };
+    await service.forwardRequest('certificados', '1', req, res as unknown as Response);
+    expect(request.mock.calls[0][0].headers['x-esap-local-certificates']).toBe(expected);
+  });
+
   it('lets Axios recalculate the length of parsed JSON bodies', async () => {
     const request = jest.fn().mockReturnValue(of({
       status: 200,

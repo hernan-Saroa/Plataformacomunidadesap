@@ -47,8 +47,8 @@ export function PublicNavbar({ onLoginClick, onNavigateToHome }: PublicNavbarPro
       {/* Navbar Superior Flotante - Diseño Moderno con Azul Medio */}
       <motion.nav 
         initial={shouldAnimate ? { y: -100, opacity: 0 } : false}
-        animate={shouldAnimate ? { y: 0, opacity: 1 } : undefined}
-        transition={shouldAnimate ? { duration: 0.6, delay: 0.2 } : undefined}
+        animate={{ y: 0, opacity: 1 }}
+        transition={shouldAnimate ? { duration: 0.6, delay: 0.2 } : { duration: 0 }}
         className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[95%] max-w-6xl"
       >
         <div className="bg-[#1e5da8] rounded-2xl shadow-2xl px-4 sm:px-6 py-3 border border-blue-400/30">

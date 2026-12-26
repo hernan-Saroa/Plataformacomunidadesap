@@ -61,17 +61,31 @@ export class TemplateConfigService {
     return '<p>Que<b>&nbsp;</b>[NOMBRE_EMPLEADO] identificado(a) con c\u00E9dula de ciudadan\u00EDa No. [DOCUMENTO], se encuentra vinculado(a) con la Escuela Superior de Administraci\u00F3n P\u00FAblica \u2013 ESAP, mediante nombramiento Docente [TIPO_DATO] desde el [FECHA_INICIO].</p><p>Actualmente desempe\u00F1a la categor\u00EDa de [CARGO] ubicado en [DEPENDENCIA].</p><section class="labor-functions-template-block" data-functions-template="true"><p>Conforme lo establece <em>el Manual Espec\u00EDfico de Funciones y Competencias Laborales de los empleos de la planta de personal administrativo de la Escuela Superior de Administraci\u00F3n P\u00FAblica \u2013 ESAP -.</em></p><p>Las funciones para el cargo de son:</p><p>[FUNCIONES]</p></section><p>Que [NOMBRE_EMPLEADO] percibe mensualmente una asignaci\u00F3n salarial de [SALARIO] [SALARIO_LETRAS] pesos m/cte.</p><p>Se expide en la ciudad de Bogot\u00E1 D.C., a solicitud del interesado(a) a los&nbsp;[FECHA_EXPEDICION_COMPLETA].</p>';
   }
 
-  private async getOrCreateConfig(templateType: string): Promise<TemplateConfig> {
-    let config = await this.templateConfigRepository.findOne({
+  private findActiveConfig(templateType: string) {
+    return this.templateConfigRepository.findOne({
       where: { isActive: true, templateType },
       relations: ['signer'],
       order: { updatedAt: 'DESC', id: 'DESC' },
     });
+  }
 
-    if (!config) {
-      config = await this.createDefaultConfig(templateType);
-    }
-    return config;
+  private async getOrCreateConfig(templateType: string): Promise<TemplateConfig> {
+    return (await this.findActiveConfig(templateType)) ?? this.createDefaultConfig(templateType);
+  }
+
+  // Compartir solo la identidad gráfica. La relación signer es eager en el flujo laboral.
+  async readAdditionalLetterhead(templateType: string) {
+    const config = await this.templateConfigRepository.findOne({
+      where: { isActive: true, templateType },
+      select: { entityLogoUrl: true, typographyFont: true },
+      loadEagerRelations: false,
+      order: { updatedAt: 'DESC', id: 'DESC' },
+    });
+    return {
+      logoUrl: config?.entityLogoUrl || this.defaultLogoUrl,
+      typographyFont: this.normalizeTypographyFont(config?.typographyFont),
+      cargoTitle: 'ESCUELA SUPERIOR DE ADMINISTRACIÓN PÚBLICA - ESAP',
+    };
   }
 
   /**

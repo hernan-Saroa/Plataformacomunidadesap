@@ -24,6 +24,7 @@ import { NotificacionesValidacion } from './NotificacionesValidacion';
 import { APIDocumentacion } from './APIDocumentacion';
 import { ConfiguracionPlantilla } from './ConfiguracionPlantilla';
 import { CertificateCorrectionRequests } from './CertificateCorrectionRequests';
+import { AdditionalRequests } from './additional/AdditionalRequests';
 import { LaborFunctionsManager } from './LaborFunctionsManager';
 
 type Vista = 
@@ -36,6 +37,7 @@ type Vista =
   | 'api-docs'
   | 'configuracion-plantilla'
   | 'solicitudes-correccion'
+  | 'certificados-adicionales'
   | 'funciones-laborales';
 
 interface MenuOption {
@@ -73,8 +75,13 @@ export function CertificadosLaboralesRouter({ userEmail, userPermissions = [] }:
   const canDeliver = useMemo(() => hasCertPerm('certificate.deliver'), [hasCertPerm]);
   const canVerify = useMemo(() => hasCertPerm('certificate.verify'), [hasCertPerm]);
   const canManageCorrections = useMemo(() => hasCertPerm('correction.manage'), [hasCertPerm]);
+  const canManageAdditional = hasCertPerm('additional.manage');
 
   const handleNavigate = (vista: Vista) => {
+    if (vista === 'certificados-adicionales' && !canManageAdditional) {
+      toast.error('No tienes permiso para gestionar certificados adicionales.');
+      return;
+    }
     if (vista === 'solicitudes-correccion' && !canManageCorrections) {
       toast.error('No tienes permiso para aprobar solicitudes de corrección.');
       return;
@@ -92,10 +99,10 @@ export function CertificadosLaboralesRouter({ userEmail, userPermissions = [] }:
     const lostFunctionsAccess =
       vistaActual === 'funciones-laborales' && !canViewFunctions;
 
-    if (lostCorrectionAccess || lostFunctionsAccess) {
+    if (lostCorrectionAccess || lostFunctionsAccess || (vistaActual === 'certificados-adicionales' && !canManageAdditional)) {
       setVistaActual('dashboard');
     }
-  }, [canManageCorrections, canViewFunctions, vistaActual]);
+  }, [canManageCorrections, canManageAdditional, canViewFunctions, vistaActual]);
 
   useEffect(() => {
     const lastPublished = localStorage.getItem('cert-template-last-published');
@@ -186,9 +193,9 @@ export function CertificadosLaboralesRouter({ userEmail, userPermissions = [] }:
   if (vistaActual !== 'dashboard') {
     return (
       <div className="min-h-screen bg-gray-50">
-        {vistaActual === 'solicitudes-correccion' && <Toaster position="bottom-right" richColors />}
+        {(vistaActual === 'solicitudes-correccion' || vistaActual === 'certificados-adicionales') && <Toaster position="bottom-right" richColors />}
         {/* Navegación de regreso - Mobile optimized */}
-        <div className="certificate-subview-navigation sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-3 py-3 backdrop-blur sm:px-6 sm:py-4">
+        {vistaActual !== 'certificados-adicionales' && <div className="certificate-subview-navigation sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-3 py-3 backdrop-blur sm:px-6 sm:py-4">
           <motion.button
             type="button"
             onClick={() => setVistaActual('dashboard')}
@@ -206,7 +213,7 @@ export function CertificadosLaboralesRouter({ userEmail, userPermissions = [] }:
               <span className="certificate-dashboard-back__subtitle">Certificados laborales</span>
             </span>
           </motion.button>
-        </div>
+        </div>}
 
         {/* Contenido de la vista */}
         <AnimatePresence mode="wait">
@@ -229,6 +236,9 @@ export function CertificadosLaboralesRouter({ userEmail, userPermissions = [] }:
                 canEdit={canManageTemplate}
                 currentUserEmail={userEmail || ''}
               />
+            )}
+            {vistaActual === 'certificados-adicionales' && canManageAdditional && (
+              <AdditionalRequests onDashboard={() => setVistaActual('dashboard')} />
             )}
             {vistaActual === 'solicitudes-correccion' && canManageCorrections && (
               <CertificateCorrectionRequests canResend={canDeliver} />
@@ -256,6 +266,7 @@ export function CertificadosLaboralesRouter({ userEmail, userPermissions = [] }:
       canDeliver={canDeliver}
       canVerify={canVerify}
       canManageCorrections={canManageCorrections}
+      canManageAdditional={canManageAdditional}
     />
     </>
   );

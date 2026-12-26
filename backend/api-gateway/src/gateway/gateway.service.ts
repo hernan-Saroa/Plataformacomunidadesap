@@ -203,6 +203,18 @@ export class GatewayService {
       ...(clientIp ? { 'x-client-ip': clientIp } : {}),
     };
 
+    // La marca de prueba solo puede originarse en una conexión local al gateway.
+    delete forwardHeaders['x-esap-local-certificates'];
+    if (
+      process.env.NODE_ENV === 'development' &&
+      serviceName === 'certificados' &&
+      /^\/certificates\/public\/additional-requests(?:\/code)?\/?$/.test(pathWithoutPrefix) &&
+      ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket?.remoteAddress ?? '') &&
+      !req.headers['x-forwarded-for'] && !req.headers.forwarded && !req.headers['x-real-ip']
+    ) {
+      forwardHeaders['x-esap-local-certificates'] = '1';
+    }
+
     // Express ya transformó los cuerpos JSON en un objeto. Axios los serializa
     // nuevamente y debe calcular su propia longitud: reenviar la longitud del
     // request original puede dejar al microservicio esperando bytes que nunca

@@ -14,7 +14,6 @@
  */
 
 import { config, getDefaultHeaders, CORS_CONFIG, API_MODE, MICROSERVICE_URLS, API_ENDPOINTS } from '../../config/environment';
-import type { ApiResponse, ApiError } from '../../types';
 import { toast } from 'sonner';
 
 // ============================================================================
@@ -511,7 +510,7 @@ export class ApiClient {
     }
 
     // Parse response
-    let data: ApiResponse<T> | ApiError;
+    let data: { data: T } | { error: { code: string; message: string; details?: unknown } };
     let rawText = '';
 
     try {

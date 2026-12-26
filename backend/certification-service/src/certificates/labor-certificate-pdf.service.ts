@@ -7,6 +7,9 @@ import { Certificate } from './certificate.entity';
 import { TemplateConfigService } from './template-config.service';
 import { resolveLaborInternalGroup } from './labor-functions.utils';
 import { prepareTemplateVariables } from './labor-template-variables';
+import { additionalBodyHtml, type BodyFormat } from './additional/additional-format';
+import { additionalSignatureHtml, headerTag, type Stationery } from './additional/additional-stationery';
+import { addAdditionalFooter } from './additional/additional-footer';
 
 type TemplateType = 'docente' | 'administrador';
 type TechnicalBonusCategory = string;
@@ -1519,8 +1522,62 @@ export class LaborCertificatePdfService {
     };
   }
 
+  async additionalLetterheadInfo(templateType: TemplateType) {
+    const config = await this.templateConfigService.readAdditionalLetterhead(templateType);
+    const logo = await this.resolveAssetDataUrl(config.logoUrl);
+    return {
+      logo: logo && /^data:image\/(?:png|jpeg);base64,/i.test(logo) ? logo : null,
+      title: config.cargoTitle || '',
+      font: this.sanitizeTypographyFont(config.typographyFont),
+    };
+  }
+
+  // El pie de adicionales se coloca después de paginar, en la última hoja.
+  async generateAdditionalPdf(input: Stationery & {
+    qrUrl?: string;
+    templateType: TemplateType;
+    number: string;
+    title: string;
+    text: string;
+    format?: BodyFormat;
+    preview: boolean;
+  }): Promise<Buffer> {
+    if (input.qr && !input.preview && !input.qrUrl) {
+      throw new Error('Falta el enlace de verificación del certificado adicional.');
+    }
+    const config = await this.templateConfigService.readAdditionalLetterhead(input.templateType);
+    const contentHtml = input.format
+      ? additionalBodyHtml(input.text, input.format, text => this.escapeHtml(text))
+      : input.text.split(/\n\s*\n/).map(paragraph =>
+          `<p style="overflow-wrap:anywhere">${this.escapeHtml(paragraph).replace(/\n/g, '<br/>')}</p>`,
+        ).join('');
+    const html = this.buildHtml({
+      certificate: { certificate_number: this.escapeHtml(input.number) },
+      sectionTitle: '<span style="overflow-wrap:anywhere">' + this.escapeHtml(input.title) + '</span>',
+      contentHtml,
+      cargoTitle: this.escapeHtml(input.heading ?? config.cargoTitle ?? ''),
+      customHeader: input.header ? headerTag(input.header) : undefined,
+      typographyFont: this.sanitizeTypographyFont(config.typographyFont),
+      logoDataUrl: input.header === undefined ? await this.resolveAssetDataUrl(config.logoUrl) : null,
+      customSignature: additionalSignatureHtml(input, value => this.escapeHtml(value)),
+      signerName: '',
+      preview: input.preview,
+    });
+    return addAdditionalFooter(
+      await this.renderPdf(html),
+      input.footer,
+      input.contact,
+      input.qr,
+      input.preview ? undefined : input.qrUrl,
+    );
+  }
+
   private buildHtml(params: {
-    certificate: Certificate;
+    customSignature?: string;
+    certificate: Pick<Certificate, 'certificate_number'>;
+    customHeader?: string;
+    sectionTitle?: string;
+    preview?: boolean;
     contentHtml: string;
     cargoTitle: string;
     typographyFont: string;
@@ -1669,7 +1726,8 @@ export class LaborCertificatePdfService {
               max-width: 250px;
               object-fit: contain;
               display: block;
-              margin: 0 auto 12pt auto;
+              /* En adicionales la firma ocupa los mismos 60 pt que en la vista previa. */
+              margin: 0 auto ${params.sectionTitle === undefined ? '12pt' : '15pt'} auto;
             }
             .certificate-signature-block {
               text-align: center;
@@ -1734,28 +1792,30 @@ export class LaborCertificatePdfService {
         </head>
         <body>
           <div class="certificate">
-            ${logoTag}
+            ${params.customHeader ?? logoTag}
             <div class="consecutivo">${certificate.certificate_number}</div>
             <div style="height:24pt;"></div>
             <div style="height:12pt;"></div>
-            <div class="cargo-title">${cargoTitleHtml}</div>
+            <div class="cargo-title"${params.sectionTitle !== undefined ? ' style="overflow-wrap:anywhere"' : ''}>${cargoTitleHtml}</div>
             <div style="height:24pt;"></div>
             <div style="height:24pt;"></div>
-            <div class="section-title">HACE CONSTAR</div>
+            <div class="section-title">${params.sectionTitle ?? 'HACE CONSTAR'}</div>${params.preview ? '<div style="position:fixed;top:45%;left:10%;transform:rotate(-32deg);font-size:40pt;color:#003da540">BORRADOR · SIN VALIDEZ</div>' : ''}
             <div style="height:12pt;"></div>
             <div class="certificate-content-block" style="text-align: justify; line-height: 1.5; font-size: 12pt;">
               ${closingContent.bodyHtml}
             </div>
             <div class="certificate-closing-block">
               ${closingContent.closingHtml ? `<div class="certificate-content-block certificate-issue-block" style="text-align: justify; line-height: 1.5; font-size: 12pt;">${closingContent.closingHtml}</div>` : ''}
-              <div class="certificate-signature-spacer"></div>
+              ${params.sectionTitle !== undefined ? '<div style="break-inside:avoid;page-break-inside:avoid">' : ''}
+              ${params.customSignature ?? `<div class="certificate-signature-spacer"></div>
               <div class="certificate-signature-block">
                 ${signatureTag}
                 <p class="signer-name">${signerName}</p>
-              </div>
+              </div>`}
               <div class="certificate-final-footer-reserve" aria-hidden="true"></div>
+              ${params.sectionTitle !== undefined ? '</div>' : ''}
             </div>
-            <div class="footer-left">
+            ${params.sectionTitle === undefined ? `<div class="footer-left">
               <p style="margin:0 0 2px 0;">Sede principal</p>
               <p style="margin:0 0 2px 0;">Calle 44 # 53 - 37, CAN, Bogota D.C.</p>
               <p style="margin:0 0 2px 0;">Codigo postal: 111321</p>
@@ -1765,7 +1825,7 @@ export class LaborCertificatePdfService {
             <div class="footer-right">
               ${qrTag}
               <div style="font-size: 8pt; color: #0066cc; max-width: 99px; line-height: 1.4; text-align: center;">Escanee el código QR para verificar el certificado</div>
-            </div>
+            </div>` : ''}
           </div>
         </body>
       </html>

@@ -921,9 +921,9 @@ describe('CertificatesService', () => {
     );
 
     const [approvedCertificate, emailOptions] = send.mock.calls[0];
-    expect(approvedCertificate.full_name).toBe('NOMBRE APROBADO');
-    expect(approvedCertificate.department).toBe('DEPENDENCIA APROBADA');
-    expect(approvedCertificate.template_snapshot).toEqual({ version: 'aprobada' });
+    expect(approvedCertificate).toHaveProperty('full_name', 'NOMBRE APROBADO');
+    expect(approvedCertificate).toHaveProperty('department', 'DEPENDENCIA APROBADA');
+    expect(approvedCertificate).toHaveProperty('template_snapshot', { version: 'aprobada' });
     expect(emailOptions).toMatchObject({
       to: 'persona@esap.edu.co',
       correctionRequestNumber: 'COR-PRUEBA-REENVIO',
@@ -932,7 +932,7 @@ describe('CertificatesService', () => {
       correctionEvidenceCount: 1,
       publicBaseUrl: 'https://comunidades.esap.edu.co',
     });
-    expect(emailOptions.additionalAttachments).toHaveLength(1);
+    expect(emailOptions).toHaveProperty('additionalAttachments.length', 1);
     expect(save).toHaveBeenCalledTimes(1);
     expect(request.traceability).toHaveLength(1);
     expect(request.traceability[0]).toMatchObject({

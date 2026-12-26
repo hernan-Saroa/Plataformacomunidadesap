@@ -32,8 +32,11 @@ export class AuditInterceptor implements NestInterceptor {
     const rund = isRundAuditUrl(rawUrl);
     const confidentialChat = (method === 'POST' && /^\/(?:services\/)?chatbot\/api\/v1\/(?:public\/(?:consultas|valoraciones)|chat\/(?:consultas-temporales|conversaciones\/[^/?]+\/mensajes))\/?(?:\?|$)/i.test(rawUrl))
       || (method === 'PUT' && /^\/(?:services\/)?chatbot\/api\/v1\/chat\/trazabilidad\/[^/?]+\/revision\/?(?:\?|$)/i.test(rawUrl));
-    const redactContent = rund || confidentialChat;
-    const url = confidentialChat ? rawUrl.split('?')[0] : redactRundAuditUrl(rawUrl);
+    // La trazabilidad del documento se conserva en la bandeja autorizada.
+    // Evitar copiar códigos, datos personales y borradores en la auditoría general.
+    const additionalDocument = /^\/(?:services\/)?certificados\/api\/v\d+\/certificates\/(?:public\/)?additional-requests(?:\/|\?|$)/i.test(rawUrl);
+    const redactContent = rund || confidentialChat || additionalDocument;
+    const url = confidentialChat || additionalDocument ? rawUrl.split('?')[0] : redactRundAuditUrl(rawUrl);
     const path = redactRundAuditUrl(request.path);
     const queryParams = redactContent ? {} : request.query;
 

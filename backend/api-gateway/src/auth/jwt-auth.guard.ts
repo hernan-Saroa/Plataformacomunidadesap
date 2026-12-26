@@ -83,6 +83,10 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
   ];
 
   private readonly publicByMethodPatterns: Array<{ method: RegExp; path: RegExp }> = [
+    {
+      method: /^POST$/i,
+      path: /^\/certificados\/api\/v\d+\/certificates\/public\/additional-requests(?:\/(?:code|verify))?\/?$/i,
+    },
     // Solo disponibilidad y orientación sin historial. Las conversaciones conservan JWT.
     { method: /^GET$/i, path: /^\/chatbot\/api\/v1\/public\/config\/?(?:\?.*)?$/i },
     { method: /^POST$/i, path: /^\/chatbot\/api\/v1\/public\/consultas\/?(?:\?.*)?$/i },
