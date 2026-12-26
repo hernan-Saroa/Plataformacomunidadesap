@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { avisoAlDocente } from '../concertacion/mensajes';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 
@@ -8,6 +9,8 @@ import { buscarChoque, cargarFranjasCruceables, cicloDelGrupo, type EjecutorSql 
 import { FACTOR_TOPE_HORAS, horasDelGrupo } from '../horarios/horas-grupo.js';
 import { sqlPeriodoNoCerrado } from '../periodos/periodo-ref.js';
 import { superaElTope, topeDeDocencia } from '../asignaciones/tope.js';
+import { consumoComprometido, horasComprometidas } from '../asignaciones/horas-comprometidas.js';
+import { sqlCodigoPeriodoDeGrupo, sqlOrdenPerfilRund } from '../asignaciones/perfil-rund.js';
 import { DocenciaService } from '../docencia/docencia.service.js';
 import { ESTADOS_EN_CURSO } from '../concertacion/concertacion.service.js';
 import { esSinAula, SQL_MODALIDADES_SIN_AULA } from '../grupos/grupo.entity.js';
@@ -117,7 +120,7 @@ export class HorarioDocenteService {
     validarForma(dto);
     await this.precalentarHoras(idPerson, idGrupo, token);
     return this.dataSource.transaction(async (m) => {
-      await tomarTurnoDeDocentes(m, [idPerson]);
+      await tomarTurnoDeDocentes(m, [idPerson], idGrupo);
       const grupo = await this.grupoDelDocente(m, idPerson, idGrupo);
       const existentes = await this.franjasDelGrupo(m, idGrupo);
       const bloqueo = await this.motivoNoEditable(m, idGrupo, existentes.map((f) => f.idFranja));
@@ -189,8 +192,9 @@ export class HorarioDocenteService {
     const [d]: Array<{ vinculacion: string | null }> = await this.dataSource.query(
       `SELECT d."tipoVinculacion" AS vinculacion
          FROM academic_work_plan."Docente" d
+        CROSS JOIN (SELECT ${sqlCodigoPeriodoDeGrupo('$2::uuid')}::text AS codigo) per
         WHERE d."personaId" = $1
-        ORDER BY d."updatedAt" DESC NULLS LAST LIMIT 1`, [idPerson]);
+        ORDER BY ${sqlOrdenPerfilRund('d', 'per.codigo')} LIMIT 1`, [idPerson, idGrupo]);
     if (d) await this.docencia.precalentar(idPerson, d.vinculacion, token, idGrupo);
   }
 
@@ -230,7 +234,8 @@ export class HorarioDocenteService {
           WHERE c.estado = ANY($2::text[]) AND e->>'idFranja' = ANY($1::text[]) LIMIT 1`,
         [idsFranja, [...ESTADOS_EN_CURSO, 'ACEPTADA']]);
       if (enCurso.length) {
-        return `Su programación está en concertación (${enCurso[0].estado}): pida que se la devuelvan para cambiar el horario.`;
+        const { estado } = enCurso[0];
+        return avisoAlDocente(estado);
       }
     }
     const aprobada = await m.query(
@@ -246,10 +251,12 @@ export class HorarioDocenteService {
   private async exigirDentroDelTope(
     m: EjecutorSql, idPerson: string, idGrupo: string, codigoAsignatura: string, token: string | null,
   ): Promise<void> {
-    const filas: Array<{ vinculacion: string | null; horasAsignables: string | number | null }> = await m.query(
-      `SELECT d."tipoVinculacion" AS vinculacion, d."horasAsignables" AS "horasAsignables"
-         FROM academic_work_plan."Docente" d WHERE d."personaId" = $1
-        ORDER BY d."updatedAt" DESC NULLS LAST LIMIT 1`, [idPerson]);
+    const filas: Array<{ vinculacion: string | null; horasAsignables: string | number | null; periodo: string | null }> = await m.query(
+      `SELECT d."tipoVinculacion" AS vinculacion, d."horasAsignables" AS "horasAsignables", per.codigo AS periodo
+         FROM academic_work_plan."Docente" d
+        CROSS JOIN (SELECT ${sqlCodigoPeriodoDeGrupo('$2::uuid')}::text AS codigo) per
+        WHERE d."personaId" = $1
+        ORDER BY ${sqlOrdenPerfilRund('d', 'per.codigo')} LIMIT 1`, [idPerson, idGrupo]);
     if (!filas.length) {
       throw new ForbiddenException('No se pudo verificar su tope de horas: su registro de docente no está en el RUND.');
     }
@@ -263,12 +270,15 @@ export class HorarioDocenteService {
         WHERE f.id_grupo = $1 AND f.id_docente = $2`, [idGrupo, idPerson]);
     const delGrupo = Math.round(Number(s?.horas ?? 0) * Number(calculo.factorVinculacion ?? 1) * 10) / 10;
     const otros = await this.docencia.en(m).total(idPerson, filas[0].vinculacion, token, idGrupo);
-    const total = Math.round((otros + delGrupo) * 10) / 10;
-    if (superaElTope(total, tope)) {
-      throw new ConflictException(`Con esta sesión tendría ${total} h de docencia y su tope es de ${tope} h.`);
+    const docencia = Math.round((otros + delGrupo) * 10) / 10;
+    const comprometidas = consumoComprometido(await horasComprometidas(m, idPerson, filas[0].periodo));
+    if (superaElTope(docencia + comprometidas, tope)) {
+      throw new ConflictException(`Con esta sesión tendría ${docencia} h de docencia${masComprometidas(comprometidas)} y su tope es de ${tope} h.`);
     }
   }
 }
+
+const masComprometidas = (h: number): string => (h > 0 ? `, más ${h} h de investigación y extensión,` : '');
 
 function validarForma(dto: FranjaDefinible): void {
   if (!dto || !DIAS_SEMANA.includes(dto.diaSemana)) {

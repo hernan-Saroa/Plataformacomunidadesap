@@ -3,7 +3,7 @@ import { Gauge, Loader2, Search } from 'lucide-react';
 
 import { useRevisionProgramacion } from '../services/actualizacionProgramacion';
 import { getConsumoPorOferta, type AcumuladoDocente } from '../services/api/catalogoApi';
-import { detalleDeOfertas, elegirPeriodo, periodosDelAcumulado } from './consumoPorPeriodo';
+import { avisoEnTramite, detalleDeComprometidas, detalleDeOfertas, elegirPeriodo, periodosDelAcumulado } from './consumoPorPeriodo';
 
 /**
  * «Ver consumo» de Periodos (EFDS-2516). El tope es POR PERIODO (EFDS-1375): la barra compara las
@@ -97,6 +97,8 @@ export function ConsumoDocente() {
             <p className="text-[11px] text-slate-500">
               {detalleDeOfertas(consumo)}{consumo.ofertas.length > 1 && ' · las ofertas del mismo periodo comparten el tope.'}
             </p>
+            {detalleDeComprometidas(consumo) && <p className="text-[11px] text-slate-500">{detalleDeComprometidas(consumo)}</p>}
+            {avisoEnTramite(consumo.comprometidas?.enTramite) && <p className="text-[11px] text-slate-500">{avisoEnTramite(consumo.comprometidas?.enTramite)}</p>}
             {consumo.excedido && <p className="text-[11px] text-red-600 font-semibold">Por encima del tope en {consumo.periodo ?? 'este periodo'}.</p>}
             {otros.length > 0 && (
               <div className="pt-1 space-y-1 border-t border-slate-100" aria-label="Otros periodos">

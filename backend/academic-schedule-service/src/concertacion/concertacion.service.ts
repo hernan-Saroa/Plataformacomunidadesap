@@ -29,6 +29,8 @@ import { decide, normalizarSeccional, PermisosPtaService, type ContextoTerritori
 import { TerritorialService } from '../acceso/territorial.service.js';
 import { SQL_MODALIDADES_SIN_AULA } from '../grupos/grupo.entity.js';
 import { modoDelPuente } from '../asignaciones/area-docente.js';
+import { sqlCodigoPeriodoDeRef, sqlOrdenPerfilRund } from '../asignaciones/perfil-rund.js';
+import { duracionHoras, repartirHoras } from './reparto-horas.js';
 import { sinDatoAsignable } from '../asignaciones/situacion-docente.js';
 import { tomaDeFranjasHabilitada } from '../portal-docente/flujo-docente.js';
 
@@ -43,6 +45,18 @@ export const ESTADOS_EN_CURSO: readonly EstadoConcertacion[] = ['ENVIADA', 'REVI
 
 /** Estados que el docente ve en «Mi programación»: lo anterior es interno. */
 const ESTADOS_DEL_DOCENTE: readonly EstadoConcertacion[] = ['POR_ACEPTAR', 'ACEPTADA', 'NOVEDAD', 'APROBADA'];
+
+/** Registro de firmas de la concertación `c`: rol, quién (QA-18), cuándo y modo del código. */
+const SQL_FIRMAS = `(SELECT COALESCE(json_agg(json_build_object('rol', f.rol, 'nombre', pf.nom_largo, 'firmadoEn', f.firmado_en,
+                        'modoOtp', f.modo_otp) ORDER BY f.firmado_en), '[]'::json)
+                 FROM "academic-schedule".concertacion_firma f
+                 LEFT JOIN auth."user" uf ON uf.id_user = f.id_user
+                 LEFT JOIN auth.personas pf ON pf.id_person = uf.id_person
+                WHERE f.id_concertacion = c.id_concertacion)`;
+
+/** Dictada en una Dirección Territorial (seccional que no es Sede Central), como la clasifica el PTA. */
+const esTerritorial = (t: string | null, ctx: ContextoTerritorial): boolean =>
+  !!t && normalizarSeccional(ctx.nombres.get(t)) !== 'sedecentral';
 
 interface FilaConcertacion {
   id_concertacion: string;
@@ -65,8 +79,12 @@ interface FilaConcertacion {
  *      o reporta una NOVEDAD (tipo + justificación)           → NOVEDAD (vuelve al programador)
  *   (2 o 3) revisor o aprobador pueden DEVOLVER con comentario → DEVUELTA (vuelve al programador)
  * El docente no modifica nada: acepta o reporta. Diagrama: INTEGRACION-claude.md §23.1.
- * Una concertación por (docente, periodo, nivel): pregrado y posgrado se
+ * Una concertación EN TRÁMITE por (docente, periodo, nivel): pregrado y posgrado se
  * deciden por separado, como `academica_pregrado`/`academica_posgrado` del PTA.
+ *
+ * Programación ADICIONAL (EFDS-2371): lo que se asigna después de que el docente aceptó va en
+ * otra concertación del mismo periodo y nivel, con todas sus etapas. La aceptada no se toca
+ * (franjas, firmas e historial). Al PTA viaja el acumulado de lo aceptado: `notificarPta`.
  *
  * Lo firmado es la FOTO de la docencia al enviar (franjas y horas, con su
  * huella). Si las franjas cambian antes de aprobar o aceptar, se rechaza y hay
@@ -139,12 +157,19 @@ export class ConcertacionService implements OnModuleInit {
                  FROM "academic-schedule".concertacion_novedad n
                 WHERE n.id_concertacion = c.id_concertacion AND n.huella = c.huella
                 ORDER BY n.creada_en DESC LIMIT 1) AS novedad,
-              (SELECT COALESCE(json_agg(json_build_object('rol', f.rol, 'firmadoEn', f.firmado_en, 'modoOtp', f.modo_otp)
-                        ORDER BY f.firmado_en), '[]'::json)
-                 FROM "academic-schedule".concertacion_firma f WHERE f.id_concertacion = c.id_concertacion) AS firmas
+              -- QA-17: lo que el PTA hizo de verdad con ESTA docencia, no lo que se intentó.
+              -- Con programación adicional la decisión es acumulada: vale si trae las firmas de esta
+              -- concertación, o si esta ya se había aplicado y lo que espera es lo posterior.
+              EXISTS (SELECT 1 FROM academic_work_plan.docencia_concertada dc
+                       WHERE dc.documento_docente = (SELECT num_identificacion FROM auth.personas WHERE id_person = c.id_docente)
+                         AND dc.nivel = c.nivel
+                         AND ((dc.id_concertacion = c.id_concertacion AND dc.huella = c.huella AND dc.estado_aplicacion = 'aplicada')
+                           OR (dc.firmas @> jsonb_build_array(jsonb_build_object('idConcertacion', c.id_concertacion::text))
+                               AND (dc.estado_aplicacion = 'aplicada' OR c.aplicacion_pta = 'aplicada')))) AS "aplicadaPta",
+              ${SQL_FIRMAS} AS firmas
          FROM "academic-schedule".concertacion_docencia c
         WHERE c.id_docente = $1 AND c.periodo_ref = $2 AND c.estado = ANY($3::text[])
-        ORDER BY c.nivel`,
+        ORDER BY c.nivel, c.created_at`,
       [idDocente, periodoRef, ESTADOS_DEL_DOCENTE],
     );
   }
@@ -172,8 +197,8 @@ export class ConcertacionService implements OnModuleInit {
 
   /**
    * El PROGRAMADOR envía a revisión lo asignado al docente en el periodo (EFDS-2374):
-   * una concertación por nivel con docencia, en los niveles que él asigna. Se puede
-   * reenviar desde DEVUELTA o NOVEDAD (la novedad queda atendida). Sin firma: firman
+   * una concertación por nivel con docencia, en los niveles que él asigna. Lo ya aceptado no
+   * se toca: lo nuevo abre otra concertación (EFDS-2371). Se puede reenviar desde DEVUELTA o NOVEDAD (la novedad queda atendida). Sin firma: firman
    * el aprobador y, al final, el docente.
    */
   async enviar(
@@ -186,8 +211,9 @@ export class ConcertacionService implements OnModuleInit {
       `SELECT p.id_person::text AS "idPerson", d."tipoVinculacion" AS vinculacion
          FROM auth.personas p
          JOIN academic_work_plan."Docente" d ON d."personaId" = p.id_person
+        CROSS JOIN (SELECT ${sqlCodigoPeriodoDeRef('$2::text')} AS codigo) per
         WHERE p.num_identificacion = $1
-        ORDER BY d."updatedAt" DESC NULLS LAST LIMIT 1`, [String(documento ?? '').trim()]);
+        ORDER BY ${sqlOrdenPerfilRund('d', 'per.codigo')} LIMIT 1`, [String(documento ?? '').trim(), periodoRef]);
     if (!filasDocente.length) throw new NotFoundException(`No existe un docente con documento ${documento} en el RUND.`);
     const docente = { idPerson: filasDocente[0].idPerson as string, vinculacion: (filasDocente[0].vinculacion ?? null) as string | null };
 
@@ -284,15 +310,19 @@ export class ConcertacionService implements OnModuleInit {
     }
 
     await this.dataSource.transaction(async (m) => {
+      // Dos envíos a la vez del mismo docente: el segundo espera y ve lo que dejó el primero.
+      await m.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`concertacion:${docente.idPerson}:${periodoRef}`]);
       for (const [nivel, foto] of fotos) {
         const previa: FilaConcertacion[] = await m.query(
           `SELECT * FROM "academic-schedule".concertacion_docencia
-            WHERE id_docente = $1 AND periodo_ref = $2 AND nivel = $3 FOR UPDATE`,
+            WHERE id_docente = $1 AND periodo_ref = $2 AND nivel = $3
+              AND estado NOT IN ('ACEPTADA', 'APROBADA') FOR UPDATE`,
           [docente.idPerson, periodoRef, nivel]);
         if (previa.length && !['DEVUELTA', 'NOVEDAD'].includes(previa[0].estado)) {
           throw new ConflictException(
             `La docencia de ${nivel} de este periodo ya fue enviada (estado ${previa[0].estado}).`);
         }
+        await this.exigirFotoVigente(m, { id_docente: docente.idPerson, franjas: foto.franjas });
         const huella = huellaDe({ docente: docente.idPerson, periodo: periodoRef, nivel, franjas: foto.franjas });
         let id: string;
         if (previa.length) {
@@ -338,18 +368,38 @@ export class ConcertacionService implements OnModuleInit {
         ORDER BY f.id_franja`,
       [idDocente, grupos.map((g) => g.idGrupo)]);
 
+    // Cada sesión pesa por sus horas reales del ciclo; sin ciclo, por su duración (QA-19).
+    const pesos = new Map((await this.docencia.franjasConSesiones(grupos.map((g) => g.idGrupo)))
+      .map((f) => [f.idFranja, f.horasReales ?? duracionHoras(f.horaInicio, f.horaFin)]));
+    // Lo ya aceptado del mismo grupo conserva las horas que se firmaron: a lo nuevo le toca el resto,
+    // para que el total del grupo siga siendo el del docente y no se cuente dos veces (EFDS-2371).
+    const firmadas = new Map<string, number>();
+    for (const c of await this.dataSource.query(
+      `SELECT franjas FROM "academic-schedule".concertacion_docencia
+        WHERE id_docente = $1 AND periodo_ref = $2 AND estado IN ('ACEPTADA', 'APROBADA') ORDER BY created_at`,
+      [idDocente, periodoRef])) for (const f of c.franjas) firmadas.set(f.idFranja, Number(f.horas));
+    const otras: Array<{ idFranja: string; idGrupo: string }> = await this.dataSource.query(
+      `SELECT id_franja::text AS "idFranja", id_grupo::text AS "idGrupo" FROM "academic-schedule".franja_horaria
+        WHERE id_docente = $1 AND estado <> 'TOMADA' AND id_grupo = ANY($2::uuid[]) ORDER BY id_franja`,
+      [idDocente, grupos.map((g) => g.idGrupo)]);
     for (const g of grupos) {
       const delGrupo = franjas.filter((f) => f.idGrupo === g.idGrupo);
       if (!delGrupo.length) continue; // ya aprobadas o sin tomar: no entran a esta foto
       const nivel = nivelDeProgramaTipo(delGrupo[0].tipo);
       const foto = fotos.get(nivel) ?? { horas: 0, franjas: [] };
-      for (const f of delGrupo) {
+      const peso = (f: { idFranja: string }) => pesos.get(f.idFranja) ?? 0;
+      const previas = otras.filter((f) => f.idGrupo === g.idGrupo);
+      const partes = repartirHoras(g.horas, [...previas, ...delGrupo].map(peso));
+      const yaProgramadas = previas.reduce((s, f, i) => s + (firmadas.get(f.idFranja) ?? partes[i]), 0);
+      const horasNuevas = Math.round(Math.max(0, g.horas - yaProgramadas) * 10) / 10;
+      const horas = repartirHoras(horasNuevas, delGrupo.map(peso));
+      for (const [i, f] of delGrupo.entries()) {
         foto.franjas.push({
           idFranja: f.idFranja, idGrupo: g.idGrupo, codigoAsignatura: g.codigoAsignatura,
-          asignatura: g.asignatura, horas: Math.round((g.horas / delGrupo.length) * 10) / 10,
+          asignatura: g.asignatura, horas: horas[i],
         });
       }
-      foto.horas = Math.round((foto.horas + g.horas) * 10) / 10;
+      foto.horas = Math.round((foto.horas + horasNuevas) * 10) / 10;
       fotos.set(nivel, foto);
     }
     return fotos;
@@ -366,9 +416,8 @@ export class ConcertacionService implements OnModuleInit {
     // Territorial (seccional que no es Sede Central) va a academica_territorial,
     // con sus propios permisos; el resto, al componente de su nivel. Quien decide
     // debe poder decidir CADA parte que trae la concertación.
-    const esTerritorial = (t: string | null) => !!t && normalizarSeccional(ctx.nombres.get(t)) !== 'sedecentral';
     const parte = (territorial: boolean): ContextoTerritorial => ({
-      ...ctx, territorialesAsignaturas: ctx.territorialesAsignaturas.filter((t) => esTerritorial(t) === territorial),
+      ...ctx, territorialesAsignaturas: ctx.territorialesAsignaturas.filter((t) => esTerritorial(t, ctx) === territorial),
     });
     const partes = [false, true].filter((territorial) => parte(territorial).territorialesAsignaturas.length > 0);
     if (!partes.length) partes.push(false);
@@ -404,9 +453,7 @@ export class ConcertacionService implements OnModuleInit {
               (SELECT COALESCE(array_agg(r.tipo), '{}') FROM "academic-schedule".concertacion_revision r
                 WHERE r.id_concertacion = c.id_concertacion) AS revisiones,
               -- Registro de firmas (rol, cuándo, modo del código): el revisor y el aprobador ven quién firmó antes.
-              (SELECT COALESCE(json_agg(json_build_object('rol', f.rol, 'firmadoEn', f.firmado_en, 'modoOtp', f.modo_otp)
-                        ORDER BY f.firmado_en), '[]'::json)
-                 FROM "academic-schedule".concertacion_firma f WHERE f.id_concertacion = c.id_concertacion) AS firmas
+              ${SQL_FIRMAS} AS firmas
          FROM "academic-schedule".concertacion_docencia c
          JOIN auth.personas p ON p.id_person = c.id_docente
         WHERE c.estado IN ('ENVIADA', 'REVISADA')
@@ -420,6 +467,17 @@ export class ConcertacionService implements OnModuleInit {
       if (puede.devolver) visibles.push({ ...f, puede });
     }
     return visibles;
+  }
+
+  /** De quién y de qué periodo es una concertación, solo para quien puede decidirla (misma regla de la bandeja). */
+  async paraDecidir(id: string, idUser: string, permisos: readonly PermisoPta[]): Promise<{ idDocente: string; periodoRef: string; nivel: NivelAcademico }> {
+    const [c] = await this.dataSource.query(
+      `SELECT id_docente::text AS "idDocente", periodo_ref AS "periodoRef", nivel, franjas
+         FROM "academic-schedule".concertacion_docencia WHERE id_concertacion = $1`, [id]);
+    if (!c) throw new NotFoundException('La concertación no existe.');
+    const ctx = await this.contexto(c.franjas, await this.permisosPta.seccionalesDeUsuario(idUser));
+    if (!this.puede(permisos, c.nivel, ctx).devolver) throw new ForbiddenException('No puede decidir la docencia de este docente.');
+    return { idDocente: c.idDocente, periodoRef: c.periodoRef, nivel: c.nivel };
   }
 
   private async cargar(m: EntityManager, id: string): Promise<FilaConcertacion> {
@@ -493,7 +551,7 @@ export class ConcertacionService implements OnModuleInit {
   }
 
   /** Las franjas de la foto siguen con el mismo docente y TOMADA; si no, hay que reenviar. */
-  private async exigirFotoVigente(m: EntityManager, c: FilaConcertacion): Promise<void> {
+  private async exigirFotoVigente(m: EntityManager, c: Pick<FilaConcertacion, 'id_docente' | 'franjas'>): Promise<void> {
     const ids = c.franjas.map((f) => f.idFranja);
     const vigentes = await m.query(
       `SELECT COUNT(*)::int AS n FROM "academic-schedule".franja_horaria
@@ -555,7 +613,13 @@ export class ConcertacionService implements OnModuleInit {
     return this.detalle(id);
   }
 
-  /** Entrega la decisión al PTA. Si falla, queda pendiente y se puede reintentar. */
+  /**
+   * Entrega la decisión al PTA. Si falla, queda pendiente y se puede reintentar.
+   *
+   * El PTA REEMPLAZA la docencia del nivel con lo que recibe. Por eso, con programación adicional
+   * (EFDS-2371), viaja el acumulado de todo lo aceptado en ese periodo y nivel, con el id de la
+   * primera concertación: la misma fila del PTA se actualiza y las horas no se duplican.
+   */
   async notificarPta(id: string, token: string | null): Promise<void> {
     const c = (await this.dataSource.query(
       `SELECT c.*, p.num_identificacion AS documento,
@@ -566,20 +630,17 @@ export class ConcertacionService implements OnModuleInit {
          LEFT JOIN "academic-schedule".periodo_programacion pp ON pp.id_periodo::text = c.periodo_ref
         WHERE c.id_concertacion = $1 AND c.estado IN ('ACEPTADA', 'APROBADA')`, [id]))[0];
     if (!c) return;
-    const firmas = await this.dataSource.query(
-      `SELECT rol, "idUser", "firmadoEn", "modoOtp" FROM (
-         SELECT DISTINCT ON (rol) rol, id_user::text AS "idUser", firmado_en AS "firmadoEn", modo_otp AS "modoOtp"
-           FROM "academic-schedule".concertacion_firma WHERE id_concertacion = $1 AND huella = $2
-          ORDER BY rol, firmado_en DESC) ultimas
-          ORDER BY "firmadoEn", CASE rol WHEN 'revisor' THEN 1 WHEN 'aprobador' THEN 2 ELSE 3 END`,
-      // Solo las firmas de la foto vigente, la última de cada rol: tras una novedad la foto
-      // cambia, y si se reenvía igual, revisor y aprobador firman otra vez la MISMA docencia.
-      // Las anteriores siguen en el registro, pero no viajan al PTA.
-      [id, c.huella]);
+    const aceptadas: FilaConcertacion[] = await this.dataSource.query(
+      `SELECT * FROM "academic-schedule".concertacion_docencia
+        WHERE id_docente = $1 AND periodo_ref = $2 AND nivel = $3 AND estado IN ('ACEPTADA', 'APROBADA')
+        ORDER BY created_at, id_concertacion`, [c.id_docente, c.periodo_ref, c.nivel]);
+    const acumulada = aceptadas.length > 1;
+    const franjas = [...new Map(aceptadas.flatMap((x) => x.franjas).map((f) => [f.idFranja, f])).values()];
+    const firmas = await this.firmasDe(aceptadas);
     // Una asignatura por GRUPO, con lo que el PTA exige al validar el envío:
     // ids de catálogo, pensum, créditos, fechas del ciclo y horas > 0.
     const horasPorGrupo = new Map<string, number>();
-    for (const f of c.franjas as FilaConcertacion['franjas']) {
+    for (const f of franjas) {
       horasPorGrupo.set(f.idGrupo, Math.round(((horasPorGrupo.get(f.idGrupo) ?? 0) + f.horas) * 10) / 10);
     }
     const grupos: any[] = await this.dataSource.query(
@@ -598,19 +659,52 @@ export class ConcertacionService implements OnModuleInit {
     }));
     try {
       const r = await this.contratoPta.registrarDecision({
-        idConcertacion: id, documentoDocente: c.documento, periodo: c.periodo_codigo, nivel: c.nivel,
-        horas: Number(c.horas), huella: c.huella, asignaturas,
-        firmas: firmas.map((f: any) => ({ ...f, firmadoEn: new Date(f.firmadoEn).toISOString() })),
+        idConcertacion: aceptadas[0].id_concertacion, documentoDocente: c.documento, periodo: c.periodo_codigo, nivel: c.nivel,
+        horas: acumulada ? Math.round([...horasPorGrupo.values()].reduce((s, h) => s + h, 0) * 10) / 10 : Number(c.horas),
+        huella: acumulada
+          ? huellaDe({ docente: c.id_docente, periodo: c.periodo_ref, nivel: c.nivel, concertaciones: aceptadas.map((x) => x.huella) })
+          : c.huella,
+        asignaturas, firmas,
       }, token);
       await this.dataSource.query(
         `UPDATE "academic-schedule".concertacion_docencia
-            SET notificada_pta_en = NOW(), error_notificacion = NULL, aplicacion_pta = $2
-          WHERE id_concertacion = $1`, [id, r?.estadoAplicacion ?? null]);
+            SET notificada_pta_en = NOW(), error_notificacion = NULL,
+                -- Lo que ya estaba en el PTA sigue estando aunque lo adicional quede en espera.
+                aplicacion_pta = CASE WHEN id_concertacion <> $1 AND aplicacion_pta = 'aplicada' THEN aplicacion_pta ELSE $2::text END
+          WHERE id_concertacion = ANY($3::uuid[])`,
+        [id, r?.estadoAplicacion ?? null, aceptadas.map((x) => x.id_concertacion)]);
     } catch (e: any) {
       await this.dataSource.query(
         `UPDATE "academic-schedule".concertacion_docencia SET error_notificacion = $2 WHERE id_concertacion = $1`,
         [id, String(e?.message ?? e).slice(0, 500)]);
     }
+  }
+
+  /**
+   * Firmas que respaldan la decisión que va al PTA: la última de cada rol en cada concertación, solo
+   * las de su foto vigente (tras una novedad la foto cambia, y si se reenvía igual se firma otra vez
+   * la MISMA docencia; las anteriores siguen en el registro, pero no viajan).
+   *
+   * Si son varias concertaciones, cada firma dice de cuál es, y van primero las que incluyen docencia
+   * de Sede Central: el PTA autoriza con el primer aprobador, y el territorial solo cubre lo suyo.
+   */
+  private async firmasDe(aceptadas: readonly FilaConcertacion[]) {
+    const tramos: Array<{ soloTerritorial: boolean; firmas: any[] }> = [];
+    for (const x of aceptadas) {
+      const filas: any[] = await this.dataSource.query(
+        `SELECT rol, "idUser", "firmadoEn", "modoOtp" FROM (
+           SELECT DISTINCT ON (rol) rol, id_user::text AS "idUser", firmado_en AS "firmadoEn", modo_otp AS "modoOtp"
+             FROM "academic-schedule".concertacion_firma WHERE id_concertacion = $1 AND huella = $2
+            ORDER BY rol, firmado_en DESC) ultimas
+            ORDER BY "firmadoEn", CASE rol WHEN 'revisor' THEN 1 WHEN 'aprobador' THEN 2 ELSE 3 END`,
+        [x.id_concertacion, x.huella]);
+      const firmas = filas.map((f) => ({
+        ...f, firmadoEn: new Date(f.firmadoEn).toISOString(), ...(aceptadas.length > 1 ? { idConcertacion: x.id_concertacion } : {}),
+      }));
+      const ctx = aceptadas.length > 1 ? await this.contexto(x.franjas, []) : null;
+      tramos.push({ soloTerritorial: !!ctx && ctx.territorialesAsignaturas.every((t) => esTerritorial(t, ctx)), firmas });
+    }
+    return tramos.sort((p, q) => Number(p.soloTerritorial) - Number(q.soloTerritorial)).flatMap((t) => t.firmas);
   }
 
   async detalle(id: string) {

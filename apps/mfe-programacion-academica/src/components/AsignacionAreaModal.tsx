@@ -1,13 +1,32 @@
 import { useEffect, useState } from 'react';
-import { asignarFranjas, asignarMultiple, getCandidatosArea, type CandidatosArea } from '../services/api/asignacionAreaApi';
+import { asignarFranjas, asignarMultiple, getCandidatosArea, type CandidatoArea, type CandidatosArea } from '../services/api/asignacionAreaApi';
 import type { GrupoArbol } from '../services/api/vistaApi';
+import { avisoEnTramite } from './consumoPorPeriodo';
 import { ModalConfirmacion } from './ModalConfirmacion';
+
+const horas = (h: number | null | undefined) => (h == null ? 'No disponibles' : `${h} h`);
+/** Ficha del candidato (EFDS-1372). El RUND no registra si es pensionado: se dice, no se infiere. */
+function fichaDe(c: CandidatoArea): [string, string][] {
+  const comprometidas = c.horasComprometidas;
+  return [
+    ['Categoría', c.escalafon || 'Sin información'],
+    ['Dedicación', c.dedicacion || 'Sin información'],
+    ['Pensionado', 'Sin información'],
+    ['Horas máximas', c.tope ? `${c.tope} h` : 'Sin información'],
+    ['Horas asignadas (sin este grupo)', horas(c.horasProgramadas)],
+    ...(comprometidas ? [['Investigación y extensión', horas(Math.round((comprometidas.investigacion + comprometidas.extension) * 10) / 10)] as [string, string]] : []),
+    ...(c.horasDisponibles !== undefined ? [['Horas disponibles', c.horasDisponibles === null ? 'Sin información' : `${c.horasDisponibles} h`] as [string, string]] : []),
+    ['Horas de este grupo', horas(c.horasImpacto)],
+  ];
+}
 
 export function AsignacionAreaModal({ grupo, asignatura, cerrar, retornarFoco }: { grupo: GrupoArbol; asignatura: string; cerrar: () => void; retornarFoco: HTMLElement | null }) {
   const [franjas, setFranjas] = useState(grupo.franjas.map(f => f.idFranja));
   const [datos, setDatos] = useState<CandidatosArea | null>(null);
   const [elegido, setElegido] = useState('');
-  const [reparto, setReparto] = useState<{ documento: string; nombre: string; franjas: string[]; avisos: string[] }[]>([]);
+  const [reparto, setReparto] = useState<{ documento: string; nombre: string; franjas: string[]; avisos: string[]; catedra: boolean }[]>([]);
+  // EFDS-1376: catedráticos a los que la decanatura ya contactó, por documento.
+  const [confirmados, setConfirmados] = useState<string[]>([]);
   const [busqueda, setBusqueda] = useState('');
   const [vinculacion, setVinculacion] = useState('');
   const [error, setError] = useState('');
@@ -23,26 +42,29 @@ export function AsignacionAreaModal({ grupo, asignatura, cerrar, retornarFoco }:
   }, [grupo.idGrupo, franjas, sinHorario]);
   const apto = datos?.candidatos.find(c => c.documento === elegido && c.asignable);
   const ocupadas = new Set(reparto.flatMap(r => r.franjas));
+  const catedraticos = [...new Map([...reparto, ...(apto && hayQueAsignar ? [apto] : [])].filter(x => x.catedra).map(x => [x.documento, x.nombre])).entries()];
+  const faltaConfirmar = catedraticos.some(([documento]) => !confirmados.includes(documento));
   const agregarAlReparto = () => {
     if (!apto || !franjas.length) return;
-    const nuevo = [...reparto, { documento: apto.documento, nombre: apto.nombre, franjas: [...franjas], avisos: apto.avisos ?? [] }];
+    const nuevo = [...reparto, { documento: apto.documento, nombre: apto.nombre, franjas: [...franjas], avisos: apto.avisos ?? [], catedra: !!apto.catedra }];
     setReparto(nuevo); setElegido('');
     const ids = new Set(nuevo.flatMap(r => r.franjas));
     setFranjas(grupo.franjas.map(f => f.idFranja).filter(id => !ids.has(id)));
   };
   const asignar = async () => {
-    if (ocupado || (!reparto.length && (!apto || !hayQueAsignar || datos?.mensaje))) return;
+    if (ocupado || faltaConfirmar || (!reparto.length && (!apto || !hayQueAsignar || datos?.mensaje))) return;
     setOcupado(true); setError('');
     try {
+      const confirma = (documento: string) => catedraticos.some(([d]) => d === documento) && confirmados.includes(documento);
       const pares = [...reparto.map(r => ({ documento: r.documento, franjas: r.franjas })), ...(apto && franjas.length ? [{ documento: apto.documento, franjas }] : [])];
-      const unidos = [...new Set(pares.map(p => p.documento))].map(documento => ({ documento, franjas: pares.filter(p => p.documento === documento).flatMap(p => p.franjas) }));
-      const r = sinHorario ? await asignarFranjas(grupo.idGrupo, apto!.documento, []) : await asignarMultiple(grupo.idGrupo, unidos);
+      const unidos = [...new Set(pares.map(p => p.documento))].map(documento => ({ documento, franjas: pares.filter(p => p.documento === documento).flatMap(p => p.franjas), ...(confirma(documento) ? { disponibilidadConfirmada: true } : {}) }));
+      const r = sinHorario ? await asignarFranjas(grupo.idGrupo, apto!.documento, [], ...(confirma(apto!.documento) ? [true] : [])) : await asignarMultiple(grupo.idGrupo, unidos);
       if (r.asignado) cerrar();
       else setError(('errores' in r ? r.errores?.map(e => `${e.documento}: ${e.motivos.map(m => m.mensaje).join('; ')}`).join('\n') : 'motivos' in r ? r.motivos?.map(m => m.mensaje).join('\n') : '') || 'El servidor rechazó la asignación; no se guardó ninguna franja.');
     } catch (e: any) { setError(e.message); }
     finally { setOcupado(false); }
   };
-  return <ModalConfirmacion titulo={`Asignar docente · ${asignatura} · Grupo ${grupo.numeroGrupo}`} onCancelar={cerrar} onConfirmar={asignar} ocupado={ocupado} confirmarDeshabilitado={!reparto.length && (!apto || !hayQueAsignar || !!datos?.mensaje)} retornarFoco={retornarFoco}
+  return <ModalConfirmacion titulo={`Asignar docente · ${asignatura} · Grupo ${grupo.numeroGrupo}`} onCancelar={cerrar} onConfirmar={asignar} ocupado={ocupado} confirmarDeshabilitado={faltaConfirmar || !reparto.length && (!apto || !hayQueAsignar || !!datos?.mensaje)} retornarFoco={retornarFoco}
     advertencia={sinHorario
       ? 'Grupo virtual o a distancia sin horario: se asigna el docente al grupo y él define el horario en «Mi programación», con la validación de cruces, horas y tope. Se le reservan las horas del plan.'
       : 'Cada franja admite un docente del área. Puedes repartir las franjas entre varios docentes y usar el mismo docente en otros grupos si no hay cruces ni se supera su tope. El reparto se guarda completo o no se guarda.'}>
@@ -55,6 +77,10 @@ export function AsignacionAreaModal({ grupo, asignatura, cerrar, retornarFoco }:
     {!hayQueAsignar && <p>{grupo.franjas.length === 0 ? 'Este grupo aún no tiene franjas de horario: no hay nada que asignar. Programe primero su horario (o, si es virtual o a distancia, créelo con esa modalidad) y luego asigne el docente.' : 'Selecciona al menos una franja.'}</p>}
     {hayQueAsignar && !datos && !error && <p role="status">{sinHorario ? 'Consultando candidatos…' : 'Consultando candidatos para estas franjas…'}</p>}
     {apto?.avisos?.length ? <p role="status" className="bg-amber-50 text-amber-900 p-3 rounded-lg">Al confirmar con {apto.nombre}: {apto.avisos.join('. ')}.</p> : null}
+    {catedraticos.length > 0 && <fieldset disabled={ocupado} className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-2"><legend className="font-bold px-1">Disponibilidad del docente de cátedra</legend>
+      {catedraticos.map(([documento, nombre]) => <label key={documento} className="block"><input type="checkbox" checked={confirmados.includes(documento)} onChange={e => setConfirmados(ds => e.target.checked ? [...ds, documento] : ds.filter(d => d !== documento))} /> Confirmo que la decanatura contactó a {nombre} y que está disponible para el periodo del grupo.</label>)}
+      <p className="text-xs">Es obligatorio para asignar. Se registra quién confirma y la fecha.</p>
+    </fieldset>}
     {error && <p role="alert" className="whitespace-pre-wrap text-red-700">{error}</p>}
     {datos && <><p><strong>Área:</strong> {datos.area?.nombre ?? 'Sin área de formación'}</p>
       {datos.bloqueoTotal
@@ -72,7 +98,11 @@ export function AsignacionAreaModal({ grupo, asignatura, cerrar, retornarFoco }:
           <label className="font-bold"><input type="radio" name="candidato-area" checked={elegido === c.documento} disabled={!c.asignable || ocupado} onChange={() => setElegido(c.documento)} /> {c.nombre} · {c.documento}</label>
           <p className={c.asignable ? 'text-emerald-800 font-bold' : 'text-red-700 font-bold'}>{c.asignable ? 'Disponible' : 'Bloqueado'}</p>
           <p>{c.vinculacion ?? 'Vinculación no disponible'} · Núcleo: {c.origenArea === 'rund' ? 'RUND' : 'Puente'}</p>
-          <p>Programadas sin este grupo: {c.horasProgramadas ?? 'No disponibles'} h · Impacto: {c.horasImpacto ?? 'No disponible'} h · Tope: {c.tope ?? 'No disponible'} h</p>
+          <dl className="grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2 text-sm">
+            {fichaDe(c).map(([k, v]) => <div key={k}><dt className="text-xs text-slate-500">{k}</dt><dd className="font-semibold">{v}</dd></div>)}
+          </dl>
+          {avisoEnTramite(c.horasComprometidas?.enTramite) && <p className="text-xs text-slate-600">{avisoEnTramite(c.horasComprometidas?.enTramite)}</p>}
+          {c.disponibilidadConfirmada && <p className="text-xs text-slate-600">Disponibilidad ya confirmada para este grupo{c.disponibilidadConfirmada.por && ` por ${c.disponibilidadConfirmada.por}`} el {new Date(c.disponibilidadConfirmada.en).toLocaleDateString('es-CO')}.</p>}
           <p>{c.cruce ? 'Tiene cruce de horario' : 'Sin cruce de horario'}</p>
           <p>Perfil: {c.perfil || 'No disponible'}</p><ul>{Object.entries(c.titulos).filter(([,v]) => v).map(([k,v]) => <li key={k}>{k}: {v}</li>)}</ul>
           <ul>{c.nucleos.map((n,i) => <li key={i}>{n.area} · {n.origen.toUpperCase()} · {n.texto}</li>)}</ul>

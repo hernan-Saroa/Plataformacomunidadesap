@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import { HorariosService, type CrearSesionDto, type PeriodoGrupoDto } from './horarios.service.js';
 import { EscrituraEn, LecturaEn } from '../acceso/escritura.decorator.js';
 import { NivelesRequestService } from '../acceso/niveles-request.service.js';
+import { tokenDe } from '../acceso/token.js';
 
 @Controller('horarios')
 export class HorariosController {
@@ -34,8 +35,8 @@ export class HorariosController {
   /** POST /horarios — crea una sesión con franja arbitraria (AC-01, AC-03). */
   @Post()
   @EscrituraEn({ grupo: { body: 'idGrupo' } }, { exigeNivel: true })
-  async crear(@Body() body: CrearSesionDto) {
-    return { success: true, data: await this.horarios.crearSesion(body) };
+  async crear(@Req() req: Request, @Body() body: CrearSesionDto) {
+    return { success: true, data: await this.horarios.crearSesion(body, tokenDe(req)) };
   }
 
   /** POST /horarios/lote/validar — valida un día por día, sin escribir nada (EFDS-2430). */
@@ -49,7 +50,7 @@ export class HorariosController {
   @Post('lote')
   @EscrituraEn({ grupo: { body: 'idGrupo' } }, { exigeNivel: true })
   async crearLote(@Req() req: Request, @Body() body: Parameters<HorariosService['crearLote']>[0]) {
-    return { success: true, data: await this.horarios.crearLote(body, { idUser: idUserDe(req) }) };
+    return { success: true, data: await this.horarios.crearLote(body, { idUser: idUserDe(req) }, tokenDe(req)) };
   }
 
   /** PATCH /horarios/:id — edita día, horas, tipo o aula de una sesión (EFDS-2432), con reglas por estado. */
@@ -66,11 +67,11 @@ export class HorariosController {
     return { success: true, data: await this.horarios.eliminarSesion(id, { confirmarDevolucion: confirmar === 'true' }, { idUser: idUserDe(req) }) };
   }
 
-  /** PUT /horarios/grupo/:id/periodo — ciclo de clases del grupo (EFDS-2448: exige fechas y una sesión). */
+  /** PUT /horarios/grupo/:id/periodo — ciclo de clases del grupo (EFDS-2448: exige fechas y una sesión; QA-01: revalida). */
   @Put('grupo/:id/periodo')
   @EscrituraEn({ grupo: { param: 'id' } }, { exigeNivel: true })
-  async periodo(@Param('id', ParseUUIDPipe) id: string, @Body() body: PeriodoGrupoDto) {
-    return { success: true, data: await this.horarios.guardarPeriodoDelGrupo(id, body) };
+  async periodo(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string, @Body() body: PeriodoGrupoDto) {
+    return { success: true, data: await this.horarios.guardarPeriodoDelGrupo(id, body, { idUser: idUserDe(req), token: tokenDe(req) }) };
   }
 
   /** GET /horarios/grupo/:id/horas — programadas vs requeridas (§1.3). */

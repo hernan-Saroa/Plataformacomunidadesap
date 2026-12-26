@@ -76,9 +76,9 @@ describe('063 :: grupo virtual, horario que define el docente (agregado real)', 
       const territorial = (await q(`SELECT "territorialId" FROM ${AW}."Docente" LIMIT 1`))[0]?.territorialId ?? 'QA';
       const persona = async (clave: string, cedula: string) => {
         const id = (await q(
-          `INSERT INTO auth.personas (id_tercero, num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
-           VALUES ($1, $2, 'CC', $3, $3, 'N') RETURNING id_person::text AS id`,
-          [Number(cedula), cedula, `Docente virtual QA ${clave} ${u}`]))[0].id;
+          `INSERT INTO auth.personas (num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
+           VALUES ($1, 'CC', $2, $2, 'N') RETURNING id_person::text AS id`,
+          [cedula, `Docente virtual QA ${clave} ${u}`]))[0].id;
         await q(`INSERT INTO ${AW}."Docente" ("personaId", "territorialId", "tipoVinculacion", dedicacion, "updatedAt",
                    "horasAsignables", "situacionCategoria")
                  VALUES ($1, $2, 'Cátedra', 'Cátedra', NOW(), 800, 'Servicio activo')`, [id, territorial]);
@@ -195,7 +195,7 @@ describe('063 :: grupo virtual, horario que define el docente (agregado real)', 
     await client!.query(
       `INSERT INTO "${S}".concertacion_docencia (id_docente, periodo_ref, nivel, estado, horas, franjas, huella)
        VALUES ($1, $2, 'pregrado', 'ENVIADA', 32, $3::jsonb, 'qa')`, [ids.A, `qa-${ids.periodo}`, JSON.stringify([{ idFranja: f.id }])]);
-    await expect(horario().eliminarFranja(ids.A, ids.virtual, f.id)).rejects.toThrow(/está en concertación \(ENVIADA\)/);
+    await expect(horario().eliminarFranja(ids.A, ids.virtual, f.id)).rejects.toThrow(/está en revisión\. Si necesita un cambio/);
     await client!.query('ROLLBACK TO SAVEPOINT en_concertacion');
     await expect(horario().eliminarFranja(ids.A, ids.virtual, f.id)).resolves.toEqual({ eliminada: true });
     expect(await franjasDe(ids.virtual)).toEqual([]);

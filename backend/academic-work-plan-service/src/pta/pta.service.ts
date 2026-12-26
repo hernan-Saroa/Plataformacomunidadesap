@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { esEstadoPtaFirme } from './banco-docentes/rund-historial-academico';
 import { RundHistorialAcademicoService } from './banco-docentes/rund-historial-academico.service';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { PlanTrabajoAcademicoEntity } from './entities/plan-trabajo-academico.entity';
 import { HistorialEstadoPtaEntity } from './entities/historial-estado-pta.entity';
 import { PtaEvidenciaEntity } from './entities/pta-evidencia.entity';
@@ -45,7 +45,10 @@ import { obtenerNombreVisibleAsignatura } from './utils/asignatura-nombre.util';
 import {
   DOCENCIA_KEYS,
   SCOPE_PROGRAMACION,
+  ORIGEN_PROGRAMACION,
   aplicarPendientesAlCrear,
+  aplicarPendientesAlVolver,
+  asignaturasDe,
   exigirDecisionDocenciaEnPta,
   exigirDocenciaParaEnviar,
   habilitadaLocal,
@@ -57,6 +60,11 @@ import {
 import { etapasComplementaria, tipoAprobacionComplementaria, complementariasHistoricas,
   COMPLEMENTARIAS_FLUJO_SECUENCIAL, COMPLEMENTARIAS_FLUJO_LEGACY } from './utils/complementarias-flujo';
 import { rolAutorizado } from './auth/rol-autorizado';
+import { periodosQueTermina } from './periodo-activacion';
+import {
+  bloquearCreacion, claveDeCreacion, esBorrador, etiquetaPeriodo, motivoPeriodoNoHabilitado, ocupaElPeriodo,
+  periodoDelCatalogo, periodosConDocencia, periodosDelCatalogo,
+} from './pta-por-periodo';
 
 type SavePtaInput = Record<string, any>;
 type DocenteResolutionOptions = { fallbackTerritorial?: string; adminEdit?: boolean; periodo?: string; paraCreacion?: boolean };
@@ -65,27 +73,29 @@ type ComponentResponseMap = Record<string, string>;
 /** Estados que el cierre por nuevo periodo no toca. */
 const ESTADOS_PTA_TERMINALES_CIERRE = ['Terminado', 'TERMINADO', 'Finalizado', 'FINALIZADO', 'Rechazado', 'RECHAZADO'];
 
+/** `UPDATE … RETURNING` llega de TypeORM como [filas, cantidad]: aquí solo interesan las filas. */
+function filasDeUpdate(respuesta: any): any[] {
+  if (!Array.isArray(respuesta)) return [];
+  return respuesta.length === 2 && Array.isArray(respuesta[0]) && typeof respuesta[1] === 'number' ? respuesta[0] : respuesta;
+}
+
 /**
- * Qué PTA quedan terminados al activar un periodo ($1 = código del periodo que
- * se activa, $2 = ESTADOS_PTA_TERMINALES_CIERRE). La comparten la terminación
- * (`finalizarPtasPorNuevoPeriodo`) y su vista previa
+ * Qué PTA quedan terminados al activar un periodo ($1 = códigos de los periodos que
+ * quedan atrás, ver `periodosQueTermina`; $2 = ESTADOS_PTA_TERMINALES_CIERRE). La
+ * comparten la terminación (`finalizarPtasPorNuevoPeriodo`) y su vista previa
  * (`contarPtasAFinalizarPorNuevoPeriodo`, EFDS-2328): si cambia, cambian las dos.
  */
 const CONDICION_PTA_A_FINALIZAR = `
         p.estado <> ALL($2::text[])
-        AND ($1 = '' OR p.periodo IS DISTINCT FROM $1)
-        -- EFDS-2346: los PTA del periodo EXTRAORDINARIO en curso (p. ej. el interperiodo)
-        -- no se terminan al activar el principal: van aparte y se cierran con su periodo.
-        AND NOT EXISTS (
-          SELECT 1 FROM academic_work_plan.periodo_academico pe
-           WHERE pe.estado = 'en_curso' AND pe.extraordinario AND pe.codigo = p.periodo)
+        AND p.periodo = ANY($1::text[])
         -- Un PTA terminado que fue reabierto mediante solicitud debe poder
         -- completar su edición aunque pertenezca a un periodo anterior. Al
         -- finalizar la reaprobación recuperará por sí mismo "Terminado".
         AND NOT EXISTS (
           SELECT 1
           FROM academic_work_plan."SolicitudPTA" s
-          WHERE s."ptaId" = p.id
+          -- "ptaId" es uuid y el id del PTA es texto o uuid según el ambiente.
+          WHERE s."ptaId"::text = p.id::text
             AND s."tipoSolicitud" = 'edicion_componentes'
             AND s.estado IN ('aprobado', 'en_aprobacion')
         )`;
@@ -1401,11 +1411,109 @@ export class PtaService {
     const resolved = await this.resolveDocenteId(docenteKey, options);
     const base = await this.docenteRepo.findOne({ where: { id: resolved } as any });
     if (!base?.personaId) return [resolved];
+    return this.vinculacionesDeLaPersona(resolved, base);
+  }
+
+  /** Ids de todas las filas Docente de la misma persona (hay una por periodo). */
+  private async vinculacionesDeLaPersona(docenteId: string, fila?: DocenteEntity | null): Promise<string[]> {
+    const base = fila ?? await this.docenteRepo.findOne({ where: { id: docenteId } as any });
+    if (!base?.personaId) return [docenteId];
     const vinculaciones = await this.docenteRepo.find({
       where: { personaId: base.personaId } as any,
       select: { id: true } as any,
     });
-    return Array.from(new Set([resolved, ...vinculaciones.map(row => row.id).filter(Boolean)]));
+    return Array.from(new Set([docenteId, ...vinculaciones.map(row => row.id).filter(Boolean)]));
+  }
+
+  /**
+   * ¿Qué pasa si el docente crea un PTA en este periodo? Mira SOLO ese periodo: los PTA
+   * de los demás no estorban ni se tocan.
+   *   · con un borrador: se sigue con ese (un reintento del mismo formulario, o un cliente
+   *     que no envía clave); otro formulario recibe un conflicto en vez de escribir encima;
+   *   · con uno enviado, aprobado o terminado: hace falta una solicitud de creación aprobada;
+   *   · sin ninguno, o solo rechazados: se crea.
+   */
+  private async situacionDeCreacion(
+    ptas: Repository<PlanTrabajoAcademicoEntity>, solicitudes: Repository<SolicitudPtaEntity>,
+    docenteIds: string[], periodo: string, clave: string | null,
+  ): Promise<{ borrador: PlanTrabajoAcademicoEntity | null; solicitud: SolicitudPtaEntity | null }> {
+    const delPeriodo = (await ptas.find({
+      where: { docenteId: In(docenteIds), periodo } as any, order: { updatedAt: 'DESC' } as any,
+    })).filter((p) => ocupaElPeriodo(p.estado));
+    const borrador = delPeriodo.find((p) => esBorrador(p.estado)) ?? null;
+    if (borrador) {
+      if (clave && claveDeCreacion((borrador.datosEstructurados as any)?._clave_creacion) !== clave) {
+        throw new ConflictException(
+          `Ya tiene un borrador del Plan de Trabajo del periodo ${periodo}. Ábralo desde la lista para continuarlo; lo que escribió aquí no se guardó.`);
+      }
+      return { borrador, solicitud: null };
+    }
+    if (!delPeriodo.length) return { borrador: null, solicitud: null };
+    const solicitud = await solicitudes.findOne({
+      where: { docenteId: In(docenteIds), estado: 'aprobado', tipoSolicitud: SOLICITUD_CREACION_TIPO } as any,
+      order: { resolucionFecha: 'DESC' as any, updatedAt: 'DESC' as any } as any,
+    });
+    if (!solicitud) {
+      throw new BadRequestException(
+        `Ya tiene un Plan de Trabajo del periodo ${periodo} (${delPeriodo[0].estado}). Para crear otro en el mismo periodo necesita una solicitud de creación aprobada.`);
+    }
+    return { borrador: null, solicitud };
+  }
+
+  /**
+   * Periodos del docente autenticado para el selector del portal: los que tienen PTA suyo
+   * y aquellos en los que hoy podría crear uno, con el motivo cuando no puede. La regla es
+   * la misma con la que el servidor crea (`savePTA`).
+   */
+  async getMisPeriodosPTA(auth?: PtaAuthenticatedUser) {
+    if (!auth?.userId) throw new ForbiddenException('No fue posible identificar al docente autenticado.');
+    // paraCreacion: consultar los periodos no debe crear una vinculación de relleno.
+    const docenteId = (await this.resolveDocenteCompleto(auth.userId, { paraCreacion: true })).personId;
+    const base = await this.docenteRepo.findOne({ where: { id: docenteId } as any });
+    const perfiles = base?.personaId
+      ? await this.docenteRepo.find({ where: { personaId: base.personaId } as any })
+      : base ? [base] : [];
+    const docenteIds = Array.from(new Set([docenteId, ...perfiles.map((p) => p.id)]));
+    const q = this.ptaRepo.manager;
+    const [catalogo, conDocencia, ptas, solicitud] = await Promise.all([
+      periodosDelCatalogo(q),
+      periodosConDocencia(q, docenteIds),
+      this.ptaRepo.find({
+        where: { docenteId: In(docenteIds) } as any, order: { updatedAt: 'DESC' } as any,
+        select: { id: true, estado: true, periodo: true, version: true, updatedAt: true } as any,
+      }),
+      this.solicitudRepo.findOne({
+        where: { docenteId: In(docenteIds), estado: 'aprobado', tipoSolicitud: SOLICITUD_CREACION_TIPO } as any,
+      }),
+    ]);
+    const fueraDelCatalogo = Array.from(new Set(ptas.map((p) => p.periodo).filter(Boolean)))
+      .filter((codigo) => !catalogo.some((p) => p.codigo === codigo))
+      .map((codigo) => ({
+        codigo, nombre: null, tipo: null, estado: 'sin_catalogo', extraordinario: false, fechaInicio: null, fechaFin: null,
+      }));
+
+    return [...catalogo, ...fueraDelCatalogo].map((periodo) => {
+      const suyos = ptas.filter((p) => p.periodo === periodo.codigo);
+      let motivo = periodo.estado === 'sin_catalogo'
+        ? `El periodo ${periodo.codigo} no está en el catálogo de periodos.`
+        : motivoPeriodoNoHabilitado(periodo, conDocencia.has(periodo.codigo));
+      const ocupado = suyos.find((p) => ocupaElPeriodo(p.estado));
+      if (!motivo && ocupado && (esBorrador(ocupado.estado) || !solicitud)) {
+        motivo = `Ya tiene un Plan de Trabajo del periodo ${etiquetaPeriodo(periodo)}.`;
+      }
+      if (!motivo) {
+        const delPeriodo = perfiles.filter((p) => p.periodoCarga === periodo.codigo);
+        try {
+          this.exigirPerfilRundParaNuevoPTA(delPeriodo.find((p) => !p.eliminadoRund) ?? null, periodo.codigo);
+        } catch (e: any) { motivo = e.message; }
+      }
+      return {
+        ...periodo,
+        ptas: suyos.map((p) => ({ id: p.id, estado: p.estado, version: p.version, updatedAt: p.updatedAt })),
+        puede_crear: !motivo,
+        motivo_no_crear: motivo,
+      };
+    }).filter((p) => p.ptas.length > 0 || p.puede_crear || ['en_curso', 'concertacion'].includes(p.estado));
   }
 
   /**
@@ -1677,6 +1785,22 @@ export class PtaService {
     return Object.fromEntries(Object.entries(raw).filter(([, keys]) => Array.isArray(keys)).map(([id, keys]) => [
       id, (keys as string[]).filter(key => COMPLEMENTARIAS_COMPONENT_KEYS.includes(key as PTAComponentKey)),
     ]));
+  }
+
+  /**
+   * El PTA volvió al docente: entra la docencia que se concertó mientras estaba en aprobación o
+   * firmado (EFDS-2371), para que la vea antes de reenviar. Si falla no impide la devolución:
+   * se reintenta al guardar o reenviar. Con el PTA en cualquier otro estado no hace nada.
+   */
+  private async recibirDocenciaPendiente(pta: PlanTrabajoAcademicoEntity, q: EntityManager = this.ptaRepo.manager): Promise<void> {
+    if (!(await habilitadaLocal())) return;
+    try {
+      if (!(await q.transaction((m) => aplicarPendientesAlVolver(m, pta.id, pta.estado)))) return;
+      const alDia = await q.findOne(PlanTrabajoAcademicoEntity, { where: { id: pta.id } });
+      if (alDia) { pta.datosEstructurados = alDia.datosEstructurados; pta.horasTotales = alDia.horasTotales; }
+    } catch (e: any) {
+      this.logger?.error?.(`La docencia pendiente de ${pta.id} no se pudo aplicar al volver al docente: ${e?.message ?? e}`);
+    }
   }
 
   private computeHorasTotales(body: any, extMult: Record<string, number> = { capacitacion: 2 }) {
@@ -4369,8 +4493,25 @@ export class PtaService {
   private async crearPTAValidado(
     patch: Partial<PlanTrabajoAcademicoEntity> & { periodo: string },
     perfilVerificado: DocenteEntity,
-  ) {
+    unicoPorPeriodo?: { docenteIds: string[]; clave: string | null },
+  ): Promise<{ pta: PlanTrabajoAcademicoEntity; existente: boolean }> {
     return this.ptaRepo.manager.transaction(async manager => {
+      if (unicoPorPeriodo) {
+        // Dos solicitudes a la vez (doble clic, dos pestañas, reintento): la segunda espera
+        // aquí y vuelve a mirar el periodo, ya con el PTA de la primera.
+        await bloquearCreacion(manager, perfilVerificado.personaId || perfilVerificado.id, patch.periodo);
+        const solicitudes = manager.getRepository(SolicitudPtaEntity);
+        const { borrador, solicitud } = await this.situacionDeCreacion(
+          manager.getRepository(PlanTrabajoAcademicoEntity), solicitudes,
+          unicoPorPeriodo.docenteIds, patch.periodo, unicoPorPeriodo.clave);
+        if (borrador) return { pta: borrador, existente: true };
+        if (solicitud) {
+          // La autorización vale para UN PTA: se consume en la misma transacción que lo crea.
+          solicitud.estado = 'gestionada';
+          solicitud.notificacionLeida = true;
+          await solicitudes.save(solicitud);
+        }
+      }
       const perfil = await manager.getRepository(DocenteEntity).findOne({
         where: { id: perfilVerificado.id }, lock: { mode: 'pessimistic_read' },
       });
@@ -4379,7 +4520,7 @@ export class PtaService {
         throw new ConflictException('Las horas asignadas en el RUND cambiaron. Actualiza el formulario antes de guardar el PTA.');
       }
       const repo = manager.getRepository(PlanTrabajoAcademicoEntity);
-      return repo.save(repo.create({ ...patch, version: 1 }));
+      return { pta: await repo.save(repo.create({ ...patch, version: 1 })), existente: false };
     });
   }
 
@@ -4490,7 +4631,9 @@ export class PtaService {
       periodo,
       paraCreacion,
     });
-    if (existingForDocenteEdit && existingForDocenteEdit.docenteId !== docenteId) {
+    // El PTA puede apuntar a otra vinculación de la misma persona (el RUND carga una por periodo).
+    if (existingForDocenteEdit && existingForDocenteEdit.docenteId !== docenteId
+      && !(await this.vinculacionesDeLaPersona(docenteId)).includes(existingForDocenteEdit.docenteId)) {
       throw new ForbiddenException('No puedes editar un PTA perteneciente a otro docente.');
     }
     if (auth && !isAdminEdit) {
@@ -4506,6 +4649,29 @@ export class PtaService {
       this.exigirPerfilRundParaNuevoPTA(perfilCandidato, periodo);
     }
 
+    // Un PTA por docente y periodo. Se resuelve aquí, antes de preparar los datos: si el
+    // periodo ya tiene un borrador, lo que sigue es editarlo, con su docencia protegida.
+    let unicoPorPeriodo: { docenteIds: string[]; clave: string | null } | undefined;
+    if (!id && !isAdminEdit) {
+      unicoPorPeriodo = {
+        docenteIds: await this.vinculacionesDeLaPersona(docenteId, perfilCandidato),
+        clave: claveDeCreacion(input?._clave_creacion),
+      };
+      const { borrador } = await this.situacionDeCreacion(
+        this.ptaRepo, this.solicitudRepo, unicoPorPeriodo.docenteIds, periodo, unicoPorPeriodo.clave);
+      if (borrador) {
+        existingForDocenteEdit = borrador;
+        id = borrador.id;
+        input.estado = borrador.estado;
+      } else {
+        const enCatalogo = await periodoDelCatalogo(this.ptaRepo.manager, periodo);
+        const motivo = motivoPeriodoNoHabilitado(enCatalogo,
+          enCatalogo?.estado === 'planeacion'
+            && (await periodosConDocencia(this.ptaRepo.manager, unicoPorPeriodo.docenteIds)).has(periodo));
+        if (motivo) throw new ForbiddenException(motivo);
+      }
+    }
+
     // Enrich identity if missing
     if (!input.docente_nombre) {
       input.docente_nombre = dbName;
@@ -4519,7 +4685,18 @@ export class PtaService {
     // EFDS-2315: en el régimen nuevo la docencia "de programación" no se edita ni
     // se agregan asignaturas a mano. Apagado, no se consulta nada.
     if ((await habilitadaLocal())) {
-      const previo = existingForDocenteEdit ?? (id ? await this.ptaRepo.findOne({ where: { id } }) : null);
+      let previo = existingForDocenteEdit ?? (id ? await this.ptaRepo.findOne({ where: { id } }) : null);
+      if (previo && await this.ptaRepo.manager.transaction((m) => aplicarPendientesAlVolver(m, previo!.id, previo!.estado))) {
+        // Llegó docencia mientras el PTA estaba en aprobación: la pantalla aún trae la anterior.
+        previo = await this.ptaRepo.findOne({ where: { id: previo.id } });
+        input = {
+          ...input,
+          asignaturas: [
+            ...(Array.isArray(input?.asignaturas) ? input.asignaturas : []).filter((a: any) => a?.origen !== ORIGEN_PROGRAMACION),
+            ...asignaturasDe(previo?.datosEstructurados).filter((a) => a?.origen === ORIGEN_PROGRAMACION),
+          ],
+        };
+      }
       const regimen = await regimenDocencia({
         periodo, estado: previo?.estado ?? 'BORRADOR', datosEstructurados: previo?.datosEstructurados ?? null,
       });
@@ -4539,65 +4716,6 @@ export class PtaService {
 
     // Normalize state case
     if (estado.toLowerCase() === 'borrador') estado = 'Borrador';
-
-    // Solicitud aprobada que habilita este segundo PTA; se consume tras crearlo
-    // (estado → 'gestionada') para que el permiso no quede abierto indefinidamente.
-    let solicitudUsada: SolicitudPtaEntity | null = null;
-
-    // Regla legacy: máximo 1 PTA activo salvo solicitud aprobada.
-    if (!id && !isAdminEdit) {
-      const ESTADOS_ACTIVOS = [
-        'BORRADOR',
-        'Borrador',
-        'PROPUESTO_POR_DIRECCION',
-        'NOTIFICADO_DOCENTE',
-        'ACEPTADO_DOCENTE',
-        'MODIFICADO_DOCENTE',
-        'OBJETADO_DOCENTE',
-        'EN_CONCERTACION',
-        'CONCERTADO',
-        'ESCALADO_SNA',
-        'Pendiente Jefatura',
-        'Pendiente Decanatura',
-        'Pendiente Gestión Profesoral',
-        'PENDIENTE_APROBACION',
-        'REVISION_DOCENTE_N1',
-        'REVISION_DOCENTE_N2',
-        'REVISION_DOCENTE_N3',
-        'Devuelto',
-        'Aprobado',
-      ];
-
-      const ptaActivo = await this.ptaRepo.findOne({
-        where: { docenteId, estado: In(ESTADOS_ACTIVOS as any) } as any,
-        select: { id: true, estado: true } as any,
-      });
-
-      if (ptaActivo) {
-        const estadoActivo = String(ptaActivo.estado || '').toLowerCase();
-        // Si el único PTA activo es un BORRADOR, el docente lo está editando/enviando:
-        // reutilizamos su id para ACTUALIZARLO en vez de bloquear (el front a veces no
-        // reenvía el id al guardar). Solo bloqueamos si ya hay un PTA enviado/en proceso.
-        if (estadoActivo === 'borrador') {
-          id = ptaActivo.id;
-        } else {
-          const solicitud = await this.solicitudRepo.findOne({
-            where: {
-              docenteId,
-              estado: 'aprobado',
-              tipoSolicitud: SOLICITUD_CREACION_TIPO,
-            } as any,
-            order: { resolucionFecha: 'DESC' as any, updatedAt: 'DESC' as any } as any,
-          });
-          if (!solicitud) {
-            throw new BadRequestException(
-              'Ya tienes un Plan de Trabajo en ejecución. Finalizá o esperá su aprobación antes de crear uno nuevo.',
-            );
-          }
-          solicitudUsada = solicitud;
-        }
-      }
-    }
 
     let perfilCreacion: DocenteEntity | undefined;
     if (paraCreacion && (!id || isAdminEdit)) {
@@ -4671,7 +4789,11 @@ export class PtaService {
     let estadoAnteriorSave: string | null = null;
 
     if (perfilCreacion) {
-      saved = await this.crearPTAValidado({ ...patch, ...(id ? { id } : {}) }, perfilCreacion);
+      const creado = await this.crearPTAValidado({ ...patch, ...(id ? { id } : {}) }, perfilCreacion, unicoPorPeriodo);
+      // Otra solicitud idéntica lo creó mientras esta esperaba: se devuelve ese PTA tal cual,
+      // sin repetir historial ni volver a escribir encima de la docencia que ya recibió.
+      if (creado.existente) return this.toPtaDto(creado.pta, extMult);
+      saved = creado.pta;
     } else {
       if (!id) throw new NotFoundException('PTA no encontrado');
       const existing = await this.ptaRepo.findOne({ where: { id } });
@@ -4682,6 +4804,7 @@ export class PtaService {
         || (complementariasHistoricas(existing) ? COMPLEMENTARIAS_FLUJO_LEGACY : COMPLEMENTARIAS_FLUJO_SECUENCIAL);
       (patch.datosEstructurados as any).complementarias_edicion_sin_contenido =
         (existing.datosEstructurados as any)?.complementarias_edicion_sin_contenido;
+      (patch.datosEstructurados as any)._clave_creacion = (existing.datosEstructurados as any)?._clave_creacion;
       (patch.datosEstructurados as any).complementarias_filas_corregidas =
         await this.filasComplementariasTrasCorreccion(existing, patch.datosEstructurados);
       saved = await this.ptaRepo.save({ ...existing, ...patch });
@@ -4775,19 +4898,6 @@ export class PtaService {
           );
           if (devolucionResult) saved = devolucionResult;
         }
-      }
-    }
-
-    // Consumir la solicitud aprobada que habilitó este segundo PTA: pasa a 'gestionada'
-    // para que `tienePermisoEspecial` (que solo cuenta 'aprobado') se limpie y el docente
-    // no pueda crear PTAs adicionales sin una nueva solicitud aprobada.
-    if (solicitudUsada) {
-      try {
-        solicitudUsada.estado = 'gestionada';
-        solicitudUsada.notificacionLeida = true;
-        await this.solicitudRepo.save(solicitudUsada);
-      } catch (e: any) {
-        this.logger.warn(`No se pudo consumir la solicitud ${solicitudUsada.id}: ${e?.message || e}`);
       }
     }
 
@@ -5166,6 +5276,7 @@ export class PtaService {
     }
 
     if (isPendingRoleApprovalState(nuevoEstado) && (await habilitadaLocal())) {
+      await this.recibirDocenciaPendiente(existing);
       // EFDS-2315: sin la docencia concertada no se envía un PTA del régimen nuevo.
       await exigirDocenciaParaEnviar(existing);
     }
@@ -5232,6 +5343,7 @@ export class PtaService {
       motivoDevolucion: body?.motivo_devolucion ?? body?.motivoDevolucion ?? existing.motivoDevolucion,
       datosEstructurados: existing.datosEstructurados,
     });
+    await this.recibirDocenciaPendiente(updated);
 
     // El portal puede enviar solo la acción. Conservamos la identidad autenticada
     // para que ese movimiento no quede sin autor ni rol en la auditoría.
@@ -5743,6 +5855,7 @@ export class PtaService {
     existingPta.version = (existingPta.version || 1) + 1;
     existingPta.motivoDevolucion = `Concertación — componente(s) devuelto(s) (${componentesCambiados.join(', ')}): ${comentario}`;
     const saved = await this.ptaRepo.save(existingPta);
+    await this.recibirDocenciaPendiente(existingPta);
 
     await this.historialRepo.save(this.historialRepo.create({
       ptaId,
@@ -7111,6 +7224,7 @@ export class PtaService {
         txPta.motivoDevolucion =
           `Edición autorizada para ${componentes.join(', ')}. Solicitud ${txSolicitud.id}: ${txSolicitud.justificacion}`;
         const savedPta = await txPtaRepo.save(txPta);
+        await this.recibirDocenciaPendiente(savedPta, manager);
 
         txSolicitud.estado = 'aprobado';
         txSolicitud.decisionesComponentes = decisionesComponentes;
@@ -7448,25 +7562,37 @@ export class PtaService {
   // estaba (Borrador, aprobación, concertación, seguimiento, etc.).
   async finalizarPtasPorNuevoPeriodo(nuevoCodigo?: string | null): Promise<{ finalizados: number }> {
     const codigo = coalesceString(nuevoCodigo) || '';
+    const periodos = await this.periodosQueTerminaActivar(codigo);
+    if (!periodos.length) return { finalizados: 0 };
 
-    const rows = await this.ptaRepo.manager.query(
+    const respuesta = await this.ptaRepo.manager.query(
       `
       UPDATE academic_work_plan."PlanTrabajoAcademico" AS p
       SET estado = 'Terminado',
           "estadoAntesCierrePeriodo" = estado,
-          "cerradoPorPeriodo" = NULLIF($1, '')
+          "cerradoPorPeriodo" = $3
       WHERE ${CONDICION_PTA_A_FINALIZAR}
       RETURNING p.id
       `,
-      [codigo, ESTADOS_PTA_TERMINALES_CIERRE],
+      [periodos, ESTADOS_PTA_TERMINALES_CIERRE, codigo],
     );
-    const finalizados = Array.isArray(rows) ? rows.length : 0;
+    const finalizados = filasDeUpdate(respuesta).length;
     if (finalizados > 0) {
       this.logger.log(
         `[Período ${codigo || 'nuevo'}] ${finalizados} PTA(s) pasaron a 'Terminado' (solo lectura).`,
       );
     }
     return { finalizados };
+  }
+
+  /** Códigos de los periodos cuyos PTA se terminan al activar `codigo`, según el catálogo. */
+  private async periodosQueTerminaActivar(codigo: string): Promise<string[]> {
+    if (!codigo) return [];
+    const todos: any[] = await this.ptaRepo.manager.query(
+      `SELECT id, codigo, anio, semestre, tipo, estado, extraordinario, fecha_inicio AS "fechaInicio"
+         FROM academic_work_plan.periodo_academico`);
+    const activado = todos.find((p) => p.codigo === codigo);
+    return activado ? periodosQueTermina(activado, todos) : [];
   }
 
   /**
@@ -7479,6 +7605,8 @@ export class PtaService {
    * toca los PTA de `codigo`, que esta condición ya excluye.
    */
   async contarPtasAFinalizarPorNuevoPeriodo(codigo: string): Promise<Array<{ codigo: string | null; ptas: number }>> {
+    const periodos = await this.periodosQueTerminaActivar(coalesceString(codigo) || '');
+    if (!periodos.length) return [];
     const rows = await this.ptaRepo.manager.query(
       `
       SELECT p.periodo AS codigo, COUNT(*)::int AS ptas
@@ -7487,7 +7615,7 @@ export class PtaService {
        GROUP BY p.periodo
        ORDER BY p.periodo
       `,
-      [coalesceString(codigo) || '', ESTADOS_PTA_TERMINALES_CIERRE],
+      [periodos, ESTADOS_PTA_TERMINALES_CIERRE],
     );
     return (rows || []).map((r: any) => ({ codigo: r.codigo ?? null, ptas: Number(r.ptas) }));
   }
@@ -7502,7 +7630,7 @@ export class PtaService {
     if (!codigo) return { restaurados: 0 };
 
     const terminales = ['Terminado', 'TERMINADO', 'Finalizado', 'FINALIZADO', 'Rechazado', 'RECHAZADO'];
-    const rows = await this.ptaRepo.manager.query(
+    const respuesta = await this.ptaRepo.manager.query(
       `
       WITH restaurables AS (
         SELECT p.id,
@@ -7511,7 +7639,7 @@ export class PtaService {
             (
               SELECT NULLIF(h."estadoNuevo", '')
               FROM academic_work_plan."HistorialEstadoPTA" h
-              WHERE h."ptaId" = p.id
+              WHERE h."ptaId"::text = p.id::text
               ORDER BY h."createdAt" DESC
               LIMIT 1
             ),
@@ -7533,7 +7661,7 @@ export class PtaService {
       `,
       [codigo, terminales],
     );
-    const restaurados = Array.isArray(rows) ? rows.length : 0;
+    const restaurados = filasDeUpdate(respuesta).length;
     if (restaurados > 0) {
       this.logger.log(
         `[Período ${codigo}] ${restaurados} PTA(s) recuperaron su estado anterior.`,
@@ -7544,7 +7672,9 @@ export class PtaService {
 
   // ── Límite de aprobación: PTAs no aprobados dentro del plazo se eliminan ─────
   // El plazo (en semanas) es configurable vía la regla 'semanas_limite_aprobacion_pta'
-  // (Configuraciones PTA). Se cuenta desde la fecha de inicio del PTA (createdAt).
+  // (Configuraciones PTA). Se cuenta desde la fecha de inicio del PTA (createdAt), y
+  // nunca antes de que empiece su periodo ni de que se reactive uno cerrado: el borrador
+  // de un periodo futuro no vence mientras ese periodo no haya comenzado.
   // Los PTA aprobados, en ejecución o terminales quedan a salvo.
   async purgarPtasVencidos(): Promise<{ eliminados: number; ids: string[]; semanas: number }> {
     const rules = (await this.getConfiguracionPTAGlobal()) || {};
@@ -7567,6 +7697,12 @@ export class PtaService {
       .createQueryBuilder('pta')
       .where('pta.estado NOT IN (:...safe)', { safe })
       .andWhere('pta.createdAt < :cutoff', { cutoff })
+      .andWhere(`NOT EXISTS (
+        SELECT 1 FROM academic_work_plan.periodo_academico pe
+         WHERE pe.codigo = pta.periodo AND pe.fecha_inicio > CAST(:cutoff AS timestamptz)::date)`)
+      .andWhere(`NOT EXISTS (
+        SELECT 1 FROM academic_work_plan.periodo_reactivacion re
+         WHERE re.codigo_periodo = pta.periodo AND re.creado_en > CAST(:cutoff AS timestamptz))`)
       .getMany();
 
     const ids: string[] = [];
@@ -11167,6 +11303,7 @@ export class PtaService {
       }
 
       await this.ptaRepo.save(existingPta);
+      await this.recibirDocenciaPendiente(existingPta);
 
       // Registrar historial de estados
       await this.historialRepo.save(

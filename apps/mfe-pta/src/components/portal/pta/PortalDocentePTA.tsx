@@ -33,12 +33,14 @@ import {
   getAprobacionTerritorial,
   getActivePeriodoAcademico,
   getBancoDocenteById,
+  getMisPeriodosPTA,
 } from '../../../services/api/ptaApi';
 import { formatPtaAssignmentName, formatPtaPensum } from '../../../utils/ptaPensumCompatibility';
 import { getPtaHistoryActorLabel } from '../../../utils/ptaHistoryActor';
 import { getPtaResearchData } from '../../../utils/ptaResearch';
 import { etiquetaClaseDocente } from '../../../utils/rundPerfilCabezote';
 import { PTAForm } from './PTAForm';
+import { PeriodoPta, PeriodoPtaSelector, periodoRecordado, recordarPeriodo } from './PeriodoPta';
 import { PTAResumenPrint } from './PTAResumenPrint';
 import { RevisionPropuesta } from './RevisionPropuesta';
 import { SolicitudPTAModal } from './SolicitudPTAModal';
@@ -615,10 +617,13 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
   }, [vista]);
 
   const [allPtas, setAllPtas] = useState<any[]>([]);
-  const [activePeriodo, setActivePeriodo] = useState('');
-  const [activePeriodoData, setActivePeriodoData] = useState<any>(null);
+  // Periodo cuyo PTA se está viendo. Lo elige el docente y NO cambia el periodo activo institucional.
+  const [periodoPta, setPeriodoPta] = useState('');
+  const [periodos, setPeriodos] = useState<PeriodoPta[]>([]);
   const [docentePerfil, setDocentePerfil] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  // Una consulta fallida no significa que el docente no tenga planes: se avisa aparte.
+  const [cargaFallida, setCargaFallida] = useState(false);
   const [selectedPtaId, setSelectedPtaId] = useState<string | null>(null);
   const [selectedPta, setSelectedPta] = useState<any>(null);
   const [editPtaId, setEditPtaId] = useState<string | null>(null);
@@ -632,6 +637,7 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
   const loadPtasRequestRef = useRef(0);
   const loadPtasPendingRef = useRef<number | null>(null);
   const periodoPerfilRef = useRef<string | null>(null);
+  const periodoElegidoRef = useRef('');
   const loadSolicitudesRequestRef = useRef(0);
   const docenteActualRef = useRef(userPersonId);
   docenteActualRef.current = userPersonId;
@@ -639,15 +645,14 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
   const selectedPtaIdRef = useRef(selectedPtaId);
   selectedPtaIdRef.current = selectedPtaId;
 
-  // El portal docente siempre trabaja en el periodo marcado como vigente. Los
-  // registros históricos se conservan en memoria para no modificar reglas
-  // preexistentes, pero nunca se mezclan con las vistas del periodo actual.
+  // Cada periodo tiene su propio PTA: las vistas muestran solo los del periodo elegido.
   const ptas = useMemo(
-    () => activePeriodo
-      ? allPtas.filter(pta => getPeriodoCode(pta?.periodo) === activePeriodo)
+    () => periodoPta
+      ? allPtas.filter(pta => getPeriodoCode(pta?.periodo) === periodoPta)
       : [],
-    [allPtas, activePeriodo],
+    [allPtas, periodoPta],
   );
+  const periodoActual = useMemo(() => periodos.find(p => p.codigo === periodoPta) ?? null, [periodos, periodoPta]);
 
   // Platform bell notifications
   const { addNotification } = useNotifications();
@@ -659,13 +664,30 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
     loadPtasPendingRef.current = requestId;
     if (showLoading) setLoading(true);
     try {
-      const [periodoActivo, res] = await Promise.all([
+      const [periodoActivo, res, misPeriodos] = await Promise.all([
         getActivePeriodoAcademico(),
         getPTAsByDocente(userPersonId),
+        getMisPeriodosPTA(),
       ]);
       if (requestId !== loadPtasRequestRef.current) return;
 
-      const periodoCodigo = getPeriodoCode(periodoActivo);
+      const codigoInstitucional = getPeriodoCode(periodoActivo);
+      const lista: PeriodoPta[] = misPeriodos.success ? [...misPeriodos.data] : [];
+      if (!misPeriodos.success && res.success && Array.isArray(res.data)) {
+        // Sin la lista del servidor: al menos los periodos donde ya hay un PTA.
+        res.data.forEach((pta: any) => {
+          const codigo = getPeriodoCode(pta?.periodo);
+          const previo = lista.find(p => p.codigo === codigo);
+          if (previo) previo.ptas!.push({ id: pta.id, estado: pta.estado });
+          else if (codigo) lista.push({ codigo, ptas: [{ id: pta.id, estado: pta.estado }] });
+        });
+      }
+      if (codigoInstitucional && !lista.some(p => p.codigo === codigoInstitucional)) {
+        lista.push({ ...(periodoActivo as any), codigo: codigoInstitucional, ptas: [] });
+      }
+      // El elegido en esta pestaña; si ya no existe, el periodo activo de la institución.
+      const elegido = periodoElegidoRef.current || periodoRecordado(userPersonId);
+      const periodoCodigo = lista.some(p => p.codigo === elegido) ? elegido : codigoInstitucional;
       if (!periodoCodigo && !showLoading) return;
 
       // El encabezado oficial del reporte usa la ficha RUND/Banco de Docentes.
@@ -697,23 +719,41 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
             })
         );
         if (requestId !== loadPtasRequestRef.current) return;
-        setActivePeriodo(periodoCodigo);
-        setActivePeriodoData(periodoActivo || null);
+        setPeriodoPta(periodoCodigo);
+        setPeriodos(lista);
         setAllPtas(loadedPtas);
+        setCargaFallida(false);
         setComponentApprovalsByPta(previous => Object.fromEntries(
           approvalEntries.map(([id, rows]) => [id, rows ?? previous[id] ?? []]),
         ));
       } else {
         console.warn('[Portal PTA] Response data is not an array:', res);
+        setCargaFallida(true);
       }
     } catch (error) {
       if (requestId !== loadPtasRequestRef.current) return;
       console.error('[Portal PTA] Error loading PTAs:', error);
+      setCargaFallida(true);
     } finally {
       if (loadPtasPendingRef.current === requestId) loadPtasPendingRef.current = null;
       if (requestId === loadPtasRequestRef.current) setLoading(false);
     }
   }, [userPersonId]);
+
+  /** Cambia el periodo que se está viendo. Los planes de los demás periodos quedan como estaban. */
+  const seleccionarPeriodo = (codigo: string) => {
+    if (codigo === periodoPta) return;
+    periodoElegidoRef.current = codigo;
+    recordarPeriodo(userPersonId, codigo);
+    setPeriodoPta(codigo);
+    setSelectedPtaId(null);
+    setSelectedPta(null);
+    setEditPtaId(null);
+    setDocentePerfil(null);
+    setIsReporteOpen(false);
+    setVista(v => (v === 'v12_adjuntos' || v === 'v14_certificado' ? v : 'v01_dashboard'));
+    void loadPtas();
+  };
 
   const loadPtaDetalle = useCallback(async (id: string) => {
     const requestId = ++loadDetalleRequestRef.current;
@@ -754,8 +794,12 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
     setTodasLasSolicitudes([]);
     setShowSolicitudModal(false);
     setAllPtas([]);
+    setCargaFallida(false);
     setComponentApprovalsByPta({});
     periodoPerfilRef.current = null;
+    periodoElegidoRef.current = '';
+    setPeriodoPta('');
+    setPeriodos([]);
     setDocentePerfil(null);
     setSelectedPtaId(null);
     setSelectedPta(null);
@@ -956,15 +1000,6 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
     () => ptas.find(p => ESTADOS_ACTIVOS_PTA.includes(p.estado)) ?? null,
     [ptas]
   );
-  const anioActual = new Date().getFullYear();
-  const limiteAnualAlcanzado = useMemo(
-    () => allPtas.filter(p => {
-      const created = p.createdAt || p.created_at;
-      return created && new Date(created).getFullYear() === anioActual;
-    }).length >= 2,
-    [allPtas]
-  );
-
   const tienePermisoEspecial = useMemo(() =>
     todasLasSolicitudes.some(s =>
       s.estado === 'aprobado'
@@ -976,15 +1011,14 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
     todasLasSolicitudes.some(s => s.estado === 'pendiente'), 
   [todasLasSolicitudes]);
 
-  const claseDocente = activePeriodo && getPeriodoCode(docentePerfil?.periodo_carga ?? docentePerfil?.periodoCarga) === activePeriodo
+  const claseDocente = periodoPta && getPeriodoCode(docentePerfil?.periodo_carga ?? docentePerfil?.periodoCarga) === periodoPta
     ? etiquetaClaseDocente(docentePerfil?.clase_docente, docentePerfil?.horas_programables, docentePerfil?.dedicacion_codigo ?? docentePerfil?.dedicacion)
     : null;
-  const puedeCrearPTA = !loading && claseDocente === 'Planta' && docentePerfil?.estado !== 'INACTIVO'
-    && (tienePermisoEspecial || (!ptaActivo && !limiteAnualAlcanzado));
+  // Manda la regla del servidor para ese periodo; la local solo cubre que no haya respondido.
+  const puedeCrearPTA = !loading && (periodoActual?.puede_crear
+    ?? (claseDocente === 'Planta' && docentePerfil?.estado !== 'INACTIVO' && (tienePermisoEspecial || !ptaActivo)));
 
-    const mensajeBloqueo = !tienePermisoEspecial && limiteAnualAlcanzado
-    ? `Límite anual alcanzado: ya registraste 2 planes de trabajo en ${anioActual}.`
-    : !tienePermisoEspecial && ptaActivo?.estado === 'Aprobado'
+  const mensajeBloqueo = !tienePermisoEspecial && ptaActivo?.estado === 'Aprobado'
     ? 'Ya tienes un Plan de Trabajo aprobado para este periodo.'
     : !tienePermisoEspecial && ptaActivo
     ? 'Ya tienes un Plan de Trabajo en ejecución. Finalízalo o espera su aprobación antes de crear uno nuevo.'
@@ -1029,7 +1063,7 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
     return <RevisionPropuesta ptaId={selectedPtaId} onBack={() => { setVista('v01_dashboard'); setSelectedPtaId(null); loadPtas(); }} userPersonId={userPersonId} />;
   }
   if (vista === 'v03_formulario') {
-    return <PTAForm syncVersion={syncState.lastSyncTime} onBack={() => { setVista('v01_dashboard'); setEditPtaId(null); loadPtas(); }} userPersonId={userPersonId} ptaId={editPtaId} />;
+    return <PTAForm syncVersion={syncState.lastSyncTime} onBack={() => { setVista('v01_dashboard'); setEditPtaId(null); loadPtas(); }} userPersonId={userPersonId} ptaId={editPtaId} periodoInicial={periodoPta || undefined} />;
   }
   if (vista === 'v09_imprimir' && selectedPtaId) {
     return (
@@ -1095,7 +1129,7 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
               <span className="w-1 h-1 rounded-full bg-gray-300 shrink-0" />
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50/80 text-[#003DA5] text-[10px] font-extrabold tracking-wide border border-blue-100/50">
                 <Calendar className="w-3 h-3" />
-                {activePeriodo || (loading ? 'Cargando...' : 'Sin periodo activo')}
+                {periodoPta || (loading ? 'Cargando...' : cargaFallida ? 'Sin conexión' : 'Sin periodo activo')}
               </span>
             </p>
           </div>
@@ -1121,6 +1155,8 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
           </button>
         </div>
       </div>
+
+      <PeriodoPtaSelector periodos={periodos} seleccionado={periodoPta} onSeleccionar={seleccionarPeriodo} />
 
       {/* Vista Nav */}
       <div className="flex overflow-x-auto hide-scrollbar gap-1 sm:gap-1.5 bg-gray-50/60 backdrop-blur-2xl rounded-xl sm:rounded-2xl p-1 sm:p-1.5 border border-gray-200/50 shadow-[inset_0_1px_3px_rgba(0,0,0,0.03)] mb-5 sm:mb-7 w-full max-w-full">
@@ -1205,13 +1241,20 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
                   <div className="h-[160px]"><CardSkeleton /></div>
                   <div className="h-[160px]"><CardSkeleton /></div>
                 </div>
+              ) : ptas.length === 0 && cargaFallida ? (
+                <EmptyStateIllustration
+                  title="No pudimos consultar tus planes de trabajo"
+                  description="Es un problema de conexión con el servicio. Tus planes y borradores guardados no se han perdido; intenta de nuevo en un momento."
+                  actionText="Reintentar"
+                  onAction={() => void loadPtas()}
+                />
               ) : ptas.length === 0 ? (
                 <EmptyStateIllustration 
                   title="Aún no tienes PTAs registrados"
                   description={claseDocente === 'Cátedra'
                     ? 'La creación de PTA está habilitada para docentes de planta.'
-                    : 'No tienes planes de trabajo para este periodo.'}
-                  actionText={puedeCrearPTA ? "Crear PTA" : undefined}
+                    : (!puedeCrearPTA && periodoActual?.motivo_no_crear) || `No tienes planes de trabajo para el periodo ${periodoPta}.`}
+                  actionText={puedeCrearPTA ? `Crear PTA ${periodoPta}` : undefined}
                   onAction={puedeCrearPTA ? () => { setVista('v03_formulario'); setEditPtaId(null); } : undefined}
                 />
               ) : (
@@ -1450,7 +1493,7 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
                   identificacion: docentePerfil?.documento_identidad || userPersonId,
                   email: docentePerfil?.correo_institucional || docentePerfil?.email || userEmail,
                 }}
-                periodoAcademico={activePeriodoData}
+                periodoAcademico={periodoActual}
               />
 
               {/* Distribución por Componente */}
@@ -1935,7 +1978,7 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
                   isParcial={!['Aprobado', 'En Firme', 'Finalizado'].includes(selectedPta.estado)}
                   certificadoId={selectedPta.certificado_qr}
                   signedAt={selectedPta.signed_at || selectedPta.updated_at}
-                  periodoAcademico={activePeriodoData}
+                  periodoAcademico={periodoActual}
                   componentesAprobacion={componentApprovalsByPta[selectedPta.id] || []}
                   aprobacionTerritorial={aprobacionTerritorialReporte}
                 />,
@@ -1994,7 +2037,7 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
 
           {/* ═══════ V11: Calendario ═══════ */}
           {vista === 'v11_calendario' && (
-            <V11CalendarioAcademico ptas={ptas} periodo={activePeriodo} />
+            <V11CalendarioAcademico ptas={ptas} periodo={periodoPta} />
           )}
 
           {/* ═══════ V12: Adjuntos ═══════ */}
@@ -2149,6 +2192,7 @@ export function PortalDocentePTA({ onBack, userPersonId, userName, userEmail }: 
           docenteNombre={userName || ''}
           docenteEmail={userEmail}
           ptas={ptas}
+          periodo={periodoPta}
           onClose={() => { if (docenteActualRef.current === userPersonId) setShowSolicitudModal(false); }}
           onSuccess={() => {
             if (docenteActualRef.current !== userPersonId) return;

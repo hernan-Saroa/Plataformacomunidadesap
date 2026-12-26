@@ -8,12 +8,21 @@ import {
   Body,
   UseGuards,
   Req,
+  Header,
+  ParseUUIDPipe,
+  Query,
+  StreamableFile,
+  UploadedFile,
+  UseFilters,
+  UseInterceptors,
   BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { InjectRepository } from '@nestjs/typeorm';
+import { memoryStorage } from 'multer';
 import { QueryFailedError, Repository } from 'typeorm';
 import { PeriodoAcademicoEntity } from './entities/periodo-academico.entity';
 import { RolesGuard } from '../auth/roles.guard';
@@ -23,6 +32,11 @@ import { PtaService } from './pta.service';
 import { efectoDeActivar } from './periodo-activacion';
 import { fechaCivil, fechaCivilGuardada } from './fecha-periodo';
 import { PtaPermissionsService } from './auth/pta-permissions.service';
+import {
+  listarReactivaciones, reactivarPeriodo, soporteDeReactivacion, SoporteDemasiadoGrandeFilter, SOPORTE_MAX_BYTES,
+  validarJustificacion, validarSoporte,
+} from './periodo-reactivacion';
+import { exigirProgramacionDentro } from './periodo-fechas';
 import { eliminarTodoDelPeriodo, impactoEliminacion, type ImpactoEliminacion } from './periodo-eliminacion';
 
 /** Auditoría del borrado en el audit-service (POST /logs); si no responde, queda en el log y el borrado ya se hizo. */
@@ -44,8 +58,9 @@ async function auditarEliminacionPeriodo(idUser: string, impacto: ImpactoElimina
   }
 }
 
-/** Permiso propio de activar un periodo extraordinario (migración 672, EFDS-2346). */
+/** Permiso propio de activar un periodo extraordinario (EFDS-2346): el del PTA (672) o el de Programación Académica (083 de ese servicio). */
 export const PERMISO_ACTIVAR_EXTRAORDINARIO = 'pta.periodos.activar_extraordinario';
+export const PERMISOS_ACTIVAR_EXTRAORDINARIO = [PERMISO_ACTIVAR_EXTRAORDINARIO, 'programacion-academica.periodos.activar_extraordinario'];
 
 /** Permiso de crear periodos (migración 080, EFDS-2427). `programacion-academica.all` también lo concede. */
 export const PERMISOS_CREAR_PERIODO = ['programacion-academica.periodos.gestionar', 'programacion-academica.all'];
@@ -98,9 +113,8 @@ export class PeriodoAcademicoController {
   @Post(':id/activar-extraordinario')
   async activarExtraordinario(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     const idUser = String(req?.user?.userId ?? req?.user?.sub ?? '');
-    const ctx = await this.permisos.resolveForUser(idUser);
-    if (!ctx.isSuperUser && !ctx.permissions.has(PERMISO_ACTIVAR_EXTRAORDINARIO)) {
-      throw new ForbiddenException('Activar un periodo extraordinario requiere el permiso «Periodos — Activar periodo extraordinario».');
+    if (!(await this.permisos.userHasAnyPermission(idUser, PERMISOS_ACTIVAR_EXTRAORDINARIO))) {
+      throw new ForbiddenException('Activar un periodo extraordinario requiere el permiso «Programación — Activar periodo extraordinario».');
     }
     const motivo = String(body?.motivo ?? '').trim();
     if (motivo.length < 10) throw new BadRequestException('Explique el motivo del periodo extraordinario (mínimo 10 caracteres).');
@@ -121,11 +135,19 @@ export class PeriodoAcademicoController {
     period.motivoExtraordinario = motivo;
     period.extraordinarioPor = idUser || null;
     period.extraordinarioEn = new Date();
+    let guardado: PeriodoAcademicoEntity;
     try {
-      return await this.repo.save(period);
+      guardado = await this.repo.save(period);
     } catch (error) {
       this.rethrowDatabaseError(error, period.codigo);
     }
+    // Un periodo reactivado que vuelve como extraordinario recupera los PTA que su cierre terminó.
+    try {
+      await this.ptaService.restaurarPtasPorReactivacionPeriodo(period.codigo);
+    } catch (e) {
+      console.warn('No se pudieron restaurar los PTA del periodo extraordinario:', (e as any)?.message);
+    }
+    return guardado!;
   }
 
   @Roles('GESTION_PROFESORAL', 'ADMIN_PROGRAMACION', 'SUPER_ADMIN', 'super_admin')
@@ -280,6 +302,7 @@ export class PeriodoAcademicoController {
       period.codigo = nextCode;
     }
 
+    const antes = { inicio: fechaCivilGuardada(period.fechaInicio), fin: fechaCivilGuardada(period.fechaFin) };
     if (fechaInicio) {
       period.fechaInicio = fechaCivil(fechaInicio, 'Fecha de inicio no válida.');
     }
@@ -298,12 +321,20 @@ export class PeriodoAcademicoController {
         fechaCivilGuardada(period.fechaFin),
         period.id,
       );
+      await exigirProgramacionDentro(this.repo, period, antes,
+        { inicio: fechaCivilGuardada(period.fechaInicio), fin: fechaCivilGuardada(period.fechaFin) });
     }
 
     if (estado) {
       const validStates = ['planeacion', 'concertacion', 'en_curso', 'cerrado'];
       if (!validStates.includes(estado)) {
         throw new BadRequestException(`El estado debe ser uno de: ${validStates.join(', ')}`);
+      }
+
+      // EFDS-2370: un periodo cerrado solo se reabre con «Reactivar», que exige justificación y soporte.
+      if (period.estado === 'cerrado' && estado !== 'cerrado') {
+        throw new ConflictException(
+          `El periodo ${period.codigo} está cerrado: use «Reactivar», con justificación y soporte, antes de cambiar su estado.`);
       }
 
       // EFDS-2346: la regla de «exactamente un activo» es del PRINCIPAL. El
@@ -378,6 +409,48 @@ export class PeriodoAcademicoController {
   }
 
   /**
+   * POST /periodos-academicos/:id/reactivar — EFDS-2370. Multipart: justificacion, confirmar=true y
+   * soporte (PDF). Devuelve un periodo cerrado a planeación y deja el registro; ver periodo-reactivacion.ts.
+   * Quien reactiva sale de la sesión, nunca del formulario.
+   */
+  @Roles('GESTION_PROFESORAL', 'ADMIN_PROGRAMACION', 'SUPER_ADMIN', 'super_admin')
+  @Post(':id/reactivar')
+  @UseFilters(SoporteDemasiadoGrandeFilter)
+  @UseInterceptors(FileInterceptor('soporte', { storage: memoryStorage(), limits: { fileSize: SOPORTE_MAX_BYTES + 1, files: 1 } }))
+  async reactivar(@Param('id') id: string, @Body() body: any, @UploadedFile() archivo: Express.Multer.File | undefined, @Req() req: any) {
+    const idUser = await this.exigirGestionarPeriodos(req, 'reactivar');
+    if (!/^\d+$/.test(id)) throw new NotFoundException('Periodo académico no encontrado.');
+    const justificacion = validarJustificacion(body?.justificacion);
+    const soporte = validarSoporte(archivo);
+    if (String(body?.confirmar) !== 'true') throw new BadRequestException('Confirme la reactivación del periodo.');
+    return reactivarPeriodo(this.repo.manager, { id, idUser, justificacion, soporte });
+  }
+
+  /** GET /periodos-academicos/reactivaciones[?periodo=id] — historial, sin el contenido de los soportes. */
+  @Roles('GESTION_PROFESORAL', 'ADMIN_PROGRAMACION', 'SUPER_ADMIN', 'super_admin')
+  @Get('reactivaciones')
+  @Header('Cache-Control', 'private, no-store')
+  async reactivaciones(@Req() req: any, @Query('periodo') periodo?: string) {
+    await this.exigirGestionarPeriodos(req, 'consultar las reactivaciones de');
+    if (periodo && !/^\d+$/.test(periodo)) throw new BadRequestException('El periodo no es válido.');
+    return listarReactivaciones(this.repo.manager, periodo || undefined);
+  }
+
+  /** Descarga del soporte: mismo permiso que reactivar. */
+  @Roles('GESTION_PROFESORAL', 'ADMIN_PROGRAMACION', 'SUPER_ADMIN', 'super_admin')
+  @Get('reactivaciones/:idReactivacion/soporte')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async soporteReactivacion(@Param('idReactivacion', ParseUUIDPipe) idReactivacion: string, @Req() req: any) {
+    await this.exigirGestionarPeriodos(req, 'consultar las reactivaciones de');
+    const { nombre, contenido } = await soporteDeReactivacion(this.repo.manager, idReactivacion);
+    return new StreamableFile(contenido, {
+      type: 'application/pdf', length: contenido.length,
+      disposition: `attachment; filename*=UTF-8''${encodeURIComponent(nombre)}`,
+    });
+  }
+
+  /**
    * POST /periodos-academicos/:id/desactivar — saca un periodo «En curso» (principal o
    * extraordinario) y lo devuelve a planeación, sin cerrarlo.
    */
@@ -444,7 +517,7 @@ export class PeriodoAcademicoController {
   }
 
   /** Crear y eliminar periodos exigen el mismo permiso (EFDS-2427). Devuelve el id del usuario. */
-  private async exigirGestionarPeriodos(req: any, accion: 'crear' | 'eliminar'): Promise<string> {
+  private async exigirGestionarPeriodos(req: any, accion: 'crear' | 'eliminar' | 'reactivar' | 'consultar las reactivaciones de'): Promise<string> {
     const idUser = String(req?.user?.userId ?? req?.user?.sub ?? '');
     if (!(await this.permisos.userHasAnyPermission(idUser, PERMISOS_CREAR_PERIODO))) {
       throw new ForbiddenException(`Para ${accion} periodos se requiere el permiso «Programación — Crear y gestionar periodos académicos».`);

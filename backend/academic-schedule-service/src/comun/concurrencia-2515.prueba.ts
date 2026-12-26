@@ -63,8 +63,8 @@ const servicios = () => {
 async function docente(): Promise<{ id: string; documento: string }> {
   const documento = String(++cedula);
   const id = (await ds.query(
-    `INSERT INTO auth.personas (id_tercero, num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
-     VALUES ($1::bigint, $1::text, 'CC', $2, $2, 'N') RETURNING id_person::text AS id`, [documento, `Docente QA 2515 ${documento}`]))[0].id;
+    `INSERT INTO auth.personas (num_identificacion, tip_identificacion, nom_largo, nom_tercero, gen_tercero)
+     VALUES ($1::text, 'CC', $2, $2, 'N') RETURNING id_person::text AS id`, [documento, `Docente QA 2515 ${documento}`]))[0].id;
   await ds.query(`INSERT INTO ${AW}."Docente" ("personaId","territorialId","tipoVinculacion",dedicacion,"updatedAt","horasAsignables","situacionCategoria")
                   VALUES ($1,'DT-009','Cátedra','Cátedra',NOW(),0,'Servicio activo')`, [id]);
   await ds.query(`INSERT INTO ${AW}.docente_nucleo (id_persona,id_area,origen,texto_origen) VALUES ($1,$2::bigint,'rund','QA')`, [id, area]);

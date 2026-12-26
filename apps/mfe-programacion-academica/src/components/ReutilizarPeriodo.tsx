@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { nombreEstadoPeriodo } from './estadoPeriodo';
 import { AlertTriangle, CheckCircle2, Copy, Loader2, X } from 'lucide-react';
 
 import {
@@ -75,7 +76,7 @@ export function ReutilizarPeriodo({ destino, periodos, origenInicial, alcanceIni
           <span className="text-[11px] font-bold text-slate-500 uppercase">Copiar desde</span>
           <select value={origen} onChange={(e) => { setOrigen(e.target.value); setRevision(null); setHecho(null); }}
             className="border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white">
-            {candidatos.map((p) => <option key={p.idPeriodo} value={p.idPeriodo}>{p.codigo} ({p.estadoPlataforma.replace('_', ' ')})</option>)}
+            {candidatos.map((p) => <option key={p.idPeriodo} value={p.idPeriodo}>{p.codigo} ({nombreEstadoPeriodo(p.estadoPlataforma)})</option>)}
           </select>
         </label>
         <fieldset className="space-y-1.5">

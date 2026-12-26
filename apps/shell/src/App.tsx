@@ -33,6 +33,7 @@ import { EnrollmentQRLandingUnified } from './components/portal/EnrollmentQRLand
 import { VinculacionForm } from './components/portal/VinculacionForm';
 import { PublicTitleVerification } from './components/portal/PublicTitleVerification';
 import { PublicInfraestructuraRadicacion } from './components/portal/PublicInfraestructuraRadicacion';
+import { PublicInfraestructuraCalificacion } from './components/portal/PublicInfraestructuraCalificacion';
 
 const LEGACY_DISCIPLINARY_ROLES = new Set([
   'CONTROL_DISCIPLINARIO',
@@ -554,8 +555,11 @@ export default function App() {
 
   // Cargar sesión guardada al iniciar
   useEffect(() => {
-    // No restaurar sesión para rutas públicas de expediente compartido
-    if (window.location.pathname.startsWith('/expediente-compartido/')) {
+    // No restaurar sesión para rutas públicas directas
+    if (
+      window.location.pathname.startsWith('/expediente-compartido/') ||
+      window.location.pathname.startsWith('/calificar-solicitud-mantenimiento')
+    ) {
       setIsRestoringSession(false);
       return;
     }
@@ -690,10 +694,11 @@ export default function App() {
       return;
     }
 
-    // Expediente compartido: no restaurar sesión, ir directamente a la página pública
-    if (window.location.pathname.startsWith('/expediente-compartido/')) {
-      // No restaurar sesión para rutas públicas de expediente compartido
-      // Esto permite ver el expediente sin necesidad de login
+    // Rutas públicas directas: no restaurar sesión, ir directamente a la página pública
+    if (
+      window.location.pathname.startsWith('/expediente-compartido/') ||
+      window.location.pathname.startsWith('/calificar-solicitud-mantenimiento')
+    ) {
       return;
     }
   }, []);
@@ -1296,6 +1301,10 @@ export default function App() {
           <Route
             path="/radicar-solicitud-mantenimiento"
             element={<PublicInfraestructuraRadicacion onBack={handleBackToHome} onLoginClick={handleLoginClick} />}
+          />
+          <Route
+            path="/calificar-solicitud-mantenimiento"
+            element={<PublicInfraestructuraCalificacion onBack={handleBackToHome} onLoginClick={handleLoginClick} />}
           />
           <Route
             path="/verificar-certificado/:codigo"

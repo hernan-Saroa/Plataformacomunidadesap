@@ -53,10 +53,17 @@ export async function tomarTurnos(q: EjecutorSql, llaves: readonly string[], men
  * operaciones simultáneas no pasan el tope entre las dos. Es la llave `tope-docente:<id_person>`, que
  * comparten la asignación y el Portal Docente.
  */
-export function tomarTurnoDeDocentes(q: EjecutorSql, idsDocente: readonly string[]): Promise<void> {
-  return tomarTurnos(q, idsDocente.map((id) => `tope-docente:${id}`),
+export function tomarTurnoDeDocentes(q: EjecutorSql, idsDocente: readonly string[], idGrupo?: string): Promise<void> {
+  // Con `idGrupo` también el turno del grupo (QA-01): mientras se asigna un docente nadie le cambia al grupo
+  // las fechas ni las franjas con las que se está validando.
+  return tomarTurnos(q, [...llavesDeDocentes(idsDocente), ...(idGrupo ? [llaveDeGrupo(idGrupo)] : [])],
     'Otra operación está asignando a este docente. Intente de nuevo en un momento.');
 }
+
+/** Llaves de los turnos. Una operación que necesita varias las toma juntas, en UNA llamada a `tomarTurnos`. */
+export const llavesDeDocentes = (ids: readonly string[]) => ids.map((id) => `tope-docente:${id}`);
+export const llaveDeGrupo = (idGrupo: string) => `franjas-grupo:${idGrupo}`;
+export const llaveDeAula = (aulaCodigo: string, dia: string) => `aula:${aulaCodigo}:${dia}`;
 
 /**
  * EFDS-2520 — Turno para escribir franjas: el del GRUPO (su horario no se cruza consigo mismo) y el
@@ -66,7 +73,8 @@ export function tomarTurnoDeDocentes(q: EjecutorSql, idsDocente: readonly string
  */
 export function tomarTurnoDeFranjas(
   q: EjecutorSql, idGrupo: string, aulaCodigo: string | null | undefined, dias: readonly string[],
+  idsDocente: readonly string[] = [],
 ): Promise<void> {
-  const llaves = [`franjas-grupo:${idGrupo}`, ...(aulaCodigo ? dias.map((d) => `aula:${aulaCodigo}:${d}`) : [])];
+  const llaves = [llaveDeGrupo(idGrupo), ...(aulaCodigo ? dias.map((d) => llaveDeAula(aulaCodigo, d)) : []), ...llavesDeDocentes(idsDocente)];
   return tomarTurnos(q, llaves, 'Otra operación está programando esta aula o este grupo. Intente de nuevo en un momento.');
 }

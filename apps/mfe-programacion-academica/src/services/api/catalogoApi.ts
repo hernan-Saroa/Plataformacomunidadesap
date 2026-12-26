@@ -109,6 +109,20 @@ export interface Grupo {
   fechaFin: string | null;
   /** Virtual (migración 063): sesiones mediadas por tecnología, sin aula; horario opcional. */
   modalidad?: ModalidadGrupo;
+  /** Solo en la lista: docentes reales (de las sesiones o de la asignación del grupo entero). */
+  docentes?: string[];
+  sesiones?: number;
+  sesionesSinDocente?: number;
+  /** Solo al consultar UN grupo: fechas de su periodo, límite del ciclo. */
+  periodoInicio?: string | null;
+  periodoFin?: string | null;
+}
+
+/** Qué se pierde al eliminar un grupo y si se puede (lo decide el servidor). */
+export interface ImpactoEliminacionGrupo {
+  idGrupo: string; numeroGrupo: number; asignatura: string; codigoAsignatura: string | null; periodo: string | null;
+  modalidad: string; sesiones: number; docentes: string[]; publicadas: number;
+  eliminable: boolean; motivo: string | null; requiereConfirmacion: boolean;
 }
 
 export type ModalidadGrupo = 'presencial' | 'virtual' | 'distancia';
@@ -205,8 +219,13 @@ export function actualizarOfertaCetapGrupo(idGrupo: string, idOfertaCetap: strin
   });
 }
 
+export function getImpactoEliminacionGrupo(idGrupo: string): Promise<ImpactoEliminacionGrupo> {
+  return pedirJson(`${BASE_GRUPOS}/${encodeURIComponent(idGrupo)}/impacto-eliminacion`, { method: 'GET' });
+}
+
+/** Se llama DESPUÉS de que la persona confirma con el impacto a la vista. */
 export function eliminarGrupo(idGrupo: string): Promise<{ eliminado: true }> {
-  return pedirJson(`${BASE_GRUPOS}/${encodeURIComponent(idGrupo)}`, { method: 'DELETE' });
+  return pedirJson(`${BASE_GRUPOS}/${encodeURIComponent(idGrupo)}?confirmar=true`, { method: 'DELETE' });
 }
 
 // ─── Horario / sesiones (EFDS-1371) ─────────────────────────────────────────
@@ -350,11 +369,18 @@ export interface ConsumoPorOferta {
   horas: number;
 }
 
+/** Investigación y extensión del PTA del periodo (EFDS-1373): aprobadas (consumen) y en trámite (no). */
+export interface HorasComprometidas { investigacion: number; extension: number; enTramite: number }
+
 /** Consumo de UN periodo frente al tope: la cifra que valida el servidor (EFDS-1375). */
 export interface ConsumoPorPeriodo {
   idPeriodo: string | null;
   periodo: string | null;
+  /** Todo lo que consume el tope: docencia más investigación y extensión aprobadas. */
   horas: number;
+  /** Solo la docencia. Ausentes si el servidor es anterior a EFDS-1373. */
+  docencia?: number;
+  comprometidas?: HorasComprometidas;
   tope: number;
   disponible: number;
   excedido: boolean;
@@ -367,7 +393,7 @@ export interface AcumuladoDocente {
   categoriaVinculacion: string;
   /** Tope de docencia: 304 para cátedra (RN-04), horas del plan en otro caso. */
   tope: number;
-  /** Horas de investigación/extensión ya comprometidas (RN-06), inalterables. */
+  /** Horas de investigación y extensión aprobadas en el PTA (RN-06). */
   horasInvestigacion: number;
   totalAsignado: number;
   /** Cuánto queda antes del tope. Negativo = excedido. */

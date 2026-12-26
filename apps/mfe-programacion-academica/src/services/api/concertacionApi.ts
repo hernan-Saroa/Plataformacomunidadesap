@@ -1,5 +1,6 @@
 import { getApiGatewayBaseUrl } from '../../../config/environment';
 import { invalidarProgramacion } from '../actualizacionProgramacion';
+import type { CalendarioDocente } from './vistaApi';
 
 /**
  * Cliente de la concertación de la docencia — EFDS-2315.
@@ -28,6 +29,8 @@ export interface ConfiguracionConcertacion {
 
 export interface FirmaConcertacion {
   rol: 'docente' | 'revisor' | 'aprobador';
+  /** Nombre de quien firmó (aditivo). */
+  nombre?: string | null;
   firmadoEn: string;
   modoOtp: 'simulado' | 'real';
 }
@@ -39,6 +42,8 @@ export interface ConcertacionDocente {
   horas: number;
   comentario: string | null;
   firmas: FirmaConcertacion[];
+  /** El PTA ya aplicó esta docencia (aditivo). Falso o ausente: sigue pendiente. */
+  aplicadaPta?: boolean;
   franjas?: { idFranja: string; idGrupo: string; codigoAsignatura: string; asignatura: string; horas: number }[];
   novedad?: { tipo: TipoNovedad; justificacion: string; creadaEn: string } | null;
   actualizadaEn?: string;
@@ -90,6 +95,11 @@ export function getMiConcertacion(idPeriodo: string): Promise<ConcertacionDocent
 
 export function getBandejaConcertacion(idPeriodo?: string): Promise<ConcertacionBandeja[]> {
   return pedir(`/bandeja${idPeriodo ? `?periodo=${encodeURIComponent(idPeriodo)}` : ''}`);
+}
+
+/** EFDS-2433 · horario del docente, para quien revisa o aprueba su concertación. */
+export function getCalendarioConcertacion(id: string): Promise<CalendarioDocente> {
+  return pedir(`/${encodeURIComponent(id)}/calendario`);
 }
 
 export async function revisarConcertacion(id: string, codigo: string, tipo = 'academica') {

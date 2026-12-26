@@ -1,6 +1,6 @@
 import { Client } from 'pg';
 
-import { aplicarDecision, aplicarPendientesAlCrear } from './docencia-programacion';
+import { aplicarDecision, aplicarPendientesAlVolver, aplicarPendientesAlCrear } from './docencia-programacion';
 
 /**
  * EFDS-2315 :: aplicar la docencia concertada, con el SQL REAL.
@@ -35,7 +35,8 @@ describe('EFDS-2315 :: aplicar la decisión al PTA (agregado real, en transacci�
     try { client = new Client(conexion); await client.connect(); hayBase = true; } catch { hayBase = false; }
     if (hayBase) {
       persona = (await client!.query(
-        `SELECT id_person::text, num_identificacion FROM auth.personas WHERE num_identificacion IS NOT NULL LIMIT 1`)).rows[0] ?? null;
+        `SELECT id_person::text, num_identificacion FROM auth.personas p WHERE num_identificacion IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM academic_work_plan."Docente" d WHERE d."personaId" = p.id_person) LIMIT 1`)).rows[0] ?? null;
     }
   });
   afterAll(async () => { process.env = envAntes; if (client) await client.end().catch(() => {}); });
@@ -120,6 +121,47 @@ describe('EFDS-2315 :: aplicar la decisión al PTA (agregado real, en transacci�
       expect(await fila()).toEqual({ estado_aplicacion: 'pendiente_pta_firmado', id_pta: ID_PTA, aplicada: false });
       expect(await aprobaciones()).toEqual([]);
     });
+
+    const pta = async () => (await client!.query(
+      `SELECT "horasTotales"::float AS total, "datosEstructurados"->'asignaturas' AS asignaturas
+         FROM academic_work_plan."PlanTrabajoAcademico" WHERE id = $1`, [ID_PTA])).rows[0];
+    /** Lo que envía Programación Académica al aceptar programación adicional: el acumulado, con el mismo id. */
+    const llegaAdicional = () => client!.query(
+      `UPDATE academic_work_plan.docencia_concertada
+          SET horas = 160, huella = $2, asignaturas = asignaturas || (jsonb_set(asignaturas->0, '{horas}', '64') || '{"asignaturaId":"2","codigo":"ASIG-00002"}'::jsonb)
+        WHERE id_concertacion = $1`, [ID_CONCERTACION, 'd'.repeat(64)]);
+
+    caso('EFDS-2371 · programación adicional: el acumulado reemplaza y el total del PTA sube solo lo nuevo', tipo, async () => {
+      await crearPta('BORRADOR');
+      await aplicarDecision(q, ID_CONCERTACION);
+      // El docente guardó: 96 h de docencia + 40 h de investigación.
+      await client!.query(`UPDATE academic_work_plan."PlanTrabajoAcademico" SET "horasTotales" = 136 WHERE id = $1`, [ID_PTA]);
+      await llegaAdicional();
+      for (let i = 0; i < 2; i++) { // y reintentar no vuelve a sumar
+        expect(await aplicarDecision(q, ID_CONCERTACION)).toBe('aplicada');
+        const p = await pta();
+        expect(p.asignaturas.map((a: any) => [a.asignatura_id, a.total_horas])).toEqual([['1', 96], ['2', 64]]);
+        expect(p.total).toBe(200);
+      }
+      expect(await aprobaciones()).toHaveLength(1);
+    });
+
+    for (const [estado, espera] of [['Pendiente Jefatura', 'pendiente_pta_en_aprobacion'], ['EN_FIRME', 'pendiente_pta_firmado']]) {
+      caso(`EFDS-2371 · lo adicional con el PTA «${estado}» espera, y entra cuando vuelve al docente`, tipo, async () => {
+        await crearPta('BORRADOR');
+        await aplicarDecision(q, ID_CONCERTACION);
+        const mover = (e: string) => client!.query(`UPDATE academic_work_plan."PlanTrabajoAcademico" SET estado = $2 WHERE id = $1`, [ID_PTA, e]);
+        await mover(estado);
+        await llegaAdicional();
+        expect(await aplicarDecision(q, ID_CONCERTACION)).toBe(espera);
+        expect(await aplicarPendientesAlVolver(q, ID_PTA, estado)).toBe(false);
+        expect((await pta()).asignaturas).toHaveLength(1);
+        await mover('REVISION_DOCENTE_N1');
+        expect(await aplicarPendientesAlVolver(q, ID_PTA, 'REVISION_DOCENTE_N1')).toBe(true);
+        expect((await pta()).asignaturas.map((a: any) => a.total_horas)).toEqual([96, 64]);
+        expect(await aplicarPendientesAlVolver(q, ID_PTA, 'REVISION_DOCENTE_N1')).toBe(false);
+      });
+    }
 
     const ubicar = (idSeccional: string) => client!.query(
       `UPDATE academic_work_plan.docencia_concertada

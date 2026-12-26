@@ -8,8 +8,10 @@ import { ModalConfirmacion } from './ModalConfirmacion';
 const ESTADO: Record<Item['estado'], string> = {
   ENVIADA: 'En revisión interna', REVISADA: 'Pendiente de aprobación interna',
   APROBADA: 'Aprobada (flujo anterior)', DEVUELTA: 'Devuelta al programador',
-  POR_ACEPTAR: 'Aprobada internamente · pendiente de tu aceptación', ACEPTADA: 'Aceptada · docencia enviada al PTA', NOVEDAD: 'Novedad reportada · pendiente del programador',
+  POR_ACEPTAR: 'Aprobada internamente · pendiente de tu aceptación', ACEPTADA: 'Aceptada · pendiente de aplicarse al PTA', NOVEDAD: 'Novedad reportada · pendiente del programador',
 };
+/** «Enviada» solo si el PTA la aplicó: con la integración apagada, o un PTA ya firmado, queda pendiente (QA-17). */
+const estadoDe = (i: Item) => (i.estado === 'ACEPTADA' && i.aplicadaPta ? 'Aceptada · docencia enviada al PTA' : ESTADO[i.estado]);
 export function ConcertacionDocente({ idPeriodo, codigoPeriodo, docenteNombre }: { idPeriodo: string; codigoPeriodo?: string | null; docenteNombre?: string }) {
   const revision = useRevisionProgramacion('concertacion', 'portal-docente');
   const [config, setConfig] = useState<ConfiguracionConcertacion | null>(null);
@@ -46,8 +48,9 @@ export function ConcertacionDocente({ idPeriodo, codigoPeriodo, docenteNombre }:
     {aviso && <p role="alert" className="text-red-700">{aviso}</p>}
     {!items && !aviso && <p role="status">Consultando programación aprobada…</p>}
     {items?.length === 0 && <p>No tienes programación pendiente de aceptación en este periodo. Aparecerá aquí cuando termine la aprobación interna.</p>}
-    {items?.map(i => <article key={i.idConcertacion} className="rounded-xl border p-3 space-y-2">
-      <h5 className="font-bold">{i.nivel === 'pregrado' ? 'Pregrado' : 'Posgrado'} · {i.horas} h · {ESTADO[i.estado]}</h5>
+    {items?.map((i, n) => <article key={i.idConcertacion} className="rounded-xl border p-3 space-y-2">
+      <h5 className="font-bold">{i.nivel === 'pregrado' ? 'Pregrado' : 'Posgrado'} · {i.horas} h · {estadoDe(i)}</h5>
+      {items.slice(0, n).some(x => x.nivel === i.nivel) && <p className="text-sm text-slate-600">Programación adicional: se suma a la que ya aceptaste en este periodo, que no cambia.</p>}
       <ul>{i.franjas?.map(f => <li key={f.idFranja}>{f.codigoAsignatura} · {f.asignatura} · {f.horas} h</li>)}</ul>
       {i.comentario && <p>{i.comentario}</p>}
       {i.novedad && <p className="bg-amber-50 p-3">Novedad: {i.novedad.tipo} · {i.novedad.justificacion}</p>}
