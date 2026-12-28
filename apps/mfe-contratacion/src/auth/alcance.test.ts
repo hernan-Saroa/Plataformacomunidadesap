@@ -47,7 +47,13 @@ describe('puede', () => {
   it('el incumplimiento no cuelga de la etapa 9', () => {
     expect(cubre('E9', 'INC.1')).toBe(false);
     expect(cubre('INC.1', 'INC.2')).toBe(false);
-    expect(cubre('TODO', 'INC.2')).toBe(true);
+  });
+
+  it('todo el módulo no cubre el incumplimiento: está bajo reserva legal', () => {
+    expect(cubre('TODO', 'INC.1')).toBe(false);
+    expect(cubre('TODO', 'INC.2')).toBe(false);
+    expect(cubre('INC.2', 'INC.2')).toBe(true);
+    expect(cubre('TODO', 'LIQ')).toBe(true);
   });
 
   it('una etapa entera solo la cubre una fila de etapa', () => {

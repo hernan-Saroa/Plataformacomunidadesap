@@ -43,10 +43,15 @@ function respuesta() {
  * Las filas se buscan por el final de `archivo_url`, así que basta con mirar
  * qué tabla preguntan y con qué sufijo.
  */
-function baseCon(filas: { documentos?: Record<string, string>; plantillas?: Record<string, any> }) {
+function baseCon(filas: {
+  documentos?: Record<string, string>;
+  plantillas?: Record<string, any>;
+  reservados?: string[];
+}) {
   return {
     query: async (sql: string, [sufijo]: [string]) => {
       const enDisco = sufijo.replace('%/', '');
+      if (sql.includes('casos_incumplimiento')) return filas.reservados?.includes(enDisco) ? [{ reservado: 1 }] : [];
       if (sql.includes('hiring.documentos')) {
         const nombre = filas.documentos?.[enDisco];
         return nombre ? [{ nombre }] : [];
@@ -57,12 +62,18 @@ function baseCon(filas: { documentos?: Record<string, string>; plantillas?: Reco
   };
 }
 
+/** Los trámites que puede ver quien pregunta. */
+const conPermisoEn = (...lugares: string[]) => ({
+  puedeEn: async (_acceso: unknown, _accion: string, destino: string) => lugares.includes(destino),
+});
+
 describe('FilesController', () => {
   const controlador = new FilesController(
     baseCon({
       documentos: { 'a1b2c3.pdf': 'Resolución de apertura — 2026.pdf' },
       plantillas: { 'd4e5f6.docx': { codigo: 'BS-FO-047', nombre: 'Estudio previo', version: '2' } },
     }),
+    conPermisoEn(),
   );
 
   beforeAll(() => {
@@ -156,11 +167,33 @@ describe('FilesController', () => {
   });
 
   it('deja el nombre de disco si ninguna fila reclama el archivo', async () => {
-    const huerfano = new FilesController(baseCon({}));
+    const huerfano = new FilesController(baseCon({}), conPermisoEn());
     const res = respuesta();
     await huerfano.descargar('a1b2c3.pdf', res, '1');
 
     expect(res.cabeceras['Content-Disposition']).toContain('filename="a1b2c3.pdf"');
+  });
+
+  describe('los documentos bajo reserva legal (EFDS-1182)', () => {
+    const base = baseCon({ reservados: ['a1b2c3.pdf'] });
+
+    it('el enlace directo no los entrega sin permiso', async () => {
+      await expect(new FilesController(base, conPermisoEn()).descargar('a1b2c3.pdf', respuesta())).rejects.toThrow(
+        'reserva legal',
+      );
+    });
+
+    it('tampoco dando un rodeo en la ruta', async () => {
+      await expect(
+        new FilesController(base, conPermisoEn()).descargar('x/../a1b2c3.pdf', respuesta()),
+      ).rejects.toThrow('reserva legal');
+    });
+
+    it('con el permiso del incumplimiento sí', async () => {
+      const res = respuesta();
+      await new FilesController(base, conPermisoEn('INC.1')).descargar('a1b2c3.pdf', res);
+      expect(res.cabeceras['Content-Type']).toBe('application/pdf');
+    });
   });
 
   it('no deja que el nombre rompa la cabecera', () => {

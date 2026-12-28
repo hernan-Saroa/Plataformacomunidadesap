@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, Info, Search } from 'lucide-react';
 
-import { puede } from '../../auth/alcance';
+import { puede, TRAMITES_RESERVADOS } from '../../auth/alcance';
 import { contratacionService } from '../../services/contratacionService';
 import { AccionAlcance, AlcanceVista, EtapaConActividades, RolConAlcance } from '../../types';
 import { useDialogo } from '../shared/useDialogo';
@@ -50,7 +50,7 @@ const NOMBRE_ACCION: Record<AccionAlcance, string> = {
 const GRUPOS_DE_TRAMITES = [
   {
     titulo: 'Incumplimiento',
-    ayuda: 'Se configura aparte de la etapa 9: quien reporta no es quien tramita ni decide',
+    ayuda: 'Bajo reserva legal: «Todo el módulo» no lo incluye, hay que marcarlo aquí. Quien reporta no es quien tramita ni decide',
     tramites: [
       { lugar: 'INC.1', nombre: 'Reporte de presunto incumplimiento' },
       { lugar: 'INC.2', nombre: 'Trámite sancionatorio' },
@@ -95,6 +95,8 @@ function aLista(claves: Set<string>): AlcanceVista[] {
 
 /** Qué fila más ancha cubre ya este lugar, para decirlo en vez de marcarlo dos veces. */
 function cubiertoPor(marcadas: Set<string>, accion: AccionAlcance, lugar: string): string | null {
+  // Lo reservado se marca siempre aparte: «todo el módulo» no lo cubre.
+  if (TRAMITES_RESERVADOS.includes(lugar)) return null;
   if (lugar !== 'TODO' && marcadas.has(clave(accion, 'TODO'))) return 'todo el módulo';
   const punto = /^(\d{1,2})\.\d{1,2}$/.exec(lugar);
   if (punto && marcadas.has(clave(accion, `E${Number(punto[1])}`))) {
