@@ -258,9 +258,9 @@ export class ApiClient {
         } else {
           try {
             const errorResponse = JSON.parse(xhr.responseText);
-            reject(new Error(errorResponse.message || `Error ${xhr.status}: ${xhr.statusText}`));
+            reject(Object.assign(new Error(errorResponse.message || `Error ${xhr.status}: ${xhr.statusText}`), { status: xhr.status }));
           } catch {
-            reject(new Error(`Error ${xhr.status}: ${xhr.statusText}`));
+            reject(Object.assign(new Error(`Error ${xhr.status}: ${xhr.statusText}`), { status: xhr.status }));
           }
         }
       });

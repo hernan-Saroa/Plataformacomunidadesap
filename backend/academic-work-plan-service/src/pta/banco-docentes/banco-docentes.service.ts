@@ -9,7 +9,7 @@ import { EVIDENCE_TYPES, RundEvidenceWorkflow, currentBlockRows, invalidateEdite
 import { RundIncorporacion } from './rund-incorporacion';
 import { bulkRegistrationTrace, registrationSnapshot, RundRegistrationHistory } from './rund-registration-history';
 import { convocatoriaName, convocatoriaKey, convocatoriaPeriod, CONVOCATORIA_MEMBERS_SQL, hasHistoricalEnrollment, HISTORICAL_CONVOCATORIA_KEY, HISTORICAL_CONVOCATORIA_NAME } from './rund-convocatorias';
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, Like, Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
@@ -80,6 +80,9 @@ type BulkSupport = {
 
 type UpsertDocenteOptions = {
   bulkImport?: boolean;
+  territoriales?: AuthSeccionalTerritorial[];
+  preview?: boolean;
+  bulkPersonLimits?: Record<string, number>;
   preserveTerritorial?: boolean;
   rejectExisting?: boolean;
   outerManager?: any;
@@ -88,6 +91,7 @@ type UpsertDocenteOptions = {
 };
 
 type BulkUpsertOptions = {
+  job?: { manager: EntityManager; progress: (done: number, total: number) => Promise<void> };
   rejectExisting?: boolean;
   dryRun?: boolean;
   omitErrors?: boolean;
@@ -1159,7 +1163,15 @@ export class BancoDocentesService implements OnModuleInit {
     return 'http://notifications-service:3009';
   }
 
-  private async sendWelcomeEmail(to: string, username: string, password: string, fullName: string): Promise<{ sent: boolean; error?: string }> {
+  async notifyBulkAccounts(results: any[]) {
+    const pending = results.filter(row => row.authUserCreated);
+    for (let i = 0; i < pending.length; i += 4) {
+      await Promise.all(pending.slice(i, i + 4).map(row =>
+        this.sendWelcomeEmail(row.email, row.email, row.documentNumber, row.fullName, AbortSignal.timeout(15000))));
+    }
+  }
+
+  private async sendWelcomeEmail(to: string, username: string, password: string, fullName: string, signal?: AbortSignal): Promise<{ sent: boolean; error?: string }> {
     const baseUrl = this.resolveNotificationsBaseUrl();
     const subject = 'Credenciales de acceso - Banco de Docentes ESAP';
     const text = [
@@ -1182,6 +1194,7 @@ export class BancoDocentesService implements OnModuleInit {
       const response = await fetch(`${baseUrl}/api/v1/emails/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal,
         // Credenciales de acceso: la configuración de notificaciones lo trae como obligatorio.
         body: JSON.stringify({ to, subject, text, html, modulo: 'pta', evento: 'rund_credenciales_docente' }),
       });
@@ -1793,10 +1806,10 @@ export class BancoDocentesService implements OnModuleInit {
     );
   }
 
-  private async createBulkSupport(support: BulkSupport, actorId: string, ip?: string, trace?: any, convocatoria: Record<string, any> = {}): Promise<string> {
+  private async createBulkSupport(support: BulkSupport, actorId: string, ip?: string, trace?: any, convocatoria: Record<string, any> = {}, db: DataSource | EntityManager = this.dataSource): Promise<string> {
     const id = randomUUID();
     const sha256 = createHash('sha256').update(support.content).digest('hex');
-    await this.dataSource.query(
+    await db.query(
       `INSERT INTO academic_work_plan."RundCargaMasiva"
        (id, nombre_archivo, tipo_mime, tamano_bytes, sha256, contenido,
         actor_id, justificacion, ip, estado, resumen, "createdAt", "updatedAt")
@@ -1810,8 +1823,8 @@ export class BancoDocentesService implements OnModuleInit {
     return id;
   }
 
-  private async finishBulkSupport(id: string, summary: Record<string, any>, estado: 'COMPLETADA' | 'COMPLETADA_CON_ERRORES' | 'FALLIDA'): Promise<void> {
-    await this.dataSource.query(
+  private async finishBulkSupport(id: string, summary: Record<string, any>, estado: 'COMPLETADA' | 'COMPLETADA_CON_ERRORES' | 'FALLIDA', db: DataSource | EntityManager = this.dataSource): Promise<void> {
+    await db.query(
       `UPDATE academic_work_plan."RundCargaMasiva"
        SET estado = $2, resumen = $3::jsonb, "updatedAt" = NOW()
        WHERE id = $1`,
@@ -1832,7 +1845,7 @@ export class BancoDocentesService implements OnModuleInit {
       }
     }
 
-    const territoriales = await this.getTerritoriales(options.outerManager);
+    const territoriales = options.territoriales ?? await this.getTerritoriales(options.outerManager);
     let territorial = territoriales.find((t) => normalizeLookupText(t.nombre) === normalizeLookupText(payload.territorialNombre)) || findTerritorialMatch(territoriales, payload.territorialNombre);
     if (!territorial?.id) {
       // En autogestión el docente puede no conocer su territorial; usamos una por
@@ -1924,6 +1937,35 @@ export class BancoDocentesService implements OnModuleInit {
       const gender = ['m', 'masculino'].includes(genderText) ? 'M'
         : ['f', 'femenino'].includes(genderText) ? 'F'
           : (payload.genero || 'N').trim().toUpperCase().slice(0, 20);
+
+      if (options.bulkImport && /^ejemplo\s+(masculino|femenino)$/i.test(payload.genero || '')) {
+        throw new BadRequestException({
+          message: 'GENERO contiene un texto de ejemplo. Verifique el dato del docente y seleccione el valor correspondiente.',
+          columna: 'GENERO', datoErrado: payload.genero, valorEsperado: 'Masculino o Femenino, sin el prefijo «Ejemplo»',
+        });
+      }
+      if (options.bulkPersonLimits) {
+        // Validar el valor que recibirá Personas y señalar la columna editable del Excel.
+        const check = (field: string, columna: string, value: string | null | undefined, original = value) => {
+          const limit = options.bulkPersonLimits![field];
+          if (!limit || !value || Array.from(value).length <= limit) return;
+          throw new BadRequestException({
+            message: `El valor de ${columna} supera el límite de ${limit} caracteres del campo ${field} en Personas.`,
+            columna, datoErrado: original,
+            valorEsperado: columna === 'GENERO' ? 'Seleccione el género en la lista de la plantilla.'
+              : `Hasta ${limit} caracteres en ${field}`,
+          });
+        };
+        check('gen_tercero', 'GENERO', gender, payload.genero);
+        check('num_identificacion', 'DOCUMENTO_IDENTIDAD', payload.documentNumber);
+        check('tip_identificacion', 'TIPO_DOCUMENTO', payload.documentType);
+        check('nom_largo', 'NOMBRE_COMPLETO', finalFullName);
+        check('nom_tercero', 'NOMBRE_COMPLETO', firstName, finalFullName);
+        check('pri_apellido', 'NOMBRE_COMPLETO', lastName, finalFullName);
+        check('seg_apellido', 'NOMBRE_COMPLETO', payload.segundo_apellido, finalFullName);
+        check('dir_email', 'CORREO_INSTITUCIONAL', emailFinal);
+        check('tel_celular', 'TELEFONO', phoneFinal, payload.telefono);
+      }
 
       if (!authPersona) {
         const legacyPersonId = await this.getNextAuthLegacyPersonId(manager);
@@ -2037,7 +2079,8 @@ export class BancoDocentesService implements OnModuleInit {
       let authUserCreated = false;
 
       if (!authUser) {
-        const passwordHash = await bcrypt.hash(payload.documentNumber!, 10);
+        // La simulación siempre revierte este usuario. Nunca genera credenciales utilizables.
+        const passwordHash = options.preview && options.outerManager ? randomUUID() : await bcrypt.hash(payload.documentNumber!, 10);
         const userId = randomUUID();
         await manager.query(
           `
@@ -2081,7 +2124,10 @@ export class BancoDocentesService implements OnModuleInit {
         `,
       );
       const docenteRoleId = roleRows[0]?.id;
-      if (!docenteRoleId) throw new BadRequestException('No existe el rol DOCENTE en auth.role.');
+      if (!docenteRoleId) {
+        const ErrorType = options.bulkImport ? ServiceUnavailableException : BadRequestException;
+        throw new ErrorType('No existe el rol DOCENTE en auth.role.');
+      }
 
       await manager.query(
         `
@@ -2264,14 +2310,13 @@ export class BancoDocentesService implements OnModuleInit {
         { campo: 'ID_RUND', tipo: 'TRANSVERSAL' }
       ];
 
-      for (const item of camposSoporte) {
-        await manager.query(
-          `INSERT INTO academic_work_plan.validacion_documental (docente_id, campo_rund, tipo_documento_soporte, estado_documento)
-           VALUES ($1, $2, $3, 'Sin cargar')
-           ON CONFLICT (docente_id, campo_rund) DO NOTHING`,
-          [docente.id, item.campo, item.tipo]
-        );
-      }
+      // Una sola consulta por docente para todos los campos de la plantilla.
+      await manager.query(
+        `INSERT INTO academic_work_plan.validacion_documental (docente_id, campo_rund, tipo_documento_soporte, estado_documento)
+         SELECT $1, campo, tipo, 'Sin cargar' FROM unnest($2::text[], $3::text[]) AS soporte(campo, tipo)
+         ON CONFLICT (docente_id, campo_rund) DO NOTHING`,
+        [docente.id, camposSoporte.map(item => item.campo), camposSoporte.map(item => item.tipo)],
+      );
 
       if (options.audit && (action !== 'unchanged' || options.audit.metadata?.habeasData?.aceptada === true)) {
         const auditAction = options.audit.accion || (action === 'unchanged' ? 'CONFIRMAR_AUTOGESTION' : action === 'insert' ? 'CREAR' : 'EDITAR');
@@ -2447,8 +2492,9 @@ export class BancoDocentesService implements OnModuleInit {
   }
 
   async bulkUpsert(rows: any[], options: BulkUpsertOptions = {}) {
+    const db = options.job?.manager ?? this.dataSource;
     const nombreConvocatoria = convocatoriaName(options.convocatoria);
-    const periodRows = await this.dataSource.query(`SELECT codigo FROM academic_work_plan.periodo_academico WHERE estado = 'en_curso' AND NOT extraordinario LIMIT 1`);
+    const periodRows = await db.query(`SELECT codigo FROM academic_work_plan.periodo_academico WHERE estado = 'en_curso' AND NOT extraordinario LIMIT 1`);
     const activePeriod = periodRows.length > 0 ? periodRows[0].codigo : null;
     const fallbackPeriod = options.periodoCarga || activePeriod;
     const preparedRows = rows.map((item, index) => {
@@ -2466,7 +2512,7 @@ export class BancoDocentesService implements OnModuleInit {
         throw new BadRequestException('Todos los registros de una convocatoria deben pertenecer al período seleccionado. Revise PERIODO_CARGA en el archivo.');
       }
       const clave = convocatoriaKey(nombreConvocatoria)!;
-      const existing = await this.dataSource.query(`SELECT resumen->>'convocatoria' AS nombre
+      const existing = await db.query(`SELECT resumen->>'convocatoria' AS nombre
         FROM academic_work_plan."RundCargaMasiva"
         WHERE resumen->>'convocatoriaClave'=$1 AND resumen->>'convocatoriaPeriodo'=$2
         ORDER BY "createdAt",id LIMIT 1`, [clave, periodo]);
@@ -2480,7 +2526,7 @@ export class BancoDocentesService implements OnModuleInit {
 
     const bulkSupportId = options.dryRun
       ? null
-      : await this.createBulkSupport(options.support!, options.actorId || 'SISTEMA', options.ip, bulkRegistrationTrace(preparedRows), convocatoria);
+      : await this.createBulkSupport(options.support!, options.actorId || 'SISTEMA', options.ip, bulkRegistrationTrace(preparedRows), convocatoria, db);
 
     let finalResults: any[] = [];
     let finalErrors: any[] = [];
@@ -2495,7 +2541,14 @@ export class BancoDocentesService implements OnModuleInit {
 
       const results: any[] = [];
       const errors: any[] = [...duplicateErrors];
+      // El catálogo permanece estable durante la operación, incluso si se revierte una fila.
+      const territoriales = options.job ? await this.getTerritoriales(manager) : undefined;
+      const bulkPersonLimits = options.job ? Object.fromEntries((await queryRunner.query(
+        `SELECT column_name, character_maximum_length AS limite FROM information_schema.columns
+         WHERE table_schema='auth' AND table_name='personas' AND character_maximum_length IS NOT NULL`,
+      )).map(({ column_name, limite }) => [column_name, Number(limite)])) : undefined;
       for (let i = 0; i < preparedRows.length; i++) {
+        if (options.job && i % 25 === 0) await options.job.progress(i, preparedRows.length);
         if (duplicateValidation.blockedRowIndexes.has(i)) continue;
         const row = { ...preparedRows[i] };
         const savepointName = `banco_docentes_row_${i}`;
@@ -2507,6 +2560,9 @@ export class BancoDocentesService implements OnModuleInit {
           }
           const result = await this.upsertDocente(row, {
             bulkImport: true,
+            territoriales,
+            preview: !!options.job && !!options.dryRun,
+            bulkPersonLimits,
             rejectExisting: options.rejectExisting,
             outerManager: manager,
             audit: options.dryRun ? undefined : {
@@ -2533,6 +2589,16 @@ export class BancoDocentesService implements OnModuleInit {
             await manager.query(`RELEASE SAVEPOINT ${savepointName}`);
           }
           
+          // Un fallo de infraestructura invalida la transacción completa.
+          if (options.job && !(err instanceof BadRequestException)) {
+            // PostgreSQL puede rechazar un dato por tamaño o formato según la versión del esquema.
+            // Nunca enviar al cliente mensajes SQL, parámetros ni detalles de la consulta.
+            const code = err.driverError?.code ?? err.code;
+            if (!['22001', '22003', '22007', '22008', '22P02'].includes(code)) throw err;
+            err = new BadRequestException(code === '22001'
+              ? 'Un valor de esta fila excede el tamaño permitido. Revise la longitud de los campos.'
+              : 'Revise el formato y rango de los números y fechas de esta fila.');
+          }
           let errorPayload: any = {};
           if (typeof err.getResponse === 'function') {
             const resp = err.getResponse();
@@ -2560,7 +2626,16 @@ export class BancoDocentesService implements OnModuleInit {
 
     let importacionBloqueada = false;
     try {
-      if (options.dryRun || !options.omitErrors) {
+      if (options.job) {
+        const manager = options.job.manager;
+        await manager.query('SAVEPOINT rund_import');
+        const { results, errors } = await processRows(manager);
+        importacionBloqueada = !options.dryRun && !options.omitErrors && errors.length > 0;
+        if (options.dryRun || importacionBloqueada) await manager.query('ROLLBACK TO SAVEPOINT rund_import');
+        await manager.query('RELEASE SAVEPOINT rund_import');
+        finalResults = importacionBloqueada ? [] : results;
+        finalErrors = errors;
+      } else if (options.dryRun || !options.omitErrors) {
         const rollback = new Error('RUND_BULK_ROLLBACK');
         try {
           await this.dataSource.transaction(async (manager) => {
@@ -2586,7 +2661,7 @@ export class BancoDocentesService implements OnModuleInit {
         finalErrors = errors;
       }
     } catch (error: any) {
-      if (bulkSupportId) {
+      if (bulkSupportId && !options.job) {
         await this.finishBulkSupport(
           bulkSupportId,
           { ...convocatoria, total: preparedRows.length, error: String(error?.message || 'Error no controlado'),
@@ -2628,7 +2703,7 @@ export class BancoDocentesService implements OnModuleInit {
           errors: summary.errors,
           trazabilidad: bulkRegistrationTrace(preparedRows, finalResults, finalErrors),
         },
-        importacionBloqueada ? 'FALLIDA' : summary.errors > 0 ? 'COMPLETADA_CON_ERRORES' : 'COMPLETADA',
+        importacionBloqueada ? 'FALLIDA' : summary.errors > 0 ? 'COMPLETADA_CON_ERRORES' : 'COMPLETADA', db,
       );
     }
 
