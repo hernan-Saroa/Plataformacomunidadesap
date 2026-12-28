@@ -430,7 +430,9 @@ export class RegistroPresupuestalService {
     const otros = separarCorreos(dto.otros, 'Otros correos');
     const para = [...new Set([...publicador, ...contratista, ...otros])];
 
-    const contrato = await this.exigirContratoSuscrito(this.dataSource.manager, procesoId);
+    // Sin bloqueo: aquí el contrato solo se lee, y TypeORM no deja bloquear
+    // filas fuera de una transacción.
+    const contrato = await this.exigirContratoSuscrito(this.dataSource.manager, procesoId, false);
     const proceso = await this.dataSource.getRepository(Proceso).findOne({ where: { id: procesoId } });
     if (proceso?.modalidad !== MODALIDAD_DIRECTA_POR_TIPO.NATURAL) {
       throw new ConflictException('El aviso al publicador solo se envía en Contratación Directa – Persona Natural');
@@ -861,8 +863,9 @@ export class RegistroPresupuestalService {
     return consulta.getOne();
   }
 
-  private async exigirContratoSuscrito(em: EntityManager, procesoId: string) {
-    const contrato = await this.contratoDelProceso(em, procesoId, true);
+  /** Bloquea la fila salvo que se pida lo contrario; el bloqueo exige que `em` sea de una transacción. */
+  private async exigirContratoSuscrito(em: EntityManager, procesoId: string, bloquear = true) {
+    const contrato = await this.contratoDelProceso(em, procesoId, bloquear);
     if (!contrato) throw new NotFoundException('El proceso todavía no tiene contrato: se genera en la 8.1');
 
     if (!admiteRp(contrato.estado)) {
