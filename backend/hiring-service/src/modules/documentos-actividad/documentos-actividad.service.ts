@@ -11,6 +11,7 @@ import { access } from 'fs/promises';
 import { basename, join } from 'path';
 
 import { HiringAccess } from '../../auth/hiring-access';
+import { NUMERAL_DE_LO_RESERVADO, sinLoReservado } from '../incumplimiento/reserva-legal';
 import { AlcanceService } from '../../auth/alcance.service';
 import { CorreccionEnRevision } from '../../entities/cadena-aprobacion.entity';
 import { CadenaAprobacionService } from '../cadena-aprobacion/cadena-aprobacion.service';
@@ -363,12 +364,18 @@ export class DocumentosActividadService {
     );
 
     const expediente = await em.getRepository(Expediente).findOne({ where: { procesoId } });
-    const archivos = expediente
+    const encontrados = expediente
       ? await em.getRepository(Documento).find({
           where: { expedienteId: expediente.id, numeral, tipo: 'ADJUNTO' },
           order: { createdAt: 'DESC' },
         })
       : [];
+    // Los del incumplimiento se anclan a la 9.2 y no son adjuntos de la
+    // actividad para quien no tiene permiso sobre ellos (EFDS-1182).
+    const archivos =
+      numeral === NUMERAL_DE_LO_RESERVADO
+        ? await sinLoReservado(em, this.alcance, procesoId, acceso, encontrados)
+        : encontrados;
     const porId = new Map(archivos.map((d) => [d.id, d]));
     const marcas = await this.noAplicaDe(em, procesoId, numeral);
     const hoy = hoyEnBogota();

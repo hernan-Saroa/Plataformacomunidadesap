@@ -38,10 +38,14 @@ describe('GET /procesos/:id/expediente/zip', () => {
     salida.on('data', (t: Buffer) => trozos.push(t));
     const terminado = new Promise((ok) => salida.on('end', ok));
 
-    await controller.expedienteZip('p-1', salida, '3.1');
+    await controller.expedienteZip('p-1', { user: { username: 'abogado', roles: ['ABOGADO'] } }, salida, '3.1');
     await terminado;
 
-    expect(service.paqueteDelExpediente).toHaveBeenCalledWith('p-1', '3.1');
+    expect(service.paqueteDelExpediente).toHaveBeenCalledWith(
+      'p-1',
+      '3.1',
+      expect.objectContaining({ userName: 'abogado', roles: ['ABOGADO'] }),
+    );
     expect(cabeceras['Content-Type']).toBe('application/zip');
     expect(cabeceras['Content-Disposition']).toContain('Expediente EXP-1.zip');
 

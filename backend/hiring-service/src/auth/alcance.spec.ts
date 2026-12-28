@@ -91,12 +91,20 @@ describe('las acciones', () => {
 });
 
 describe('los lugares', () => {
-  it('todo el módulo cubre cualquier destino', () => {
+  it('todo el módulo cubre cualquier destino que no esté reservado', () => {
     const a = todo('ver');
     expect(cubre(a, '3.1')).toBe(true);
     expect(cubre(a, 'E10')).toBe(true);
-    expect(cubre(a, 'INC.2')).toBe(true);
+    expect(cubre(a, 'LIQ')).toBe(true);
     expect(cubre(a, 'TODO')).toBe(true);
+  });
+
+  it('el incumplimiento exige su propio permiso, por amplio que sea el otro', () => {
+    for (const accion of ['ver', 'editar', 'aprobar', 'decidir'] as const) {
+      expect(puede([todo(accion)], 'ver', 'INC.1')).toBe(false);
+      expect(puede([todo(accion)], accion, 'INC.2')).toBe(false);
+    }
+    expect(puede([tramite('ver', 'INC.1')], 'ver', 'INC.1')).toBe(true);
   });
 
   it('una etapa entera solo la cubre una fila de esa etapa', () => {

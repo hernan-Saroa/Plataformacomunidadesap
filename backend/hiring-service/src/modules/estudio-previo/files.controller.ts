@@ -1,9 +1,13 @@
-import { Controller, Get, NotFoundException, Param, Query, Req, Res } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, NotFoundException, Param, Query, Req, Res } from '@nestjs/common';
 import { ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { DataSource } from 'typeorm';
 import { existsSync, createReadStream, statSync } from 'fs';
-import { extname, join, resolve, sep } from 'path';
+import { basename, extname, join, resolve, sep } from 'path';
+
+import { AlcanceService } from '../../auth/alcance.service';
+import { getHiringAccess } from '../../auth/hiring-access';
+import { esArchivoReservado, puedeVerLoReservado } from '../incumplimiento/reserva-legal';
 
 const STORAGE_PATH = process.env.HIRING_STORAGE_PATH || './uploads';
 
@@ -86,7 +90,10 @@ const PAGINA_NO_ENCONTRADO = `<!doctype html>
 @ApiTags('Archivos')
 @Controller('files')
 export class FilesController {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly alcance: AlcanceService,
+  ) {}
 
   /**
    * El nombre con el que se subió el archivo.
@@ -154,6 +161,17 @@ export class FilesController {
     if (!ruta.startsWith(base + sep)) {
       throw new NotFoundException('El documento no existe o ya no está disponible');
     }
+
+    // El enlace directo también respeta la reserva legal (EFDS-1182). Se mira
+    // el archivo que se va a leer y no el texto de la URL, que puede dar un
+    // rodeo para llegar al mismo.
+    if (
+      (await esArchivoReservado(this.dataSource, basename(ruta))) &&
+      !(await puedeVerLoReservado(this.alcance, getHiringAccess(req)))
+    ) {
+      throw new ForbiddenException('Este documento está bajo reserva legal y no tienes permiso para consultarlo');
+    }
+
     if (!existsSync(ruta)) {
       // Una pestaña recibe una página que se pueda leer; el visor y los
       // `fetch` del módulo, el 404 en JSON de siempre.

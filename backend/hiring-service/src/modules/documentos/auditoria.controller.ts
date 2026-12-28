@@ -2,10 +2,12 @@ import { Controller, Get, Param, ParseUUIDPipe, Req } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { DataSource } from 'typeorm';
 
+import { AlcanceService } from '../../auth/alcance.service';
 import { getHiringAccess } from '../../auth/hiring-access';
 import { Puede } from '../../auth/puede.guard';
 
 import { Trazabilidad } from '../../entities/trazabilidad.entity';
+import { documentosReservados, ENTIDADES_RESERVADAS, puedeVerLoReservado } from '../incumplimiento/reserva-legal';
 
 /**
  * Expediente electrónico único para auditoría (EFDS-1186).
@@ -20,7 +22,10 @@ import { Trazabilidad } from '../../entities/trazabilidad.entity';
 @ApiTags('Transversal · Expediente para auditoría')
 @Controller('procesos/:id/auditoria')
 export class AuditoriaController {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly alcance: AlcanceService,
+  ) {}
 
   @Get()
   @Puede('ver', 'TODO')
@@ -108,6 +113,11 @@ export class AuditoriaController {
                    ORDER BY r.created_at`, [procesoId]),
       ]);
 
+    // Del incumplimiento, sin su permiso, solo el conteo: ni sus documentos ni
+    // lo que el trámite dejó en la trazabilidad (EFDS-1182).
+    const veLoReservado = await puedeVerLoReservado(this.alcance, acceso);
+    const reservados = veLoReservado ? new Set<string>() : await documentosReservados(em, procesoId);
+
     // Consultar el expediente completo también deja rastro: quien audita queda
     // auditado, igual que en el módulo de incumplimiento.
     await em.save(
@@ -126,12 +136,14 @@ export class AuditoriaController {
       proceso: proceso[0] ?? null,
       contrato: contrato[0] ?? null,
       actividades,
-      documentos,
+      documentos: documentos.filter((d: { id: string }) => !reservados.has(d.id)),
       supervisiones,
       modificaciones,
       casosIncumplimiento: casos[0]?.total ?? 0,
       revisiones,
-      trazabilidad: traza,
+      trazabilidad: veLoReservado
+        ? traza
+        : traza.filter((t: { entidad: string }) => !ENTIDADES_RESERVADAS.includes(t.entidad)),
     };
   }
 }

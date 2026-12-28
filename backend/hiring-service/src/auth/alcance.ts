@@ -63,10 +63,17 @@ export const TRAMITES = ['INC.1', 'INC.2', 'PAA', 'PAA.R', 'MOD', 'LIQ', 'CIE'] 
 export type Tramite = (typeof TRAMITES)[number];
 
 /**
+ * Los trámites bajo reserva legal (EFDS-1182, RF-INC-03): solo los cubre su
+ * propia fila. «Todo el módulo» no alcanza, porque es el permiso de quien
+ * consulta los procesos y no una autorización para conocer un sancionatorio.
+ */
+export const TRAMITES_RESERVADOS: readonly string[] = ['INC.1', 'INC.2'];
+
+/**
  * Una fila de alcance, ya leída y filtrada por permiso.
  *
  * A lo sumo uno de los tres lugares viene lleno; los tres vacíos es todo el
- * módulo. Es el mismo CHECK de la tabla.
+ * módulo, salvo lo reservado. Es el mismo CHECK de la tabla.
  */
 export interface Alcance {
   accion: Accion;
@@ -103,15 +110,16 @@ export function etapaDe(numeral: string): number | null {
 
 /** Si un alcance cubre un destino, sin mirar la acción. */
 export function cubre(alcance: Alcance, destino: Destino): boolean {
+  if (TRAMITES_RESERVADOS.includes(destino)) return alcance.tramite === destino;
+
   const todoElModulo =
     alcance.etapa === null && alcance.numeral === null && alcance.tramite === null;
   if (todoElModulo) return true;
 
   if (destino === 'TODO') return false;
 
-  // Los trámites del incumplimiento solo los cubre su propia fila o todo el
-  // módulo. Con la etapa 9 no basta: el supervisor que reporta el hecho
-  // podría también instruir el trámite que lo juzga.
+  // Los demás trámites solo los cubre su propia fila o todo el módulo: no
+  // cuelgan de ninguna etapa.
   if ((TRAMITES as readonly string[]).includes(destino)) {
     return alcance.tramite === destino;
   }

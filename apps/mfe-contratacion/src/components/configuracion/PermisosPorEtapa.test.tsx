@@ -87,6 +87,18 @@ describe('PermisosPorEtapa', () => {
     expect(casilla('Ver en 3.1').disabled).toBe(true);
   });
 
+  it('«todo el módulo» no marca el incumplimiento: se asigna aparte', async () => {
+    servicio.alcanceRoles.mockResolvedValue([
+      { ...LEGAL, alcances: [{ accion: 'ver', lugar: 'TODO', confirmado: true }] },
+    ]);
+    render(<PermisosPorEtapa />);
+
+    await waitFor(() => expect(casilla('Ver en la etapa 3').checked).toBe(true));
+    const reporte = casilla('Ver en Reporte de presunto incumplimiento');
+    expect(reporte.checked).toBe(false);
+    expect(reporte.disabled).toBe(false);
+  });
+
   it('no deja marcar una acción que el backoffice no le dio al rol', async () => {
     render(<PermisosPorEtapa />);
     await waitFor(() => expect(casilla('Editar en 7.2')).toBeTruthy());

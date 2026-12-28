@@ -18,6 +18,7 @@ import { AccionTraza, Trazabilidad } from '../../entities/trazabilidad.entity';
 import { Documento } from '../../entities/documento.entity';
 import { Expediente } from '../../entities/expediente.entity';
 import { HiringAccess } from '../../auth/hiring-access';
+import { sinLoReservado } from '../incumplimiento/reserva-legal';
 import { AlcanceService } from '../../auth/alcance.service';
 import {
   AvisarInicioDto,
@@ -372,9 +373,13 @@ export class RegistroPresupuestalService {
       if (!expediente) throw new NotFoundException('El proceso no tiene expediente, y debería tenerlo desde que se creó: avisa a quien administra la plataforma');
 
       const ids = [...new Set(dto.documentoIds ?? [])];
-      const elegidos = ids.length
-        ? await em.find(Documento, { where: { id: In(ids), expedienteId: expediente.id } })
-        : [];
+      const elegidos = await sinLoReservado(
+        em,
+        this.alcance,
+        procesoId,
+        acceso,
+        ids.length ? await em.find(Documento, { where: { id: In(ids), expedienteId: expediente.id } }) : [],
+      );
       if (elegidos.length !== ids.length) {
         throw new BadRequestException('Alguno de los documentos elegidos no es del expediente de este proceso');
       }
