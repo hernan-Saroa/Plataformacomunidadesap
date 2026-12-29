@@ -353,6 +353,7 @@ export class PtaController {
   }
 
   @Get('configuracion')
+  @Header('Cache-Control', 'private, no-store')
   @UseGuards(PtaAuthGuard, PtaConfigurationGuard)
   async getConfiguracion() {
     const data = await this.ptaService.getConfiguracionPTAGlobal();

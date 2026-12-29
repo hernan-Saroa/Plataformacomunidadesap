@@ -78,11 +78,17 @@ describe('Configuración PTA - autorización por HTTP', () => {
     expect(resolver.resolveForUser).toHaveBeenCalledWith('cuenta-autenticada');
   });
 
-  it('retirar el permiso bloquea inmediatamente la misma sesión', async () => {
-    permissions = [CONFIG];
-    await request(app.getHttpServer()).get('/configuracion').auth(token, { type: 'bearer' }).expect(200);
-    permissions = [];
+  it('Docencia Posgrado conserva Gestión y Detalle al retirar Configuración en la misma sesión', async () => {
+    const base = ['pta.backoffice.ver_gestion', 'pta.backoffice.ver_detalle', 'pta.approve.academica.posgrado'];
+    permissions = [...base, CONFIG];
+    await request(app.getHttpServer()).get('/configuracion').auth(token, { type: 'bearer' })
+      .expect('Cache-Control', 'private, no-store').expect(200);
+    permissions = base;
+    const access = await request(app.getHttpServer()).get('/permisos-vigentes').auth(token, { type: 'bearer' }).expect(200);
+    expect(access.body.data.permissions).toEqual(base);
+    await request(app.getHttpServer()).get('/configuracion').auth(token, { type: 'bearer' }).expect(403);
     await request(app.getHttpServer()).post('/configuracion').auth(token, { type: 'bearer' }).send({ rules }).expect(403);
+    expect(service.getConfiguracionPTAGlobal).toHaveBeenCalledTimes(1);
     expect(service.saveConfiguracionPTAGlobal).not.toHaveBeenCalled();
   });
 

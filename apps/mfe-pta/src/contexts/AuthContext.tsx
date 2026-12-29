@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { expandRundPermissions } from '../../../shared/rund-permissions';
 import { usePtaRoleAccess } from '../hooks/usePtaRoleAccess';
+import { PTA_MANAGE_CONFIGURATION_PERMISSION } from '../components/pta/shared/ptaComponentPermissions';
 
 export interface AuthSessionLite {
   rol?: string;
@@ -23,7 +24,8 @@ export interface AuthContextValue {
   session?: AuthSessionLite;
   hasPermission: (permissionId: string) => boolean;
   hasAnyPermission: (permissionIds: string[]) => boolean;
-  refreshPermissions?: () => Promise<void>;
+  refreshPermissions?: (source?: 'configuration-poll') => Promise<void>;
+  configurationUnavailable?: boolean;
   ptaPermissionsVerified?: boolean;
 }
 
@@ -57,7 +59,7 @@ export function AuthProvider({
 }: AuthProviderProps) {
   const sessionKey = JSON.stringify([userPersonId, userEmail]);
   const roleKey = JSON.stringify([userRole, isSuperUser, permisos]);
-  const { access, checked, refresh } = usePtaRoleAccess(syncPtaRoles, sessionKey, roleKey);
+  const { access, checked, refresh, configurationUnavailable } = usePtaRoleAccess(syncPtaRoles, sessionKey, roleKey);
   const value = useMemo<AuthContextValue>(() => {
     const supplied = Array.isArray(permisos) ? permisos : [];
     const effectivePermissions = syncPtaRoles
@@ -66,9 +68,10 @@ export function AuthProvider({
     const effectiveSuperUser = syncPtaRoles ? Boolean(access?.isSuperUser) : isSuperUser;
     const normalizedPermisos = [...expandRundPermissions(effectivePermissions)];
     const hasPermission = (permissionId: string) =>
+      !(configurationUnavailable && permissionId === PTA_MANAGE_CONFIGURATION_PERMISSION) &&
       Boolean(effectiveSuperUser || normalizedPermisos.includes(permissionId));
     const hasAnyPermission = (permissionIds: string[]) =>
-      Boolean(effectiveSuperUser || permissionIds.some((id) => normalizedPermisos.includes(id)));
+      permissionIds.length ? permissionIds.some(hasPermission) : Boolean(effectiveSuperUser);
 
     return {
       isAuthenticated: Boolean(userEmail || userPersonId),
@@ -85,9 +88,10 @@ export function AuthProvider({
       hasPermission,
       hasAnyPermission,
       refreshPermissions: syncPtaRoles ? refresh : undefined,
+      configurationUnavailable,
       ptaPermissionsVerified: syncPtaRoles && Boolean(access),
     };
-  }, [isSuperUser, permisos, sessionRol, userEmail, userPersonId, userName, userRole, userPersona, syncPtaRoles, access, refresh]);
+  }, [isSuperUser, permisos, sessionRol, userEmail, userPersonId, userName, userRole, userPersona, syncPtaRoles, access, refresh, configurationUnavailable]);
 
   return <AuthContext.Provider value={value}>
     {syncPtaRoles && !checked ? <div role="status">Verificando permisos PTA…</div>

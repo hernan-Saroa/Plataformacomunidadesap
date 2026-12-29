@@ -6,6 +6,7 @@ type ApiResult<T> = { success: boolean; data: T };
 
 const SERVICE_BASE = '/pta/api/v1';
 const PTA_BASE = SERVICE_BASE;
+const liveAccessOptions = { onlineOnly: true, cache: 'no-store', retries: 0, skipErrorToast: true } as const;
 
 export interface PTADecisionPermissions {
   allowedComponents: string[];
@@ -34,11 +35,10 @@ export interface PTARoleAccess {
   isSuperUser: boolean;
 }
 
-export async function getPTACurrentRoleAccess() {
+export async function getPTACurrentRoleAccess(): Promise<ApiResult<PTARoleAccess | null> & { transient?: boolean }> {
   try {
     requireConnectionForDecision();
-    const raw = await apiClient.get<any>(`${PTA_BASE}/permisos-vigentes`, undefined,
-      { cache: 'no-store', skipErrorToast: true, retries: 0 });
+    const raw = await apiClient.get<any>(`${PTA_BASE}/permisos-vigentes`, undefined, liveAccessOptions);
     const result = normalizeResult<PTARoleAccess | null>(raw, null);
     const value = result.data;
     if (!result.success || !value?.userId || !Array.isArray(value.roles)
@@ -46,8 +46,9 @@ export async function getPTACurrentRoleAccess() {
       return { success: false, data: null };
     }
     return result;
-  } catch {
-    return { success: false, data: null };
+  } catch (error) {
+    const status = (error as { status?: number } | null)?.status;
+    return { success: false, data: null, transient: !status || status >= 500 };
   }
 }
 
@@ -250,24 +251,15 @@ export async function getConfiguracionPTAGlobal() {
 }
 
 export async function getConfiguracionPTAAdministracion() {
-  const raw = await apiClient.get<any>(`${PTA_BASE}/configuracion`);
+  const raw = await apiClient.get<any>(`${PTA_BASE}/configuracion`, undefined, liveAccessOptions);
   const normalized = normalizeResult<any>(raw, null);
   return { success: normalized.success, data: normalized.data };
 }
 
 export async function updateConfiguracionPTAGlobal(rules: any) {
-  try {
-    const raw = await apiClient.post<any>(`${PTA_BASE}/configuracion`, { rules });
-    const normalized = normalizeResult<any>(raw, null);
-    return {
-      ...asObject(raw),
-      success: normalized.success,
-      data: normalized.data,
-    };
-  } catch (error) {
-    console.error('[mfe-pta][updateConfiguracionPTAGlobal] Error:', error);
-    return { success: false, data: null };
-  }
+  // El editor necesita distinguir un rechazo de permisos de un error de guardado.
+  const raw = await apiClient.post<any>(`${PTA_BASE}/configuracion`, { rules }, liveAccessOptions);
+  return { ...asObject(raw), ...normalizeResult<any>(raw, null) };
 }
 
 export async function getPTAEstadisticas(periodo?: string) {
