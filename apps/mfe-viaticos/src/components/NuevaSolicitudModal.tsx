@@ -299,7 +299,8 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
   const [soporteExcepcionPdf, setSoporteExcepcionPdf] = useState<{
     nombre: string;
     tamano: number;
-    base64: string;
+    file?: File;
+    urlRepositorio?: string;
   } | null>(null);
   const [subiendoExcepcion, setSubiendoExcepcion] = useState(false);
   const [errorExcepcion, setErrorExcepcion] = useState<string | null>(null);
@@ -654,9 +655,46 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
             salario: salarioBasico,
           }
         : undefined,
-      itinerario: solicitud.itinerario || [],
+      itinerario: (solicitud.itinerario || []).map((r) => ({
+        ...r,
+        guardada: r.guardada ?? true,
+      })),
       idDependencia: idDep != null ? Number(idDep) : undefined,
     });
+
+    const tieneTramoAereo = (solicitud.itinerario || []).some(
+      (r) => String(r.tipoTransporte || '').toUpperCase() === 'AEREO',
+    );
+    setTipoTransporte(
+      tieneTramoAereo ||
+        solicitud.tipoComision === 'AEREO' ||
+        solicitud.tipoComision === 'MIXTO'
+        ? 'AEREO'
+        : 'TERRESTRE',
+    );
+
+    if (solicitud.id && typeof viaticosService.obtenerExcepcionesTiquete === 'function') {
+      try {
+        const excepciones = await viaticosService.obtenerExcepcionesTiquete(solicitud.id);
+        const ex =
+          excepciones.find((e) => e.tipoExcepcion === 'RUTA_CORTA') ||
+          excepciones[0];
+        if (ex) {
+          setNumeroActoExcepcion(ex.numeroDocumentoSoporte || '');
+          if (ex.documentoSoporteUrl) {
+            const nombreArchivo =
+              ex.documentoSoporteUrl.split('/').pop() || 'Soporte_excepcion.pdf';
+            setSoporteExcepcionPdf({
+              nombre: nombreArchivo,
+              tamano: 0,
+              urlRepositorio: ex.documentoSoporteUrl,
+            });
+          }
+        }
+      } catch {
+        // Silencioso: si falla la consulta no impide reabrir el borrador
+      }
+    }
 
     if (comisionadoCompleto) {
       setComisionado(comisionadoCompleto);
@@ -1644,8 +1682,7 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
   useEffect(() => {
     const tramosAereos = (form.itinerario || []).filter(
       (r) =>
-        r.guardada &&
-        r.tipoTransporte === 'AEREO' &&
+        String(r.tipoTransporte || '').toUpperCase() === 'AEREO' &&
         Boolean(r.origenCiudad?.trim()) &&
         Boolean(r.destinoCiudad?.trim()),
     );
@@ -2396,6 +2433,30 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
         typeof viaticosService.registrarExcepcionTiquete === 'function'
       ) {
         try {
+          let urlSoporteExcepcion = soporteExcepcionPdf.urlRepositorio?.trim() || '';
+          if (!urlSoporteExcepcion && soporteExcepcionPdf.file && typeof viaticosService.subirDocumento === 'function') {
+            const docExcepcion = await viaticosService.subirDocumento(
+              solicitudIdActual,
+              'EXCEPCION_TIQUETE',
+              soporteExcepcionPdf.file,
+            );
+            urlSoporteExcepcion = (docExcepcion?.urlRepositorio || '').trim();
+            if (docExcepcion) {
+              setForm((prev) => ({
+                ...prev,
+                documentos: [
+                  ...(prev.documentos || []).filter((d) => d.id !== docExcepcion.id),
+                  docExcepcion,
+                ],
+              }));
+            }
+          }
+          if (!urlSoporteExcepcion || urlSoporteExcepcion.length > 500) {
+            throw new Error(
+              'No se obtuvo una URL válida para el PDF de soporte de excepción. Intente adjuntarlo nuevamente.',
+            );
+          }
+
           await viaticosService.registrarExcepcionTiquete({
             solicitudId: solicitudIdActual,
             tipoExcepcion: validacionTiquete.requires_route_exception
@@ -2403,11 +2464,25 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
               : 'PRESUPUESTO_AGOTADO',
             autorizadoPor: 'DIRECTOR_NACIONAL',
             numeroDocumentoSoporte: numeroActoExcepcion.trim(),
-            documentoSoporteUrl: soporteExcepcionPdf.base64,
+            documentoSoporteUrl: urlSoporteExcepcion,
             comentarios: validacionTiquete.message,
           });
-        } catch (errEx) {
-          console.warn('Error registrando excepción de tiquete:', errEx);
+
+          setSoporteExcepcionPdf((prev) =>
+            prev ? { ...prev, urlRepositorio: urlSoporteExcepcion } : prev,
+          );
+          setErrorExcepcion(null);
+        } catch (errEx: any) {
+          console.error('Error registrando excepción de tiquete:', errEx);
+          const rawMsg = errEx?.response?.data?.message || errEx?.message;
+          const msgEx = Array.isArray(rawMsg)
+            ? rawMsg.join(', ')
+            : typeof rawMsg === 'string' && rawMsg.trim()
+              ? rawMsg.trim()
+              : 'No fue posible registrar la excepción de tiquete en el servidor. Intente nuevamente.';
+          setErrorExcepcion(msgEx);
+          setErrorValidacion(`No se pudo registrar la excepción de tiquete: ${msgEx}`);
+          return;
         }
       }
 
@@ -2512,20 +2587,11 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
     }
     setSubiendoExcepcion(true);
     try {
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(reader.error);
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.readAsDataURL(archivo);
-      });
       setSoporteExcepcionPdf({
         nombre: archivo.name,
         tamano: archivo.size,
-        base64,
+        file: archivo,
       });
-    } catch (e) {
-      console.error('Error leyendo PDF de excepción:', e);
-      setErrorExcepcion('No fue posible leer el archivo. Intente nuevamente.');
     } finally {
       setSubiendoExcepcion(false);
     }
@@ -4570,7 +4636,9 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
                                     {soporteExcepcionPdf.nombre}
                                   </p>
                                   <p className="text-[10px] text-slate-500">
-                                    {(soporteExcepcionPdf.tamano / 1024).toFixed(1)} KB · PDF
+                                    {soporteExcepcionPdf.tamano > 0
+                                      ? `${(soporteExcepcionPdf.tamano / 1024).toFixed(1)} KB · PDF`
+                                      : 'PDF registrado en expediente'}
                                   </p>
                                 </div>
                                 <button

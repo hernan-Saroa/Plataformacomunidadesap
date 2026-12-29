@@ -1683,6 +1683,18 @@ export class ViaticosService {
     }
   }
 
+  async obtenerExcepcionesTiquete(solicitudId: string): Promise<ExcepcionTiquete[]> {
+    try {
+      const res = await apiClient.get<ExcepcionTiquete[]>(
+        `/viaticos/api/v1/tickets/excepciones/${encodeURIComponent(solicitudId)}`,
+      );
+      return Array.isArray(res) ? res : [];
+    } catch (error) {
+      console.warn('No se pudieron consultar las excepciones de tiquete:', error);
+      return [];
+    }
+  }
+
   // RF-LIQ-004 — Holgura global parametrizable
 
   async obtenerHolguraGlobal(): Promise<{

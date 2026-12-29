@@ -5124,6 +5124,8 @@ if (dto.costoEstimadoTiquete !== undefined) {
       );
     }
 
+    await this.validarExcepcionRutaRestringida(solicitud);
+
     const fechaInicio = solicitud.fechaInicio;
     const fechaFin = solicitud.fechaFin;
 
@@ -5904,6 +5906,8 @@ if (dto.costoEstimadoTiquete !== undefined) {
         `Los siguientes soportes obligatorios deben estar en formato PDF: ${noPdf.join(', ')}.`,
       );
     }
+
+    await this.validarExcepcionRutaRestringida(solicitud);
 
     // Validar solapamiento de fechas
     const solapamiento = await this.solicitudRepo
@@ -7354,6 +7358,90 @@ if (dto.costoEstimadoTiquete !== undefined) {
       this.normalizarBooleanoOpcional(camposAdic.esFacturadorElectronico);
     if (explicito !== undefined) return explicito;
     return Boolean(comisionado?.esFacturadorElectronico ?? false);
+  }
+
+  /**
+   * EFDS-1289 / RF-LIQ-003 — Verifica del lado servidor que ningún tramo aéreo
+   * de ruta corta restringida pueda enviarse a firmas o radicarse sin una
+   * excepción `RUTA_CORTA` efectivamente registrada (acto + PDF).
+   */
+  private async validarExcepcionRutaRestringida(
+    solicitud: SolicitudComisionEntity,
+  ): Promise<void> {
+    if (
+      !this.ticketsService ||
+      typeof this.ticketsService.validarTiquete !== 'function'
+    ) {
+      return;
+    }
+
+    const paresAereos: Array<{ origenCiudad: string; destinoCiudad: string }> = [];
+    const vistos = new Set<string>();
+    const agregarPar = (origen?: string | null, destino?: string | null) => {
+      const o = String(origen || '').trim();
+      const d = String(destino || '').trim();
+      if (!o || !d) return;
+      const clave = `${o.toUpperCase()}->${d.toUpperCase()}`;
+      if (vistos.has(clave)) return;
+      vistos.add(clave);
+      paresAereos.push({ origenCiudad: o, destinoCiudad: d });
+    };
+
+    const tramos = Array.isArray(solicitud.itinerario) ? solicitud.itinerario : [];
+    for (const t of tramos) {
+      if (String((t as any)?.tipoTransporte || '').toUpperCase() === 'AEREO') {
+        agregarPar((t as any)?.origenCiudad, (t as any)?.destinoCiudad);
+      }
+    }
+
+    if (
+      paresAereos.length === 0 &&
+      (String(solicitud.tipoComision || '').toUpperCase() === 'AEREO' ||
+        Boolean(solicitud.requiereTiquetes))
+    ) {
+      const campos = (solicitud.camposAdicionales || {}) as Record<string, any>;
+      agregarPar(
+        campos.origenCiudad || campos.ciudadOrigen || 'Bogotá D.C.',
+        solicitud.destinoCiudad,
+      );
+    }
+
+    if (paresAereos.length === 0) return;
+
+    const depId = String(solicitud.idDependencia || 'DEFAULT');
+    let tramoRestringido: { origenCiudad: string; destinoCiudad: string } | null = null;
+    for (const par of paresAereos) {
+      const validacion = await this.ticketsService.validarTiquete({
+        dependenciaId: depId,
+        origenCiudad: par.origenCiudad,
+        destinoCiudad: par.destinoCiudad,
+        tipoTransporte: 'AEREO',
+        montoEstimadoTiquete: Number(solicitud.costoEstimadoTiquete || 0),
+      });
+      if (validacion?.requires_route_exception) {
+        tramoRestringido = par;
+        break;
+      }
+    }
+
+    if (!tramoRestringido) return;
+
+    const excepciones =
+      typeof this.ticketsService.obtenerExcepcionesPorSolicitud === 'function'
+        ? await this.ticketsService.obtenerExcepcionesPorSolicitud(solicitud.id)
+        : [];
+    const tieneExcepcionRuta = (excepciones || []).some(
+      (e) =>
+        e.tipoExcepcion === 'RUTA_CORTA' &&
+        Boolean(e.numeroDocumentoSoporte?.trim()) &&
+        Boolean(e.documentoSoporteUrl?.trim()),
+    );
+
+    if (!tieneExcepcionRuta) {
+      throw new BadRequestException(
+        `No se puede enviar la solicitud a firmas ni radicar: el tramo aéreo ${tramoRestringido.origenCiudad} → ${tramoRestringido.destinoCiudad} corresponde a una ruta corta restringida y no cuenta con una excepción registrada (número de acto y PDF firmado por Dirección Nacional o Sindicato).`,
+      );
+    }
   }
 
   private async validarChecklistCompleto(

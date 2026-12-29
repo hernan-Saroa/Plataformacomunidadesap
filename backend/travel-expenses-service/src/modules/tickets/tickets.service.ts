@@ -538,6 +538,22 @@ export class TicketsService implements OnModuleInit {
   async registrarExcepcion(
     dto: CrearExcepcionTiqueteDto,
   ): Promise<ExcepcionTiqueteEntity> {
+    if (typeof this.excepcionRepo.findOne === 'function') {
+      const existente = await this.excepcionRepo.findOne({
+        where: {
+          solicitudId: dto.solicitudId,
+          tipoExcepcion: dto.tipoExcepcion,
+        },
+        order: { creadoEn: 'DESC' },
+      });
+      if (existente) {
+        existente.autorizadoPor = dto.autorizadoPor;
+        existente.numeroDocumentoSoporte = dto.numeroDocumentoSoporte;
+        existente.documentoSoporteUrl = dto.documentoSoporteUrl ?? existente.documentoSoporteUrl;
+        existente.comentarios = dto.comentarios ?? existente.comentarios;
+        return this.excepcionRepo.save(existente);
+      }
+    }
     const entity = this.excepcionRepo.create({
       solicitudId: dto.solicitudId,
       tipoExcepcion: dto.tipoExcepcion,

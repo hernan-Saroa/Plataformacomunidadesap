@@ -88,6 +88,7 @@ const TIPO_DOC_INFO: Record<string, { label: string; badge: string }> = {
   PASAPORTE: { label: 'Pasaporte', badge: 'bg-cyan-100 text-cyan-800' },
   CARTA_INVITACION: { label: 'Invitación / Agenda', badge: 'bg-violet-100 text-violet-800' },
   RESOLUCION_ACTO: { label: 'Resolución / Acto', badge: 'bg-slate-100 text-slate-800' },
+  EXCEPCION_TIQUETE: { label: 'Soporte Excepción de Tiquete', badge: 'bg-amber-100 text-amber-900' },
 };
 
 type SemaforoPresupuestal = 'VERDE' | 'AMARILLO' | 'ROJO';

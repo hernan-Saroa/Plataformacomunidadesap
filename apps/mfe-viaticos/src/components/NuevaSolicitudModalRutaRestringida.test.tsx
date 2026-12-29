@@ -21,6 +21,8 @@ vi.mock('../services/api/viaticosService', () => ({
     obtenerChecklistDocumentos: vi.fn().mockResolvedValue({ obligatorios: [], opcionales: [] }),
     validarTiquete: vi.fn(),
     registrarExcepcionTiquete: vi.fn(),
+    obtenerExcepcionesTiquete: vi.fn().mockResolvedValue([]),
+    subirDocumento: vi.fn(),
     verificarSolapamiento: vi.fn().mockResolvedValue({ haySolapamiento: false }),
     crearSolicitudComision: vi.fn(),
     actualizarSolicitud: vi.fn(),
@@ -318,5 +320,225 @@ describe('NuevaSolicitudModal — Validación visual de ruta corta restringida (
       expect(screen.getByText(/4\. Confirmación/i)).toBeDefined();
       expect(screen.queryByText(/Faltan por cargar en PDF:.*FACTURA/i)).toBeNull();
     });
+  });
+
+  it('CP-06 (EFDS-1289) :: sube el PDF de excepción y registra la excepción con URL corta (<=500) en lugar de base64', async () => {
+    vi.mocked(viaticosService.validarTiquete).mockResolvedValue({
+      is_valid: false,
+      requires_route_exception: true,
+      requires_budget_exception: false,
+      force_land_transport: false,
+      saldo_actual_dependencia: 2_000_000,
+      holgura_aplicada_porcentaje: 15,
+      monto_reserva_con_holgura: 0,
+      ruta_restringida_encontrada: {
+        origen: 'IBAGUE',
+        destino: 'BOGOTA',
+        descripcion: 'Ruta corta restringida.',
+      },
+      message: 'La ruta seleccionada (Ibagué - Bogotá D.C.) es corta y aérea restringida.',
+      nivel_alerta: 'VERDE',
+      mensaje_alerta: 'Saldo suficiente.',
+    });
+    vi.mocked(viaticosService.actualizarSolicitud).mockResolvedValue({
+      id: 'sol-efds-1289-cp06',
+      documentosSoporte: [],
+    } as any);
+    vi.mocked(viaticosService.subirDocumento).mockResolvedValue({
+      id: 'doc-ex-1',
+      tipoDocumento: 'EXCEPCION_TIQUETE',
+      nombreArchivoOriginal: 'Excepcion_ruta_QA_1289.pdf',
+      urlRepositorio: '/uploads/sol-efds-1289-cp06/Excepcion_ruta_QA_1289.pdf',
+      tipoMime: 'application/pdf',
+    } as any);
+    vi.mocked(viaticosService.registrarExcepcionTiquete).mockResolvedValue({
+      id: 'ex-1',
+    } as any);
+
+    const borradorReabiertoSinFlagGuardada: SolicitudComisionResponse = {
+      id: 'sol-efds-1289-cp06',
+      comisionadoId: 'com-001',
+      comisionado: mockComisionado,
+      idDependencia: 1,
+      estadoSolicitud: 'DEVUELTA' as any,
+      objetoComision: 'Comisión multirruta con tramo aéreo restringido Ibagué → Bogotá D.C.',
+      destinoCiudad: 'Ibagué',
+      destinoDepartamento: 'Tolima',
+      fechaInicio: '2027-01-25',
+      fechaFin: '2027-01-27',
+      diasComision: 1.5,
+      requiereTiquetes: false,
+      montoViaticos: 402624,
+      montoGastosViaje: 50689,
+      salarioBasico: 4500000,
+      itinerario: [
+        {
+          id: 'tramo-1',
+          orden: 1,
+          origenDepartamento: 'Bogotá D.C.',
+          origenCiudad: 'Bogotá D.C.',
+          destinoDepartamento: 'Meta',
+          destinoCiudad: 'Villavicencio',
+          fechaSalida: '2027-01-25',
+          fechaLlegada: '2027-01-25',
+          horaEstimadaSalida: '08:00',
+          tipoTransporte: 'TERRESTRE',
+        },
+        {
+          id: 'tramo-3',
+          orden: 2,
+          origenDepartamento: 'Tolima',
+          origenCiudad: 'Ibagué',
+          destinoDepartamento: 'Bogotá D.C.',
+          destinoCiudad: 'Bogotá D.C.',
+          fechaSalida: '2027-01-27',
+          fechaLlegada: '2027-01-27',
+          horaEstimadaSalida: '08:00',
+          tipoTransporte: 'AEREO',
+          // Sin `guardada: true`, exactamente como regresa de PostgreSQL al reabrir el borrador
+        } as any,
+      ],
+    } as any;
+
+    render(
+      <NuevaSolicitudModal
+        abierta={true}
+        onCerrar={vi.fn()}
+        onSolicitudCreada={vi.fn()}
+        solicitudAResumir={borradorReabiertoSinFlagGuardada}
+      />,
+    );
+
+    // Al reabrir borrador sin flag `guardada`, debe detectar el tramo 3 aéreo restringido
+    await waitFor(() => {
+      expect(viaticosService.validarTiquete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          origenCiudad: 'Ibagué',
+          destinoCiudad: 'Bogotá D.C.',
+          tipoTransporte: 'AEREO',
+        }),
+      );
+      expect(screen.getByText(/Soporte de excepción requerido/i)).toBeDefined();
+    });
+
+    // Diligenciar número de acto y adjuntar PDF de excepción
+    fireEvent.change(screen.getByLabelText(/Número de acto \/ resolución de excepción/i), {
+      target: { value: 'RESOLUCION QA 1289-2026' },
+    });
+    const pdfInput = document.querySelector('input[type="file"][accept="application/pdf"]') as HTMLInputElement;
+    const pdfFile = new File(['%PDF-1.4 contenido'], 'Excepcion_ruta_QA_1289.pdf', { type: 'application/pdf' });
+    fireEvent.change(pdfInput, { target: { files: [pdfFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByText('Excepcion_ruta_QA_1289.pdf')).toBeDefined();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Guardar y Continuar/i }));
+
+    await waitFor(() => {
+      expect(viaticosService.subirDocumento).toHaveBeenCalledWith(
+        'sol-efds-1289-cp06',
+        'EXCEPCION_TIQUETE',
+        pdfFile,
+      );
+      expect(viaticosService.registrarExcepcionTiquete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          solicitudId: 'sol-efds-1289-cp06',
+          tipoExcepcion: 'RUTA_CORTA',
+          numeroDocumentoSoporte: 'RESOLUCION QA 1289-2026',
+          documentoSoporteUrl: '/uploads/sol-efds-1289-cp06/Excepcion_ruta_QA_1289.pdf',
+        }),
+      );
+      expect(screen.getByText(/3\. Documentos de la Comisión/i)).toBeDefined();
+    });
+  });
+
+  it('CP-06 (EFDS-1289) :: muestra error visible y NO avanza al Paso 3 si el servidor rechaza registrarExcepcionTiquete', async () => {
+    vi.mocked(viaticosService.validarTiquete).mockResolvedValue({
+      is_valid: false,
+      requires_route_exception: true,
+      requires_budget_exception: false,
+      force_land_transport: false,
+      saldo_actual_dependencia: 2_000_000,
+      holgura_aplicada_porcentaje: 15,
+      monto_reserva_con_holgura: 0,
+      message: 'Ruta corta restringida.',
+      nivel_alerta: 'VERDE',
+      mensaje_alerta: 'OK',
+    });
+    vi.mocked(viaticosService.actualizarSolicitud).mockResolvedValue({
+      id: 'sol-efds-1289-err',
+      documentosSoporte: [],
+    } as any);
+    vi.mocked(viaticosService.subirDocumento).mockResolvedValue({
+      id: 'doc-ex-err',
+      tipoDocumento: 'EXCEPCION_TIQUETE',
+      nombreArchivoOriginal: 'ex.pdf',
+      urlRepositorio: '/uploads/sol-efds-1289-err/ex.pdf',
+      tipoMime: 'application/pdf',
+    } as any);
+    vi.mocked(viaticosService.registrarExcepcionTiquete).mockRejectedValueOnce(
+      new Error('Error persistiendo excepción en servidor'),
+    );
+
+    render(
+      <NuevaSolicitudModal
+        abierta={true}
+        onCerrar={vi.fn()}
+        onSolicitudCreada={vi.fn()}
+        solicitudAResumir={{
+          id: 'sol-efds-1289-err',
+          comisionadoId: 'com-001',
+          comisionado: mockComisionado,
+          idDependencia: 1,
+          estadoSolicitud: 'DEVUELTA' as any,
+          objetoComision: 'Prueba fallo al guardar excepción',
+          destinoCiudad: 'Bogotá D.C.',
+          destinoDepartamento: 'Bogotá D.C.',
+          fechaInicio: '2027-01-25',
+          fechaFin: '2027-01-26',
+          diasComision: 1.5,
+          requiereTiquetes: true,
+          montoViaticos: 400000,
+          montoGastosViaje: 50000,
+          salarioBasico: 4500000,
+          itinerario: [
+            {
+              id: 't1',
+              orden: 1,
+              origenDepartamento: 'Tolima',
+              origenCiudad: 'Ibagué',
+              destinoDepartamento: 'Bogotá D.C.',
+              destinoCiudad: 'Bogotá D.C.',
+              fechaSalida: '2027-01-25',
+              fechaLlegada: '2027-01-26',
+              horaEstimadaSalida: '08:00',
+              tipoTransporte: 'AEREO',
+            },
+          ],
+        } as any}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Soporte de excepción requerido/i)).toBeDefined();
+    });
+
+    fireEvent.change(screen.getByLabelText(/Número de acto \/ resolución de excepción/i), {
+      target: { value: 'RES-ERR-2026' },
+    });
+    const pdfInput = document.querySelector('input[type="file"][accept="application/pdf"]') as HTMLInputElement;
+    fireEvent.change(pdfInput, {
+      target: { files: [new File(['%PDF-1.4'], 'ex.pdf', { type: 'application/pdf' })] },
+    });
+
+    await waitFor(() => expect(screen.getByText('ex.pdf')).toBeDefined());
+
+    fireEvent.click(screen.getByRole('button', { name: /Guardar y Continuar/i }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/Error persistiendo excepción en servidor/i).length).toBeGreaterThan(0);
+    });
+    expect(screen.queryByText(/3\. Documentos de la Comisión/i)).toBeNull();
   });
 });

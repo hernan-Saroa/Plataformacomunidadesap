@@ -6,6 +6,7 @@ import { ComisionadoEntity } from '../../../entities/comisionado.entity';
 import { SolicitudComisionEntity } from '../../../entities/solicitud-comision.entity';
 import { DocumentoSoporteEntity } from '../../../entities/documento-soporte.entity';
 import { ConfigService } from '../../config/config.service';
+import { TicketsService } from '../../tickets/tickets.service';
 import { NotificationClientService } from '../../../common/notification-client.service';
 
 /**
@@ -25,6 +26,7 @@ describe('TravelExpensesService — Inmutabilidad del expediente consolidado', (
       dataSource?: any;
       configService?: any;
       notificationClient?: any;
+      ticketsService?: any;
     } = {},
   ) => {
     const {
@@ -71,6 +73,9 @@ describe('TravelExpensesService — Inmutabilidad del expediente consolidado', (
           provide: NotificationClientService,
           useValue: notificationClient,
         },
+        ...(overrides.ticketsService
+          ? [{ provide: TicketsService, useValue: overrides.ticketsService }]
+          : []),
       ],
     }).compile();
   };
@@ -309,5 +314,47 @@ describe('TravelExpensesService — Inmutabilidad del expediente consolidado', (
         { esFacturadorElectronico: false },
       ),
     ).toBe(true);
+  });
+
+  it('bloquea envío a firmas si un tramo aéreo del itinerario es ruta corta restringida sin excepción RUTA_CORTA registrada (EFDS-1289)', async () => {
+    const ticketsService = {
+      validarTiquete: jest.fn(async (dto: any) => ({
+        is_valid: !(dto.origenCiudad === 'Ibagué' && dto.destinoCiudad === 'Bogotá D.C.'),
+        requires_route_exception: dto.origenCiudad === 'Ibagué' && dto.destinoCiudad === 'Bogotá D.C.',
+        requires_budget_exception: false,
+        force_land_transport: false,
+      })),
+      obtenerExcepcionesPorSolicitud: jest.fn(),
+    };
+    const module = await createModule({ ticketsService });
+    const svc = module.get<TravelExpensesService>(TravelExpensesService) as any;
+
+    const solicitudMultiruta = {
+      id: 'sol-1289-srv',
+      idDependencia: 1,
+      tipoComision: 'MIXTO',
+      requiereTiquetes: false,
+      itinerario: [
+        { orden: 1, origenCiudad: 'Bogotá D.C.', destinoCiudad: 'Villavicencio', tipoTransporte: 'TERRESTRE' },
+        { orden: 2, origenCiudad: 'Villavicencio', destinoCiudad: 'Ibagué', tipoTransporte: 'TERRESTRE' },
+        { orden: 3, origenCiudad: 'Ibagué', destinoCiudad: 'Bogotá D.C.', tipoTransporte: 'AEREO' },
+      ],
+    };
+
+    // Sin excepción registrada -> bloquea con BadRequestException
+    ticketsService.obtenerExcepcionesPorSolicitud.mockResolvedValueOnce([]);
+    await expect(svc.validarExcepcionRutaRestringida(solicitudMultiruta)).rejects.toThrow(
+      /ruta corta restringida y no cuenta con una excepción registrada/i,
+    );
+
+    // Con excepción RUTA_CORTA válida -> permite continuar
+    ticketsService.obtenerExcepcionesPorSolicitud.mockResolvedValueOnce([
+      {
+        tipoExcepcion: 'RUTA_CORTA',
+        numeroDocumentoSoporte: 'RESOLUCION QA 1289-2026',
+        documentoSoporteUrl: '/uploads/sol-1289-srv/Excepcion_ruta_QA_1289.pdf',
+      },
+    ]);
+    await expect(svc.validarExcepcionRutaRestringida(solicitudMultiruta)).resolves.toBeUndefined();
   });
 });
