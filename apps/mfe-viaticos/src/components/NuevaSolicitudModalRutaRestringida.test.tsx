@@ -250,4 +250,73 @@ describe('NuevaSolicitudModal — Validación visual de ruta corta restringida (
       expect(screen.getByText('FACTURA')).toBeDefined();
     });
   });
+
+  it('NO exige Factura Electrónica cuando el enlace marca "Esta obligado a facturación electrónica: No" aunque el perfil previo del contratista sea facturador (EFDS-1298 CP-01)', async () => {
+    const contratistaFacturador: Comisionado = {
+      ...mockComisionado,
+      id: 'com-contratista-fe-no',
+      tipoComisionado: 'CONTRATISTA',
+      esFacturadorElectronico: true,
+    };
+    vi.mocked(viaticosService.consultarComisionado).mockResolvedValue(contratistaFacturador);
+    vi.mocked(viaticosService.obtenerChecklistDocumentos).mockResolvedValue({
+      obligatorios: [
+        { codigo: 'RUT', nombre: 'RUT', descripcion: 'Registro Único Tributario' },
+        { codigo: 'FACTURA', nombre: 'Factura Electrónica', descripcion: 'Factura electrónica' },
+      ],
+      opcionales: [],
+    });
+
+    const borradorNoFacturador: SolicitudComisionResponse = {
+      id: 'sol-contratista-no-fe',
+      comisionadoId: 'com-contratista-fe-no',
+      comisionado: contratistaFacturador,
+      idDependencia: 1,
+      estadoSolicitud: 'BORRADOR' as any,
+      objetoComision: 'Comisión contratista marcado como No obligado a facturación electrónica',
+      destinoCiudad: 'Medellín',
+      destinoDepartamento: 'Antioquia',
+      fechaInicio: '2027-02-15',
+      fechaFin: '2027-02-16',
+      diasComision: 1.5,
+      requiereTiquetes: false,
+      montoViaticos: 400000,
+      montoGastosViaje: 0,
+      salarioBasico: 4500000,
+      camposAdicionales: {
+        obligacion_tributaria: false,
+      },
+      documentosSoporte: [
+        {
+          id: 'doc-rut-1',
+          tipoDocumento: 'RUT',
+          nombreArchivoOriginal: 'rut.pdf',
+          urlRepositorio: '/uploads/rut.pdf',
+          tipoMime: 'application/pdf',
+        },
+      ],
+      itinerario: [],
+    } as any;
+
+    render(
+      <NuevaSolicitudModal
+        abierta={true}
+        onCerrar={vi.fn()}
+        onSolicitudCreada={vi.fn()}
+        solicitudAResumir={borradorNoFacturador}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/3\. Documentos de la Comisión/i)).toBeDefined();
+    });
+
+    // Avanzar a Paso 4 (Confirmación): no debe reportar FACTURA como faltante obligatoria
+    fireEvent.click(screen.getByRole('button', { name: /Guardar y Continuar/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/4\. Confirmación/i)).toBeDefined();
+      expect(screen.queryByText(/Faltan por cargar en PDF:.*FACTURA/i)).toBeNull();
+    });
+  });
 });

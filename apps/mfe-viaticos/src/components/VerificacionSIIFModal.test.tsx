@@ -540,4 +540,61 @@ describe('VerificacionSIIFModal', () => {
     expect(screen.getByText(/Responsable: subdireccion\.qa@esap\.edu\.co/i)).toBeDefined();
     expect(screen.getByText(/Prueba QA Subdirección: corregir soporte\./i)).toBeDefined();
   });
+
+  it('permite al analista marcar Facturador Electrónico tras revisar RUT, ver bloqueo y cargar Factura Electrónica en comisión radicada con obligacion_tributaria=false (EFDS-1298 CP-01)', async () => {
+    const onRefrescar = vi.fn();
+    (viaticosService.subirDocumento as any).mockResolvedValueOnce({
+      id: 'doc-fac-analista',
+      tipoDocumento: 'FACTURA',
+      nombreArchivoOriginal: 'factura_cargada_analista.pdf',
+      urlRepositorio: '/uploads/sol-001/factura_cargada_analista.pdf',
+      tipoMime: 'application/pdf',
+    });
+
+    renderModal({
+      abierta: true,
+      onRefrescar,
+      solicitud: solicitudMock({
+        estadoSolicitud: 'EN_VERIFICACION',
+        consultaRutFacturador: false,
+        camposAdicionales: { obligacion_tributaria: false },
+        comisionado: {
+          id: 'com-001',
+          numeroDocumento: '1004734004',
+          primerNombre: 'Juan',
+          primerApellido: 'Suárez',
+          tipoComisionado: 'CONTRATISTA',
+          esFacturadorElectronico: true,
+        },
+        documentosSoporte: [],
+      }),
+    });
+
+    // Inicialmente respeta obligacion_tributaria=false: NO bloquea SIIF, pero ofrece botón para cargar factura
+    expect(screen.queryByText(/Exportación SIIF Bloqueada: Falta Factura Electrónica/i)).toBeNull();
+    expect(screen.getByText(/Cargar Factura Electrónica \(PDF\)/i)).toBeDefined();
+
+    // El analista revisa el RUT y marca "Comisionado es Facturador Electrónico"
+    const rutCheckbox = screen.getByLabelText(/Comisionado es Facturador Electrónico/i) as HTMLInputElement;
+    expect(rutCheckbox.checked).toBe(false);
+    fireEvent.click(rutCheckbox);
+    expect(rutCheckbox.checked).toBe(true);
+
+    // Se activa inmediatamente el bloqueo SIIF y Firma hasta que se cargue la factura
+    expect(screen.getByText(/Exportación SIIF Bloqueada: Falta Factura Electrónica/i)).toBeDefined();
+    expect(screen.getByText('Descargar Archivo Plano CSV para SIIF').closest('button')).toBeDisabled();
+
+    // El analista sube la Factura Electrónica
+    const fileInput = document.querySelector('input[type="file"][accept=".pdf"]') as HTMLInputElement;
+    const pdfFile = new File(['%PDF-1.4'], 'factura_cargada_analista.pdf', { type: 'application/pdf' });
+    fireEvent.change(fileInput, { target: { files: [pdfFile] } });
+
+    await waitFor(() => {
+      expect(viaticosService.subirDocumento).toHaveBeenCalledWith('sol-001', 'FACTURA', pdfFile);
+      expect(screen.queryByText(/Exportación SIIF Bloqueada: Falta Factura Electrónica/i)).toBeNull();
+      expect(screen.getByText('factura_cargada_analista.pdf')).toBeDefined();
+      expect(screen.getByText('Descargar Archivo Plano CSV para SIIF').closest('button')).toBeEnabled();
+      expect(onRefrescar).toHaveBeenCalled();
+    });
+  });
 });

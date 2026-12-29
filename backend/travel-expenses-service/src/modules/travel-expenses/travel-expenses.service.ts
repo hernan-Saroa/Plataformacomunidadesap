@@ -2712,11 +2712,10 @@ export class TravelExpensesService implements OnModuleInit {
     }
 
     // ── 3. Obligación de facturación / Régimen tributario ──────────────────────
-    const rawFacturador =
-      camposAdic.obligacion_tributaria ??
-      camposAdic.esFacturadorElectronico;
-    if (rawFacturador !== undefined && rawFacturador !== null) {
-      const boolFacturador = Boolean(rawFacturador);
+    const boolFacturador =
+      this.normalizarBooleanoOpcional(camposAdic.obligacion_tributaria) ??
+      this.normalizarBooleanoOpcional(camposAdic.esFacturadorElectronico);
+    if (boolFacturador !== undefined) {
       if (comisionado.esFacturadorElectronico !== boolFacturador) {
         comisionado.esFacturadorElectronico = boolFacturador;
         comisionadoModificado = true;
@@ -4421,19 +4420,19 @@ export class TravelExpensesService implements OnModuleInit {
       }
     }
 
-    const rawFacturador =
-      camposAdicionalesCompletos.obligacion_tributaria ??
-      camposAdicionalesCompletos.esFacturadorElectronico;
-    if (rawFacturador !== undefined && rawFacturador !== null) {
-      const boolFacturador = Boolean(rawFacturador);
-      if (comisionado.esFacturadorElectronico !== boolFacturador) {
-        comisionado.esFacturadorElectronico = boolFacturador;
-        comisionadoModificado = true;
-      }
-      camposAdicionalesCompletos.obligacion_tributaria = boolFacturador;
-    } else {
-      camposAdicionalesCompletos.obligacion_tributaria = Boolean(comisionado.esFacturadorElectronico ?? false);
+    const facturadorExplicito =
+      this.normalizarBooleanoOpcional(camposAdicionalesCompletos.obligacion_tributaria) ??
+      this.normalizarBooleanoOpcional(camposAdicionalesCompletos.esFacturadorElectronico);
+    const esFacturadorInicial =
+      facturadorExplicito !== undefined
+        ? facturadorExplicito
+        : Boolean(comisionado.esFacturadorElectronico ?? false);
+    if (facturadorExplicito !== undefined && comisionado.esFacturadorElectronico !== esFacturadorInicial) {
+      comisionado.esFacturadorElectronico = esFacturadorInicial;
+      comisionadoModificado = true;
     }
+    camposAdicionalesCompletos.obligacion_tributaria = esFacturadorInicial;
+    camposAdicionalesCompletos.esFacturadorElectronico = esFacturadorInicial;
 
     if (comisionadoModificado) {
       try {
@@ -4519,6 +4518,7 @@ export class TravelExpensesService implements OnModuleInit {
         ? 'INTERNACIONAL'
         : (dto.tipoComision ?? 'TERRESTRE'),
       creadoPorUsuarioId: dto.creadoPorUsuarioId,
+      consultaRutFacturador: esFacturadorInicial,
       camposAdicionales: camposAdicionalesCompletos,
       itinerario: sincronizacion.itinerario,
       // ========== Autoliquidación GF-FO-023 ==========
@@ -4848,6 +4848,14 @@ if (dto.costoEstimadoTiquete !== undefined) {
         mergedCampos.motivoExencionDocente = evalVoBoAct.motivo;
       }
     }
+    const facturadorActualizado =
+      this.normalizarBooleanoOpcional(mergedCampos.obligacion_tributaria) ??
+      this.normalizarBooleanoOpcional(mergedCampos.esFacturadorElectronico);
+    if (facturadorActualizado !== undefined) {
+      mergedCampos.obligacion_tributaria = facturadorActualizado;
+      mergedCampos.esFacturadorElectronico = facturadorActualizado;
+      solicitud.consultaRutFacturador = facturadorActualizado;
+    }
     solicitud.camposAdicionales = mergedCampos;
 
     const saved = await this.solicitudRepo.save(solicitud);
@@ -5093,9 +5101,15 @@ if (dto.costoEstimadoTiquete !== undefined) {
       ? 'INTERNACIONAL'
       : solicitud.comisionado?.tipoComisionado;
 
+    const esFacturadorSolicitud = this.esSolicitudFacturadorElectronico(
+      solicitud,
+      solicitud.comisionado,
+    );
+
     const { faltantes, noPdf } = await this.validarChecklistCompleto(
       tipoChecklist,
       documentos,
+      esFacturadorSolicitud,
     );
 
     if (faltantes.length > 0) {
@@ -5870,9 +5884,15 @@ if (dto.costoEstimadoTiquete !== undefined) {
       ? 'INTERNACIONAL'
       : solicitud.comisionado?.tipoComisionado;
 
+    const esFacturadorSolicitud = this.esSolicitudFacturadorElectronico(
+      solicitud,
+      solicitud.comisionado,
+    );
+
     const { faltantes, noPdf } = await this.validarChecklistCompleto(
       tipoChecklist,
       documentos,
+      esFacturadorSolicitud,
     );
     if (faltantes.length > 0) {
       throw new BadRequestException(
@@ -7311,9 +7331,35 @@ if (dto.costoEstimadoTiquete !== undefined) {
     };
   }
 
+  private normalizarBooleanoOpcional(valor: unknown): boolean | undefined {
+    if (valor === undefined || valor === null || valor === '') return undefined;
+    if (typeof valor === 'boolean') return valor;
+    if (typeof valor === 'number') return valor !== 0;
+    if (typeof valor === 'string') {
+      const s = valor.trim().toLowerCase();
+      if (s === 'false' || s === '0' || s === 'no' || s === 'n') return false;
+      if (s === 'true' || s === '1' || s === 'si' || s === 'sí' || s === 's' || s === 'yes') return true;
+    }
+    return Boolean(valor);
+  }
+
+  private esSolicitudFacturadorElectronico(
+    solicitud?: Partial<SolicitudComisionEntity> | null,
+    comisionado?: Partial<ComisionadoEntity> | null,
+  ): boolean {
+    if (solicitud?.consultaRutFacturador === true) return true;
+    const camposAdic = (solicitud?.camposAdicionales || {}) as Record<string, any>;
+    const explicito =
+      this.normalizarBooleanoOpcional(camposAdic.obligacion_tributaria) ??
+      this.normalizarBooleanoOpcional(camposAdic.esFacturadorElectronico);
+    if (explicito !== undefined) return explicito;
+    return Boolean(comisionado?.esFacturadorElectronico ?? false);
+  }
+
   private async validarChecklistCompleto(
     tipoComisionado: string,
     documentos: DocumentoSoporteEntity[],
+    esFacturadorElectronico?: boolean,
   ): Promise<{ faltantes: string[]; noPdf: string[] }> {
     const config =
       await this.configService.obtenerConfiguracionPorTipo(tipoComisionado);
@@ -7321,26 +7367,47 @@ if (dto.costoEstimadoTiquete !== undefined) {
       return { faltantes: [], noPdf: [] };
     }
 
+    const esCodigoFactura = (codigo?: string) => {
+      const cod = String(codigo || '').toUpperCase();
+      return cod === 'FACTURA' || cod === 'FACTURA_ELECTRONICA';
+    };
+
     const obligatorios = config.documentos
       .filter((d) => d.tipoRequisito === 'OBLIGATORIO')
       .map((d) => d.tipoDocumentoSoporte?.codigo)
-      .filter((codigo): codigo is string => Boolean(codigo));
+      .filter((codigo): codigo is string => Boolean(codigo))
+      .filter((codigo) => !(esFacturadorElectronico === false && esCodigoFactura(codigo)));
 
-    const tiposCargados = documentos.map((d) => d.tipoDocumento);
-    const faltantes = obligatorios.filter(
-      (req) => !tiposCargados.includes(req),
+    const tiposCargadosUpper = documentos.map((d) =>
+      String(d.tipoDocumento || '').toUpperCase(),
     );
+    const tieneDocumento = (req: string) => {
+      const reqUp = req.toUpperCase();
+      if (esCodigoFactura(reqUp)) {
+        return tiposCargadosUpper.some((t) => esCodigoFactura(t));
+      }
+      return tiposCargadosUpper.includes(reqUp);
+    };
+
+    const faltantes = obligatorios.filter((req) => !tieneDocumento(req));
 
     const documentosPorTipo = new Map<string, DocumentoSoporteEntity[]>();
     for (const doc of documentos) {
-      const lista = documentosPorTipo.get(doc.tipoDocumento) || [];
+      const key = String(doc.tipoDocumento || '').toUpperCase();
+      const lista = documentosPorTipo.get(key) || [];
       lista.push(doc);
-      documentosPorTipo.set(doc.tipoDocumento, lista);
+      documentosPorTipo.set(key, lista);
     }
 
     const noPdf: string[] = [];
     for (const codigo of obligatorios) {
-      const docs = documentosPorTipo.get(codigo) || [];
+      const codUp = codigo.toUpperCase();
+      const docs = esCodigoFactura(codUp)
+        ? [
+            ...(documentosPorTipo.get('FACTURA') || []),
+            ...(documentosPorTipo.get('FACTURA_ELECTRONICA') || []),
+          ]
+        : documentosPorTipo.get(codUp) || [];
       if (docs.some((d) => !this.esTipoMimePdf(d.tipoMime))) {
         noPdf.push(codigo);
       }
@@ -10534,8 +10601,9 @@ if (itinerarioGeneral) {
       // sin soporte de Factura Electrónica adjunto.
       const esContratista =
         (comisionado?.tipoComisionado || '').toUpperCase() === 'CONTRATISTA';
-      const esFacturador = Boolean(
-        solicitud.consultaRutFacturador || comisionado?.esFacturadorElectronico,
+      const esFacturador = this.esSolicitudFacturadorElectronico(
+        solicitud,
+        comisionado,
       );
 
       if (esContratista && esFacturador) {

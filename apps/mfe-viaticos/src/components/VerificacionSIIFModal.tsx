@@ -176,6 +176,23 @@ function CopiableField({
   );
 }
 
+function resolverFacturadorInicial(solicitud: SolicitudDetalleResponse | null): boolean {
+  if (!solicitud) return false;
+  if (solicitud.consultaRutFacturador === true) return true;
+  const rawObligacion =
+    (solicitud.camposAdicionales as any)?.obligacion_tributaria ??
+    (solicitud.camposAdicionales as any)?.esFacturadorElectronico;
+  if (rawObligacion !== undefined && rawObligacion !== null && rawObligacion !== '') {
+    if (typeof rawObligacion === 'boolean') return rawObligacion;
+    if (typeof rawObligacion === 'number') return rawObligacion !== 0;
+    const s = String(rawObligacion).trim().toLowerCase();
+    if (s === 'false' || s === '0' || s === 'no' || s === 'n') return false;
+    if (s === 'true' || s === '1' || s === 'si' || s === 'sí' || s === 's' || s === 'yes') return true;
+    return Boolean(rawObligacion);
+  }
+  return Boolean((solicitud.comisionado as any)?.esFacturadorElectronico ?? false);
+}
+
 export default function VerificacionSIIFModal({
   abierta,
   solicitud,
@@ -193,7 +210,9 @@ export default function VerificacionSIIFModal({
   const [checkLiquidacion, setCheckLiquidacion] = useState(false);
   const [checkSeguridadSocial, setCheckSeguridadSocial] = useState(false);
   const [checkItinerario, setCheckItinerario] = useState(false);
-  const [checkRutFacturador, setCheckRutFacturador] = useState(false);
+  const [checkRutFacturador, setCheckRutFacturador] = useState(() =>
+    resolverFacturadorInicial(solicitud),
+  );
   const [registrando, setRegistrando] = useState(false);
   const [registroError, setRegistroError] = useState<string | null>(null);
   const [registroExitoso, setRegistroExitoso] = useState(false);
@@ -244,14 +263,8 @@ export default function VerificacionSIIFModal({
       setCheckLiquidacion(yaAuditado);
       setCheckSeguridadSocial(yaAuditado);
       setCheckItinerario(yaAuditado);
-      // El flag de facturador electrónico solo debe ser true si el comisionado o la solicitud realmente lo tienen registrado
-      const esFacturadorRegistrado = Boolean(
-        solicitud?.consultaRutFacturador ??
-        (solicitud?.comisionado as any)?.esFacturadorElectronico ??
-        (solicitud?.camposAdicionales as any)?.obligacion_tributaria ??
-        false,
-      );
-      setCheckRutFacturador(esFacturadorRegistrado);
+      // El flag de facturador electrónico respeta consultaRutFacturador, lo marcado en la solicitud (obligacion_tributaria) y el perfil del comisionado
+      setCheckRutFacturador(resolverFacturadorInicial(solicitud));
       setRegistrando(false);
       setRegistroError(null);
       setRegistroExitoso(false);
@@ -282,12 +295,7 @@ export default function VerificacionSIIFModal({
   const valorNeto = montoViaticos + montoGastosViaje;
 
   const esContratista = (comisionado?.tipoComisionado || '').toUpperCase() === 'CONTRATISTA';
-  const esFacturadorElectronico = esContratista && Boolean(
-    checkRutFacturador ||
-    solicitud?.consultaRutFacturador ||
-    (comisionado as any)?.esFacturadorElectronico ||
-    (solicitud?.camposAdicionales as any)?.obligacion_tributaria,
-  );
+  const esFacturadorElectronico = esContratista && checkRutFacturador;
   const requiereFactura = esContratista && esFacturadorElectronico;
   const todosDocumentos = (() => {
     const base = solicitud?.documentosSoporte || [];
@@ -369,6 +377,9 @@ export default function VerificacionSIIFModal({
       const docCreado = await viaticosService.subirDocumento(solicitud.id, 'FACTURA', file);
       if (docCreado) {
         setDocumentosSubidosLocales((prev) => [...prev, docCreado]);
+      }
+      if (esContratista) {
+        setCheckRutFacturador(true);
       }
       onRefrescar();
     } catch (err: any) {
@@ -895,7 +906,7 @@ export default function VerificacionSIIFModal({
                               Contratista
                             </span>
                           )}
-                          {(comisionado as any)?.esFacturadorElectronico && (
+                          {esFacturadorElectronico && (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
                               <Zap className="w-3 h-3 text-amber-600" />
                               Facturador Electrónico
@@ -990,6 +1001,26 @@ export default function VerificacionSIIFModal({
 
                   {/* Acciones de exportación de expedientes */}
                   <div className="flex items-center gap-2 flex-wrap">
+                    {esContratista && !esSoloLectura && !estaComprometida && !estaObligada && !tieneFacturaAdjunta && !bloqueoFacturaActivo && (
+                      <label
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                          subiendoFactura
+                            ? 'bg-purple-100 text-purple-700 cursor-wait'
+                            : 'bg-purple-50 text-purple-900 border border-purple-200 hover:bg-purple-100'
+                        }`}
+                        title="Adjuntar Factura Electrónica del contratista en formato PDF"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-purple-700" />
+                        <span>{subiendoFactura ? 'Cargando Factura...' : 'Cargar Factura Electrónica (PDF)'}</span>
+                        <input
+                          type="file"
+                          accept=".pdf"
+                          disabled={subiendoFactura || esSoloLectura}
+                          className="hidden"
+                          onChange={handleSubirFacturaDirecta}
+                        />
+                      </label>
+                    )}
                     <button
                       type="button"
                       onClick={handleDescargarFormato023}
@@ -1147,6 +1178,16 @@ export default function VerificacionSIIFModal({
                   </div>
                 )}
 
+                {!bloqueoFacturaActivo && errorSubidaFactura && (
+                  <div
+                    role="alert"
+                    className="mt-3 p-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 font-semibold flex items-center gap-1.5"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+                    <span>{errorSubidaFactura}</span>
+                  </div>
+                )}
+
                 {/* Bloqueo y Requisito de Factura Electrónica */}
                 {!estaComprometida && !estaObligada && bloqueoFacturaActivo && (
                   <div className="mt-4 p-4 bg-amber-50 border border-amber-300 rounded-xl space-y-3">
@@ -1240,7 +1281,7 @@ export default function VerificacionSIIFModal({
                     />
                     <CopiableField
                       label="Tipo y Facturador"
-                      value={`${comisionado?.tipoComisionado || 'FUNCIONARIO'} · Facturador: ${(comisionado as any)?.esFacturadorElectronico || solicitud.consultaRutFacturador ? 'SI' : 'NO'}`}
+                      value={`${comisionado?.tipoComisionado || 'FUNCIONARIO'} · Facturador: ${esFacturadorElectronico ? 'SI' : 'NO'}`}
                       onCopy={handleCopy}
                     />
                     <CopiableField

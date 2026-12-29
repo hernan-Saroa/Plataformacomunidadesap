@@ -125,6 +125,18 @@ interface UsuarioContexto {
   esSuperAdmin?: boolean;
 }
 
+function normalizarBooleanoOpcional(valor: unknown): boolean | undefined {
+  if (valor === undefined || valor === null || valor === '') return undefined;
+  if (typeof valor === 'boolean') return valor;
+  if (typeof valor === 'number') return valor !== 0;
+  if (typeof valor === 'string') {
+    const s = valor.trim().toLowerCase();
+    if (s === 'false' || s === '0' || s === 'no' || s === 'n') return false;
+    if (s === 'true' || s === '1' || s === 'si' || s === 'sí' || s === 's' || s === 'yes') return true;
+  }
+  return Boolean(valor);
+}
+
 const PASOS = ['Comisionado', 'Objeto y Destino', 'Documentos', 'Confirmación'];
 
 const camposEstandar = new Set([
@@ -616,9 +628,13 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
         ...(cta ? { num_cuenta: cta, numeroCuenta: cta, numCuenta: cta, cuentaBancaria: cta, numero_cuenta: cta } : {}),
         ...(tip ? { tipo_cuenta: tip, tipoCuenta: tip } : {}),
         obligacion_tributaria:
-          rawAdic.obligacion_tributaria !== undefined && rawAdic.obligacion_tributaria !== null
-            ? Boolean(rawAdic.obligacion_tributaria)
-            : Boolean(comisionadoCompleto?.esFacturadorElectronico ?? false),
+          normalizarBooleanoOpcional(rawAdic.obligacion_tributaria) ??
+          normalizarBooleanoOpcional(rawAdic.esFacturadorElectronico) ??
+          Boolean(comisionadoCompleto?.esFacturadorElectronico ?? false),
+        esFacturadorElectronico:
+          normalizarBooleanoOpcional(rawAdic.obligacion_tributaria) ??
+          normalizarBooleanoOpcional(rawAdic.esFacturadorElectronico) ??
+          Boolean(comisionadoCompleto?.esFacturadorElectronico ?? false),
       },
       cuentaBancariaSeleccionada: ctaComisionado
         ? {
@@ -751,12 +767,32 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
         tipo === 'CHECKBOX' ||
         clave === 'obligacion_tributaria' ||
         clave === 'esFacturadorElectronico';
-      const valorFinal = esBool ? Boolean(valor) : valor;
+      const valorFinal = esBool ? Boolean(normalizarBooleanoOpcional(valor) ?? false) : valor;
 
       const nextAdicionales: Record<string, any> = {
         ...(prev.camposAdicionales || {}),
         [clave]: valorFinal,
       };
+      if (
+        clave === 'obligacion_tributaria' ||
+        clave === 'esFacturadorElectronico' ||
+        (esBool && clave.toLowerCase().includes('factura'))
+      ) {
+        const boolFact = Boolean(normalizarBooleanoOpcional(valorFinal) ?? false);
+        nextAdicionales.obligacion_tributaria = boolFact;
+        nextAdicionales.esFacturadorElectronico = boolFact;
+        camposCatalogo.forEach((c) => {
+          const tipoCat = (c.tipoCampo || '').toUpperCase();
+          if (
+            (tipoCat === 'BOOLEAN' || tipoCat === 'CHECKBOX') &&
+            (c.clave === 'obligacion_tributaria' ||
+              c.clave === 'esFacturadorElectronico' ||
+              c.clave.toLowerCase().includes('factura'))
+          ) {
+            nextAdicionales[c.clave] = boolFact;
+          }
+        });
+      }
       if (
         clave === 'cargoEsap' ||
         clave === 'cargo' ||
@@ -1721,11 +1757,13 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
 
   const esContratistaFacturadorElectronico = useMemo(() => {
     const tipo = (comisionado?.tipoComisionado || (form as any).tipoComisionado || '').toUpperCase();
-    const esFact = Boolean(
-      comisionado?.esFacturadorElectronico ||
-        form.camposAdicionales?.obligacion_tributaria ||
-        form.camposAdicionales?.esFacturadorElectronico,
-    );
+    const valorExplicitoForm =
+      normalizarBooleanoOpcional(form.camposAdicionales?.obligacion_tributaria) ??
+      normalizarBooleanoOpcional(form.camposAdicionales?.esFacturadorElectronico);
+    const esFact =
+      valorExplicitoForm !== undefined
+        ? valorExplicitoForm
+        : Boolean(comisionado?.esFacturadorElectronico ?? false);
     return tipo === 'CONTRATISTA' && esFact;
   }, [
     comisionado?.tipoComisionado,
@@ -1737,16 +1775,26 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
 
   const checklistEfectivo = useMemo(() => {
     if (!checklist) return null;
-    if (!esContratistaFacturadorElectronico) return checklist;
-    const yaTieneFactura = checklist.obligatorios.some((d) => {
-      const cod = (d.codigo || '').toUpperCase();
+    const esCodigoFactura = (codigo?: string) => {
+      const cod = (codigo || '').toUpperCase();
       return cod === 'FACTURA' || cod === 'FACTURA_ELECTRONICA';
-    });
+    };
+    if (!esContratistaFacturadorElectronico) {
+      const facturaEnObligatorios = checklist.obligatorios.filter((d) => esCodigoFactura(d.codigo));
+      if (facturaEnObligatorios.length === 0) return checklist;
+      const opcionalesCodigos = new Set(checklist.opcionales.map((d) => (d.codigo || '').toUpperCase()));
+      return {
+        ...checklist,
+        obligatorios: checklist.obligatorios.filter((d) => !esCodigoFactura(d.codigo)),
+        opcionales: [
+          ...checklist.opcionales,
+          ...facturaEnObligatorios.filter((d) => !opcionalesCodigos.has((d.codigo || '').toUpperCase())),
+        ],
+      };
+    }
+    const yaTieneFactura = checklist.obligatorios.some((d) => esCodigoFactura(d.codigo));
     if (yaTieneFactura) return checklist;
-    const facturaOpcional = checklist.opcionales.find((d) => {
-      const cod = (d.codigo || '').toUpperCase();
-      return cod === 'FACTURA' || cod === 'FACTURA_ELECTRONICA';
-    });
+    const facturaOpcional = checklist.opcionales.find((d) => esCodigoFactura(d.codigo));
     const itemFactura = facturaOpcional || {
       codigo: 'FACTURA',
       nombre: 'Factura Electrónica',
@@ -1759,10 +1807,7 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
     return {
       ...checklist,
       obligatorios: [...checklist.obligatorios, itemFactura],
-      opcionales: checklist.opcionales.filter((d) => {
-        const cod = (d.codigo || '').toUpperCase();
-        return cod !== 'FACTURA' && cod !== 'FACTURA_ELECTRONICA';
-      }),
+      opcionales: checklist.opcionales.filter((d) => !esCodigoFactura(d.codigo)),
     };
   }, [checklist, esContratistaFacturadorElectronico]);
 
@@ -2148,10 +2193,13 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
           camposAdicionales: {
             ...(form.camposAdicionales || {}),
             obligacion_tributaria:
-              form.camposAdicionales?.obligacion_tributaria !== undefined &&
-              form.camposAdicionales?.obligacion_tributaria !== null
-                ? Boolean(form.camposAdicionales.obligacion_tributaria)
-                : Boolean(comisionado?.esFacturadorElectronico ?? false),
+              normalizarBooleanoOpcional(form.camposAdicionales?.obligacion_tributaria) ??
+              normalizarBooleanoOpcional(form.camposAdicionales?.esFacturadorElectronico) ??
+              Boolean(comisionado?.esFacturadorElectronico ?? false),
+            esFacturadorElectronico:
+              normalizarBooleanoOpcional(form.camposAdicionales?.obligacion_tributaria) ??
+              normalizarBooleanoOpcional(form.camposAdicionales?.esFacturadorElectronico) ??
+              Boolean(comisionado?.esFacturadorElectronico ?? false),
             ...(cargoFinal
               ? {
                   cargoEsap: cargoFinal,
@@ -2261,9 +2309,13 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
                 ...(rawCuenta ? { num_cuenta: rawCuenta, numeroCuenta: rawCuenta, numCuenta: rawCuenta, cuentaBancaria: rawCuenta } : {}),
                 ...(rawTipo ? { tipo_cuenta: rawTipo, tipoCuenta: rawTipo } : {}),
                 obligacion_tributaria:
-                  prevAdic.obligacion_tributaria !== undefined && prevAdic.obligacion_tributaria !== null
-                    ? Boolean(prevAdic.obligacion_tributaria)
-                    : Boolean(comisionado?.esFacturadorElectronico ?? false),
+                  normalizarBooleanoOpcional(prevAdic.obligacion_tributaria) ??
+                  normalizarBooleanoOpcional(prevAdic.esFacturadorElectronico) ??
+                  Boolean(comisionado?.esFacturadorElectronico ?? false),
+                esFacturadorElectronico:
+                  normalizarBooleanoOpcional(prevAdic.obligacion_tributaria) ??
+                  normalizarBooleanoOpcional(prevAdic.esFacturadorElectronico) ??
+                  Boolean(comisionado?.esFacturadorElectronico ?? false),
                 transporteTerminalAereo:
                   prevAdic.transporteTerminalAereo ??
                   (form.itinerario || []).reduce(
@@ -2716,7 +2768,13 @@ export default function NuevaSolicitudModal({ abierta, onCerrar, onSolicitudCrea
       (form as any)?.cargoComisionado ||
       'Funcionario Público';
     const origen = comisionado?.origenDatos || 'ESAP';
-    const esFacturador = comisionado?.esFacturadorElectronico;
+    const valorFactForm =
+      normalizarBooleanoOpcional(form.camposAdicionales?.obligacion_tributaria) ??
+      normalizarBooleanoOpcional(form.camposAdicionales?.esFacturadorElectronico);
+    const esFacturador =
+      valorFactForm !== undefined
+        ? valorFactForm
+        : Boolean(comisionado?.esFacturadorElectronico ?? false);
     const habeasAutorizado = Boolean(
       comisionado?.autorizacionHabeasData || form.aceptaHabeasData
     );

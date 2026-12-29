@@ -271,4 +271,43 @@ describe('TravelExpensesService — Inmutabilidad del expediente consolidado', (
     expect(res[0].tipoDevolucion).toBe('Devuelta por Subdirección de Gestión Corporativa');
     expect(res[0].responsableDevolucionNombre).toBe('Subdirección Gestión Corporativa');
   });
+
+  it('NO exige FACTURA en validarChecklistCompleto cuando el contratista tiene obligacion_tributaria=false (EFDS-1298 CP-01)', async () => {
+    const configService = {
+      obtenerConfiguracionPorTipo: jest.fn().mockResolvedValue({
+        documentos: [
+          { tipoRequisito: 'OBLIGATORIO', tipoDocumentoSoporte: { codigo: 'RUT' } },
+          { tipoRequisito: 'OBLIGATORIO', tipoDocumentoSoporte: { codigo: 'FACTURA' } },
+        ],
+      }),
+    };
+    const module = await createModule({ configService });
+    const svc = module.get<TravelExpensesService>(TravelExpensesService) as any;
+
+    const docsSinFactura = [
+      { tipoDocumento: 'RUT', tipoMime: 'application/pdf' },
+    ];
+
+    // Sin obligación de facturación electrónica -> NO exige FACTURA
+    const resNoFact = await svc.validarChecklistCompleto('CONTRATISTA', docsSinFactura, false);
+    expect(resNoFact.faltantes).toEqual([]);
+
+    // Con obligación de facturación electrónica -> SÍ exige FACTURA
+    const resSiFact = await svc.validarChecklistCompleto('CONTRATISTA', docsSinFactura, true);
+    expect(resSiFact.faltantes).toEqual(['FACTURA']);
+
+    // Resuelve correctamente esSolicitudFacturadorElectronico dando prioridad a obligacion_tributaria=false sobre comisionado.esFacturadorElectronico=true
+    expect(
+      svc.esSolicitudFacturadorElectronico(
+        { consultaRutFacturador: false, camposAdicionales: { obligacion_tributaria: false } },
+        { esFacturadorElectronico: true },
+      ),
+    ).toBe(false);
+    expect(
+      svc.esSolicitudFacturadorElectronico(
+        { consultaRutFacturador: false, camposAdicionales: { obligacion_tributaria: true } },
+        { esFacturadorElectronico: false },
+      ),
+    ).toBe(true);
+  });
 });
