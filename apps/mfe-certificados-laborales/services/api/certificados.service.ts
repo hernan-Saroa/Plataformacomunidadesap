@@ -765,6 +765,7 @@ export const certificadosService = {
         amount?: number | null;
         action?: 'created' | 'updated';
         message: string;
+        warning?: string;
         record?: PrimaTecnicaRegistroApi & { action: 'created' | 'updated' };
       }>;
     }> {

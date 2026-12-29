@@ -5,7 +5,7 @@ import { pesosCOP, type validarFilasPrima } from './primaTecnicaEntrada';
 type FilaValidada = ReturnType<typeof validarFilasPrima>[number];
 type Respuesta = Awaited<ReturnType<typeof certificadosService.laborales.cargarPrimaTecnicaMasiva>>;
 type Estado = 'Creada' | 'Actualizada' | 'Rechazada' | 'Sin confirmar' | 'No enviada';
-type Resultado = { estado: Estado; mensaje: string; id?: string };
+type Resultado = { estado: Estado; mensaje: string; alerta?: string; id?: string };
 export type ResultadoCarga = Map<number, Resultado>;
 
 function mensajeInterrupcion(error: unknown) {
@@ -24,14 +24,31 @@ function resultadoFila(item: Respuesta['results'][number], row: FilaValidada): R
       mensaje: item.message || 'No se pudo guardar la prima.',
     };
   }
+  const expected = row.input?.amount;
+  const amount = item.amount ?? item.record?.amount;
+  if (item.unconfirmed || (item.warning && expected != null && amount == null)) {
+    return {
+      estado: 'Sin confirmar',
+      mensaje: 'No se pudo confirmar la prima. Consulta el registro antes de volver a cargarlo.',
+    };
+  }
+  // La respuesta y el registro devuelto deben coincidir con los pesos enviados.
+  if (expected != null && [item.amount, item.record?.amount].some(value =>
+    value !== undefined && value !== expected,
+  )) {
+    return {
+      estado: 'Sin confirmar',
+      mensaje: 'El valor confirmado por el servidor difiere del archivo. Consulta la prima antes de volver a cargarla.',
+    };
+  }
   const percentage = item.percentage ?? item.record?.percentage;
-  const amount = item.amount ?? item.record?.amount ?? row.input?.amount;
-  const value = amount != null
-    ? 'Valor fijo · ' + pesosCOP(amount)
+  const fixed = amount ?? expected;
+  const value = fixed != null
+    ? 'Valor fijo · ' + pesosCOP(fixed)
     : percentage != null ? percentage.toLocaleString('es-CO') + '%' : item.message;
   return {
     estado: item.action === 'created' ? 'Creada' : 'Actualizada',
-    mensaje: value, id: item.record?.id,
+    mensaje: value, alerta: item.warning, id: item.record?.id,
   };
 }
 
@@ -81,7 +98,7 @@ export async function enviarPrimas(
 
 export function detallePrimas(rows: FilaValidada[], results: ResultadoCarga | null) {
   return rows.map(row => {
-    const result = results && row.isValid
+    const result: Resultado | undefined = results && row.isValid
       ? results.get(row.rowNumber) ?? {
           estado: 'Sin confirmar',
           mensaje: 'Consulta esta prima antes de volver a cargarla. No se recibió la confirmación de esta fila.',
@@ -91,7 +108,8 @@ export function detallePrimas(rows: FilaValidada[], results: ResultadoCarga | nu
     return {
       ...row,
       estado: result?.estado ?? (row.isValid ? 'Lista para enviar' : 'Omitida'),
-      mensajes: result ? [result.mensaje] : row.errors,
+      mensajes: result ? [result.alerta || result.mensaje] : row.errors,
+      conAlerta: saved && !!result?.alerta,
       revisar: !row.isValid || (!!result && !saved),
     };
   });
@@ -100,17 +118,17 @@ export function detallePrimas(rows: FilaValidada[], results: ResultadoCarga | nu
 export function libroReportePrimas(
   XLSX: typeof Excel, rows: ReturnType<typeof detallePrimas>, scope: 'observaciones' | 'completo',
 ) {
-  const onlyErrors = scope === 'observaciones';
+  const observations = scope === 'observaciones';
   const book = XLSX.utils.book_new();
   const sheet = XLSX.utils.aoa_to_sheet([
-    ['Fila original', 'Nombre', 'Documento', 'Porcentaje', 'Valor en pesos', 'Estado', onlyErrors ? 'Qué revisar' : 'Detalle'],
-    ...rows.filter(row => !onlyErrors || row.revisar).map(row => [
+    ['Fila original', 'Nombre', 'Documento', 'Porcentaje', 'Valor en pesos', 'Estado', observations ? 'Observación' : 'Detalle'],
+    ...rows.filter(row => !observations || row.revisar || row.conAlerta).map(row => [
       row.rowNumber, row.fullName, row.idNumber, row.percentage, row.amount,
-      row.estado, row.mensajes.join(' ').slice(0, 32000),
+      row.estado, ((row.conAlerta ? 'Alerta: ' : '') + row.mensajes.join(' ')).slice(0, 32000),
     ]),
   ]);
   sheet['!cols'] = [15, 38, 24, 16, 20, 22, 95].map(wch => ({ wch }));
   sheet['!autofilter'] = { ref: sheet['!ref']! };
-  XLSX.utils.book_append_sheet(book, sheet, onlyErrors ? 'Observaciones' : 'Reporte');
+  XLSX.utils.book_append_sheet(book, sheet, observations ? 'Observaciones' : 'Reporte');
   return book;
 }

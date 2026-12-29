@@ -76,6 +76,83 @@ describe('Validación del archivo de primas', () => {
 });
 
 describe('Confirmaciones de carga', () => {
+  it('separa una alerta confirmada de un rechazo, una omisión y una confirmación con monto distinto', async () => {
+    const rows = validarFilasPrima(read(prepare([
+      ['Ana', '001', '', '$ 1.395.052'],
+      ['Eva', '002', '', 200000],
+      ['Luis', '003', 101],
+      ['Juan', '004', '', 1318959],
+      ['Leo', '005', 25],
+    ])));
+    const warning = 'El valor de la prima supera el 100 % del salario mensual.';
+    api.mockReset().mockResolvedValueOnce({
+      category: 'DIRECTIVOS', summary: { total: 4, success: 3, failed: 1, created: 2, updated: 1 },
+      results: [
+        { rowNumber: 2, status: 'success', action: 'created', amount: 1395052, warning, message: 'Creada' },
+        { rowNumber: 3, status: 'error', message: 'El nombre no coincide.' },
+        { rowNumber: 5, status: 'success', action: 'updated', amount: 1318958, warning, message: 'Actualizada' },
+        { rowNumber: 6, status: 'success', action: 'created', percentage: 25, message: 'Creada' },
+      ],
+    });
+    const sent = await enviarPrimas('DIRECTIVOS', rows.filter(row => row.isValid), vi.fn(), () => true);
+    const detail = detallePrimas(rows, sent);
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(detail.map(row => row.estado)).toEqual(['Creada', 'Rechazada', 'Omitida', 'Sin confirmar', 'Creada']);
+    expect(detail.filter(row => row.conAlerta).map(row => row.rowNumber)).toEqual([2]);
+    expect(detail.filter(row => row.revisar).map(row => row.rowNumber)).toEqual([3, 4, 5]);
+    const sheet = libroReportePrimas(XLSX, detail, 'observaciones').Sheets.Observaciones;
+    expect(sheet['!ref']).toBe('A1:G5');
+    expect(sheet.G2.v).toBe('Alerta: ' + warning);
+    expect(sheet.G3.v).toBe('El nombre no coincide.');
+    expect(sheet.F4.v).toBe('Omitida');
+    expect(sheet.F5.v).toBe('Sin confirmar');
+    expect(sheet.G5.v).not.toContain('Alerta');
+  });
+
+  it.each([{ unconfirmed: true, amount: 1318959 }, {}, { amount: null }])(
+    'no cuenta una alerta sin confirmación del valor fijo %j', async response => {
+      const rows = validarFilasPrima(read(prepare([['Ana', '001', '', 1318959]])));
+      api.mockReset().mockResolvedValueOnce({
+        category: 'DIRECTIVOS', summary: { total: 1, success: 1, failed: 0, created: 1, updated: 0 },
+        results: [{ rowNumber: 2, status: 'success', action: 'created', message: 'Creada',
+          warning: 'No se encontró un contrato activo para calcular la prima.', ...response }],
+      });
+      const detail = detallePrimas(rows, await enviarPrimas('DIRECTIVOS', rows, vi.fn(), () => true));
+      expect(detail[0]).toMatchObject({ estado: 'Sin confirmar', conAlerta: false, revisar: true });
+      expect(api).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('conserva las alertas de las filas 3 y 9 en los dos Excel sin marcarlas como pendientes', async () => {
+    const data: unknown[][] = sample(8);
+    data[1] = ['Ana Prueba', '002', '', 1395052];
+    data[7] = ['Juan Ejemplo', '008', '', 1318959];
+    const rows = validarFilasPrima(read(prepare(data)));
+    const salary = 'El valor de la prima supera el 100 % del salario mensual.';
+    const contract = 'No se encontró un contrato activo para calcular la prima.';
+    api.mockReset().mockImplementationOnce(async ({ category, rows }) => ({
+      category, summary: { total: 8, created: 1, updated: 7, success: 8, failed: 0 },
+      results: rows.map(row => ({
+        rowNumber: row.rowNumber!, status: 'success' as const, id_number: row.idNumber, amount: Number(row.amount) || null,
+        action: row.rowNumber === 3 ? 'created' as const : 'updated' as const, message: 'Guardada',
+        warning: row.rowNumber === 3 ? salary : row.rowNumber === 9 ? contract : undefined,
+      })).reverse(),
+    }));
+    const detail = detallePrimas(rows, await enviarPrimas('DIRECTIVOS', rows, vi.fn(), () => true));
+    expect(detail.filter(row => row.revisar)).toHaveLength(0);
+    expect(detail.filter(row => row.conAlerta).map(row => row.rowNumber)).toEqual([3, 9]);
+    for (const scope of ['completo', 'observaciones'] as const) {
+      const report = libroReportePrimas(XLSX, detail, scope);
+      const book = XLSX.read(XLSX.write(report, { type: 'array', bookType: 'xlsx' }), { type: 'array' });
+      const output = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[book.SheetNames[0]], { header: 1 }).slice(1);
+      expect(output).toHaveLength(scope === 'completo' ? 8 : 2);
+      expect(output.filter(row => row[0] === 3 || row[0] === 9)).toEqual([
+        [3, 'Ana Prueba', '002', '', '1395052', 'Creada', 'Alerta: ' + salary],
+        [9, 'Juan Ejemplo', '008', '', '1318959', 'Actualizada', 'Alerta: ' + contract],
+      ]);
+    }
+  });
+
   it('muestra en el reporte y en Excel solo la modalidad que se asignó', async () => {
     const rows = validarFilasPrima(read(prepare([['Ana', '111', '', 100000], ['Carlos', '222', 30]])));
     api.mockReset().mockResolvedValueOnce({ category: 'DIRECTIVOS', results: [

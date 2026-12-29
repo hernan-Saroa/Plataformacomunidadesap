@@ -266,6 +266,16 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
+.prima-report__filters[data-warnings="true"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.prima-report__alert {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 12px;
+  background: #fef3c7;
+  color: #854606;
+  font-weight: 600;
+}
 .prima-report__filters button {
   --tone: #1b50ac;
   --tint: #edf4ff;
@@ -282,7 +292,8 @@
   transition: background-color 160ms, border-color 160ms;
 }
 .prima-report__filters button:nth-child(2) { --tone: #06724f; --tint: #eafaf3; }
-.prima-report__filters button:nth-child(3) { --tone: #a14b08; --tint: #fff6e7; }
+.prima-report__filters button:nth-child(n+3) { --tone: #a14b08; --tint: #fff6e7; }
+.prima-report__filters[data-warnings="true"] button:nth-child(3) { --tone: #b91c1c; --tint: #fef2f2; }
 .prima-report__filters button:hover:not(:disabled),
 .prima-report__filters button[aria-pressed="true"] {
   border-color: var(--tone);
@@ -456,6 +467,7 @@
 
 @media (max-width: 700px) {
   .prima-report__filters { gap: 5px; }
+  .prima-report__filters[data-warnings="true"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .prima-report__filters button {
     flex-direction: column;
     gap: 4px;
