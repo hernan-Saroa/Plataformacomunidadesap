@@ -143,7 +143,7 @@ describe('EFDS-2344 / EFDS-2343 :: árbol de programación y calendario del doce
     expect(c.franjas[0]).toMatchObject({ idGrupo: ids.grupoPre, codigoAsignatura: ids.codigoPre, nivel: 'pregrado', estado: 'TOMADA' });
     expect(c.franjas[1]).toMatchObject({ idGrupo: null, asignatura: null, aulaCodigo: null, horaInicio: '08:00' });
     // 32 h (16 lunes de pregrado) + 32 h (16 martes de posgrado), con sesiones reales; el tope de cátedra es 304.
-    expect(c.horas).toEqual({ total: 64, programadas: 64, porDefinir: 0, tope: 304 });
+    expect(c.horas).toEqual({ total: 64, programadas: 64, porDefinir: 0, comprometidas: 0, tope: 304 });
     expect(c.gruposPorDefinir).toEqual([]);
     // El desglose por grupo solo trae los visibles: el grupo de posgrado no se nombra.
     expect(c.horasPorGrupo).toEqual({ [ids.grupoPre]: 32 });
@@ -171,7 +171,7 @@ describe('EFDS-2344 / EFDS-2343 :: árbol de programación y calendario del doce
   caso('EFDS-2517: un virtual sin horario cuenta en las horas, se nombra y no inventa franjas', async () => {
     const id = await sinHorario(ids.grupoPre, 'virtual', 8);
     const c = await calendario();
-    expect(c.horas).toEqual({ total: 128, programadas: 64, porDefinir: 64, tope: 304 });
+    expect(c.horas).toEqual({ total: 128, programadas: 64, porDefinir: 64, comprometidas: 0, tope: 304 });
     expect(c.franjas).toHaveLength(2);
     expect(c.gruposPorDefinir).toEqual([expect.objectContaining({ idGrupo: id, modalidad: 'virtual', horas: 64, nivel: 'pregrado', numeroGrupo: 8 })]);
     // Lo asignado es EXACTAMENTE lo que el servidor valida contra el tope en ese periodo.
@@ -188,7 +188,7 @@ describe('EFDS-2344 / EFDS-2343 :: árbol de programación y calendario del doce
       `INSERT INTO "${S}".franja_horaria (id_grupo, dia_semana, hora_inicio, hora_fin, tipo_sesion, estado, id_docente)
        VALUES ($1, 'VIERNES', '08:00', '10:00', 'mediada_tecnologia', 'TOMADA', $2) RETURNING id_franja`, [id, ids.persona])).rows[0].id_franja;
     const con = await calendario();
-    expect(con.horas).toEqual({ total: 96, programadas: 96, porDefinir: 0, tope: 304 }); // 64 + 16 viernes × 2 h
+    expect(con.horas).toEqual({ total: 96, programadas: 96, porDefinir: 0, comprometidas: 0, tope: 304 }); // 64 + 16 viernes × 2 h
     expect(con.gruposPorDefinir).toEqual([]);
     expect(con.franjas).toHaveLength(3);
     await client!.query(`DELETE FROM "${S}".franja_horaria WHERE id_franja = $1`, [franja]);

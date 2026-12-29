@@ -1109,20 +1109,30 @@ const PTA_RULES_STORAGE_KEY = 'pta_rules_v2';
 const PTA_RULES_UPDATED_EVENT = 'pta-rules-updated';
 
 function cacheAndBroadcastPTARules(rules: PTARules): void {
-  localStorage.setItem(PTA_RULES_STORAGE_KEY, JSON.stringify(rules));
-  window.dispatchEvent(new CustomEvent(PTA_RULES_UPDATED_EVENT, { detail: rules }));
+  // Misma información que /reglas para los formularios, sin historial ni bloqueo administrativo.
+  const { config_changelog, config_snapshots, config_bloqueada, config_bloqueada_motivo, ...operativas } = rules;
+  localStorage.setItem(PTA_RULES_STORAGE_KEY, JSON.stringify(operativas));
+  window.dispatchEvent(new CustomEvent(PTA_RULES_UPDATED_EVENT, { detail: operativas }));
+}
+
+function accesoDenegado(error: unknown) {
+  const status = (error as { status?: number } | null)?.status;
+  return status === 401 || status === 403;
 }
 
 export function usePTARules(administracion = false) {
   const auth = useAuth();
+  const { refreshPermissions } = auth;
   const [rules, setRules] = useState<PTARules>(() => normalizePTARules(defaultPTARules));
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     async function load() {
       try {
         const res = await (administracion ? getConfiguracionPTAAdministracion() : getConfiguracionPTAGlobal());
+        if (cancelled) return;
         if (administracion && !res.success) throw new Error('No se pudo consultar la configuración.');
         if (res.success && res.data) {
           setRules(normalizePTARules(res.data));
@@ -1132,19 +1142,22 @@ export function usePTARules(administracion = false) {
           if (stored) setRules(normalizePTARules(JSON.parse(stored)));
         }
       } catch (e) {
-        console.error("Error fetching PTA rules v2", e);
+        if (cancelled) return;
         if (administracion) {
           setLoadError(true);
+          if (accesoDenegado(e)) void refreshPermissions?.();
           return;
         }
+        console.error("Error fetching PTA rules v2", e);
         const stored = localStorage.getItem(PTA_RULES_STORAGE_KEY);
         if (stored) setRules(normalizePTARules(JSON.parse(stored)));
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     load();
-  }, [administracion]);
+    return () => { cancelled = true; };
+  }, [administracion, refreshPermissions]);
 
   const saveRules = async (newRules: PTARules): Promise<boolean> => {
     if (!auth.hasPermission(PTA_MANAGE_CONFIGURATION_PERMISSION)) {
@@ -1197,6 +1210,12 @@ export function usePTARules(administracion = false) {
         return false;
       }
     } catch (e) {
+      if (accesoDenegado(e)) {
+        setLoadError(true);
+        void refreshPermissions?.();
+        toast.error('No tiene permiso para ver ni editar la configuración de PTA.');
+        return false;
+      }
       toast.error('No se pudo guardar la configuración. Intente nuevamente.');
       return false;
     }
@@ -1298,6 +1317,7 @@ function ConfiguracionReglasPTAEditor({ onClose }: { onClose?: () => void }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showDiffModal, setShowDiffModal] = useState(false);
   const [showRollbackModal, setShowRollbackModal] = useState(false);
+  const [changingLock, setChangingLock] = useState(false);
 
   const TABS = [
     {
@@ -1347,6 +1367,7 @@ function ConfiguracionReglasPTAEditor({ onClose }: { onClose?: () => void }) {
   const STRING_KEYS: (keyof PTARules)[] = ['fecha_inicio_semestre', 'fecha_fin_semestre', 'circular_version', 'comp_anexo1_fuente'];
 
   const handleChange = (key: keyof PTARules, value: any) => {
+    if (draft.config_bloqueada || changingLock) return;
     setDraft((prev) => {
       let nextVal: any = value;
       if (typeof value === "string" && !STRING_KEYS.includes(key)) {
@@ -1426,6 +1447,17 @@ function ConfiguracionReglasPTAEditor({ onClose }: { onClose?: () => void }) {
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
+  // El autoguardado se detiene al bloquear. Confirmar el cambio en el servidor primero.
+  const toggleLock = async () => {
+    if (changingLock || hasChanges || autoSaveStatus === 'saving') return;
+    setChangingLock(true);
+    try {
+      await saveRules({ ...rules, config_bloqueada: !rules.config_bloqueada });
+    } finally {
+      setChangingLock(false);
+    }
+  };
+
   useEffect(() => {
     if (!hasChanges || draft.config_bloqueada) return;
 
@@ -1492,7 +1524,9 @@ function ConfiguracionReglasPTAEditor({ onClose }: { onClose?: () => void }) {
   const handleRollback = (snapshotIdx: number) => {
     const snap = draft.config_snapshots?.[snapshotIdx];
     if (!snap?.snapshot) return;
-    const restored = normalizePTARules({ ...snap.snapshot, config_snapshots: draft.config_snapshots, config_changelog: draft.config_changelog });
+    const restored = normalizePTARules({ ...snap.snapshot, config_bloqueada: draft.config_bloqueada,
+      config_bloqueada_motivo: draft.config_bloqueada_motivo,
+      config_snapshots: draft.config_snapshots, config_changelog: draft.config_changelog });
     setDraft(restored as PTARules);
     setHasChanges(true);
     setShowRollbackModal(false);
@@ -1562,7 +1596,8 @@ function ConfiguracionReglasPTAEditor({ onClose }: { onClose?: () => void }) {
 
           {/* Lock toggle */}
           <button
-            onClick={() => handleChange('config_bloqueada', !draft.config_bloqueada)}
+            onClick={toggleLock}
+            disabled={changingLock || hasChanges || autoSaveStatus === 'saving'}
             title={draft.config_bloqueada ? 'Desbloquear' : 'Bloquear'}
             className={`p-2 rounded-lg border transition-all ${draft.config_bloqueada
               ? 'bg-red-50 border-red-200 text-red-500 hover:bg-red-100'
@@ -1579,7 +1614,7 @@ function ConfiguracionReglasPTAEditor({ onClose }: { onClose?: () => void }) {
 
           {/* Rollback */}
           {Array.isArray(draft.config_snapshots) && draft.config_snapshots.length > 0 && (
-            <button onClick={() => setShowRollbackModal(true)} title="Restaurar versión anterior"
+            <button disabled={changingLock || draft.config_bloqueada} onClick={() => setShowRollbackModal(true)} title="Restaurar versión anterior"
               className="p-2 rounded-lg border border-gray-200 bg-gray-50 text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition-all">
               <RotateCcw className="w-4 h-4" />
             </button>
@@ -1604,7 +1639,7 @@ function ConfiguracionReglasPTAEditor({ onClose }: { onClose?: () => void }) {
         <div className="bg-gradient-to-r from-red-500 to-red-600 text-white px-6 lg:px-10 py-3 flex items-center gap-3 text-sm font-bold shadow-lg">
           <Lock className="w-5 h-5 flex-shrink-0" />
           <span>Configuración bloqueada — {draft.config_bloqueada_motivo || 'Período académico activo'}. No se permiten cambios.</span>
-          <button onClick={() => handleChange('config_bloqueada', false)}
+          <button onClick={toggleLock} disabled={changingLock}
             className="ml-auto px-3 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-xs font-bold transition-all">
             Desbloquear
           </button>
@@ -1806,7 +1841,7 @@ function ConfiguracionReglasPTAEditor({ onClose }: { onClose?: () => void }) {
         </div>
 
         {/* Content Area */}
-        <div className="w-full min-w-0">
+        <fieldset className="w-full min-w-0" disabled={activeTab !== 'interoperabilidad' && (changingLock || draft.config_bloqueada)}>
           {activeTab === "generales" && <TabGenerales draft={draft} handleChange={handleChange} />}
           {activeTab === "docencia" && <TabDocencia draft={draft} handleChange={handleChange} />}
           {activeTab === "investigacion" && <TabInvestigacion draft={draft} handleChange={handleChange} />}
@@ -1814,7 +1849,7 @@ function ConfiguracionReglasPTAEditor({ onClose }: { onClose?: () => void }) {
           {activeTab === "complementarias" && <TabComplementarias draft={draft} handleChange={handleChange} />}
           {activeTab === "interoperabilidad" && authEditor.hasPermission(PTA_INTEROPERABILIDAD_PERMISSION) && <TabInteroperabilidad />}
 
-        </div>
+        </fieldset>
       </div>
     </div>
   );

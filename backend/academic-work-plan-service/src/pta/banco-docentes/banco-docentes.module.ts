@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { BancoDocentesController } from './banco-docentes.controller';
 import { BancoDocentesService } from './banco-docentes.service';
+import { RundBulkJobsService } from './rund-bulk-jobs.service';
 import { DocumentTypeValidatorService } from './document-type-validator.service';
 import { DocenteEntity } from '../entities/docente.entity';
 import { PersonaEntity } from '../entities/persona.entity';
@@ -38,6 +39,7 @@ import { RundHistoricalImportService } from './rund-historical-import.service';
     RundPhotosService,
     RundHistoricalImportService,
     BancoDocentesService,
+    RundBulkJobsService,
     DocumentTypeValidatorService,
     BancoDocentesRolesGuard,
     RundDocumentStorageService,

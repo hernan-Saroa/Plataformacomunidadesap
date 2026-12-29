@@ -30,6 +30,27 @@ export type SolicitudCorreccionCreada = {
 };
 
 export const certificadosService = {
+  adicionales: {
+    verificar(token:string) {
+      return apiClient.post<{valid:false}|{valid:true;request_number:string;issued_at:string}>(
+        `${SERVICE_PREFIX}/certificates/public/additional-requests/verify`,{token},
+        {skipAuth:true,skipErrorToast:true,retries:0,cache:'no-store'},
+      );
+    },
+    solicitarCodigo(document: string) {
+      return apiClient.post<{ challenge: string }>(
+        `${SERVICE_PREFIX}/certificates/public/additional-requests/code`,
+        { document, documentType: 'CC' },
+        { skipAuth: true, skipErrorToast: true, retries: 0 },
+      );
+    },
+    radicar(input: { challenge: string; code: string; kind: 'CERTIFICATE'; subject: string; description: string }) {
+      return apiClient.post<{ request_number: string; receipt: string }>(
+        `${SERVICE_PREFIX}/certificates/public/additional-requests`, input,
+        { skipAuth: true, skipErrorToast: true, retries: 0 },
+      );
+    },
+  },
   correcciones: {
     async crearSolicitud(
       certificateId: string,

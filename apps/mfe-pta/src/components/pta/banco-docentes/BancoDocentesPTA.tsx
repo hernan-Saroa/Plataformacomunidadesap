@@ -1607,11 +1607,11 @@ export function BancoDocentesPTA() {
       {/* ── Tab: Carga Masiva ─────────────────────────────────────────────── */}
       {tab === 'carga-masiva' && (
         <div style={{ padding: '20px 24px' }}>
-          <BancoDocentesBulkUpload 
+          <BancoDocentesBulkUpload
+            actorId={auth.userPersonId}
             onSuccess={() => {
               loadData(1);
               void cargarAlertasPrueba();
-              setTab('listado');
             }} 
             onBack={() => setTab('listado')}
             periodos={periodos}

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SolicitarCertificadoLaboral } from './SolicitarCertificadoLaboral';
 import { certificadosService } from '../../services/api/certificados.service';
+import { toast } from 'sonner';
 
 vi.mock('../../services/api/certificados.service', () => ({ certificadosService: { autoservicio: {
   verificarDocumento: vi.fn(), generarCodigoValidacion: vi.fn(), validarCodigoYGenerarCertificado: vi.fn(),
@@ -45,6 +46,37 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Per-employee functions eligibility in the public form', () => {
+  it('pausa las consultas de funciones al cambiar de trámite y conserva las opciones laborales al volver', async () => {
+    render(<SolicitarCertificadoLaboral onBack={() => {}} />);
+    enter();
+    fireEvent.click(functionsBox());
+    await screen.findByText(/16 funciones laborales verificadas/);
+    fireEvent.input(screen.getByLabelText(/Número de Documento/), { target: { value: '87654321' } });
+    fireEvent.click(screen.getByText('Iniciar solicitud'));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 550)); });
+    expect(api.verificarDocumento).toHaveBeenCalledTimes(1);
+    expect(api.generarCodigoValidacion).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Volver al certificado laboral' }));
+    expect(screen.getByLabelText(/Número de Documento/)).toHaveValue('87654321');
+    expect(functionsBox()).toBeChecked();
+    await screen.findByText(/16 funciones laborales verificadas/);
+    expect(api.verificarDocumento).toHaveBeenLastCalledWith('87654321');
+  });
+
+  it('descarta la respuesta de prima pendiente cuando ya se abrió la solicitud adicional', async () => {
+    const pending = deferred();
+    vi.mocked(api.verificarDocumento).mockReturnValueOnce(pending.promise);
+    render(<SolicitarCertificadoLaboral onBack={() => {}} />);
+    enter();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Incluir prima técnica/ }));
+    fireEvent.click(screen.getByText('Iniciar solicitud'));
+    await act(async () => { pending.reject(new Error('Error de prima')); });
+    expect(toast.error).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Volver al certificado laboral' }));
+    expect(screen.getByRole('checkbox', { name: /Incluir prima técnica/ })).not.toBeChecked();
+    expect(submit()).toBeEnabled();
+  });
+
   it('does not query Oracle when opening the form or checking without an identity', () => {
     render(<SolicitarCertificadoLaboral onBack={() => {}} />);
     fireEvent.click(functionsBox());

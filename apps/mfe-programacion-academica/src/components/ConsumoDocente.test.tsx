@@ -63,6 +63,13 @@ describe('EFDS-2516 — Periodos → Ver consumo', () => {
     await waitFor(async () => expect(await cifra()).toBe('36 h de 304 h en 2050-1'));
     expect(getConsumoPorOferta).toHaveBeenCalledTimes(2);
   });
+  it('EFDS-1373: investigación y extensión aprobadas suman; lo que está en trámite solo se informa', async () => {
+    responder({ ...periodo('1', '2050-1', [['periodo_regular', 64]], 800), horas: 184, docencia: 64, comprometidas: { investigacion: 90, extension: 30, enTramite: 12 } });
+    await consultar();
+    expect(await cifra()).toBe('184 h de 800 h en 2050-1');
+    expect(screen.getByText('Docencia 64 h · Investigación 90 h · Extensión 30 h')).toBeTruthy();
+    expect(screen.getByText(/^12 h de investigación y extensión en trámite/)).toBeTruthy();
+  });
   it('sin docencia lo dice; un error no deja la cifra anterior', async () => {
     responder();
     await consultar();

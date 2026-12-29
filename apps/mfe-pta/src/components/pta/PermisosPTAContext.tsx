@@ -550,6 +550,17 @@ const PermisosPTACtx = createContext<ContextValue | null>(null);
 
 export function PermisosPTAProvider({ children }: { children: ReactNode }) {
   const auth = useAuth();
+  const { refreshPermissions, configurationUnavailable } = auth;
+  const puedeConfigurar = auth.hasPermission(PTA_MANAGE_CONFIGURATION_PERMISSION);
+
+  // Las revocaciones desde otra sesión no emiten el evento local de Roles y Permisos.
+  useEffect(() => {
+    if ((!puedeConfigurar && !configurationUnavailable) || !refreshPermissions) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshPermissions('configuration-poll');
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [puedeConfigurar, configurationUnavailable, refreshPermissions]);
 
   // Derivar rol PTA desde AuthContext
   const rolDerivado = useMemo<RolPTA>(() => {
@@ -630,9 +641,9 @@ export function PermisosPTAProvider({ children }: { children: ReactNode }) {
   }, [auth.session?.permisos, perfil, isSuperUserEffective, auth.ptaPermissionsVerified]);
 
   const tieneVista = useCallback((vista: string) => {
-    if (vista === 'configuracion') return auth.hasPermission(PTA_MANAGE_CONFIGURATION_PERMISSION);
+    if (vista === 'configuracion') return puedeConfigurar;
     return permisos.vistasPerm.includes(vista);
-  }, [permisos, auth.hasPermission]);
+  }, [permisos, puedeConfigurar]);
 
   // Delegado a AuthContext para verificar permisos granulares
   const tienePermiso = useCallback((permisoId: string) => {

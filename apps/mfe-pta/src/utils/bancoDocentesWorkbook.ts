@@ -240,6 +240,7 @@ export async function buildBancoDocentesWorkbook(options: BuildBancoDocentesWork
   const thin = { style: 'thin' as const, color: { argb: BORDER_COLOR } };
   const border = { left: thin, right: thin, top: thin, bottom: thin };
 
+  if (ejemplos.length) sheet.getColumn(1).numFmt = '@';
   BANCO_DOCENTES_COLUMNS.forEach((spec, index) => {
     const cell = sheet.getCell(2, index + 1);
     const color = COLORS[spec.kind];
@@ -248,6 +249,9 @@ export async function buildBancoDocentesWorkbook(options: BuildBancoDocentesWork
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color.headerFill } };
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     cell.border = border;
+    if (ejemplos.length && spec.header === 'GENERO') {
+      cell.note = 'Seleccione Masculino o Femenino en la lista. No copie el prefijo «Ejemplo» en los datos de los docentes.';
+    }
     if (spec.header === 'HORAS_PTA') {
       cell.note = 'Ingrese el total de horas PTA asignadas (entero entre 0 y 2000). Si se deja vacío, se importan 0 horas.';
     }
@@ -275,19 +279,30 @@ export async function buildBancoDocentesWorkbook(options: BuildBancoDocentesWork
   }
 
   const firstRow = 3;
-  const lastRow = totalRows + 2;
+  // Extender las reglas sin crear miles de filas vacías con estilos.
+  const lastRow = ejemplos.length ? Math.max(10004, totalRows + 2) : totalRows + 2;
+  const { dataValidations } = sheet as unknown as { dataValidations: { add: (range: string, rule: DataValidation) => void } };
   BANCO_DOCENTES_COLUMNS.forEach((spec, index) => {
-    if (!spec.list) return;
     const letter = colLetter(index);
-    // `dataValidations` existe en exceljs pero falta en sus tipos; permite validar por rango (A3:A302)
-    // en vez de una entrada por celda, como el archivo de referencia.
-    (sheet as unknown as { dataValidations: { add: (range: string, rule: DataValidation) => void } }).dataValidations.add(`${letter}${firstRow}:${letter}${lastRow}`, {
+    const range = `${letter}${firstRow}:${letter}${lastRow}`;
+    if (ejemplos.length && spec.header === 'HORAS_PTA') {
+      dataValidations.add(range, {
+        type: 'whole', operator: 'between', formulae: [0, 2000], allowBlank: true,
+        showInputMessage: true, promptTitle: 'Horas PTA', prompt: 'Ingrese un entero de 0 a 2000. Si deja la celda vacía se importan 0 horas.',
+        showErrorMessage: true, errorStyle: 'stop', errorTitle: 'Horas PTA no válidas', error: 'Ingrese un número entero entre 0 y 2000.',
+      });
+    }
+    if (!spec.list) return;
+    const gender = ejemplos.length > 0 && spec.header === 'GENERO';
+    const instruction = 'Seleccione Masculino o Femenino sin escribir «Ejemplo».';
+    dataValidations.add(range, {
       type: 'list',
-      allowBlank: true,
+      allowBlank: !gender,
       formulae: [`"${spec.list.join(',')}"`],
       showErrorMessage: true,
       errorTitle: 'Valor no válido',
-      error: 'Seleccione un valor de la lista.',
+      error: gender ? instruction : 'Seleccione un valor de la lista.',
+      ...(gender && { showInputMessage: true, promptTitle: 'Género obligatorio', prompt: instruction, errorStyle: 'stop' }),
     });
   });
 

@@ -41,6 +41,16 @@ it.each(['ENVIADA', 'REVISADA', 'POR_ACEPTAR'] as const)('deshabilita reenviar e
   await screen.findByText(/La docencia de pregrado ya fue enviada/);
   expect((screen.getByRole('button', { name: 'Enviar a revisión' }) as HTMLButtonElement).disabled).toBe(true);
 });
+it('EFDS-2371: con la programación ya aceptada se puede enviar la docencia nueva, y lo dice', async () => {
+  vi.mocked(getRevisionProgramador).mockResolvedValue([foto('ACEPTADA')]); montar();
+  expect(await screen.findByText(/Se envía solo la docencia nueva/)).toBeTruthy();
+  expect((screen.getByRole('button', { name: 'Enviar a revisión' }) as HTMLButtonElement).disabled).toBe(false);
+  cleanup();
+  // La adicional ya está en curso: no se envía otra.
+  vi.mocked(getRevisionProgramador).mockResolvedValue([foto('ACEPTADA'), { ...foto('ENVIADA'), idConcertacion: 'c2' }]); montar();
+  await screen.findByText(/ya fue enviada/);
+  expect((screen.getByRole('button', { name: 'Enviar a revisión' }) as HTMLButtonElement).disabled).toBe(true);
+});
 it('no envía un periodo cerrado ni solo franjas aprobadas', async () => {
   montar(calendario, false);
   await waitFor(() => expect(getRevisionProgramador).toHaveBeenCalled());

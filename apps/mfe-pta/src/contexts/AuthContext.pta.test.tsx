@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, useAuth } from './AuthContext';
 import { getPTACurrentRoleAccess } from '../services/api/ptaApi';
 import { PermisosPTAProvider, usePermisosPTA } from '../components/pta/PermisosPTAContext';
+import { PTA_MANAGE_CONFIGURATION_PERMISSION as config } from '../components/pta/shared/ptaComponentPermissions';
 
 vi.mock('../services/api/ptaApi', () => ({ getPTACurrentRoleAccess: vi.fn() }));
 vi.mock('../../../shell/src/services/api', () => ({ apiClient: { get: vi.fn() } }));
@@ -17,6 +18,7 @@ function Probe() {
   return <>
     {tieneVista('seguimiento_docs') && <span>Seguimiento habilitado</span>}
     {tieneVista('gestion') && <span>Gestión habilitada</span>}
+    {tieneVista('configuracion') && <span>Configuración habilitada</span>}
     {tieneVista('tablero') && <span>Tablero habilitado</span>}
     {tieneVista('banco_docentes') && <span>Banco habilitado</span>}
     {permisos.puedeRevisar && <span>Revisión habilitada</span>}
@@ -32,9 +34,69 @@ function view(userPersonId = 'coordinador') {
   </AuthProvider>;
 }
 beforeEach(() => vi.resetAllMocks());
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('roles vigentes de PTA en la interfaz', () => {
+  it('una caída de red en la comprobación periódica oculta Configuración sin perder el borrador de Gestión', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const acceso = response([config, 'pta.backoffice.ver_gestion']);
+    vi.mocked(getPTACurrentRoleAccess).mockResolvedValueOnce(acceso)
+      .mockResolvedValueOnce({ success: false, data: null, transient: true })
+      .mockResolvedValueOnce(acceso);
+    render(<AuthProvider syncPtaRoles userPersonId="coordinador">
+      <PermisosPTAProvider><Probe /><input aria-label="Observaciones" /></PermisosPTAProvider>
+    </AuthProvider>);
+    await screen.findByText('Configuración habilitada');
+    const campo = screen.getByLabelText('Observaciones') as HTMLInputElement;
+    fireEvent.change(campo, { target: { value: 'Pendiente de revisión' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(screen.queryByText('Configuración habilitada')).toBeNull();
+    expect(screen.queryByText('Gestión habilitada')).toBeTruthy();
+    expect(screen.getByLabelText('Observaciones')).toBe(campo);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(screen.getByText('Configuración habilitada')).toBeTruthy();
+    expect(screen.getByLabelText('Observaciones')).toBe(campo);
+    expect(campo.value).toBe('Pendiente de revisión');
+  });
+
+  it('la comprobación periódica no desplaza una revocación en curso', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let resolver!: (access: ReturnType<typeof response>) => void;
+    vi.mocked(getPTACurrentRoleAccess).mockResolvedValueOnce(response([config, review]))
+      .mockImplementationOnce(() => new Promise<ReturnType<typeof response>>(resolve => { resolver = resolve; }))
+      .mockResolvedValue(response([config, review]));
+    render(view());
+    await screen.findByText('Configuración habilitada');
+    await act(async () => { window.dispatchEvent(new Event('esap:role-permissions-updated')); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    await act(async () => { resolver(response([review])); });
+    expect(getPTACurrentRoleAccess).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('Configuración habilitada')).toBeNull();
+    expect(screen.getByText('Revisión habilitada')).toBeTruthy();
+  });
+
+  it('una denegación de la sesión durante la consulta periódica retira el acceso completo', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.mocked(getPTACurrentRoleAccess).mockResolvedValueOnce(response([config, review]))
+      .mockResolvedValueOnce({ success: false, data: null, transient: false });
+    render(view());
+    await screen.findByText('Configuración habilitada');
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(screen.queryByText('Configuración habilitada')).toBeNull();
+    expect(screen.queryByText('Revisión habilitada')).toBeNull();
+    expect(screen.getByRole('alert')).toBeTruthy();
+  });
+
+  it('no inicia consultas periódicas para los roles sin Configuración', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.mocked(getPTACurrentRoleAccess).mockResolvedValue(response([tracking, review]));
+    render(view());
+    await screen.findByText('Seguimiento habilitado');
+    await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+    expect(getPTACurrentRoleAccess).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Configuración habilitada')).toBeNull();
+  });
+
   it('conserva el formulario abierto al actualizar permisos del shell para la misma cuenta', async () => {
     vi.mocked(getPTACurrentRoleAccess).mockResolvedValue(response([tracking, review]));
     const content = (permissions: string[]) => <AuthProvider syncPtaRoles userPersonId="cuenta" permisos={permissions}>
@@ -125,7 +187,7 @@ describe('roles vigentes de PTA en la interfaz', () => {
 
   it('descarta una consulta anterior si cambia de cuenta o llega una revocación más reciente', async () => {
     let resolveOld: (value: any) => void = () => {};
-    vi.mocked(getPTACurrentRoleAccess).mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }))
+    vi.mocked(getPTACurrentRoleAccess).mockImplementationOnce(() => new Promise<ReturnType<typeof response>>(resolve => { resolveOld = resolve; }))
       .mockResolvedValueOnce(response([]));
     const mounted = render(view());
     await waitFor(() => expect(getPTACurrentRoleAccess).toHaveBeenCalledTimes(1));
@@ -139,7 +201,7 @@ describe('roles vigentes de PTA en la interfaz', () => {
   it('una respuesta atrasada no restituye permisos después de una revocación confirmada', async () => {
     let resolveOld: (value: any) => void = () => {};
     vi.mocked(getPTACurrentRoleAccess).mockResolvedValueOnce(response([tracking, review]))
-      .mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }))
+      .mockImplementationOnce(() => new Promise<ReturnType<typeof response>>(resolve => { resolveOld = resolve; }))
       .mockResolvedValueOnce(response([]));
     render(view());
     await screen.findByText('Seguimiento habilitado');

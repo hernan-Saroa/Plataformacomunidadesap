@@ -83,9 +83,14 @@ export class AsignacionesController {
    */
   @Post()
   @EscrituraEn({ grupo: { body: 'idGrupo' } }, { exigeNivel: 'asignacion' })
-  async asignar(@Req() req: Request, @Body() body: AsignarDocenteDto) {
-    // Quién asignó sale del token, no del cuerpo (trazabilidad, EFDS-2342).
-    const data = await this.asignaciones.asignar({ ...body, asignadoPor: idUserDe(req) ?? body?.asignadoPor }, tokenDe(req));
+  async asignar(@Req() req: Request, @Body() body: AsignarDocenteDto & { disponibilidadConfirmada?: boolean }) {
+    // Quién asignó y quién confirmó la disponibilidad salen del token, no del cuerpo (EFDS-2342, EFDS-1376).
+    const idUser = idUserDe(req) ?? undefined;
+    const confirmada = body?.disponibilidadConfirmada === true;
+    const data = await this.asignaciones.asignar({
+      ...body, asignadoPor: idUser ?? body?.asignadoPor,
+      disponibilidadConfirmadaPor: confirmada ? idUser ?? 'sin identificar' : null, exigirConfirmacion: true,
+    }, tokenDe(req));
     return { success: true, data };
   }
 
@@ -95,8 +100,8 @@ export class AsignacionesController {
    */
   @Post('multiple')
   @EscrituraEn({ grupo: { body: 'idGrupo' } }, { exigeNivel: 'asignacion' })
-  async asignarMultiple(@Req() req: Request, @Body() body: { idGrupo: string; asignaciones: Array<{ documento: string; franjas: string[] }>; observaciones?: string | null }) {
-    const data = await this.asignaciones.asignarMultiple({ ...body, asignadoPor: idUserDe(req) }, tokenDe(req));
+  async asignarMultiple(@Req() req: Request, @Body() body: { idGrupo: string; asignaciones: Array<{ documento: string; franjas: string[]; disponibilidadConfirmada?: boolean }>; observaciones?: string | null }) {
+    const data = await this.asignaciones.asignarMultiple({ ...body, asignadoPor: idUserDe(req), exigirConfirmacion: true }, tokenDe(req));
     return { success: true, data };
   }
 

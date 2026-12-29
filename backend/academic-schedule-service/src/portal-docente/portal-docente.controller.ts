@@ -81,8 +81,8 @@ export class PortalDocenteController {
   async miCalendario(@Req() req: Request, @Query('periodo') periodo?: string) {
     await this.exigir(req, PERMISO_PORTAL_VER);
     const yo = await this.portal.resolverDocente(this.idUser(req));
-    const docente = await this.vista.docentePor({ idDocente: yo.idPerson });
     const idPeriodo = periodo || (await this.vista.periodoEnCurso());
+    const docente = await this.vista.docentePor({ idDocente: yo.idPerson }, idPeriodo);
     return { success: true, data: await this.vista.calendario(docente, idPeriodo, 'todos', tokenDe(req)) };
   }
 

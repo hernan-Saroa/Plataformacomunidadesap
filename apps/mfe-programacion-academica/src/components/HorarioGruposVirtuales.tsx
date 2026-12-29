@@ -115,7 +115,7 @@ function GrupoVirtual({ g }: { g: GrupoVirtualDocente }) {
               className="border rounded-lg px-2 py-1.5 text-sm font-normal text-slate-700" />
           </label>
           <button type="button" onClick={agregar}
-            className="inline-flex items-center gap-1 rounded-lg bg-violet-700 text-white px-3 py-2 text-xs font-bold disabled:opacity-50">
+            className="inline-flex items-center gap-1 rounded-lg bg-[#003DA5] text-white px-3 py-2 text-xs font-bold disabled:opacity-50">
             {ocupado ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />} Agregar sesión
           </button>
         </fieldset>

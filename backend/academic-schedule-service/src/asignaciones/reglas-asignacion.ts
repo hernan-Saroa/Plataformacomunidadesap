@@ -185,6 +185,8 @@ export function evaluarAsignacion(
   grupo: GrupoParaAsignar,
   franjasOcupadas: FranjaOcupada[],
   horasYaConsumidas: number,
+  /** Investigación y extensión aprobadas en el PTA del periodo (RN-06): también ocupan el tope. */
+  horasComprometidas = 0,
 ): MotivoRechazo[] {
   const motivos: MotivoRechazo[] = [];
 
@@ -229,14 +231,14 @@ export function evaluarAsignacion(
     });
   }
 
-  const total = horasYaConsumidas + grupo.horasRequeridas;
+  const total = Math.round((horasYaConsumidas + horasComprometidas + grupo.horasRequeridas) * 10) / 10;
   const tope = docente.tope ?? docente.horasPta;
   if (superaElTope(total, tope)) {
     motivos.push({
       regla: 'RN-04/RN-05',
       tipo: 'TOPE',
       mensaje: `La asignación supera el tope del docente: ${total} h sobre un máximo de `
-        + `${tope} h (ya tiene ${horasYaConsumidas} h asignadas)`,
+        + `${tope} h (ya tiene ${horasYaConsumidas} h asignadas${horasComprometidas > 0 ? ` y ${horasComprometidas} h de investigación y extensión` : ''})`,
     });
   }
 

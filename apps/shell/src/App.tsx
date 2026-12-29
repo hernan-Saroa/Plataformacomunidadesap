@@ -71,6 +71,7 @@ function hasDisciplinaryAccess(roles: string[]): boolean {
   );
 }
 import { SolicitarCertificadoLaboral } from './components/portal/SolicitarCertificadoLaboral';
+import { VerificarCertificadoAdicional } from './components/portal/VerificarCertificadoAdicional';
 import { VerificarCertificadoPublico } from './components/portal/VerificarCertificadoPublico';
 import ValidarCertificadoGraduado from './components/portal/ValidarCertificadoGraduado';
 
@@ -1284,6 +1285,7 @@ export default function App() {
       `}</style>
 
         <Routes>
+          <Route path="/verificar-certificado-adicional" element={<VerificarCertificadoAdicional />} />
           <Route
             path="/verificar-certificado-graduado"
             element={<ValidarCertificadoGraduado onVolver={() => navigate('/')} />}

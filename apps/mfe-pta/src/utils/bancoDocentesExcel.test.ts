@@ -124,6 +124,17 @@ describeConReferencia('plantilla de carga masiva RUND vs. Excel de referencia', 
     const sinLista = ['A', 'C', 'F', 'I', 'O', 'S', 'AH'];
     for (const col of sinLista) expect(plantilla.getCell(`${col}3`).dataValidation).toBeUndefined();
     expect(plantilla.getCell(`B${BANCO_DOCENTES_TEMPLATE_ROWS + 4}`).dataValidation?.type).toBe('list');
+    expect(plantilla.getCell('A5').numFmt).toBe('@');
+    expect(plantilla.getCell('D2').note).toContain('Ejemplo');
+    for (const row of [5, 1885, 10004]) {
+      for (const col of columnasConLista) expect(plantilla.getCell(col + row).dataValidation?.type).toBe('list');
+      expect(plantilla.getCell('D' + row).dataValidation).toMatchObject({
+        showInputMessage: true, showErrorMessage: true, errorStyle: 'stop', error: expect.stringContaining('Ejemplo'),
+      });
+      expect(plantilla.getCell('N' + row).dataValidation).toMatchObject({
+        type: 'whole', formulae: [0, 2000], allowBlank: true, showErrorMessage: true,
+      });
+    }
   });
 
   it('deja vacía la primera fila de la plantilla y guarda el período en las propiedades del Excel', async () => {

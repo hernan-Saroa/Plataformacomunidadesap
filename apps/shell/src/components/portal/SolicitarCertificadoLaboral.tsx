@@ -33,6 +33,7 @@ import { PublicNavbar } from './PublicNavbar';
 // import { LOGO_ESAP_BLUE_SVG } from '../assets/TempAssets';
 import { ESAPLogo } from '../assets/ESAPLogo';
 import { CertificateCorrectionRequestModal } from './CertificateCorrectionRequestModal';
+import { SolicitarCertificadoAdicional, AccesoCertificadoAdicional } from './SolicitarCertificadoAdicional';
 
 interface SolicitarCertificadoLaboralProps {
   onBack: () => void;
@@ -545,6 +546,7 @@ export function SolicitarCertificadoLaboral({ onBack, onNavigateToHome, onLoginC
 
   // Estados del flujo
   const [pasoActual, setPasoActual] = useState<Paso>('ingreso-documento');
+  const [adicional, setAdicional] = useState(false);
   const [certificadoExistente, setCertificadoExistente] = useState(false);
   const [incluirSalario, setIncluirSalario] = useState(true);
   const [incluirPrimaTecnica, setIncluirPrimaTecnica] = useState(false);
@@ -573,13 +575,17 @@ export function SolicitarCertificadoLaboral({ onBack, onNavigateToHome, onLoginC
   const skipNextAutomaticFunctionsValidationRef = useRef(false);
   const documentInFlight = useRef<{ key: string; promise: Promise<any> } | null>(null);
 
-  const invalidateDocumentValidation = () => {
+  const cancelPendingValidations = () => {
     identityRevision.current += 1;
     functionsRevision.current += 1;
     bonusRevision.current += 1;
     documentInFlight.current = null;
     setValidandoFunciones(false);
     setValidandoPrimaTecnica(false);
+  };
+
+  const invalidateDocumentValidation = () => {
+    cancelPendingValidations();
     setFuncionesMetadata(null);
     setPrimaTecnicaMetadata(null);
     setMensajeFunciones(null);
@@ -881,7 +887,7 @@ export function SolicitarCertificadoLaboral({ onBack, onNavigateToHome, onLoginC
   };
 
   useEffect(() => {
-    if (!incluirFunciones) return undefined;
+    if (adicional || !incluirFunciones) return undefined;
     if (skipNextAutomaticFunctionsValidationRef.current) {
       skipNextAutomaticFunctionsValidationRef.current = false;
       return undefined;
@@ -909,7 +915,7 @@ export function SolicitarCertificadoLaboral({ onBack, onNavigateToHome, onLoginC
       window.clearTimeout(timeout);
       functionsRevision.current += 1;
     };
-  }, [incluirFunciones, numeroDocumento, tipoDocumento]);
+  }, [adicional, incluirFunciones, numeroDocumento, tipoDocumento]);
 
   const validarPrimaTecnicaPorDocumento = async (
     documento: string,
@@ -1605,7 +1611,8 @@ export function SolicitarCertificadoLaboral({ onBack, onNavigateToHome, onLoginC
           <motion.button
             onClick={onBack}
             initial={shouldAnimateSteps ? { opacity: 0, x: -20 } : false}
-            animate={shouldAnimateSteps ? { opacity: 1, x: 0 } : undefined}
+            animate={{ opacity: 1, x: 0 }}
+            transition={shouldAnimateSteps ? undefined : { duration: 0 }}
             whileHover={shouldAnimateSteps ? { scale: 1.02, x: -4 } : undefined}
             whileTap={shouldAnimateSteps ? { scale: 0.98 } : undefined}
             className="group flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-[#1e5da8] border-2 border-gray-200 hover:border-[#1e5da8] text-gray-700 hover:text-white transition-all duration-200 font-semibold shadow-sm hover:shadow-md"
@@ -1619,8 +1626,9 @@ export function SolicitarCertificadoLaboral({ onBack, onNavigateToHome, onLoginC
           {/* Header */}
           <motion.div
             initial={shouldAnimateSteps ? { opacity: 0, y: 20 } : false}
-            animate={shouldAnimateSteps ? { opacity: 1, y: 0 } : undefined}
-            className="text-center mb-12"
+            animate={{ opacity: 1, y: 0 }}
+            transition={shouldAnimateSteps ? undefined : { duration: 0 }}
+            className="text-center mb-8"
           >
             <div className="inline-flex items-center gap-2 px-4 py-2 bg-blue-100 text-blue-700 rounded-full mb-6 font-semibold text-sm">
               <FileText className="w-4 h-4" />
@@ -1630,11 +1638,12 @@ export function SolicitarCertificadoLaboral({ onBack, onNavigateToHome, onLoginC
               Certificados Laborales
             </h1>
             <p className="text-lg text-gray-600 max-w-2xl mx-auto">
-              Solicita tu certificado laboral de forma rápida y segura. 
-              Validamos tu identidad mediante código enviado a tu correo registrado.
+              {adicional ? 'Talento Humano revisará tu solicitud y te responderá por correo. ' : 'Solicita tu certificado laboral de forma rápida y segura. '}
+              Validamos tu identidad con un código enviado a tu correo registrado.
             </p>
           </motion.div>
 
+          {adicional ? <SolicitarCertificadoAdicional onBack={() => setAdicional(false)} /> : <>
           {/* Indicador de pasos */}
           <div className="mb-12">
             <div className="flex items-center justify-center gap-4">
@@ -1971,6 +1980,15 @@ export function SolicitarCertificadoLaboral({ onBack, onNavigateToHome, onLoginC
                         </div>
                       </div>
                     </div>
+
+                    <AccesoCertificadoAdicional
+                      disabled={buscandoEmpleado}
+                      onClick={() => {
+                        if (submittingRef.current) return;
+                        cancelPendingValidations();
+                        setAdicional(true);
+                      }}
+                    />
                   </CardContent>
                 </Card>
 
@@ -2469,6 +2487,7 @@ export function SolicitarCertificadoLaboral({ onBack, onNavigateToHome, onLoginC
               </motion.div>
             )}
           </StepPresence>
+          </>}
         </div>
       </div>
 
@@ -2494,12 +2513,12 @@ export function SolicitarCertificadoLaboral({ onBack, onNavigateToHome, onLoginC
         />
       )}
       {/* Footer Corporativo ESAP */}
-      <footer className="bg-[#1e5da8] text-white py-12 mt-16">
+      <footer className="esap-cert-footer bg-[#1e5da8] text-white py-12 mt-16">
         <div className="container mx-auto px-4 sm:px-6 lg:px-8">
           {/* Header del Footer */}
           <div className="flex flex-col md:flex-row justify-between items-start mb-10 pb-8 border-b border-white/20">
             {/* Logo y Descripción */}
-            <div className="mb-6 md:mb-0 flex items-start gap-4">
+            <div className="mb-6 md:mb-0 flex items-start gap-4 min-w-0 max-w-full">
               <ESAPLogo 
                 variant="white" 
                 className="hidden sm:block shrink-0" 
@@ -2510,10 +2529,10 @@ export function SolicitarCertificadoLaboral({ onBack, onNavigateToHome, onLoginC
                 className="block sm:hidden shrink-0" 
                 style={{ width: '38px', height: '44px' }} 
               />
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-xl font-bold mb-1">Escuela Superior de Administración Pública</h3>
                 <p className="text-sm text-blue-100 mb-2">Formando líderes de excelencia al servicio del Estado y la sociedad colombiana desde 1958.</p>
-                <div className="flex gap-2 text-xs text-blue-100">
+                <div className="flex flex-wrap gap-2 text-xs text-blue-100">
                   <span className="px-2 py-1 bg-white/10 rounded">Educación Pública de Calidad</span>
                   <span className="px-2 py-1 bg-white/10 rounded">Acreditación de Alta Calidad</span>
                   <span className="px-2 py-1 bg-white/10 rounded">Investigación e Innovación</span>
