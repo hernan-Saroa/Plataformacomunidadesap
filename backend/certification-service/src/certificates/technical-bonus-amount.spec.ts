@@ -126,19 +126,119 @@ describe('Prima por porcentaje o por valor', () => {
     expect(rows[0]).toMatchObject({ amount: null, percentage: 12 });
   });
 
+  it('guarda las ocho primas fijas, alerta en las filas 3 y 9 y permite repetir la carga sin duplicar', async () => {
+    const { service, request, rows, repo } = fixture();
+    const category = 'EVALUACION_NO_FACTOR_SALARIAL';
+    const file = Array.from({ length: 8 }, (_, index) => ({
+      rowNumber: index + 2, idNumber: String(1000 + index), fullName: request.full_name,
+      amount: index === 1 ? 1395052 : index === 7 ? 1318959 : 2000000,
+    }));
+    const people = file.map(row => ({
+      ...request, id: 'req-' + row.rowNumber, id_number: row.idNumber,
+      monthly_salary: row.rowNumber === 3 ? 1000000 : row.rowNumber === 9 ? 0 : 2000000,
+      status: row.rowNumber === 9 ? 'I' : 'A',
+    }));
+    jest.spyOn(service as any, 'findLocalRequestsByDocument').mockImplementation(async document =>
+      people.filter(person => person.id_number === document));
+    for (const row of file.filter(row => row.rowNumber !== 3 && row.rowNumber !== 9)) {
+      rows.push({ category, id_number: row.idNumber, full_name: row.fullName, percentage: 20 });
+    }
+
+    for (const created of [2, 0]) {
+      const result = await service.bulkUpsertTechnicalBonusAssignments({ category, rows: file });
+      expect(result.summary).toMatchObject({ total: 8, success: 8, created, updated: 8 - created, failed: 0 });
+      expect(result.results.filter(item => item.warning)).toMatchObject([
+        { rowNumber: 3, status: 'success', action: created ? 'created' : 'updated', amount: 1395052,
+          warning: 'El valor de la prima supera el 100 % del salario mensual.' },
+        { rowNumber: 9, status: 'success', action: created ? 'created' : 'updated', amount: 1318959,
+          warning: 'No se encontró un contrato activo para calcular la prima.' },
+      ]);
+      expect(rows).toHaveLength(8);
+      for (const row of file) {
+        expect(rows).toContainEqual(expect.objectContaining({
+          category, id_number: row.idNumber, request_id: 'req-' + row.rowNumber, amount: row.amount, percentage: null,
+        }));
+      }
+    }
+    expect(repo.save).toHaveBeenCalledTimes(16);
+  });
+
+  it('conserva los bloqueos de identidad, salario inválido, redondeo y porcentaje sin contrato', async () => {
+    const { service, request, repo } = fixture();
+    const send = (input: { amount?: number; percentage?: number }, fullName = request.full_name) =>
+      service.bulkUpsertTechnicalBonusAssignments({ category, rows: [{ idNumber, fullName, ...input }] });
+    request.monthly_salary = 0;
+    expect((await send({ amount: 10000 })).results[0].message).toContain('salario mensual válido');
+    request.monthly_salary = 2000000;
+    expect((await send({ amount: 1 })).results[0].message).toContain('redondear');
+    expect((await send({ amount: 3000000 }, 'Persona Diferente')).results[0].message).toContain('no coincide');
+    const wrongDocument = await service.bulkUpsertTechnicalBonusAssignments({
+      category, rows: [{ idNumber: '444', fullName: request.full_name, amount: 3000000 }],
+    });
+    expect(wrongDocument.results[0].message).toContain('no coincide');
+    request.status = 'I';
+    expect((await send({ amount: 10000 }, 'Persona Diferente')).results[0].message).toContain('no coincide');
+    expect((await send({ percentage: 30 })).results[0].status).toBe('error');
+    await expect(service.upsertTechnicalBonusAssignment({ category, idNumber, amount: 10000 })).rejects.toThrow('activo');
+    expect(repo.save).not.toHaveBeenCalled();
+  });
+
+  it('sin historial laboral guarda los datos del Excel y protege la identidad al actualizar', async () => {
+    const { service, requests, rows } = fixture();
+    requests.length = 0;
+    service['requestRepo'].findOne = jest.fn().mockResolvedValue(null);
+    const fullName = 'Persona sin Historial';
+    const send = (amount: number, name = fullName) => service.bulkUpsertTechnicalBonusAssignments({
+      category, rows: [{ rowNumber: 9, idNumber, fullName: name, amount }],
+    });
+    const warning = 'No se encontró un contrato activo para calcular la prima.';
+    expect((await send(1318959)).results[0]).toMatchObject({
+      status: 'success', action: 'created', warning, amount: 1318959, percentage: null,
+    });
+    expect(rows).toEqual([expect.objectContaining({
+      id_number: idNumber, full_name: fullName, request_id: null, amount: 1318959, percentage: null,
+    })]);
+    expect((await send(1320000)).results[0]).toMatchObject({ status: 'success', action: 'updated', warning });
+    expect((await send(200000, 'Otra Persona')).results[0].message).toContain('no coincide');
+    const percentage = await service.bulkUpsertTechnicalBonusAssignments({
+      category, rows: [{ idNumber, fullName, percentage: 20 }],
+    });
+    expect(percentage.results[0].status).toBe('error');
+    await expect(service.upsertTechnicalBonusAssignment({ category, idNumber, amount: 50000 })).rejects.toThrow('activo');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ full_name: fullName, amount: 1320000, percentage: null });
+  });
+
+  it('no confirma la alerta si falla la escritura del monto fijo', async () => {
+    const { service, request, repo } = fixture();
+    repo.save.mockRejectedValueOnce(new Error('error de escritura'));
+    const result = await service.bulkUpsertTechnicalBonusAssignments({ category, rows: [
+      { idNumber, fullName: request.full_name, amount: request.monthly_salary + 1 },
+    ] });
+    expect(result.summary).toMatchObject({ success: 0, failed: 1, created: 0, updated: 0 });
+    expect(result.results[0]).toMatchObject({ status: 'error', unconfirmed: true });
+    expect(result.results[0].warning).toBeUndefined();
+  });
+
   it('procesa la carga mixta por documento y reporta errores por fila', async () => {
-    const { service, request } = fixture();
+    const { service, request, rows } = fixture();
     const fullName = 'PRUEBA Pérsona';
     (service as any).requestRepo.findOne.mockResolvedValue({ ...request, id_number: '222' });
+    jest.spyOn(service as any, 'findLocalRequestsByDocument').mockImplementation(async document =>
+      document === '666' ? [] : [{ ...request, id_number: document }]);
     const result = await service.bulkUpsertTechnicalBonusAssignments({ category, rows: [
       { idNumber, fullName, amount: 200000 }, { idNumber: '222', fullName, percentage: '12,5' },
       { idNumber: '555', fullName, percentage: 30 }, { idNumber: '333', fullName, amount: 3, percentage: 4 },
       { idNumber: '444', fullName, rowNumber: 10, amount: 9000000 },
+      { idNumber: '666', fullName, rowNumber: 11, amount: 1318959 },
+      { idNumber: '777', fullName, rowNumber: 12, amount: -1 },
     ] });
-    expect(result.summary).toMatchObject({ success: 2, failed: 3, created: 2 });
+    expect(result.summary).toMatchObject({ success: 4, failed: 3, created: 4 });
     expect(result.results[0]).toMatchObject({ amount: 200000, percentage: 10 });
     expect(result.results[1]).toMatchObject({ amount: null, percentage: 12.5 });
-    expect(result.results[4]).toMatchObject({ rowNumber: 10, status: 'error' });
+    expect(result.results.filter(row => row.warning).map(row => row.rowNumber)).toEqual([10, 11]);
+    expect(result.results.filter(row => row.status === 'error').map(row => row.id_number)).toEqual(['555', '333', '777']);
+    expect(rows.map(row => row.id_number)).toEqual([idNumber, '222', '444', '666']);
   });
 
   it('rechaza todas las apariciones del documento duplicado antes de consultar o guardar', async () => {

@@ -950,22 +950,32 @@ export class CertificatesService {
     return hundredths > 0 ? hundredths / 100 : null;
   }
 
-  private async requestForBonusAmount(idNumber: string, amount: number) {
+  private async checkBonusAmount(
+    idNumber: string,
+    amount: number,
+  ): Promise<{ request: CertificateRequest | null; warning?: string }> {
     const requests = await this.findLocalRequestsByDocument(idNumber);
     const request = this.resolveRequestUsedForCertificate(requests);
     if (!request || String(request.status).trim() !== 'A') {
-      throw new BadRequestException('No se encontró un contrato activo para calcular la prima.');
+      return { request, warning: 'No se encontró un contrato activo para calcular la prima.' };
     }
     const salary = this.parseNumericValue(request.monthly_salary);
     if (salary <= 0) {
       throw new BadRequestException('No hay un salario mensual válido para calcular la prima.');
     }
     if (amount > salary) {
-      throw new BadRequestException('El valor de la prima supera el 100 % del salario mensual.');
+      return { request, warning: 'El valor de la prima supera el 100 % del salario mensual.' };
     }
     if (this.percentageForAmount(amount, salary) == null) {
       throw new BadRequestException('El valor equivale al 0 % al redondear a dos decimales.');
     }
+    return { request };
+  }
+
+  // En altas y ediciones individuales las dos validaciones siguen siendo bloqueantes.
+  private async requestForBonusAmount(idNumber: string, amount: number) {
+    const { request, warning } = await this.checkBonusAmount(idNumber, amount);
+    if (!request || warning) throw new BadRequestException(warning);
     return request;
   }
 
@@ -4403,37 +4413,12 @@ export class CertificatesService {
     const categoryRecord = await this.getTechnicalBonusCategoryRecord(
       payload.category,
     );
-    return this.saveTechnicalBonusAssignment({ ...payload, category: categoryRecord.category });
+    const { record } = await this.saveTechnicalBonusAssignment({ ...payload, category: categoryRecord.category });
+    return record;
   }
 
-  private async saveTechnicalBonusAssignment(
-    payload: UpsertTechnicalBonusPayload,
-    expectedName?: string,
-  ) {
-    const category = payload.category;
-    const idNumber = this.sanitizeIdNumber(payload.idNumber);
-    const input = this.parseTechnicalBonusInput(payload);
-
-    if (!idNumber) {
-      throw new BadRequestException(
-        'El numero de identificacion es obligatorio.',
-      );
-    }
-
-    // Consulta la fuente dinamica (Oracle FNC) igual que la solicitud de
-    // certificado laboral: si la persona solo existe en la vista en linea, la
-    // trae a la base local antes de resolver la asignacion de prima tecnica.
-    await this.syncTechnicalBonusPersonFromOracle(idNumber);
-
-    let request: CertificateRequest | null = null;
-    if (input.amount != null) {
-      request = await this.requestForBonusAmount(idNumber, input.amount);
-    } else if (payload.requestId) {
-      request = await this.requestRepo.findOne({
-        where: { id: payload.requestId },
-      });
-    }
-
+  private async requestForBonusPercentage(idNumber: string, requestId?: string) {
+    let request = requestId ? await this.requestRepo.findOne({ where: { id: requestId } }) : null;
     if (!request) {
       request = await this.requestRepo.findOne({
         where: {
@@ -4462,30 +4447,63 @@ export class CertificatesService {
         'Este usuario no cuenta con contratos activos. No es posible asignarle prima técnica y/o coordinación.',
       );
     }
+    return request;
+  }
 
-    if (expectedName !== undefined && (
-      this.sanitizeIdNumber(request.id_number) !== idNumber ||
-      this.bonusNameKey(expectedName) !== this.bonusNameKey(request.full_name || '')
+  private async saveTechnicalBonusAssignment(
+    payload: UpsertTechnicalBonusPayload,
+    bulk?: { expectedName: string },
+  ) {
+    const category = payload.category;
+    const idNumber = this.sanitizeIdNumber(payload.idNumber);
+    const input = this.parseTechnicalBonusInput(payload);
+
+    if (!idNumber) {
+      throw new BadRequestException(
+        'El numero de identificacion es obligatorio.',
+      );
+    }
+
+    // Consulta la fuente dinamica (Oracle FNC) igual que la solicitud de
+    // certificado laboral: si la persona solo existe en la vista en linea, la
+    // trae a la base local antes de resolver la asignacion de prima tecnica.
+    await this.syncTechnicalBonusPersonFromOracle(idNumber);
+
+    let request: CertificateRequest | null;
+    let warning: string | undefined;
+    if (input.amount == null) {
+      request = await this.requestForBonusPercentage(idNumber, payload.requestId);
+    } else if (bulk) {
+      ({ request, warning } = await this.checkBonusAmount(idNumber, input.amount));
+    } else {
+      request = await this.requestForBonusAmount(idNumber, input.amount);
+    }
+
+    let assignment = await this.technicalBonusRepo.findOne({
+      where: { category, id_number: idNumber },
+    });
+    // Sin historial laboral, cotejar la asignación previa antes de usar el nombre del Excel.
+    const reference = request ?? assignment;
+    if (bulk && reference && (
+      this.sanitizeIdNumber(reference.id_number) !== idNumber ||
+      this.bonusNameKey(bulk.expectedName) !== this.bonusNameKey(reference.full_name || '')
     )) {
       throw new BadRequestException(
         'El nombre completo no coincide con el documento. Verifica los nombres, apellidos y número de identificación.',
       );
     }
-    const fullName = String(payload.fullName || request.full_name || '').trim();
+    const fullName = String(payload.fullName || request?.full_name || bulk?.expectedName || '').trim();
     if (!fullName) {
       throw new BadRequestException('El nombre completo es obligatorio.');
     }
 
     const updatedBy = String(payload.updatedBy || '').trim() || null;
-    let assignment = await this.technicalBonusRepo.findOne({
-      where: { category, id_number: idNumber },
-    });
     const isUpdate = Boolean(assignment);
 
     if (!assignment) {
       assignment = this.technicalBonusRepo.create({
         category,
-        request_id: request.id,
+        request_id: request?.id ?? null,
         full_name: fullName,
         id_number: idNumber,
         ...input,
@@ -4493,7 +4511,7 @@ export class CertificatesService {
         updated_by: updatedBy,
       });
     } else {
-      assignment.request_id = request.id;
+      assignment.request_id = request?.id ?? assignment.request_id;
       assignment.full_name = fullName;
       assignment.percentage = input.percentage;
       assignment.amount = input.amount;
@@ -4506,8 +4524,11 @@ export class CertificatesService {
     const saved = await this.technicalBonusRepo.save(assignment);
 
     return {
-      ...this.mapTechnicalBonusAssignment(saved, request.monthly_salary),
-      action: isUpdate ? 'updated' : 'created',
+      record: {
+        ...this.mapTechnicalBonusAssignment(saved, warning ? undefined : request?.monthly_salary),
+        action: isUpdate ? 'updated' : 'created',
+      },
+      warning,
     };
   }
 
@@ -4555,6 +4576,7 @@ export class CertificatesService {
       amount?: number | null;
       action?: 'created' | 'updated';
       message: string;
+      warning?: string;
       record?: any;
     }> = [];
 
@@ -4575,13 +4597,13 @@ export class CertificatesService {
           throw new BadRequestException('Escribe el nombre completo sin números ni símbolos ajenos al nombre.');
         }
 
-        const record = await this.saveTechnicalBonusAssignment({
+        const { record, warning } = await this.saveTechnicalBonusAssignment({
           category,
           idNumber,
           percentage: row.percentage,
           amount: row.amount,
           updatedBy,
-        }, fullName);
+        }, { expectedName: fullName });
 
         if (record.action === 'created') {
           created += 1;
@@ -4597,6 +4619,7 @@ export class CertificatesService {
           percentage: record.percentage,
           amount: record.amount,
           action: record.action === 'created' ? 'created' : 'updated',
+          warning,
           message:
             record.action === 'created'
               ? 'Registro creado correctamente.'

@@ -8,7 +8,7 @@ import { pesosCOP } from './primaTecnicaEntrada';
 import { libroReportePrimas, type detallePrimas } from './primaTecnicaCarga';
 
 const PAGE_SIZE = 50;
-type Filter = 'all' | 'ok' | 'review';
+type Filter = 'all' | 'ok' | 'review' | 'warning';
 type Props = {
   rows: ReturnType<typeof detallePrimas>;
   finished: boolean;
@@ -22,13 +22,15 @@ export function PrimaTecnicaReporte({ rows, finished }: Props) {
   const summary = React.useMemo(() => {
     const counts = new Map<string, number>();
     let pending = 0;
+    let warnings = 0;
     for (const row of rows) {
       if (row.revisar) pending++;
+      if (row.conAlerta) warnings++;
       counts.set(row.estado, (counts.get(row.estado) ?? 0) + 1);
     }
-    return { pending, count: (status: string) => counts.get(status) ?? 0 };
+    return { pending, warnings, count: (status: string) => counts.get(status) ?? 0 };
   }, [rows]);
-  const { pending, count } = summary;
+  const { pending, warnings, count } = summary;
   const accepted = rows.length - pending;
   const [filter, setFilter] = React.useState<Filter>(finished && pending ? 'review' : 'all');
   const [search, setSearch] = React.useState('');
@@ -40,6 +42,7 @@ export function PrimaTecnicaReporte({ rows, finished }: Props) {
     if (filter === 'all' && !term) return rows;
     return rows.filter(row => {
       if ((filter === 'review' && !row.revisar) || (filter === 'ok' && row.revisar)) return false;
+      if (filter === 'warning' && !row.conAlerta) return false;
       if (!term) return true;
       if (term.startsWith('#')) return String(row.rowNumber) === term.slice(1);
       return normalize(row.fullName).includes(term) || normalize(row.idNumber).includes(term);
@@ -84,14 +87,14 @@ export function PrimaTecnicaReporte({ rows, finished }: Props) {
           <button type="button" onClick={() => download('completo')} className="prima-report__button">
             <Download size={16} /> Reporte completo
           </button>
-          {pending > 0 && (
+          {(pending > 0 || warnings > 0) && (
             <button type="button" onClick={() => download('observaciones')} className="prima-report__button">
               <Download size={16} /> Descargar observaciones
             </button>
           )}
         </div>
       </div>
-      <div className="prima-report__filters" role="group" aria-label="Filtrar filas del archivo">
+      <div className="prima-report__filters" data-warnings={warnings > 0} role="group" aria-label="Filtrar filas del archivo">
         <button type="button" aria-pressed={filter === 'all'} onClick={() => changeFilter('all')}>
           <FileSpreadsheet size={18} /> Todas ({rows.length})
         </button>
@@ -101,25 +104,35 @@ export function PrimaTecnicaReporte({ rows, finished }: Props) {
         <button type="button" aria-pressed={filter === 'review'} disabled={!pending} onClick={() => changeFilter('review')}>
           <AlertCircle size={18} /> Por revisar ({pending})
         </button>
+        {warnings > 0 && (
+          <button type="button" aria-pressed={filter === 'warning'} onClick={() => changeFilter('warning')}>
+            <AlertCircle size={18} /> Con alerta ({warnings})
+          </button>
+        )}
       </div>
-      <div role="status" className="prima-report__notice" data-warning={pending > 0}>
+      <div role="status" className="prima-report__notice" data-warning={pending > 0 || warnings > 0}>
         {finished ? (
           <>
             <strong>
               Creadas: {count('Creada')} · Actualizadas: {count('Actualizada')} · Omitidas: {count('Omitida')} · Rechazadas: {count('Rechazada')}
               {unsent > 0 && ` · No enviadas: ${unsent}`}
               {unconfirmed > 0 && ` · Sin confirmar: ${unconfirmed}`}
+              {warnings > 0 && ` · Guardadas con alerta: ${warnings}`}
             </strong>
             {unconfirmed > 0 ? <p>Consulta las primas sin confirmar antes de volver a cargarlas.</p>
               : pending > 0 ? <p>Corrige y vuelve a enviar solo las filas pendientes.</p>
               : <p>Se guardaron todas las filas del archivo.</p>}
+            {warnings > 0 && <p>Las filas con alerta ya están guardadas. No requieren corrección ni reenvío.</p>}
           </>
         ) : !accepted ? (
           <strong>Ninguna fila es válida. Corrige las observaciones y selecciona el archivo de nuevo.</strong>
         ) : (
           <>
             <strong>Se enviarán todas las filas válidas del archivo, incluso si aplicas filtros.</strong>
-            <p>Se verifican la identidad, el contrato y, para montos fijos, el salario. Si ya existe una prima en esta categoría, se actualizará.</p>
+            <p>Si ya existe una prima en esta categoría, se actualizará.</p>
+            {rows.some(row => row.isValid && row.input?.amount != null) && (
+              <p>Los valores fijos se guardarán con alerta si superan el salario mensual o si no hay contrato activo. Sin registro laboral se usarán el nombre y el documento del archivo.</p>
+            )}
           </>
         )}
       </div>
@@ -174,7 +187,7 @@ export function PrimaTecnicaReporte({ rows, finished }: Props) {
               {previewBulkRows.map((row) => (
                 <tr
                   key={`bulk-preview-${row.rowNumber}-${row.idNumber || ''}`}
-                  className={row.revisar ? 'bg-red-50' : 'bg-white hover:bg-slate-50'}
+                  className={row.revisar ? 'bg-red-50' : row.conAlerta ? 'bg-amber-50' : 'bg-white hover:bg-slate-50'}
                 >
                   <td data-label="Fila" className="text-slate-700 font-medium">
                     {row.rowNumber}
@@ -195,6 +208,7 @@ export function PrimaTecnicaReporte({ rows, finished }: Props) {
                   </td>
                   <td data-label="Validación">
                     <strong className={row.revisar ? 'text-red-700' : 'text-emerald-700'}>{row.estado}</strong>
+                    {row.conAlerta && <span className="prima-report__alert">Alerta</span>}
                     {row.mensajes.map((message, i) => (
                       <p className="mt-1 text-slate-700" key={i}>{message}</p>
                     ))}

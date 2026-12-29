@@ -327,15 +327,53 @@ describe('Excel de primas', () => {
     expect(screen.queryByText('Sin contrato activo.')).toBeNull();
   }, 15000);
 
-  it('envía únicamente las filas válidas con su modalidad y ubicación originales', async () => {
+  it('distingue las primas guardadas con alerta sin pedir que se corrijan o reenvíen', async () => {
+    const salary = 'El valor de la prima supera el 100 % del salario mensual.';
+    const contract = 'No se encontró un contrato activo para calcular la prima.';
+    vi.mocked(api.cargarPrimaTecnicaMasiva).mockResolvedValue({
+      category: 'DIRECTIVOS', results: [
+        { rowNumber: 2, status: 'success', action: 'updated', message: 'Actualizada' },
+        { rowNumber: 3, status: 'success', action: 'created', amount: 1395052, message: 'Creada', warning: salary },
+        { rowNumber: 4, status: 'success', action: 'updated', amount: 1318959, message: 'Actualizada', warning: contract },
+      ], summary: { total: 3, success: 3, failed: 0, created: 1, updated: 2 },
+    });
+    const book = workbook();
+    fill(book, [['Camila', '101', 15], ['Ana', '102', '', 1395052], ['Carlos', '103', '', 1318959]]);
+    render(<PrimaTecnicaModal isOpen onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Carga masiva' }));
+    fireEvent.change(screen.getByLabelText('Archivo de primas'), {
+      target: { files: [{ name: 'alertas.xlsx', arrayBuffer: async () => save(book) }] },
+    });
+    const submit = await screen.findByText('Cargar 3 registros');
+    expect(screen.getByText(/Los valores fijos se guardarán con alerta/)).toBeTruthy();
+    expect(api.cargarPrimaTecnicaMasiva).not.toHaveBeenCalled();
+    fireEvent.click(submit);
+    expect(await screen.findByText('Guardadas (3)')).toBeTruthy();
+    expect(screen.getByText(/Creadas: 1 · Actualizadas: 2 · Omitidas: 0 · Rechazadas: 0 · Guardadas con alerta: 2/)).toBeTruthy();
+    expect((screen.getByText('Por revisar (0)') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText(/Corrige y vuelve a enviar/)).toBeNull();
+    expect(screen.getByText('Descargar observaciones')).toBeTruthy();
+    fireEvent.click(screen.getByText('Con alerta (2)'));
+    expect(screen.queryByText('Camila')).toBeNull();
+    expect(screen.getAllByText('Alerta')).toHaveLength(2);
+    expect(screen.getByText(salary).closest('tr')?.textContent).toContain('Creada');
+    expect(screen.getByText(contract).closest('tr')?.textContent).toContain('Actualizada');
+    fireEvent.click(screen.getByText('Guardadas (3)'));
+    expect(screen.getByText('Camila')).toBeTruthy();
+    expect(screen.getAllByText('Alerta')).toHaveLength(2);
+  });
+
+  it('envía solo las filas válidas y separa las alertas guardadas de los errores pendientes', async () => {
     vi.mocked(api.cargarPrimaTecnicaMasiva).mockResolvedValue({
       category: 'DIRECTIVOS', results: [
         { rowNumber: 2, status: 'success', id_number: '111', action: 'created', message: 'Creada' },
-        { rowNumber: 4, status: 'error', id_number: '222', message: 'No hay contrato activo.' },
-      ], summary: { total: 2, success: 1, failed: 1, created: 1, updated: 0 },
+        { rowNumber: 4, status: 'error', id_number: '222', message: 'El nombre no coincide.' },
+        { rowNumber: 5, status: 'success', id_number: '444', action: 'updated', amount: 1318959,
+          message: 'Actualizada', warning: 'No se encontró un contrato activo para calcular la prima.' },
+      ], summary: { total: 3, success: 2, failed: 1, created: 1, updated: 1 },
     });
     const book = workbook();
-    fill(book, [['Ana', '111', 25], ['Inválida', '333', 5, 300], ['Otra', '222', '', 200000]]);
+    fill(book, [['Ana', '111', 25], ['Inválida', '333', 5, 300], ['Otra', '222', '', 200000], ['Luis', '444', '', 1318959]]);
     render(<PrimaTecnicaModal isOpen onClose={vi.fn()} />);
     const open = await screen.findByRole('button', { name: 'Carga masiva' });
     fireEvent.click(open);
@@ -343,22 +381,29 @@ describe('Excel de primas', () => {
     fireEvent.change(document.querySelector('input[type=file]')!, {
       target: { files: [{ name: 'primas.xlsx', arrayBuffer: async () => save(book) }] },
     });
-    const submit = await screen.findByText(/Cargar 2 registro/);
+    const submit = await screen.findByText(/Cargar 3 registro/);
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Vista previa y validación del archivo' }));
     expect(api.cargarPrimaTecnicaMasiva).not.toHaveBeenCalled();
     fireEvent.click(submit);
     expect(api.cargarPrimaTecnicaMasiva).toHaveBeenCalledWith({ category: 'DIRECTIVOS', rows: [
       { rowNumber: 2, idNumber: '111', fullName: 'Ana', percentage: 25 },
       { rowNumber: 4, idNumber: '222', fullName: 'Otra', amount: 200000 },
+      { rowNumber: 5, idNumber: '444', fullName: 'Luis', amount: 1318959 },
     ] });
     expect(await screen.findByText('Resultado de la carga masiva')).toBeTruthy();
-    expect(screen.getByText('No hay contrato activo.')).toBeTruthy();
+    expect(screen.getByText('El nombre no coincide.')).toBeTruthy();
     expect(screen.getByText('Omitida')).toBeTruthy();
     expect(screen.getByText('Rechazada')).toBeTruthy();
     expect(screen.getByText('Por revisar (2)')).toBeTruthy();
+    expect(screen.getByText('Guardadas (2)')).toBeTruthy();
+    expect(screen.queryByText('Luis')).toBeNull();
+    fireEvent.click(screen.getByText('Con alerta (1)'));
+    expect(screen.getByText('Luis')).toBeTruthy();
+    expect(screen.queryByText('Rechazada')).toBeNull();
+    expect(screen.queryByText('Omitida')).toBeNull();
     const processed = await screen.findByText('Envío finalizado');
     expect((processed.closest('button') as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByText('Todas (3)'));
+    fireEvent.click(screen.getByText('Todas (4)'));
     expect(screen.getByText('Creada', { selector: 'strong' })).toBeTruthy();
   });
 });

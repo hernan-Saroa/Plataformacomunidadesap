@@ -1143,6 +1143,7 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
       if (!active()) return;
       const saved = [...result.values()].filter(item => item.estado === 'Creada' || item.estado === 'Actualizada');
       const pending = validatedBulkRows.length - saved.length;
+      const warnings = saved.filter(item => item.alerta).length;
       setBulkResult(result);
       if (saved.length) {
         if (saved[0].id) triggerSaveFeedback(saved[0].id);
@@ -1150,7 +1151,9 @@ export function PrimaTecnicaModal({ isOpen, onClose }: PrimaTecnicaModalProps) {
         await fetchRecords(activeCategory);
       }
       if (!active()) return;
-      if (pending) toast.warning(`Primas guardadas: ${saved.length}. Filas por revisar: ${pending}.`);
+      const alertSummary = warnings ? ` Con alerta: ${warnings}.` : '';
+      if (pending) toast.warning(`Primas guardadas: ${saved.length}.${alertSummary} Filas por revisar: ${pending}.`);
+      else if (warnings) toast.success(`Primas guardadas: ${saved.length}.${alertSummary}`);
       else toast.success(`Se guardaron todas las primas del archivo (${saved.length}).`);
     } finally {
       uploadLock.current = false;
