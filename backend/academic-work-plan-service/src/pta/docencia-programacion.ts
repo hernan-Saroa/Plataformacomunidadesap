@@ -161,6 +161,9 @@ export function entradaPta(a: any, d: any, i: number) {
   };
 }
 
+const horasDeDocencia = (ds: any): number =>
+  asignaturasDe(ds).reduce((s, a) => s + (Number(a?.total_horas ?? a?.horas ?? 0) || 0), 0);
+
 /**
  * Aplica una decisión registrada a su PTA, si corresponde. Devuelve el estado
  * de aplicación, que también queda en `docencia_concertada`:
@@ -224,9 +227,14 @@ export async function aplicarDecision(q: Queryable, idConcertacion: string): Pro
   const nuevas = (d.asignaturas as any[]).map((a, i) => entradaPta(a, d, i));
   const nuevoDs = { ...ds, asignaturas: [...conservadas, ...nuevas] };
 
+  // El total guardado se mueve con la docencia (EFDS-2371): sin esto seguía mostrando las horas de antes
+  // hasta que alguien guardara el PTA. Lo demás del total (investigación, extensión…) no se toca.
+  const cambio = horasDeDocencia(nuevoDs) - horasDeDocencia(ds);
   await q.query(
-    `UPDATE academic_work_plan."PlanTrabajoAcademico" SET "datosEstructurados" = $2::jsonb, "updatedAt" = NOW()
-      WHERE id::text = $1`, [vigente.id, JSON.stringify(nuevoDs)]);
+    `UPDATE academic_work_plan."PlanTrabajoAcademico" SET "datosEstructurados" = $2::jsonb, "updatedAt" = NOW(),
+            "horasTotales" = CASE WHEN COALESCE("horasTotales", 0) = 0 THEN "horasTotales"
+                                  ELSE GREATEST(0, ROUND("horasTotales" + $3::numeric)) END
+      WHERE id::text = $1`, [vigente.id, JSON.stringify(nuevoDs), cambio]);
 
   // Como el PTA (clasificarAsignaturasDocencia): una asignatura dictada en una
   // Dirección Territorial (seccional que no es Sede Central) va al componente
@@ -340,6 +348,22 @@ export async function aplicarPendientesAlCrear(q: Queryable, pta: { id: string; 
        FROM academic_work_plan.docencia_concertada dc
        JOIN auth.personas per ON per.num_identificacion = dc.documento_docente
        JOIN academic_work_plan."Docente" doc ON doc."personaId"::text = per.id_person::text
-      WHERE doc.id::text = $1 AND dc.periodo = $2 AND dc.aplicada_en IS NULL`, [pta.docenteId, pta.periodo]);
+      WHERE doc.id::text = $1 AND dc.periodo = $2
+        AND (dc.aplicada_en IS NULL OR dc.estado_aplicacion <> 'aplicada')`, [pta.docenteId, pta.periodo]);
   for (const p of pendientes) await aplicarDecision(q, p.id);
+}
+
+/**
+ * La docencia que llegó mientras el PTA estaba en aprobación o firmado espera a que vuelva al
+ * docente (devuelto o con una edición autorizada, EFDS-2371): nunca se modifica antes. Se aplica
+ * cuando él lo guarda o lo reenvía. Devuelve si cambió algo.
+ */
+export async function aplicarPendientesAlVolver(q: Queryable, idPta: string | null | undefined, estado: unknown): Promise<boolean> {
+  if (!idPta || !ESTADOS_EDITABLES.test(String(estado ?? '').toUpperCase().replace(/\s+/g, '_'))) return false;
+  const pendientes: Array<{ id: string }> = await q.query(
+    `SELECT id_concertacion::text AS id FROM academic_work_plan.docencia_concertada
+      WHERE id_pta = $1::text AND estado_aplicacion IN ('pendiente_pta_en_aprobacion', 'pendiente_pta_firmado') ORDER BY nivel`, [idPta]) ?? [];
+  let cambio = false;
+  for (const p of pendientes) if (await aplicarDecision(q, p.id) === 'aplicada') cambio = true;
+  return cambio;
 }

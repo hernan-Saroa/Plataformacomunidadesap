@@ -9,36 +9,40 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { RUND_HISTORICAL_CALL, RundConvocatoriaField } from '../../../../../shared/RundConvocatoriaField';
-import { bulkUploadBancoDocentes, getRundConvocatorias } from '../../../services/api/ptaApi';
+import { bulkUploadBancoDocentes, consultarCargaRund, getRundConvocatorias, type RundBulkWatch } from '../../../services/api/ptaApi';
 import { downloadBancoDocentesTemplate } from '../../../utils/bancoDocentesExcel';
-import * as XLSX from 'xlsx';
-import { decodeRundCsv } from '../../../utils/rundCsv';
+import { correctedWorkbook, correctionKey, genderSuggestions } from '../../../utils/rundBulkCorrections';
+import { rundBulkOperationId } from '../../../utils/rundBulkOperationId';
 import { downloadRundBulkErrorReport } from '../../../utils/rundBulkErrorReport';
 
 interface BancoDocentesBulkUploadProps {
   onBack: () => void;
   onSuccess: () => void;
+  actorId?: string;
   periodos?: any[];
   periodoSeleccionado?: string;
   onPeriodoChange?: (periodo: string) => void;
 }
 
-function correctionHeader(value: unknown) {
-  const header = String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]/gi, '').toUpperCase();
-  if (header === 'TIPODEDICACION') return 'DEDICACION';
-  if (!header.includes('SEMANA') && /^HORAS.*(?:PTA|PROGRAMABLE|ASIGNABLE)/.test(header)) return 'HORASPTA';
-  return header;
-}
 
 type WizardStep = 'upload' | 'validate' | 'importing';
 
-export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], periodoSeleccionado, onPeriodoChange }: BancoDocentesBulkUploadProps) {
+export function BancoDocentesBulkUpload({ actorId, onBack, onSuccess, periodos = [], periodoSeleccionado, onPeriodoChange }: BancoDocentesBulkUploadProps) {
   const [convocatoria, setConvocatoria] = useState('');
   const requestVersion = useRef(0);
+  const key = `rund:importacion:${actorId || 'sesion'}:${periodoSeleccionado || 'actual'}`;
+  const [operation, setOperation] = useState('');
+  const [failure, setFailure] = useState('');
+  const [progress, setProgress] = useState({ done: 0, total: 0, reconnecting: false });
+  const [page, setPage] = useState(0);
+  const [errorPage, setErrorPage] = useState(0);
   useEffect(() => {
     setConvocatoria(''); resetState(); setLoading(false);
-  }, [periodoSeleccionado]);
+    // Solo se conserva el identificador. El servicio vuelve a comprobar usuario y permisos.
+    let pending: string | null = null;
+    try { pending = sessionStorage.getItem(key); } catch { /* Almacenamiento deshabilitado. */ }
+    if (pending) void handleImportar(false, undefined, pending);
+  }, [key]);
   useEffect(() => () => { requestVersion.current++; }, []);
   const [file, setFile] = useState<File | null>(null);
   const [dragActive, setDragActive] = useState(false);
@@ -100,22 +104,37 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
     downloadBancoDocentesTemplate(periodo).catch(() => toast.error('No se pudo generar la plantilla.'));
   };
 
-  const handleImportar = async (dryRun: boolean, fileToImport?: File) => {
+  const handleImportar = async (dryRun: boolean, fileToImport?: File, resume?: string) => {
     const currentFile = fileToImport || file;
-    if (!currentFile || loading) return;
-    
+    if (!resume && (!currentFile || loading)) return;
     const version = ++requestVersion.current;
-    setLoading(true); setError(null); setValidationErrors([]);
+    setLoading(true); setError(null); setValidationErrors([]); setFailure(''); setPage(0); setErrorPage(0);
+    setProgress({ done: 0, total: 0, reconnecting: false });
     setIsSimulated(dryRun);
     if (!dryRun) setResult(null);
 
     try {
       const convocatoriaSeleccionada = convocatoria.trim() || undefined;
-      const response = await bulkUploadBancoDocentes(currentFile, dryRun, !dryRun, periodoSeleccionado, convocatoriaSeleccionada);
-      if (version !== requestVersion.current) return;
-      
-      if (response.success === false) {
-        throw new Error(response.error || response.message || 'Error al validar el archivo');
+      const watch: RundBulkWatch = {
+        id: resume || rundBulkOperationId(),
+        active: () => version === requestVersion.current,
+        progress: (done, total, reconnecting) => {
+          if (version === requestVersion.current) setProgress({ done, total, reconnecting });
+        },
+      };
+      setOperation(watch.id);
+      if (!dryRun) {
+        try { sessionStorage.setItem(key, watch.id); } catch { /* El seguimiento en pantalla sigue activo. */ }
+      }
+      const response = resume
+        ? await consultarCargaRund(watch)
+        : await bulkUploadBancoDocentes(currentFile!, dryRun, !dryRun, periodoSeleccionado, convocatoriaSeleccionada, watch);
+      if (!watch.active()) return;
+      if (!dryRun && response.tipo !== 'PENDIENTE') {
+        try { if (sessionStorage.getItem(key) === watch.id) sessionStorage.removeItem(key); } catch { /* Sin almacenamiento. */ }
+      }
+      if (!response.success) {
+        throw Object.assign(new Error(response.error || 'No fue posible procesar la carga.'), { tipo: response.tipo });
       }
       
       const stats = response.data || {};
@@ -145,8 +164,8 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
       onSuccess();
     } catch (err: any) {
       if (version !== requestVersion.current) return;
-      console.error(err);
-      const msg = err.response?.data?.message || err.message || 'Error al procesar el archivo.';
+      setFailure(err.tipo || 'SERVICIO');
+      const msg = err.tipo ? err.message : 'No se pudo confirmar la respuesta de PTA. Revise la trazabilidad antes de repetir la importación.';
       setError(msg);
       if (err.response?.data?.errores) setValidationErrors(err.response.data.errores);
       toast.error(msg);
@@ -159,6 +178,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
     setFile(null); setResult(null); setError(null); setValidationErrors([]);
     setIsSimulated(false); setSelectedDtCode(null); setSearchTerm('');
     setCorrections({}); setShowCorrectionPanel(false);
+    setFailure(''); setOperation(''); setPage(0);
   };
 
   const handleCorrectionChange = useCallback((key: string, value: string) => {
@@ -168,45 +188,15 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
   const handleRevalidateWithCorrections = useCallback(async () => {
     if (!file) return;
     const version = requestVersion.current;
-    let newWb: XLSX.WorkBook;
+    let correctedData: ArrayBuffer;
     try {
       const data = new Uint8Array(await file.arrayBuffer());
       if (version !== requestVersion.current) return;
-      newWb = /\.csv$/i.test(file.name)
-        ? XLSX.read(decodeRundCsv(data), { type: 'string', raw: true })
-        : XLSX.read(data, { type: 'array' });
+      correctedData = correctedWorkbook(data, file.name, corrections);
     } catch {
-      if (version === requestVersion.current) toast.error('No se pudo leer el archivo para aplicar las correcciones.');
+      if (version === requestVersion.current) toast.error('No se pudieron corregir todas las celdas. Revise las columnas y vuelva a cargar el archivo.');
       return;
     }
-
-    let applied = 0;
-    for (const [key, newValue] of Object.entries(corrections)) {
-      const [sheetName, rowStr, colName] = key.split('::');
-      const rowNum = Number(rowStr);
-      const ws = newWb.Sheets[sheetName] || newWb.Sheets[newWb.SheetNames[0]];
-      if (!ws || !Number.isInteger(rowNum) || rowNum < 2 || colName === '-') continue;
-      const range = XLSX.utils.decode_range(ws['!ref'] || 'A1');
-      let colIdx = -1;
-      const maxHeaderRow = Math.min(range.e.r, range.s.r + 10, rowNum - 2);
-      for (let r = range.s.r; r <= maxHeaderRow && colIdx === -1; r++) {
-        for (let c = range.s.c; c <= range.e.c; c++) {
-          const cellAddr = XLSX.utils.encode_cell({ r, c });
-          const cell = ws[cellAddr];
-          if (cell && correctionHeader(cell.v) === correctionHeader(colName)) { colIdx = c; break; }
-        }
-      }
-      if (colIdx === -1) continue;
-      const cellAddr = XLSX.utils.encode_cell({ r: rowNum - 1, c: colIdx });
-      ws[cellAddr] = { t: 's', v: newValue };
-      applied++;
-    }
-    if (!applied) {
-      toast.error('No se encontraron las columnas indicadas. Corrija el archivo y vuelva a cargarlo.');
-      return;
-    }
-
-    const correctedData = XLSX.write(newWb, { type: 'array', bookType: 'xlsx' });
     const correctedFile = new File([correctedData], file.name.replace(/\.[^.]+$/, '.xlsx'),
       { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     setFile(correctedFile);
@@ -230,6 +220,17 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
   const hasValidToImport = totalCetaps > 0 && importableCetaps > 0;
   const errorCount = Number(result?.data?.errors || 0);
   const resultErrors = Array.isArray(result?.errores) ? result.errores : [];
+  const visibleErrors = resultErrors.slice(errorPage * 100, (errorPage + 1) * 100);
+  const suggested = React.useMemo(() => genderSuggestions(result?.errores || []), [result]);
+  const pendingChanges = Object.keys(corrections).length;
+  const exampleCount = suggested.counts.Masculino + suggested.counts.Femenino;
+  const errorNavigation = resultErrors.length > 100 && (
+    <nav aria-label="Páginas del reporte" className="flex items-center gap-3 text-xs px-6 py-2">
+      <button disabled={errorPage === 0} onClick={() => setErrorPage(errorPage - 1)}>Errores anteriores</button>
+      Página {errorPage + 1} de {Math.ceil(resultErrors.length / 100)}
+      <button disabled={(errorPage + 1) * 100 >= resultErrors.length} onClick={() => setErrorPage(errorPage + 1)}>Errores siguientes</button>
+    </nav>
+  );
   const duplicateDocumentErrors = resultErrors.filter((err: any) =>
     err && typeof err === 'object' && (err.tipo === 'DUPLICADO_DOCUMENTO' || err.duplicado === true || err.columna === 'DOCUMENTO_IDENTIDAD' && /duplicad|ya existe/i.test(String(err.mensaje || err.message || '')))
   );
@@ -282,11 +283,9 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
         <div className="px-6 py-3 bg-gray-50/50 flex items-center justify-center gap-0">
           {steps.map((step, idx) => {
             const stepOrder = ['upload', 'validate', 'importing'];
-            const currentIdx = stepOrder.indexOf(currentStep);
-            const stepIdx = idx;
-            const isActive = currentStep === step.id;
-            const isComplete = stepIdx < currentIdx;
-            const isFuture = stepIdx > currentIdx;
+            const currentIdx = stepOrder.indexOf(currentStep === 'upload' ? 'upload' : isSimulated ? 'validate' : 'importing');
+            const isActive = currentIdx === idx;
+            const isComplete = idx < currentIdx || (!!result && !isSimulated && !error);
             const Icon = step.icon;
 
             return (
@@ -392,7 +391,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                     <div className="space-y-4">
                       {[
                         { n: '1', t: 'Descargue la plantilla Excel', s: 'Hoja CARGA_DOCENTES con las 38 columnas oficiales. Los ejemplos están en las filas 3 y 4. Ingrese sus datos desde la fila 5.' },
-                        { n: '2', t: 'Complete los datos', s: 'Una fila por docente. Las columnas naranja son obligatorias; las amarillas se calculan si las deja vacías.' },
+                        { n: '2', t: 'Complete los datos', s: 'Una fila por docente. Las columnas naranja son obligatorias y las amarillas se calculan si las deja vacías. En GENERO elija Masculino o Femenino sin escribir «Ejemplo».' },
                         { n: '3', t: 'Suba el archivo', s: 'Arrastre o seleccione — se valida automáticamente fila por fila antes de importar.' },
                         { n: '4', t: 'Confirme la importación', s: 'Revise la vista previa. Al confirmar, se guardan las filas válidas y se omiten las que tienen errores.' },
                       ].map(({ n, t, s }) => (
@@ -435,11 +434,20 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                   <AlertCircle className="w-4 h-4 text-red-500" />
                 </div>
                 <div className="flex-1">
-                  <h4 className="font-bold text-gray-900 text-sm">Error de validación</h4>
-                  <p className="text-[11px] text-gray-500">Corrija los errores e intente nuevamente</p>
+                  <h4 className="font-bold text-gray-900 text-sm">{failure === 'VALIDACION' ? 'Error de validación' : 'Problema de conexión o del servicio PTA'}</h4>
+                  <p className="text-[11px] text-gray-500">{failure === 'VALIDACION' ? 'Revise los datos indicados antes de volver a cargar.' :
+                    isSimulated ? 'La vista previa no guarda registros.' : operation && `Operación ${operation}`}</p>
                 </div>
                 <div className="flex gap-2">
-                  <button onClick={resetState} className="px-3 py-1.5 text-[11px] font-bold bg-gray-900 text-white rounded-lg hover:bg-gray-800 transition-all">
+                  {failure === 'PENDIENTE' && (
+                    <button onClick={() => handleImportar(isSimulated, undefined, operation)} className="px-3 py-1.5 text-xs font-semibold bg-[#003DA5] text-white rounded-lg">
+                      Consultar estado
+                    </button>
+                  )}
+                  <button onClick={() => {
+                    try { if (sessionStorage.getItem(key) === operation) sessionStorage.removeItem(key); } catch { /* Sin almacenamiento. */ }
+                    resetState();
+                  }} className="px-3 py-1.5 text-[11px] font-bold bg-gray-900 text-white rounded-lg hover:bg-gray-800 transition-all">
                     Cargar otro
                   </button>
                   <button onClick={onBack} className="px-3 py-1.5 text-[11px] font-semibold text-gray-500 border border-gray-200 rounded-lg hover:bg-gray-50 transition-all">
@@ -528,10 +536,36 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                   </p>
                 </div>
               )}
+              {isSimulated && file && exampleCount > 0 && (
+                <div role="alert" className="px-6 py-4 bg-amber-50 border-b border-amber-200 text-xs text-amber-950 space-y-2">
+                  <strong>GENERO contiene texto de ejemplo en {exampleCount} {exampleCount === 1 ? 'fila' : 'filas'}.</strong>
+                  {Object.entries(suggested.counts).map(([value, count]) => count > 0 && (
+                    <p key={value}>«Ejemplo {value}» → «{value}» ({count})</p>
+                  ))}
+                  <p>Compruebe los datos de los docentes antes de usar estas sugerencias. Puede ajustar cada fila en el reporte. El archivo original se conserva.</p>
+                  <button className="rounded-lg border border-amber-400 bg-white px-3 py-2 font-semibold"
+                    onClick={() => {
+                      setCorrections(prev => ({ ...suggested.changes, ...prev }));
+                      setShowCorrectionPanel(true);
+                    }}>
+                    Preparar correcciones de género
+                  </button>
+                </div>
+              )}
+              {isSimulated && pendingChanges > 0 && (
+                <div role="status" className="px-6 py-3 bg-blue-50 flex flex-wrap gap-3 items-center text-xs">
+                  <strong>Cambios pendientes de validar ({pendingChanges}). Todavía no se ha guardado nada.</strong>
+                  <button onClick={handleRevalidateWithCorrections} className="bg-[#003DA5] text-white px-3 py-2 rounded-lg">Validar cambios</button>
+                  <button onClick={() => { setCorrections({}); setShowCorrectionPanel(false); }} className="underline">Descartar cambios</button>
+                </div>
+              )}
               {/* Status banner */}
               {!isSimulated ? (
                 <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-4">
                   <h3 className="font-bold text-gray-900 text-sm">Resultado de la importación</h3>
+                  <button onClick={onBack} className="px-3 py-1.5 text-xs font-semibold text-white bg-[#003DA5] rounded-lg">
+                    Ver listado de docentes
+                  </button>
                   <button onClick={resetState} className="px-3 py-1.5 text-[11px] font-semibold text-gray-500 border border-gray-200 rounded-lg hover:bg-gray-50">
                     Cambiar archivo
                   </button>
@@ -608,7 +642,8 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                       </button>
                       <button
                         onClick={() => handleImportar(false)}
-                        className="px-4 py-2 text-xs font-bold text-white bg-[#003DA5] hover:bg-[#002d7a] rounded-lg transition-all shadow-sm"
+                        disabled={pendingChanges > 0}
+                        className="px-4 py-2 text-xs font-bold text-white bg-[#003DA5] hover:bg-[#002d7a] rounded-lg transition-all shadow-sm disabled:opacity-50"
                       >
                         Importar filas válidas ({importableCetaps})
                       </button>
@@ -692,6 +727,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                             exit={{ height: 0, opacity: 0 }}
                             className="overflow-hidden"
                           >
+                            {errorNavigation}
                             <div className="overflow-x-auto max-h-[50vh] min-h-[300px] overflow-y-auto">
                               <table className="w-full text-left text-xs">
                                 <thead className="bg-red-50/50 sticky top-0 z-10 border-b border-red-100/50">
@@ -702,7 +738,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-50">
-                                  {result.errores.map((err: any, idx: number) => {
+                                  {visibleErrors.map((err: any, idx: number) => {
                                     const fila = err.fila || err.row;
                                     const mensaje = err.mensaje || err.message;
                                     
@@ -769,6 +805,11 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       {previewValidos.length} docente(s) válido(s){isSimulated ? ' — vista previa' : ''}
                     </span>
+                    {previewValidos.length > 100 && <div className="flex gap-3 text-xs">
+                      <button disabled={!page} onClick={() => setPage(page - 1)}>Anterior</button>
+                      Página {page + 1} de {Math.ceil(previewValidos.length / 100)}
+                      <button disabled={(page + 1) * 100 >= previewValidos.length} onClick={() => setPage(page + 1)}>Siguiente</button>
+                    </div>}
                   </div>
                   <div className="overflow-x-auto overflow-y-auto max-h-[55vh] min-h-[200px]">
                     <table className="w-full text-left text-xs">
@@ -784,7 +825,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-50">
-                        {previewValidos.map((r: any, idx: number) => {
+                        {previewValidos.slice(page * 100, (page + 1) * 100).map((r: any, idx: number) => {
                           const estado = r.action === 'insert'
                             ? { label: 'Nuevo', cls: 'bg-emerald-50 text-emerald-700 border-emerald-100' }
                             : r.action === 'update'
@@ -827,7 +868,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                       <Download className="w-3 h-3" />
                       Descargar reporte de errores
                     </button>
-                    {result.errores.some((e: any) => (e.fila || e.row) && e.columna) && file && (
+                    {isSimulated && result.errores.some((e: any) => (e.fila || e.row) && e.columna) && file && (
                       <button
                         onClick={() => setShowCorrectionPanel(!showCorrectionPanel)}
                         className={`px-3 py-1 rounded-md text-[10px] font-bold transition-all flex items-center gap-1 ${
@@ -841,6 +882,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                     </div>
                   </div>
 
+                  {errorNavigation}
                   {!showCorrectionPanel && (
                     <div className="overflow-x-auto max-h-[50vh] min-h-[300px] overflow-y-auto">
                       <table className="w-full text-left text-xs">
@@ -854,7 +896,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-50">
-                          {result.errores.map((err: any, idx: number) => {
+                          {visibleErrors.map((err: any, idx: number) => {
                             const fila = err.fila || err.row;
                             const mensaje = err.mensaje || err.message;
                             
@@ -894,10 +936,10 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-gray-50">
-                            {result.errores.filter((e: any) => (e.fila || e.row) && e.columna).map((err: any, idx: number) => {
+                            {visibleErrors.filter((e: any) => (e.fila || e.row) && e.columna).map((err: any, idx: number) => {
                               const fila = err.fila || err.row;
                               const mensaje = err.mensaje || err.message;
-                              const corrKey = `${err.hoja || 'Archivo'}::${fila}::${err.columna || '-'}`;
+                              const corrKey = correctionKey(err);
                               const hasCorrected = corrections[corrKey] !== undefined;
                               return (
                                 <tr key={idx} className={hasCorrected ? 'bg-emerald-50/30' : 'bg-red-50/20'}>
@@ -917,7 +959,7 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                                 </tr>
                               );
                             })}
-                            {result.errores.filter((e: any) => !e.fila || !e.columna).map((err: any, idx: number) => (
+                            {visibleErrors.filter((e: any) => !e.fila || !e.columna).map((err: any, idx: number) => (
                               <tr key={`g-${idx}`} className="bg-yellow-50/20">
                                 <td colSpan={3} className="px-3 py-2 text-[10px] text-gray-400">{err.hoja || 'Global'}</td>
                                 <td colSpan={3} className="px-3 py-2 text-[10px] text-amber-600">⚠️ {err.mensaje}</td>
@@ -963,9 +1005,13 @@ export function BancoDocentesBulkUpload({ onBack, onSuccess, periodos = [], peri
                 <h3 className="font-bold text-gray-900 text-sm">
                   {isSimulated ? 'Validando estructura...' : 'Procesando importación...'}
                 </h3>
-                <p className="text-[11px] text-gray-400 mt-1">
-                  {isSimulated ? 'Revisando los datos de cada fila' : 'Guardando las filas válidas'}
+                <p role="status" className="text-xs text-gray-600 mt-1">
+                  {progress.reconnecting ? 'Se interrumpió la conexión con PTA. Consultando el estado de la misma operación…'
+                    : progress.total ? `${progress.done} de ${progress.total} filas procesadas` : 'Esperando el inicio del procesamiento…'}
                 </p>
+                {progress.total > 0 && <progress className="w-full mt-3" aria-label="Filas procesadas" value={progress.done} max={progress.total} />}
+                {!isSimulated && <p className="text-xs mt-2 text-gray-600">Los cambios se confirmarán al finalizar. Puede volver a esta pestaña para consultar el resultado.</p>}
+                <p className="text-[11px] mt-2 text-gray-500">Operación {operation}</p>
               </div>
             </div>
           </motion.div>

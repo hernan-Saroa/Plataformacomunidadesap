@@ -1,16 +1,15 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors, UseGuards, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Body, Header, HttpCode, ParseUUIDPipe, ConflictException, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Put, Query, Req, Res, UploadedFile, UseInterceptors, UseGuards, Logger, Optional } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import type { Response } from 'express';
 import { extname } from 'path';
 import { promises as fs } from 'fs';
 import { randomUUID } from 'crypto';
-import * as xlsx from 'xlsx';
+import { parseRundBulkFile } from './rund-bulk-file';
+import { RundBulkJobsService } from './rund-bulk-jobs.service';
 import { BancoDocentesService } from './banco-docentes.service';
 import { DocumentTypeValidatorService } from './document-type-validator.service';
-import { sanitizeDeepStrings, sanitizeText } from '../utils/text-sanitizer';
-import { decodeRundCsv, normalizeRundUpload, rundContentDisposition } from './rund-text-encoding';
-import { esColumnaHorasPta, RUND_COLUMNAS_CARGA } from './rund-carga-original';
+import { normalizeRundUpload, rundContentDisposition } from './rund-text-encoding';
 import { Public } from '../../auth/public.decorator';
 import { Roles } from '../../auth/decorators/roles.decorator';
 import { BancoDocentesRolesGuard } from './banco-docentes-roles.guard';
@@ -58,6 +57,7 @@ export class BancoDocentesController {
     @Optional() private readonly carpetasConfigService?: RundCarpetasConfigService,
     @Optional() private readonly historicalImport?: RundHistoricalImportService,
     @Optional() private readonly historialAcademico?: RundHistorialAcademicoService,
+    @Optional() private readonly bulkJobs?: RundBulkJobsService,
   ) { }
 
   private get carpetasConfig(): RundCarpetasConfigService {
@@ -414,6 +414,37 @@ export class BancoDocentesController {
     return { success: true, data: result };
   }
 
+  @Post('bulk/trabajos/:id')
+  @HttpCode(202)
+  @Roles('GESTION_PROFESORAL', 'SUPER_ADMIN', 'super_admin', 'ADMIN')
+  @RequireRundPermissions(RUND_PERMISSIONS.IMPORT, RUND_PERMISSIONS.MANAGE)
+  @UseInterceptors(FileInterceptor('file', RUND_BULK_UPLOAD_OPTIONS))
+  async iniciarCarga(
+    @Param('id', ParseUUIDPipe) id: string, @UploadedFile() file: Express.Multer.File,
+    @Body() body: any, @Req() req: any, @Query() query: any,
+  ) {
+    if (!file?.buffer?.length) throw new BadRequestException('Seleccione un archivo de carga.');
+    const { actorId, ip } = this.requestActor(req);
+    const data = await this.bulkJobs!.enqueue(id, file, {
+      actorId, ip, dryRun: query.dry_run === 'true', omitErrors: query.omit_errors === 'true',
+      periodoCarga: query.periodo_carga, convocatoria: body?.convocatoria,
+      justificacion: body?.justificacion,
+    });
+    return { success: true, data };
+  }
+
+  @Get('bulk/trabajos/:id')
+  @Header('Cache-Control', 'private, no-store')
+  @Roles('GESTION_PROFESORAL', 'SUPER_ADMIN', 'super_admin', 'ADMIN')
+  @RequireRundPermissions(RUND_PERMISSIONS.IMPORT, RUND_PERMISSIONS.MANAGE)
+  async consultarCarga(@Param('id', ParseUUIDPipe) id: string, @Req() req: any) {
+    const actor = this.requestActor(req);
+    const { resultado, ...job } = await this.bulkJobs!.status(id, actor.actorId);
+    if (job.estado !== 'COMPLETADA') return { success: true, data: { ...job, ...resultado } };
+    const receipt = await this.bulkReceipt(resultado, actor, job.dryRun);
+    return { success: true, data: { ...job, resultado: receipt.data } };
+  }
+
   @Post('bulk')
   @Roles('GESTION_PROFESORAL', 'SUPER_ADMIN', 'super_admin', 'ADMIN')
   @RequireRundPermissions(RUND_PERMISSIONS.IMPORT, RUND_PERMISSIONS.MANAGE)
@@ -426,132 +457,11 @@ export class BancoDocentesController {
     @Query('omit_errors') omitErrorsQuery?: string,
     @Query('periodo_carga') periodoCargaQuery?: string,
   ) {
-    let rows: any[] = [];
     const dryRun = dryRunQuery === 'true';
     const omitErrors = omitErrorsQuery === 'true';
-    let periodoCargaFromFile: string | null = null;
-
-    if (file) {
-      normalizeRundUpload(file);
-      const extension = extname(file.originalname || '').toLowerCase();
-      if (!['.xlsx', '.xls', '.csv'].includes(extension)) {
-        throw new BadRequestException('El soporte de carga masiva debe ser un archivo XLSX, XLS o CSV.');
-      }
-      let workbook: xlsx.WorkBook;
-      try {
-        workbook = extension === '.csv'
-          ? xlsx.read(decodeRundCsv(file.buffer), { type: 'string', raw: true })
-          : xlsx.read(file.buffer, { type: 'buffer', cellDates: true });
-      } catch (error) {
-        if (error instanceof BadRequestException) throw error;
-        throw new BadRequestException('El archivo de carga masiva está corrupto o no tiene un formato Excel/CSV válido.');
-      }
-
-      if (workbook.SheetNames.length === 0) {
-        throw new BadRequestException('El archivo de carga masiva no contiene hojas de datos.');
-      }
-      
-      // Find the correct sheet containing the data (ignoring README, DICCIONARIO, etc.)
-      const sheetName = workbook.SheetNames.find(name => name.toUpperCase() === 'CARGA_DOCENTES') || workbook.SheetNames.find(name =>
-        name.toUpperCase().includes('CARGA') || 
-        name.toUpperCase().includes('DOCENTES') || 
-        name.toUpperCase().includes('DATOS')
-      ) || workbook.SheetNames[0];
-      
-      const sheet = workbook.Sheets[sheetName];
-      const firstCell = sheet['!ref'] ? xlsx.utils.decode_range(sheet['!ref']).s : { r: 0, c: 0 };
-      const matrix = xlsx.utils.sheet_to_json<any[]>(sheet, { header: 1, defval: null, raw: false });
-      const titleText = matrix.slice(0, 2).flat().filter(Boolean).join(' ');
-      const templatePeriod = workbook.Props?.Subject?.match(/^RUND - Período (20\d{2}-[12])$/)?.[1];
-      const titlePeriod = titleText.match(/\b20\d{2}\s*[-_]\s*[12]\b/)?.[0];
-      periodoCargaFromFile = templatePeriod ?? titlePeriod?.replace(/\s+/g, '') ?? null;
-
-      const normalizeHeader = (value: unknown) => sanitizeText(String(value || ''))
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9]/g, '')
-        .toUpperCase();
-      const canonicalHeaders = new Map(RUND_COLUMNAS_CARGA.map(header => [normalizeHeader(header), header]));
-      canonicalHeaders.set('DOCUMENTO', 'DOCUMENTO_IDENTIDAD');
-      canonicalHeaders.set('DOCUMENTODEIDENTIDAD', 'DOCUMENTO_IDENTIDAD');
-      canonicalHeaders.set('NOMBRE', 'NOMBRE_COMPLETO');
-      canonicalHeaders.set('TIPOVINCULACION', 'VINCULACION');
-      const headerRowIndex = matrix.findIndex((row) => {
-        const keys = new Set((row || []).map(header => canonicalHeaders.get(normalizeHeader(header))));
-        return keys.has('DOCUMENTO_IDENTIDAD') && keys.has('NOMBRE_COMPLETO') && keys.has('VINCULACION');
-      });
-
-      if (headerRowIndex >= 0) {
-        const headers = (matrix[headerRowIndex] || []).map((value) => {
-          const name = String(value || '').trim();
-          const normalized = normalizeHeader(name);
-          return { name, canonical: canonicalHeaders.get(normalized), horasPta: esColumnaHorasPta(normalized) };
-        });
-        rows = matrix.slice(headerRowIndex + 1)
-          .flatMap((row, idx) => {
-            if (!row?.some((cell) => cell !== null && cell !== undefined && String(cell).trim() !== '')) return [];
-            const worksheetRow = firstCell.r + headerRowIndex + idx + 1;
-            const record: Record<string, any> = {
-              __sourceRowNumber: worksheetRow + 1,
-              __sourceSheet: sheetName,
-            };
-            headers.forEach(({ name, canonical, horasPta }, colIdx) => {
-              if (!name) return;
-              let value = row[colIdx] ?? null;
-              if (horasPta) {
-                // El formato de Excel puede redondear decimales o insertar separadores de miles.
-                const cell = sheet[xlsx.utils.encode_cell({ r: worksheetRow, c: firstCell.c + colIdx })];
-                if (cell?.t === 'n') value = String(cell.v);
-                if (cell?.t === 'e') value = cell.w || 'Error de Excel';
-              }
-              record[name] = value;
-              if (canonical && !(canonical in record)) record[canonical] = value;
-            });
-            return [record];
-          });
-      } else {
-        rows = xlsx.utils.sheet_to_json<Record<string, any>>(sheet, { defval: null }).map((row) => ({
-          ...row, __sourceRowNumber: Number(row.__rowNum__) + 1, __sourceSheet: sheetName,
-        }));
-      }
-      
-      rows = sanitizeDeepStrings(rows) as any[];
-    } else if (body?.rows) {
-      rows = Array.isArray(body.rows) ? body.rows : [];
-    } else {
-      return { success: false, message: 'Se requiere un archivo Excel o un array de rows en el body.' };
-    }
-
-    // Identificadores reservados de los ejemplos de la plantilla descargable.
-    const correosEjemplo = [
-      'rund.plantilla.ejemplo.1@esap.edu.co', 'rund.plantilla.ejemplo.2@esap.edu.co',
-      'docente.ejemplo@example.invalid', 'docente.ejemplo.2@example.invalid',
-    ];
-    const documentosEjemplo = ['990000001', '990000002', '0000000000 (ejemplo)', '0000000001 (ejemplo)'];
-    rows = rows.filter((row) => {
-      const email = String(row?.CORREO_INSTITUCIONAL ?? row?.correoInstitucional ?? '').trim().toLowerCase();
-      const documento = String(row?.DOCUMENTO_IDENTIDAD ?? row?.documentNumber ?? '').trim();
-      const observaciones = String(row?.OBSERVACIONES ?? row?.observaciones ?? '').trim();
-      return !correosEjemplo.includes(email)
-        && !(documentosEjemplo.includes(documento) && observaciones === 'Ejemplo de plantilla RUND');
-    });
-
-    if (rows.length === 0) {
-      return { success: false, message: 'El archivo no contiene filas de datos.' };
-    }
-
-    // Validación estructural: verificar que sea un archivo de docentes
-    const sampleKeys = Object.keys(rows[0]).join(' ').toUpperCase();
-    const isDocentesFile = (sampleKeys.includes('DOCUMENT') || sampleKeys.includes('IDENTIFICACI')) 
-      && sampleKeys.includes('NOMBRE') 
-      && sampleKeys.includes('VINCULACI');
-
-    if (!isDocentesFile) {
-      return { 
-        success: false, 
-        message: 'Archivo equivocado o estructura inválida. No se detectaron las columnas mínimas obligatorias (Documento, Nombre, Vinculación). Asegúrese de utilizar la plantilla del Banco de Docentes.' 
-      };
-    }
+    const parsed = parseRundBulkFile(file, body);
+    if (!parsed.success) return parsed;
+    const { rows, periodoCargaFromFile } = parsed;
 
     // Los duplicados se manejarán dentro del servicio bulkUpsert para no bloquear el archivo completo.
 
@@ -588,6 +498,10 @@ export class BancoDocentesController {
         this.logger.error(`No se pudo reinterpretar el núcleo tras la carga del RUND: ${(error as Error).message}`);
       }
     }
+    return this.bulkReceipt(result, actor, dryRun);
+  }
+
+  private async bulkReceipt(result: any, actor: ReturnType<BancoDocentesController['requestActor']>, dryRun: boolean) {
     try {
       await this.service.logSensitiveResourceAccess({ ...actor, endpoint: dryRun ? 'PREVISUALIZAR_CARGA_RUND' : 'RESULTADO_CARGA_RUND',
         resourceId: result.soporteCargaMasivaId || undefined, fields: findRundSensitiveFields(result),

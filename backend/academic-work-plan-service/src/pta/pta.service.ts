@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { esEstadoPtaFirme } from './banco-docentes/rund-historial-academico';
 import { RundHistorialAcademicoService } from './banco-docentes/rund-historial-academico.service';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { PlanTrabajoAcademicoEntity } from './entities/plan-trabajo-academico.entity';
 import { HistorialEstadoPtaEntity } from './entities/historial-estado-pta.entity';
 import { PtaEvidenciaEntity } from './entities/pta-evidencia.entity';
@@ -45,7 +45,10 @@ import { obtenerNombreVisibleAsignatura } from './utils/asignatura-nombre.util';
 import {
   DOCENCIA_KEYS,
   SCOPE_PROGRAMACION,
+  ORIGEN_PROGRAMACION,
   aplicarPendientesAlCrear,
+  aplicarPendientesAlVolver,
+  asignaturasDe,
   exigirDecisionDocenciaEnPta,
   exigirDocenciaParaEnviar,
   habilitadaLocal,
@@ -1782,6 +1785,22 @@ export class PtaService {
     return Object.fromEntries(Object.entries(raw).filter(([, keys]) => Array.isArray(keys)).map(([id, keys]) => [
       id, (keys as string[]).filter(key => COMPLEMENTARIAS_COMPONENT_KEYS.includes(key as PTAComponentKey)),
     ]));
+  }
+
+  /**
+   * El PTA volvió al docente: entra la docencia que se concertó mientras estaba en aprobación o
+   * firmado (EFDS-2371), para que la vea antes de reenviar. Si falla no impide la devolución:
+   * se reintenta al guardar o reenviar. Con el PTA en cualquier otro estado no hace nada.
+   */
+  private async recibirDocenciaPendiente(pta: PlanTrabajoAcademicoEntity, q: EntityManager = this.ptaRepo.manager): Promise<void> {
+    if (!(await habilitadaLocal())) return;
+    try {
+      if (!(await q.transaction((m) => aplicarPendientesAlVolver(m, pta.id, pta.estado)))) return;
+      const alDia = await q.findOne(PlanTrabajoAcademicoEntity, { where: { id: pta.id } });
+      if (alDia) { pta.datosEstructurados = alDia.datosEstructurados; pta.horasTotales = alDia.horasTotales; }
+    } catch (e: any) {
+      this.logger?.error?.(`La docencia pendiente de ${pta.id} no se pudo aplicar al volver al docente: ${e?.message ?? e}`);
+    }
   }
 
   private computeHorasTotales(body: any, extMult: Record<string, number> = { capacitacion: 2 }) {
@@ -4666,7 +4685,18 @@ export class PtaService {
     // EFDS-2315: en el régimen nuevo la docencia "de programación" no se edita ni
     // se agregan asignaturas a mano. Apagado, no se consulta nada.
     if ((await habilitadaLocal())) {
-      const previo = existingForDocenteEdit ?? (id ? await this.ptaRepo.findOne({ where: { id } }) : null);
+      let previo = existingForDocenteEdit ?? (id ? await this.ptaRepo.findOne({ where: { id } }) : null);
+      if (previo && await this.ptaRepo.manager.transaction((m) => aplicarPendientesAlVolver(m, previo!.id, previo!.estado))) {
+        // Llegó docencia mientras el PTA estaba en aprobación: la pantalla aún trae la anterior.
+        previo = await this.ptaRepo.findOne({ where: { id: previo.id } });
+        input = {
+          ...input,
+          asignaturas: [
+            ...(Array.isArray(input?.asignaturas) ? input.asignaturas : []).filter((a: any) => a?.origen !== ORIGEN_PROGRAMACION),
+            ...asignaturasDe(previo?.datosEstructurados).filter((a) => a?.origen === ORIGEN_PROGRAMACION),
+          ],
+        };
+      }
       const regimen = await regimenDocencia({
         periodo, estado: previo?.estado ?? 'BORRADOR', datosEstructurados: previo?.datosEstructurados ?? null,
       });
@@ -5246,6 +5276,7 @@ export class PtaService {
     }
 
     if (isPendingRoleApprovalState(nuevoEstado) && (await habilitadaLocal())) {
+      await this.recibirDocenciaPendiente(existing);
       // EFDS-2315: sin la docencia concertada no se envía un PTA del régimen nuevo.
       await exigirDocenciaParaEnviar(existing);
     }
@@ -5312,6 +5343,7 @@ export class PtaService {
       motivoDevolucion: body?.motivo_devolucion ?? body?.motivoDevolucion ?? existing.motivoDevolucion,
       datosEstructurados: existing.datosEstructurados,
     });
+    await this.recibirDocenciaPendiente(updated);
 
     // El portal puede enviar solo la acción. Conservamos la identidad autenticada
     // para que ese movimiento no quede sin autor ni rol en la auditoría.
@@ -5823,6 +5855,7 @@ export class PtaService {
     existingPta.version = (existingPta.version || 1) + 1;
     existingPta.motivoDevolucion = `Concertación — componente(s) devuelto(s) (${componentesCambiados.join(', ')}): ${comentario}`;
     const saved = await this.ptaRepo.save(existingPta);
+    await this.recibirDocenciaPendiente(existingPta);
 
     await this.historialRepo.save(this.historialRepo.create({
       ptaId,
@@ -7191,6 +7224,7 @@ export class PtaService {
         txPta.motivoDevolucion =
           `Edición autorizada para ${componentes.join(', ')}. Solicitud ${txSolicitud.id}: ${txSolicitud.justificacion}`;
         const savedPta = await txPtaRepo.save(txPta);
+        await this.recibirDocenciaPendiente(savedPta, manager);
 
         txSolicitud.estado = 'aprobado';
         txSolicitud.decisionesComponentes = decisionesComponentes;
@@ -11269,6 +11303,7 @@ export class PtaService {
       }
 
       await this.ptaRepo.save(existingPta);
+      await this.recibirDocenciaPendiente(existingPta);
 
       // Registrar historial de estados
       await this.historialRepo.save(

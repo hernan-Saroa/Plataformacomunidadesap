@@ -1,10 +1,12 @@
 import { apiClient } from '../../../../shell/src/services/api';
 import { getAppOnlineStatus } from '../../../../shell/src/utils/connectivity';
+import { rundBulkOperationId } from '../../utils/rundBulkOperationId';
 
 type ApiResult<T> = { success: boolean; data: T };
 
 const SERVICE_BASE = '/pta/api/v1';
 const PTA_BASE = SERVICE_BASE;
+const liveAccessOptions = { onlineOnly: true, cache: 'no-store', retries: 0, skipErrorToast: true } as const;
 
 export interface PTADecisionPermissions {
   allowedComponents: string[];
@@ -33,11 +35,10 @@ export interface PTARoleAccess {
   isSuperUser: boolean;
 }
 
-export async function getPTACurrentRoleAccess() {
+export async function getPTACurrentRoleAccess(): Promise<ApiResult<PTARoleAccess | null> & { transient?: boolean }> {
   try {
     requireConnectionForDecision();
-    const raw = await apiClient.get<any>(`${PTA_BASE}/permisos-vigentes`, undefined,
-      { cache: 'no-store', skipErrorToast: true, retries: 0 });
+    const raw = await apiClient.get<any>(`${PTA_BASE}/permisos-vigentes`, undefined, liveAccessOptions);
     const result = normalizeResult<PTARoleAccess | null>(raw, null);
     const value = result.data;
     if (!result.success || !value?.userId || !Array.isArray(value.roles)
@@ -45,8 +46,9 @@ export async function getPTACurrentRoleAccess() {
       return { success: false, data: null };
     }
     return result;
-  } catch {
-    return { success: false, data: null };
+  } catch (error) {
+    const status = (error as { status?: number } | null)?.status;
+    return { success: false, data: null, transient: !status || status >= 500 };
   }
 }
 
@@ -249,24 +251,15 @@ export async function getConfiguracionPTAGlobal() {
 }
 
 export async function getConfiguracionPTAAdministracion() {
-  const raw = await apiClient.get<any>(`${PTA_BASE}/configuracion`);
+  const raw = await apiClient.get<any>(`${PTA_BASE}/configuracion`, undefined, liveAccessOptions);
   const normalized = normalizeResult<any>(raw, null);
   return { success: normalized.success, data: normalized.data };
 }
 
 export async function updateConfiguracionPTAGlobal(rules: any) {
-  try {
-    const raw = await apiClient.post<any>(`${PTA_BASE}/configuracion`, { rules });
-    const normalized = normalizeResult<any>(raw, null);
-    return {
-      ...asObject(raw),
-      success: normalized.success,
-      data: normalized.data,
-    };
-  } catch (error) {
-    console.error('[mfe-pta][updateConfiguracionPTAGlobal] Error:', error);
-    return { success: false, data: null };
-  }
+  // El editor necesita distinguir un rechazo de permisos de un error de guardado.
+  const raw = await apiClient.post<any>(`${PTA_BASE}/configuracion`, { rules }, liveAccessOptions);
+  return { ...asObject(raw), ...normalizeResult<any>(raw, null) };
 }
 
 export async function getPTAEstadisticas(periodo?: string) {
@@ -2333,22 +2326,72 @@ export async function getAlertasPeriodoPrueba(periodoCarga?: string) {
   }
 }
 
-export async function bulkUploadBancoDocentes(file: File, dryRun = false, omitErrors = false, periodoCarga?: string, convocatoria?: string) {
-  try {
-    const formData = new FormData();
-    formData.append('file', file);
-    if (convocatoria?.trim()) formData.append('convocatoria', convocatoria.trim());
-    const query = new URLSearchParams();
-    if (dryRun) query.append('dry_run', 'true');
-    if (omitErrors) query.append('omit_errors', 'true');
-    if (periodoCarga) query.append('periodo_carga', periodoCarga);
-    const queryString = query.toString() ? `?${query.toString()}` : '';
-    const raw = await apiClient.upload<any>(`${BD_BASE}/bulk${queryString}`, formData, { timeoutMs: 300000 });
-    return normalizeResult<any>(raw, null);
-  } catch (error: any) {
-    const msg = error?.response?.data?.message || error?.message || 'Error en la carga masiva';
-    return { success: false, data: null, error: msg };
+export type RundBulkWatch = {
+  id: string;
+  active: () => boolean;
+  progress: (done: number, total: number, reconnecting: boolean) => void;
+};
+
+type BulkResponse = { success: boolean; data: any; tipo?: string; error?: string };
+const bulkJobUrl = (id: string) => `${BD_BASE}/bulk/trabajos/${encodeURIComponent(id)}`;
+
+export async function consultarCargaRund(watch: RundBulkWatch): Promise<BulkResponse> {
+  let failures = 0;
+  let done = 0;
+  let total = 0;
+  while (watch.active()) {
+    try {
+      const raw = await apiClient.get<any>(bulkJobUrl(watch.id), undefined,
+        { cache: 'no-store', retries: 0, skipErrorToast: true });
+      const job = normalizeResult<any>(raw, null).data;
+      if (job?.id !== watch.id) throw new Error('Respuesta de carga incompleta.');
+      if (job.estado === 'COMPLETADA' && job.resultado) return { success: true, data: job.resultado };
+      if (job.estado === 'FALLIDA') return { success: false, data: null, error: job.message, tipo: job.tipo };
+      if (!['PENDIENTE', 'PROCESANDO'].includes(job.estado)) throw new Error('Estado de carga desconocido.');
+      failures = 0;
+      done = job.procesadas;
+      total = job.total;
+    } catch (error: any) {
+      const status = error?.status ?? error?.response?.status;
+      if (++failures >= 4 || status === 401 || status === 403) {
+        return { success: false, data: null, tipo: 'PENDIENTE',
+          error: status === 401 || status === 403
+            ? 'Revise su sesión y sus permisos para consultar la carga.'
+            : 'No se pudo confirmar el resultado con PTA. Consulte el estado o la trazabilidad antes de volver a importar.' };
+      }
+    }
+    if (!watch.active()) break;
+    watch.progress(done, total, failures > 0);
+    await new Promise(resolve => setTimeout(resolve, failures ? 1000 * 2 ** (failures - 1) : 1500));
   }
+  return { success: false, data: null, tipo: 'CANCELADA', error: 'Consulta interrumpida.' };
+}
+
+export async function bulkUploadBancoDocentes(file: File, dryRun = false, omitErrors = false, periodoCarga?: string,
+  convocatoria?: string, watch: RundBulkWatch = { id: rundBulkOperationId(), active: () => true, progress: () => {} }): Promise<BulkResponse> {
+  const formData = new FormData();
+  formData.append('file', file);
+  if (convocatoria?.trim()) formData.append('convocatoria', convocatoria.trim());
+  const query = new URLSearchParams();
+  if (dryRun) query.append('dry_run', 'true');
+  if (omitErrors) query.append('omit_errors', 'true');
+  if (periodoCarga) query.append('periodo_carga', periodoCarga);
+  try {
+    const raw = await apiClient.upload<any>(`${bulkJobUrl(watch.id)}?${query}`, formData, { timeoutMs: 90000 });
+    if (normalizeResult<any>(raw, null).data?.id !== watch.id) throw new Error('Sin confirmación de PTA.');
+  } catch (error: any) {
+    const status = error?.status ?? error?.response?.status;
+    if ([400, 413, 422].includes(status)) {
+      return { success: false, data: null, tipo: 'VALIDACION', error: status === 413
+        ? 'El archivo supera el tamaño permitido por el servidor.' : getApiErrorMessage(error, 'Archivo inválido.') };
+    }
+    if ([401, 403, 409].includes(status)) {
+      return { success: false, data: null, tipo: 'SERVICIO', error: getApiErrorMessage(error, 'No se pudo iniciar la carga.') };
+    }
+    // La respuesta pudo perderse después de guardar el archivo. No repetir el POST a ciegas.
+    if (watch.active()) watch.progress(0, 0, true);
+  }
+  return consultarCargaRund(watch);
 }
 
 export async function getRundConvocatorias(periodoCarga: string): Promise<{ clave: string; nombre: string }[]> {

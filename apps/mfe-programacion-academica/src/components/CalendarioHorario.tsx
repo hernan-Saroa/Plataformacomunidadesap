@@ -102,9 +102,9 @@ function CalendarioConsulta({ calendario: c }: { calendario: CalendarioDocente }
   return <section aria-label="Calendario semanal docente" className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-bold text-[#003DA5]">Calendario semanal · {c.docente.nombre ?? 'Docente'} · {c.periodo.codigo}</h3>
       <button type="button" aria-expanded={expandido} aria-controls={contenidoId} onClick={() => setExpandido(e => !e)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-[#003DA5]">{expandido ? '▲ Ocultar horario' : '▼ Ver horario'}</button></div>
-    <p>{c.docente.vinculacion?.texto ?? 'Vinculación no disponible'} · Horas: {c.horas.total === null ? 'No disponibles' : c.horas.total} · Tope: {c.horas.tope ?? 'No aplica'}</p>
+    <p>{c.docente.vinculacion?.texto ?? 'Vinculación no disponible'} · Horas: {c.horas.total === null ? 'No disponibles' : c.horas.total}{Number(c.horas.comprometidas) > 0 && ` · Investigación y extensión: ${c.horas.comprometidas}`} · Tope: {c.horas.tope ?? 'No aplica'}</p>
     <div id={contenidoId} hidden={!expandido}>
-    {c.horas.total !== null && c.horas.tope !== null && c.horas.total > c.horas.tope && <p className="text-red-700">Las horas superan el tope del docente.</p>}
+    {c.horas.total !== null && c.horas.tope !== null && c.horas.total + Number(c.horas.comprometidas ?? 0) > c.horas.tope && <p className="text-red-700">Las horas superan el tope del docente.</p>}
     <HorasPorDefinir calendario={c} />
     {!c.franjas.length && <p>No hay franjas en este periodo.</p>}
     <div className="overflow-x-auto"><div style={{ display: 'grid', gridTemplateColumns: '56px repeat(7, minmax(130px, 1fr))', minWidth: 966 }}>

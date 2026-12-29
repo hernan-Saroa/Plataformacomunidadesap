@@ -42,6 +42,11 @@ it.each(['ACEPTADA', 'NOVEDAD', 'APROBADA'] as const)('no ofrece acciones en %s'
   await screen.findByText(/ASIG-001/);
   expect(screen.queryByRole('button', { name: /Aceptar y firmar|Reportar novedad/ })).toBeNull();
 });
+it('EFDS-2371: la programación adicional se distingue y solo ella se acepta', async () => {
+  vi.mocked(getMiConcertacion).mockResolvedValue([{ ...item, estado: 'ACEPTADA' }, { ...item, idConcertacion: 'c2' }]); montar();
+  expect(await screen.findAllByText(/Programación adicional/)).toHaveLength(1);
+  expect(screen.getAllByRole('button', { name: 'Aceptar y firmar' })).toHaveLength(1);
+});
 it('apagada no consulta concertaciones ni muestra la nueva pantalla', async () => {
   vi.mocked(getConfiguracionConcertacion).mockResolvedValue({ habilitada: false, firmaSimulada: true, revisionesRequeridas: [] });
   const { container } = montar();

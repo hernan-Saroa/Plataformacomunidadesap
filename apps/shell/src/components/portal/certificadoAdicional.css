@@ -1,0 +1,108 @@
+.esap-cert-footer { overflow-wrap:anywhere; }
+/* Los logotipos SVG incluyen display:block en línea. Mostrar una sola variante. */
+@media(max-width:639px) {
+  .esap-cert-footer .esap-logo.hidden { display:none !important; }
+}
+@media(min-width:640px) {
+  .esap-cert-footer .esap-logo.sm\:hidden { display:none !important; }
+}
+.esap-adicional-publico {
+  --azul: #003da5;
+  color: #142442;
+  font-size: 14px;
+}
+.esap-tramite {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid #e2e8f0;
+}
+.esap-tramite-accion, .esap-tramite-volver {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #003da5;
+  cursor: pointer;
+}
+.esap-tramite-texto {
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #526483;
+}
+.esap-tramite-texto strong {
+  color: #142442;
+  font-size: 15px;
+  font-weight: 600;
+}
+.esap-tramite-accion {
+  background: white;
+  padding: 9px 14px;
+  min-height: 40px;
+  border: 1px solid #a5bde3;
+}
+.esap-tramite-volver {
+  scroll-margin-top: 112px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  background: #edf3fd;
+}
+.esap-tramite-accion:enabled:hover, .esap-tramite-volver:enabled:hover {
+  background: #edf3fd;
+  border-color: #003da5;
+}
+.esap-tramite-accion:focus-visible, .esap-tramite-volver:focus-visible {
+  outline: 3px solid #003da5;
+  outline-offset: 4px;
+}
+.esap-adicional-publico button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 600;
+  color: var(--azul);
+  border-radius: 11px;
+  cursor: pointer;
+}
+.esap-adicional-publico .principal {
+  background: var(--azul);
+  color: white;
+  box-shadow: 0 3px 8px #003da522;
+}
+.esap-adicional-publico {
+  background: white;
+  border: 1px solid #d5dfed;
+  border-radius: 18px;
+  box-shadow: 0 12px 25px #16346610;
+  padding: clamp(18px,4vw,30px);
+  display: grid;
+  gap: 18px;
+  overflow-wrap: anywhere;
+}
+.esap-adicional-publico header, .esap-adicional-publico .acciones { display:flex; align-items:center; gap:14px; }
+.esap-adicional-publico .acciones { flex-wrap:wrap; justify-content:space-between; }
+.esap-adicional-publico header svg { background:#eaf2ff; color:var(--azul); border-radius:14px; padding:12px; width:48px; height:48px; }
+.esap-adicional-publico h2 { font-size:20px; font-weight:700; }
+.esap-adicional-publico label { display:grid; gap:7px; font-weight:600; }
+.esap-adicional-publico small { font-size:13px; color:#526483; font-weight:400; }
+.esap-adicional-publico :is(input,textarea) {
+  width:100%; min-width:0; border:1px solid #c5d2e6; padding:12px; font-weight:400; border-radius:10px; background:#fafbfe;
+}
+.esap-adicional-publico .principal { padding:14px; }
+.esap-adicional-publico .principal:hover { background:#163c83; }
+.esap-adicional-publico .resumen { padding:14px; background:#eff6ff; border-radius:10px; color:#254d84; white-space:pre-wrap; }
+.esap-adicional-publico [role=alert] { color:#ad2536; }
+.esap-adicional-publico button:disabled, .esap-tramite-accion:disabled, .esap-tramite-volver:disabled { opacity:.55; cursor:default; }
+@media(max-width:640px) {
+  .esap-tramite-accion { min-height:44px; }
+}

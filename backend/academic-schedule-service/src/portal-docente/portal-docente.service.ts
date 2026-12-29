@@ -4,6 +4,8 @@ import { DataSource } from 'typeorm';
 
 import { AcumuladoService, type AcumuladoDocente } from '../asignaciones/acumulado.service.js';
 import { superaElTope, topeDeDocencia } from '../asignaciones/tope.js';
+import { consumoComprometido, horasComprometidas } from '../asignaciones/horas-comprometidas.js';
+import { sqlCodigoPeriodoDeGrupo, sqlOrdenPerfilRund } from '../asignaciones/perfil-rund.js';
 import { DocenciaService } from '../docencia/docencia.service.js';
 import { buscarChoque, cargarFranjasCruceables, type EjecutorSql } from '../horarios/choque.js';
 import { sqlPeriodoNoCerrado } from '../periodos/periodo-ref.js';
@@ -237,13 +239,14 @@ export class PortalDocenteService {
    * los dos casos se deja tomar «a ciegas».
    */
   private async exigirDentroDelTope(q: EjecutorSql, idPerson: string, idFranja: string, token: string | null): Promise<void> {
-    const filas: Array<{ vinculacion: string | null; horasAsignables: string | number | null }> = await q.query(
-      `SELECT d."tipoVinculacion" AS vinculacion, d."horasAsignables" AS "horasAsignables"
+    const filas: Array<{ vinculacion: string | null; horasAsignables: string | number | null; periodo: string | null }> = await q.query(
+      `SELECT d."tipoVinculacion" AS vinculacion, d."horasAsignables" AS "horasAsignables", per.codigo AS periodo
          FROM academic_work_plan."Docente" d
+        CROSS JOIN (SELECT ${sqlCodigoPeriodoDeGrupo('(SELECT f.id_grupo FROM "academic-schedule".franja_horaria f WHERE f.id_franja = $2::uuid)')}::text AS codigo) per
         WHERE d."personaId" = $1
-        ORDER BY d."updatedAt" DESC NULLS LAST
+        ORDER BY ${sqlOrdenPerfilRund('d', 'per.codigo')}
         LIMIT 1`,
-      [idPerson],
+      [idPerson, idFranja],
     );
     if (!filas.length) {
       throw new ForbiddenException('No se pudo verificar su tope de horas: su registro de docente no está en el RUND.');
@@ -252,9 +255,10 @@ export class PortalDocenteService {
     if (tope <= 0) return; // tope no definido: no hay límite que exceder (igual que en el backoffice)
 
     const total = await this.docencia.en(q).total(idPerson, filas[0].vinculacion, token, undefined, idFranja);
-    if (superaElTope(total, tope)) {
+    const comprometidas = consumoComprometido(await horasComprometidas(q, idPerson, filas[0].periodo));
+    if (superaElTope(total + comprometidas, tope)) {
       throw new ConflictException(
-        `No puede tomar esta franja: con ella tendría ${total} h de docencia y su tope es de ${tope} h.`);
+        `No puede tomar esta franja: con ella tendría ${total} h de docencia${comprometidas > 0 ? `, más ${comprometidas} h de investigación y extensión,` : ''} y su tope es de ${tope} h.`);
     }
   }
 

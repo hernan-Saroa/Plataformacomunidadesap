@@ -80,6 +80,8 @@ services:
       file: ./docker-compose.dev.yml
       service: certification-service
     environment:
+      ADDITIONAL_CERTIFICATES_EMAIL_SAFE_MODE: "true"
+      ADDITIONAL_CERTIFICATES_PUBLIC_ORIGINS: "${ADDITIONAL_CERTIFICATES_PUBLIC_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,${PUBLIC_APP_URL:-},${FRONTEND_URL:-}}"
       DB_HOST: ${LOCAL_DB_HOST:-host.docker.internal}
       DB_PORT: ${LOCAL_DB_PORT:-5432}
       DB_USER: ${LOCAL_DB_USER:-postgres}

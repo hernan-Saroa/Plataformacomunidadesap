@@ -16,7 +16,8 @@ describe('API PTA - configuración administrativa y reglas operativas', () => {
   it('el editor consulta el endpoint administrativo protegido', async () => {
     vi.mocked(apiClient.get).mockResolvedValue({ success: true, data: { config_bloqueada: false } });
     expect((await getConfiguracionPTAAdministracion()).success).toBe(true);
-    expect(apiClient.get).toHaveBeenCalledWith('/pta/api/v1/configuracion');
+    expect(apiClient.get).toHaveBeenCalledWith('/pta/api/v1/configuracion', undefined,
+      expect.objectContaining({ onlineOnly: true, cache: 'no-store' }));
   });
 
   it('propaga el rechazo administrativo para impedir mostrar una copia local', async () => {
@@ -28,6 +29,12 @@ describe('API PTA - configuración administrativa y reglas operativas', () => {
     const rules = { horas_tc: 39 };
     vi.mocked(apiClient.post).mockResolvedValue({ success: true, data: rules });
     expect((await updateConfiguracionPTAGlobal(rules)).success).toBe(true);
-    expect(apiClient.post).toHaveBeenCalledWith('/pta/api/v1/configuracion', { rules });
+    expect(apiClient.post).toHaveBeenCalledWith('/pta/api/v1/configuracion', { rules },
+      expect.objectContaining({ onlineOnly: true, retries: 0 }));
+  });
+
+  it('propaga el 403 de guardado para retirar el editor', async () => {
+    vi.mocked(apiClient.post).mockRejectedValueOnce(Object.assign(new Error('Sin permiso'), { status: 403 }));
+    await expect(updateConfiguracionPTAGlobal({})).rejects.toMatchObject({ status: 403 });
   });
 });

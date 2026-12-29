@@ -22,6 +22,7 @@ describe('EFDS-1376: candidatos, consulta y escrituras evalúan el mismo ciclo',
         { id_persona: 'docente', id_area: 7, codigo: 'AF7', nombre: 'Estado y Poder', origen: 'rund' },
       ];
       if (sql.includes('docente_nucleo')) return [{ id_persona: 'docente' }];
+      if (sql.includes('confirmacion_disponibilidad')) return [];
       throw new Error(`Consulta sin simular: ${sql}`);
     }) };
     servicio = new AsignacionesService(fuente, {} as any, docencia);

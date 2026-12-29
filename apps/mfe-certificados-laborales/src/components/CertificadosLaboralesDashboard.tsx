@@ -42,6 +42,7 @@ import { VisorPDFCertificado } from './VisorPDFCertificado';
 import React from 'react';
 import { certificadosService } from '../../services/api/certificados.service';
 import { CorrectionsButton } from './CorrectionsButton';
+import { AdditionalRequestsButton } from './additional/AdditionalRequestsButton';
 import { formatCargoDisplay, selectPreferredCargoCode } from '../../utils/cargoFormatter';
 
 // Tipo de certificado laboral - Solo autoservicio
@@ -116,9 +117,10 @@ interface CertificadosLaboralesDashboardProps {
   canDeliver?: boolean;
   canVerify?: boolean;
   canManageCorrections?: boolean;
+  canManageAdditional?: boolean;
 }
 
-export function CertificadosLaboralesDashboard({ onNavigate, canManageTemplates = false, canEditPrima = false, canManageFunctions = false, canViewFunctions = false, canExportReport = false, canDeliver = false, canVerify = false, canManageCorrections = false }: CertificadosLaboralesDashboardProps) {
+export function CertificadosLaboralesDashboard({ onNavigate, canManageTemplates = false, canEditPrima = false, canManageFunctions = false, canViewFunctions = false, canExportReport = false, canDeliver = false, canVerify = false, canManageCorrections = false, canManageAdditional = false }: CertificadosLaboralesDashboardProps) {
   // El boton abre el modulo, asi que basta el permiso de consulta. Se mantiene
   // el respaldo a canManageFunctions por si el router no envia el nuevo prop.
   const puedeVerFunciones = canViewFunctions || canManageFunctions;
@@ -811,15 +813,18 @@ export function CertificadosLaboralesDashboard({ onNavigate, canManageTemplates 
                 </p>
               </div>
             </div>
-            <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center lg:ml-auto lg:w-auto lg:justify-end">
-              {(canManageCorrections || canVerify) && (
+            <div className="flex w-full flex-col flex-wrap gap-2 sm:flex-row sm:items-center lg:ml-auto lg:w-auto lg:justify-end">
+              {(canManageCorrections || canVerify || canManageAdditional) && (
                 <div
-                  className="flex flex-1 gap-1 rounded-2xl border border-slate-200 bg-slate-50 p-1 shadow-inner sm:flex-none"
+                  className="flex flex-wrap flex-1 gap-1 rounded-2xl border border-slate-200 bg-slate-50 p-1 shadow-inner sm:flex-none"
                   role="group"
                   aria-label="Vistas principales de certificados laborales"
                 >
                   {canManageCorrections && (
                     <CorrectionsButton onClick={() => onNavigate?.('solicitudes-correccion')} />
+                  )}
+                  {canManageAdditional && (
+                    <AdditionalRequestsButton onClick={() => onNavigate?.('certificados-adicionales')} />
                   )}
                   {canVerify && (
                     <motion.button

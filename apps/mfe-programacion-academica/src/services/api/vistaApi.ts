@@ -134,7 +134,7 @@ export interface CalendarioDocente {
   docente: { idDocente: string; documento: string | null; nombre: string | null; vinculacion: Vinculacion | null };
   periodo: PeriodoVista;
   /** total: asignadas, lo que consume el tope = programadas (en el calendario) + porDefinir (sin horario). */
-  horas: { total: number | null; tope: number | null; programadas?: number | null; porDefinir?: number | null };
+  horas: { total: number | null; tope: number | null; programadas?: number | null; porDefinir?: number | null; comprometidas?: number };
   /** Horas del docente en cada grupo visible (cálculo único). */
   horasPorGrupo: Record<string, number | null>;
   /** EFDS-2517. Ausente si el servidor es anterior. */

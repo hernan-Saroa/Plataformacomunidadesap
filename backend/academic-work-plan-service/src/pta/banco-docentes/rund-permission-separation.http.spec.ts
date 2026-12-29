@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import request from 'supertest';
 import { BancoDocentesController } from './banco-docentes.controller';
 import { BancoDocentesService } from './banco-docentes.service';
+import { RundBulkJobsService } from './rund-bulk-jobs.service';
 import { DocumentTypeValidatorService } from './document-type-validator.service';
 import { RundExtraccionController } from './rund-extraccion.controller';
 import { RundExtraccionService } from './rund-extraccion.service';
@@ -40,6 +41,7 @@ describe('Separación de preparación y aprobación RUND por HTTP', () => {
   // Roles vigentes en auth.user_roles; null = los mismos del token; 'error' = la consulta falla.
   let liveRoles: string[] | 'error' | null = null;
   const liveRoleQueries: any[][] = [];
+  const jobs = { enqueue: jest.fn(), status: jest.fn() };
   const service = {
     getPerfilCabezote: jest.fn().mockResolvedValue({ docente_id: '11111111-1111-4111-8111-111111111111', persona_id: 'persona-1' }),
     getById: jest.fn().mockResolvedValue({ docente_id: '11111111-1111-4111-8111-111111111111', persona_id: 'persona-1' }),
@@ -88,6 +90,7 @@ describe('Separación de preparación y aprobación RUND por HTTP', () => {
       controllers: [BancoDocentesController, RundExtraccionController],
       providers: [
         { provide: BancoDocentesService, useValue: service },
+        { provide: RundBulkJobsService, useValue: jobs },
         { provide: RundExtraccionService, useValue: ocr },
         { provide: RundDocumentosService, useValue: documents },
         { provide: RundHistoricalImportService, useValue: historical },
@@ -192,6 +195,30 @@ describe('Separación de preparación y aprobación RUND por HTTP', () => {
     }
     if (status === 201) expect(service.eliminarRegistros).toHaveBeenCalledWith(expect.anything(), 'ACTOR_AUTENTICADO', expect.anything());
     else { expect(service.previewRegistroDeletion).not.toHaveBeenCalled(); expect(service.eliminarRegistros).not.toHaveBeenCalled(); }
+  });
+
+  it('confirma la recepción sin esperar las filas y protege el recibo al consultarlo', async () => {
+    role = 'IMPORTADOR_SIN_SENSIBLE';
+    const url = `/pta/banco-docentes/bulk/trabajos/${id}`;
+    jobs.enqueue.mockResolvedValueOnce({ id, estado: 'PENDIENTE' });
+    const response = await request(app.getHttpServer()).post(url + '?periodo_carga=2026-1&omit_errors=true')
+      .field('actorId', 'OTRO').attach('file', Buffer.from('datos'), 'carga.xlsx').expect(202);
+    expect(response.body.data.id).toBe(id);
+    expect(jobs.enqueue).toHaveBeenCalledWith(id, expect.anything(), expect.objectContaining({
+      periodoCarga: '2026-1', omitErrors: true, dryRun: false, actorId: 'ACTOR_AUTENTICADO',
+    }));
+    expect(service.bulkUpsert).not.toHaveBeenCalled();
+    jobs.status.mockResolvedValueOnce({ id, estado: 'COMPLETADA', dryRun: false, resultado: {
+      created: 1, results: [{ documentNumber: '1234567890' }], errorDetails: [],
+    } });
+    const result = await request(app.getHttpServer()).get(url).expect(200);
+    expect(jobs.status).toHaveBeenCalledWith(id, 'ACTOR_AUTENTICADO');
+    expect(result.headers['cache-control']).toContain('no-store');
+    expect(result.body.data.resultado.results[0].documentNumber).toBe('******7890');
+    expect(service.logSensitiveResourceAccess).toHaveBeenCalled();
+    role = 'RUND_CONSULTA';
+    await request(app.getHttpServer()).get(url).expect(403);
+    await request(app.getHttpServer()).post(url).expect(403);
   });
 
   it('registra la carga del Super Admin con su identidad autenticada y no con el actor enviado en el formulario', async () => {

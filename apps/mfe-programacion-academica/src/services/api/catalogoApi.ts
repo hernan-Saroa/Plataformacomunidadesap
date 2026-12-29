@@ -369,11 +369,18 @@ export interface ConsumoPorOferta {
   horas: number;
 }
 
+/** Investigación y extensión del PTA del periodo (EFDS-1373): aprobadas (consumen) y en trámite (no). */
+export interface HorasComprometidas { investigacion: number; extension: number; enTramite: number }
+
 /** Consumo de UN periodo frente al tope: la cifra que valida el servidor (EFDS-1375). */
 export interface ConsumoPorPeriodo {
   idPeriodo: string | null;
   periodo: string | null;
+  /** Todo lo que consume el tope: docencia más investigación y extensión aprobadas. */
   horas: number;
+  /** Solo la docencia. Ausentes si el servidor es anterior a EFDS-1373. */
+  docencia?: number;
+  comprometidas?: HorasComprometidas;
   tope: number;
   disponible: number;
   excedido: boolean;
@@ -386,7 +393,7 @@ export interface AcumuladoDocente {
   categoriaVinculacion: string;
   /** Tope de docencia: 304 para cátedra (RN-04), horas del plan en otro caso. */
   tope: number;
-  /** Horas de investigación/extensión ya comprometidas (RN-06), inalterables. */
+  /** Horas de investigación y extensión aprobadas en el PTA (RN-06). */
   horasInvestigacion: number;
   totalAsignado: number;
   /** Cuánto queda antes del tope. Negativo = excedido. */

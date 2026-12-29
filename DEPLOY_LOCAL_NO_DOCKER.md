@@ -79,6 +79,18 @@ Cada servicio lee sus variables desde un archivo `.env` local que no se sube a G
    REDIS_URL=redis://127.0.0.1:6379
    ```
 
+### Correo de prueba con Mailpit
+
+En Windows, guarda el ejecutable de [Mailpit](https://github.com/axllent/mailpit/releases) en `.local\mailpit\mailpit.exe`. Desde la raíz del proyecto, ejecuta en PowerShell después de iniciar Windows y deja abierta esa terminal mientras pruebas el correo.
+
+```powershell
+.\.local\mailpit\mailpit.exe --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025 --disable-version-check --block-remote-css-and-fonts --smtp-disable-rdns --max-age 24h --max 100
+```
+
+En `backend/notifications-service/.env` usa los valores locales de `MAIL_ENVIRONMENT`, `JURIDICA_EMAIL`, `MAIL_TEST_INBOX`, `EMAIL_PROVIDER` y `SMTP_*` del [ejemplo de Notificaciones](backend/notifications-service/.env.example). Sustituye los valores anteriores sin duplicar claves. Si cambiaste el archivo con el backend abierto, reinicia `npm run dev:backend`. El lanzador lee las variables al arrancar y la recarga de Nest puede conservar el servidor SMTP anterior.
+
+Abre [la bandeja local](http://127.0.0.1:8025/) para consultar los mensajes. Los códigos de certificados llegan a `avisos@local.invalid` con el prefijo `[LOCAL]`. La captura aplica a todos los módulos que usan Notificaciones en esta máquina. Mantén ambos puertos limitados a `127.0.0.1` porque los mensajes pueden contener códigos y adjuntos.
+
 ---
 
 ## 4. Inicializar Base de Datos y Migraciones

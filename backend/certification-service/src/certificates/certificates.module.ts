@@ -25,6 +25,9 @@ import { LaborFunction } from './labor-function.entity';
 import { LaborFunctionsController } from './labor-functions.controller';
 import { LaborFunctionsService } from './labor-functions.service';
 import { AuthModule } from '../auth/auth.module';
+import { AdditionalRequestsController, AdditionalPermissionGuard, PublicAdditionalController } from './additional/additional-requests.controller';
+import { AdditionalRequestsService } from './additional/additional-requests.service';
+import { AdditionalMailService } from './additional/additional-mail.service';
 
 @Module({
   imports: [
@@ -46,6 +49,8 @@ import { AuthModule } from '../auth/auth.module';
     ]),
   ],
   controllers: [
+    PublicAdditionalController,
+    AdditionalRequestsController,
     CertificatesController,
     TemplateConfigController,
     LaborOracleIntegrationController,
@@ -53,6 +58,9 @@ import { AuthModule } from '../auth/auth.module';
     LaborFunctionsController,
   ],
   providers: [
+    AdditionalPermissionGuard,
+    AdditionalRequestsService,
+    AdditionalMailService,
     CertificatesService,
     CertificateGeneratorService,
     TemplateConfigService,

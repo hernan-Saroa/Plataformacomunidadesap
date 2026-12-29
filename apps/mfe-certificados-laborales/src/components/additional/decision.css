@@ -1,0 +1,272 @@
+.ad-workspace dialog.ad-decision-dialog {
+  width: min(610px, 94vw);
+  padding: 0;
+  max-height: 92dvh;
+  overflow: hidden;
+}
+.ad-decision {
+  --inset: clamp(16px, 3vw, 24px);
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.ad-decision > header,
+.ad-decision > footer > div,
+.ad-decision-details summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ad-decision > header {
+  padding: 18px var(--inset);
+  border-bottom: 1px solid var(--line);
+}
+.ad-decision .ad-decision-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border-radius: 13px;
+  background: #eaf2ff;
+  color: var(--blue);
+}
+.ad-decision.reject .ad-decision-icon {
+  background: #fff0f2;
+  color: #ae2539;
+}
+.ad-decision .ad-decision-icon svg {
+  width: 22px;
+  height: 22px;
+}
+.ad-decision > header button {
+  margin-left: auto;
+  color: var(--sub);
+  border: none;
+  padding: 8px !important;
+}
+.ad-decision-content {
+  display: grid;
+  gap: 16px;
+  padding: 18px var(--inset);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+.ad-decision .ad-delivery-summary {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  color: var(--blue);
+}
+.ad-decision .ad-delivery-summary strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+.ad-decision .ad-delivery-summary p {
+  font-size: 13px;
+  color: #385578;
+}
+.ad-decision .ad-delivery-summary span {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: #edf4ff;
+}
+.ad-decision .ad-decision-document {
+  padding: 20px clamp(14px, 3vw, 28px);
+  border: 1px solid #dce4f0;
+  border-radius: 12px;
+  color: #263950;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  font-size: 14px;
+}
+.ad-decision .ad-decision-document p {
+  text-align: center;
+  color: #364e6c;
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1.5;
+  margin-bottom: 14px;
+}
+.ad-decision .ad-decision-document h3 {
+  margin: 0 0 14px;
+  text-align: center;
+  font-size: 15px;
+}
+.ad-decision .ad-decision-details {
+  scroll-margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: clip;
+}
+.ad-decision-details summary {
+  background: #f5f8fd;
+  cursor: pointer;
+  color: #214677;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 11px 14px;
+  list-style: none;
+}
+.ad-decision-details summary:hover {
+  background: #edf4ff;
+}
+.ad-decision .ad-decision-details summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+.ad-decision-details summary::-webkit-details-marker {
+  display: none;
+}
+.ad-decision-details summary small {
+  margin-left: auto;
+  white-space: nowrap;
+  border-radius: 20px;
+  padding: 2px 9px;
+  font-weight: 600;
+  background: #e6ebf3;
+}
+.ad-decision-details summary .ad-qr-active {
+  color: #006456;
+  background: #dcf4ee;
+}
+.ad-decision-details[open] summary svg {
+  transform: rotate(180deg);
+}
+.ad-decision .ad-approval-stationery {
+  padding-inline: 14px;
+  list-style: none;
+  font-size: 13px;
+}
+.ad-approval-stationery li {
+  display: grid;
+  grid-template-columns: auto 1fr min(24%, 104px);
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+}
+.ad-approval-stationery li + li {
+  border-top: 1px solid var(--line);
+}
+.ad-approval-stationery li > svg {
+  color: var(--blue);
+}
+.ad-approval-stationery li > div:nth-child(2):last-child {
+  grid-column: 2/-1;
+}
+.ad-approval-stationery small {
+  white-space: pre-line;
+}
+.ad-approval-stationery small span {
+  display: inline-block;
+  margin-right: 8px;
+}
+.ad-approval-stationery img {
+  width: 100%;
+  height: 52px;
+  object-fit: contain;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.ad-approval-stationery .ad-qr-map {
+  position: relative;
+  justify-self: center;
+  width: 34px;
+  border: 1px solid #a4b6ce;
+  border-radius: 3px;
+  background: #f5f8fd;
+}
+.ad-qr-map span {
+  position: absolute;
+  background: var(--blue);
+  box-shadow: 0 0 0 2px #bfd6ff;
+}
+.ad-decision > footer {
+  padding: 14px var(--inset) 18px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 12px;
+}
+.ad-decision > footer > div {
+  justify-content: flex-end;
+}
+.ad-decision .ad-signature-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  color: #8a490c;
+  border-radius: 9px;
+  background: #fff6e6;
+  font-size: 13px;
+}
+.ad-decision .ad-rejection {
+  display: grid;
+  gap: 7px;
+}
+.ad-decision .ad-rejection p {
+  font-size: 13px;
+}
+.ad-decision .ad-rejection textarea {
+  resize: vertical;
+  min-height: 100px;
+}
+.ad-decision .ad-rejection small {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ad-decision .ad-rejection blockquote {
+  padding: 14px;
+  margin: 0;
+  background: #f5f8fd;
+  border-radius: 10px;
+  white-space: pre-wrap;
+}
+.ad-decision > footer button.danger {
+  color: white;
+  background: #b2233c;
+  border-color: #b2233c;
+}
+.ad-decision > footer button.danger:enabled:hover {
+  background: #941e34;
+}
+@media (max-width: 480px) {
+  .ad-decision .ad-delivery-summary {
+    grid-template-columns: auto 1fr;
+  }
+  .ad-decision .ad-delivery-summary span {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .ad-decision > footer > div {
+    gap: 8px;
+  }
+  .ad-decision > footer button {
+    flex: 1 1 auto;
+    padding-inline: 8px !important;
+  }
+}
+@media (max-height: 530px) {
+  .ad-workspace dialog.ad-decision-dialog {
+    overflow-y: auto;
+  }
+  .ad-decision {
+    max-height: none;
+  }
+  .ad-decision-content {
+    overflow: visible;
+  }
+}

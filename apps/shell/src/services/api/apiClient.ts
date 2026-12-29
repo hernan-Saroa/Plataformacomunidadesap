@@ -26,6 +26,8 @@ import { getAppOnlineStatus } from '../../utils/connectivity';
 // ============================================================================
 
 interface RequestConfig extends RequestInit {
+  /** Exige respuesta del servidor, sin caché local ni cola de cambios offline. */
+  onlineOnly?: boolean;
   skipAuth?: boolean;
   skipErrorToast?: boolean;
   skipErrorLog?: boolean;
@@ -258,9 +260,9 @@ export class ApiClient {
         } else {
           try {
             const errorResponse = JSON.parse(xhr.responseText);
-            reject(new Error(errorResponse.message || `Error ${xhr.status}: ${xhr.statusText}`));
+            reject(Object.assign(new Error(errorResponse.message || `Error ${xhr.status}: ${xhr.statusText}`), { status: xhr.status }));
           } catch {
-            reject(new Error(`Error ${xhr.status}: ${xhr.statusText}`));
+            reject(Object.assign(new Error(`Error ${xhr.status}: ${xhr.statusText}`), { status: xhr.status }));
           }
         }
       });
@@ -320,6 +322,7 @@ export class ApiClient {
       skipErrorLog = false,
       skipAuthRefresh = false,
       retries = this.retryConfig.attempts,
+      onlineOnly = false,
       ...fetchConfig
     } = customConfig;
 
@@ -328,7 +331,7 @@ export class ApiClient {
 
     while (attempt <= retries) {
       try {
-        return await this.executeRequest<T>(url, fetchConfig, skipAuth, skipErrorToast, !skipAuthRefresh, skipErrorLog);
+        return await this.executeRequest<T>(url, fetchConfig, skipAuth, skipErrorToast, !skipAuthRefresh, skipErrorLog, onlineOnly);
       } catch (error: any) {
         lastError = error;
         attempt++;
@@ -364,12 +367,17 @@ export class ApiClient {
     skipErrorToast: boolean,
     allowRefresh = true,
     skipErrorLog = false,
+    onlineOnly = false,
   ): Promise<T> {
     const isGet = !fetchConfig.method || fetchConfig.method.toUpperCase() === 'GET';
     const isMutation = fetchConfig.method && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(fetchConfig.method.toUpperCase());
 
     // 🔴 MODO OFFLINE: Interceptar si no hay conexión
     if (!getAppOnlineStatus()) {
+      if (onlineOnly) throw new Error('Se necesita conexión para verificar el acceso con el servidor.');
+      if (url.includes('/certificates/public/additional-requests')) {
+        throw new Error('Necesitas conexión para validar tu identidad y radicar la solicitud.');
+      }
       if (isRundRequest(url)) {
         throw new Error('RUND requiere conexión para verificar los permisos y registrar el acceso.');
       }
@@ -431,7 +439,7 @@ export class ApiClient {
       if (response.status === 401 && !skipAuth && allowRefresh) {
         const newToken = await this.refreshAccessToken();
         if (newToken) {
-          return this.executeRequest<T>(url, fetchConfig, skipAuth, skipErrorToast, false, skipErrorLog);
+          return this.executeRequest<T>(url, fetchConfig, skipAuth, skipErrorToast, false, skipErrorLog, onlineOnly);
         }
         const expiredError: any = new Error('Sesión expirada. Por favor, inicia sesión nuevamente.');
         expiredError.status = 401;
@@ -442,7 +450,7 @@ export class ApiClient {
       const responseData = await this.handleResponse<T>(response, skipErrorToast, skipAuth);
       
       // 💾 CACHÉ SILENCIOSA: Guardar respuestas GET exitosas
-      if (isGet && typeof navigator !== 'undefined') {
+      if (isGet && !onlineOnly && typeof navigator !== 'undefined') {
         offlineCache.setCache(url, responseData).catch(e => console.error('Error guardando caché:', e));
       }
       

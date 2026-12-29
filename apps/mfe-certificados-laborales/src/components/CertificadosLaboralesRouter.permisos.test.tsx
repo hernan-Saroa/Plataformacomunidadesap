@@ -12,6 +12,7 @@ vi.mock('./CertificadosLaboralesDashboard', () => ({
       <span data-testid="can-view">{String(props.canViewFunctions)}</span>
       <span data-testid="can-manage">{String(props.canManageFunctions)}</span>
       <button onClick={() => props.onNavigate?.('funciones-laborales')}>Ir a funciones</button>
+      <button onClick={() => props.onNavigate?.('certificados-adicionales')}>Ir a adicionales</button>
     </div>
   ),
 }));
@@ -28,6 +29,7 @@ vi.mock('./NotificacionesValidacion', () => ({ NotificacionesValidacion: () => n
 vi.mock('./APIDocumentacion', () => ({ APIDocumentacion: () => null }));
 vi.mock('./ConfiguracionPlantilla', () => ({ ConfiguracionPlantilla: () => null }));
 vi.mock('./CertificateCorrectionRequests', () => ({ CertificateCorrectionRequests: () => null }));
+vi.mock('./additional/AdditionalRequests', () => ({ AdditionalRequests: () => <div>Bandeja adicional</div> }));
 vi.mock('@esap-mfe/shared-ui/sonner', () => ({ Toaster: () => null }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
 
@@ -40,6 +42,22 @@ const abrirFunciones = (permisos: string[]) => {
   render(<CertificadosLaboralesRouter userPermissions={permisos} />);
   fireEvent.click(screen.getByRole('button', { name: 'Ir a funciones' }));
 };
+
+describe('Acceso a certificados adicionales', () => {
+  it('gestionar correcciones no da acceso a certificados adicionales', () => {
+    render(<CertificadosLaboralesRouter userPermissions={['certificados-laborales.correction.manage']} />);
+    fireEvent.click(screen.getByText('Ir a adicionales'));
+    expect(screen.queryByText('Bandeja adicional')).toBeNull();
+    expect(toast.error).toHaveBeenCalled();
+  });
+  it.each(['cl.additional.manage','certificados-laborales.additional.manage'])('habilita la bandeja con %s y la cierra al revocarlo', permission => {
+    const view = render(<CertificadosLaboralesRouter userPermissions={[permission]} />);
+    fireEvent.click(screen.getByText('Ir a adicionales'));
+    expect(screen.getByText('Bandeja adicional')).toBeTruthy();
+    view.rerender(<CertificadosLaboralesRouter userPermissions={[]} />);
+    expect(screen.queryByText('Bandeja adicional')).toBeNull();
+  });
+});
 
 describe('Acceso al módulo Funciones laborales', () => {
   it('sin ningún permiso no deja entrar y avisa', () => {

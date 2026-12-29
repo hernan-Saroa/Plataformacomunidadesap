@@ -15,7 +15,8 @@ export const TOPE_CATEDRA = 304;
 
 /**
  * Tope de docencia: 304 h para cátedra; para los demás, lo que el plan les deja
- * asignable (`horasAsignables`, ya sin investigación ni extensión, RN-06).
+ * programable (`horasAsignables`). Es la bolsa total del PTA: investigación y extensión
+ * también la consumen (RN-06, `horas-comprometidas.ts`).
  * 0 significa tope no definido: no hay límite que exceder.
  */
 export function topeDeDocencia(vinculacion: string | null | undefined, horasAsignables: number | string | null | undefined): number {

@@ -147,6 +147,9 @@ it('actualiza el aviso del periodo al eliminar y muestra solo pendientes del exp
   recordId = 'nuevo';
   fireEvent.click(screen.getByRole('button', { name: 'Carga Masiva' }));
   fireEvent.click(screen.getByRole('button', { name: 'Confirmar importación' }));
+  // El recibo permanece visible hasta que el usuario vuelve al listado.
+  expect(screen.getByRole('button', { name: 'Confirmar importación' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Listado de Docentes' }));
   expect((await screen.findByTestId('alerta-periodo-prueba')).textContent).toContain('DOCENTE DE PRUEBA');
 });
 

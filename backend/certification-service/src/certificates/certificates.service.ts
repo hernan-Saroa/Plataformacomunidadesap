@@ -205,7 +205,7 @@ export class CertificatesService {
   private readonly geoCacheTtlMs = 1000 * 60 * 60 * 6;
   private readonly geoCacheMissTtlMs = 1000 * 60 * 15;
 
-  private resolveNotificationsBaseUrl() {
+  resolveNotificationsBaseUrl() {
     const direct =
       process.env.NOTIFICATIONS_SERVICE_URL || process.env.NOTIFICATION_SERVICE_URL;
     if (direct) {
@@ -1897,13 +1897,18 @@ export class CertificatesService {
   /**
    * Solicita al notifications-service que envíe el código por email.
    */
-  private async enviarCodigoPorEmail(destinatario: string, codigo: string) {
+  async enviarCodigoPorEmail(
+    destinatario: string,
+    codigo: string,
+    subject?: string,
+    scope: 'labor' | 'additional' = 'labor',
+  ) {
     if (!destinatario) {
       throw new BadRequestException('No hay un correo registrado para enviar el código de validación.');
     }
 
     const destinatarioSeguro =
-      this.resolveOutboundEmailRecipient(destinatario);
+      this.resolveOutboundEmailRecipient(destinatario, scope);
     const baseUrl = this.resolveNotificationsBaseUrl();
     const url = `${baseUrl}/api/v1/emails/validation-code`;
     this.logger.debug(`Llamando al servicio: ${url}`);
@@ -1913,6 +1918,7 @@ export class CertificatesService {
       body: JSON.stringify({
         to: destinatarioSeguro,
         code: codigo,
+        subject,
         modulo: MODULO_NOTIFICACIONES,
         evento: 'certificados_codigo_validacion',
       }),
@@ -1948,9 +1954,10 @@ export class CertificatesService {
     return this.emailFormatRegex.test(correoNormalizado);
   }
 
-  private resolveOutboundEmailRecipient(requestedRecipient: string): string {
+  resolveOutboundEmailRecipient(requestedRecipient: string, scope: 'labor' | 'additional' = 'labor'): string {
+    const override = scope === 'additional' ? process.env.ADDITIONAL_CERTIFICATES_EMAIL_SAFE_MODE : undefined;
     const safeMode =
-      String(process.env.CERTIFICATION_EMAIL_SAFE_MODE ?? 'true')
+      String(override ?? process.env.CERTIFICATION_EMAIL_SAFE_MODE ?? 'true')
         .trim()
         .toLowerCase() !== 'false';
     if (!safeMode) {
@@ -6005,6 +6012,34 @@ export class CertificatesService {
       functions_available: laborFunctions.available,
       functions_count: laborFunctions.count,
       functions_match_status: laborFunctions.reason,
+    };
+  }
+
+  // Consulta de solo lectura para otros trámites. No sincroniza solicitudes,
+  // reserva números, genera certificados ni altera el código del autoservicio.
+  async findAdditionalApplicant(document: string, documentType: string) {
+    const local = await this.findLocalRequestsByDocument(document);
+    let candidates = local;
+    if (this.laborOracleIntegrationService.isEnabled()) {
+      const rows = await this.laborOracleIntegrationService.findSuggestedRequestsByDocument(document, 20);
+      const used = new Set<string>();
+      candidates = rows.map((row, index) => {
+        const match = this.findMatchingLocalRequestForOracle(row, local, used);
+        if (match) used.add(match.id);
+        return this.requestRepo.create(this.buildOracleRequestPayload(row, document, match, index));
+      });
+    }
+    const person = this.selectPreferredRequestForCertificate(candidates);
+    if (!person || this.sanitizeIdNumber(person.id_number) !== document ||
+        this.resolveEmploymentStatus(person.hiring_date, person.request_date, person.status) !== 'ACTIVO' ||
+        !this.tieneFormatoCorreoValido(person.email)) {
+      throw new BadRequestException('No se pudo validar el registro activo y su correo. Consulta con Talento Humano.');
+    }
+    return {
+      document, documentType, name: person.full_name, email: this.normalizarCorreo(person.email),
+      position: person.position_name || person.career_category || '',
+      department: person.organization_department || person.department || '',
+      templateType: this.resolveTemplateTypeFromRequest(person),
     };
   }
 

@@ -79,7 +79,7 @@ export class VistaController {
     @Query('idDocente') idDocente?: string,
   ) {
     const permisos = await this.exigirDisponibilidad(req);
-    const docente = await this.vista.docentePor({ documento, idDocente });
+    const docente = await this.vista.docentePor({ documento, idDocente }, periodo);
     // Lo de un nivel que no ve sale como «reservada»: solo se sabe que está ocupado (RN-07).
     const data = await this.vista.calendario(docente, periodo, nivelesVisibles(permisos), tokenDe(req));
     return { success: true, data };

@@ -352,6 +352,7 @@ export const PERMISSION_MODULES: PermissionModule[] = [
       { id: 'cl.notification.send', name: 'Enviar Notificaciones', description: 'Notificar al solicitante', module: 'certificados_laborales', criticidad: 'media' },
       { id: 'cl.history.view', name: 'Ver Histórico', description: 'Consultar histórico de validaciones', module: 'certificados_laborales', criticidad: 'baja' },
       { id: 'cl.config.edit', name: 'Editar Prima', description: 'Modificar primas', module: 'certificados_laborales', criticidad: 'alta' },
+      { id: 'cl.additional.manage', name: 'Gestionar certificados adicionales', description: 'Revisar, editar, aprobar, rechazar, enviar y consultar el historial de certificados adicionales', module: 'certificados_laborales', criticidad: 'alta' },
       { id: 'cl.correction.manage', name: 'Aprobar solicitudes de corrección', description: 'Revisar, editar, aprobar o rechazar solicitudes de corrección de certificados laborales', module: 'certificados_laborales', criticidad: 'alta' },
       { id: 'cl.functions.manage', name: 'Funciones laborales: gestionar', description: 'Crear, editar, eliminar y ejecutar la carga masiva de la Matriz Funciones ESAP', module: 'certificados_laborales', criticidad: 'alta' },
     ]
