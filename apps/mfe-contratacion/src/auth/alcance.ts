@@ -37,11 +37,15 @@ const LA_SATISFACEN: Record<AccionAlcance, AccionAlcance[]> = {
   decidir: ['decidir'],
 };
 
+/** Bajo reserva legal (EFDS-1182): solo los cubre su propia casilla, no «todo el módulo». */
+export const TRAMITES_RESERVADOS = ['INC.1', 'INC.2'];
+
 /** Si un lugar de alcance cubre el destino. */
 export function cubre(lugar: string, destino: string): boolean {
+  if (TRAMITES_RESERVADOS.includes(destino)) return lugar === destino;
   if (lugar === 'TODO') return true;
   if (destino === 'TODO') return false;
-  // El incumplimiento no cuelga de la etapa 9, ni el PAA de la 3: solo su
+  // Los trámites no cuelgan de ninguna etapa —el PAA no es de la 3—: solo su
   // fila o todo el módulo.
   if (TRAMITES.includes(destino)) return lugar === destino;
   // Una etapa entera solo la cubre una fila de etapa.

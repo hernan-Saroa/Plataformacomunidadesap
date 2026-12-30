@@ -21,6 +21,8 @@ import { AccionTraza, Trazabilidad } from '../../entities/trazabilidad.entity';
 import { Documento } from '../../entities/documento.entity';
 import { Expediente } from '../../entities/expediente.entity';
 import { DiaNoHabil } from '../../entities/dia-no-habil.entity';
+import { sinLoReservado } from '../incumplimiento/reserva-legal';
+import { AlcanceService } from '../../auth/alcance.service';
 import { HiringAccess } from '../../auth/hiring-access';
 import {
   aYMD,
@@ -74,11 +76,12 @@ export class ArchivoExpedienteService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly cierre: CierreActividadService,
+    private readonly alcance: AlcanceService,
   ) {}
 
   // ------------------------------------------------------------- consulta --
 
-  async estado(procesoId: string, _acceso: HiringAccess) {
+  async estado(procesoId: string, acceso: HiringAccess) {
     const em = this.dataSource.manager;
     const contrato = await this.contratoDelProceso(em, procesoId);
     const plazo = await this.plazoConfigurado();
@@ -90,7 +93,7 @@ export class ArchivoExpedienteService {
         plazo,
         publicaciones: [] as unknown[],
         pendientesPublicacion: [] as DestinoPublicacionActa[],
-        expediente: await this.verExpediente(em, procesoId),
+        expediente: await this.verExpediente(em, procesoId, acceso),
         puedeArchivar: false,
         pendientesArchivo: ['el proceso todavía no tiene contrato (se genera en la 8.1)'],
       };
@@ -105,7 +108,7 @@ export class ArchivoExpedienteService {
       : [];
 
     const cierre = await this.cierreVigente(em, contrato.id);
-    const expediente = await this.verExpediente(em, procesoId);
+    const expediente = await this.verExpediente(em, procesoId, acceso);
 
     const pendientes = pendientesParaArchivar({
       actaVigente: !!acta,
@@ -353,9 +356,17 @@ export class ArchivoExpedienteService {
 
   // ----------------------------------------------------------- auxiliares --
 
-  private async verExpediente(em: EntityManager, procesoId: string) {
+  private async verExpediente(em: EntityManager, procesoId: string, acceso: HiringAccess) {
     const expediente = await em.getRepository(Expediente).findOne({ where: { procesoId } });
     if (!expediente) return null;
+
+    // El índice congelado nombra todos los documentos; a quien no tiene permiso
+    // sobre el incumplimiento no se le nombran los suyos (EFDS-1182).
+    let indice = expediente.indiceDocumental;
+    if (indice) {
+      const documentos = await sinLoReservado(em, this.alcance, procesoId, acceso, indice.documentos);
+      indice = { ...indice, documentos, totalDocumentos: documentos.length };
+    }
 
     return {
       id: expediente.id,
@@ -366,7 +377,7 @@ export class ArchivoExpedienteService {
       archivadoPor: expediente.archivadoPor,
       radicadoActiveDocument: expediente.radicadoActiveDocument,
       observacionesArchivo: expediente.observacionesArchivo,
-      indiceDocumental: expediente.indiceDocumental,
+      indiceDocumental: indice,
       reabiertoAt: expediente.reabiertoAt,
       reabiertoPor: expediente.reabiertoPor,
       motivoReapertura: expediente.motivoReapertura,

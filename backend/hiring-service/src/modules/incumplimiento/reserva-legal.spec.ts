@@ -3,6 +3,8 @@ import { Reflector } from '@nestjs/core';
 
 import { Alcance } from '../../auth/alcance';
 import { PuedeGuard } from '../../auth/puede.guard';
+import { AuditoriaController } from '../documentos/auditoria.controller';
+import { sinLoReservado } from './reserva-legal';
 
 /**
  * Criterio de EFDS-1182 (RF-INC-03): «dado un caso de presunto incumplimiento,
@@ -14,9 +16,8 @@ import { PuedeGuard } from '../../auth/puede.guard';
  * resuelven dos piezas distintas: el bloqueo lo hace el guard antes de llegar
  * al servicio, y la constancia la deja el servicio al responder.
  *
- * Desde la 083 la atribución es `ver` en el trámite INC.1 —o en todo el
- * módulo—: el caso no cuelga de la etapa 9, así que ver la ejecución del
- * contrato no abre el incumplimiento.
+ * La atribución es `ver` en el trámite INC.1, siempre expresa: ni ver la
+ * ejecución del contrato ni ver todo el módulo abren el incumplimiento.
  */
 
 /** El contexto mínimo que PuedeGuard lee: el handler, la clase y el usuario. */
@@ -124,13 +125,16 @@ describe('reserva legal del caso de incumplimiento', () => {
       );
     });
 
-    it('con la atribución sí pasa: su trámite o todo el módulo', async () => {
+    it('ver todo el módulo tampoco (BUG-GC-SEG-01)', async () => {
+      await expect(guardCon([alcance('ver')]).canActivate(contextoCon(USUARIO))).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+
+    it('con la atribución expresa sí pasa', async () => {
       await expect(
         guardCon([alcance('ver', { tramite: 'INC.1' })]).canActivate(contextoCon(USUARIO)),
       ).resolves.toBe(true);
-      await expect(guardCon([alcance('ver')]).canActivate(contextoCon(USUARIO))).resolves.toBe(
-        true,
-      );
     });
 
     it('reportar el caso también deja verlo', async () => {
@@ -186,6 +190,61 @@ describe('reserva legal del caso de incumplimiento', () => {
 
       expect(estado.casos).toEqual([]);
       expect(guardadas.filter((t) => t.accion === 'CONSULTAR')).toHaveLength(1);
+    });
+  });
+});
+
+/**
+ * BUG-GC-SEG-02: los documentos del caso viven en el expediente del proceso, y
+ * por ahí llegaban a quien no tenía permiso sobre el trámite.
+ */
+describe('lo reservado fuera del módulo de incumplimiento', () => {
+  const con = (...lugares: string[]) =>
+    ({ puedeEn: async (_a: unknown, _accion: string, destino: string) => lugares.includes(destino) }) as any;
+  const documentos = [{ id: 'pliego' }, { id: 'resolucion' }];
+  const acceso = { userId: 'u', userName: 'abogado', roles: ['ABOGADO_ESTRUCTURADOR'] };
+
+  it('sin el permiso, los documentos del caso no aparecen', async () => {
+    const em = { query: async () => [{ id: 'resolucion' }] } as any;
+    await expect(sinLoReservado(em, con(), 'p', acceso, documentos)).resolves.toEqual([{ id: 'pliego' }]);
+  });
+
+  it('con el reporte o con el trámite, aparecen todos', async () => {
+    const em = { query: async () => [{ id: 'resolucion' }] } as any;
+    await expect(sinLoReservado(em, con('INC.1'), 'p', acceso, documentos)).resolves.toHaveLength(2);
+    await expect(sinLoReservado(em, con('INC.2'), 'p', acceso, documentos)).resolves.toHaveLength(2);
+  });
+
+  it('si no se puede saber qué está reservado, no se entrega nada', async () => {
+    const em = { query: async () => Promise.reject(new Error('caída')) } as any;
+    await expect(sinLoReservado(em, con(), 'p', acceso, documentos)).rejects.toThrow('caída');
+  });
+
+  describe('la consulta de auditoría', () => {
+    const traza = [{ entidad: 'cdp' }, { entidad: 'caso_incumplimiento' }, { entidad: 'tramite_sancionatorio' }];
+    const consultar = (alcance: any) => {
+      const query = async (sql: string) => {
+        if (sql.includes('audiencias_sancionatorias')) return [{ id: 'resolucion' }];
+        if (sql.includes('FROM hiring.documentos d')) return documentos;
+        if (sql.includes('FROM hiring.trazabilidad')) return traza;
+        if (sql.includes('count(*)')) return [{ total: 1 }];
+        return [];
+      };
+      const manager = { query, save: async (x: unknown) => x, create: (_e: unknown, x: unknown) => x };
+      return new AuditoriaController({ manager } as any, alcance).consultar('p', { user: { roles: ['X'] } });
+    };
+
+    it('sin el permiso da el conteo, pero ni documentos ni historial del caso', async () => {
+      const r = await consultar(con());
+      expect(r.casosIncumplimiento).toBe(1);
+      expect(r.documentos).toEqual([{ id: 'pliego' }]);
+      expect(r.trazabilidad).toEqual([{ entidad: 'cdp' }]);
+    });
+
+    it('con el permiso lo da todo', async () => {
+      const r = await consultar(con('INC.1'));
+      expect(r.documentos).toHaveLength(2);
+      expect(r.trazabilidad).toHaveLength(3);
     });
   });
 });

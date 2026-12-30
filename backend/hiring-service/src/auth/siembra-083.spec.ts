@@ -63,8 +63,9 @@ describe('la siembra de la 083', () => {
       expect(puedeRol('SUPERVISOR_CONTRATO', 'decidir', 'INC.2')).toBe(false);
     });
 
-    it('el revisor lo consulta y nada más', () => {
-      expect(puedeRol('REVISOR_CONTRATACION', 'ver', 'INC.1')).toBe(true);
+    it('el revisor ve todo el módulo, pero no lo reservado (EFDS-1182)', () => {
+      expect(puedeRol('REVISOR_CONTRATACION', 'ver', 'TODO')).toBe(true);
+      expect(puedeRol('REVISOR_CONTRATACION', 'ver', 'INC.1')).toBe(false);
       expect(puedeRol('REVISOR_CONTRATACION', 'editar', 'INC.1')).toBe(false);
     });
   });

@@ -245,8 +245,8 @@ export class EstudioPrevioController {
 
   @Get(':id/expediente')
   @ApiOperation({ summary: 'Documentos del expediente electrónico del proceso' })
-  expediente(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.expediente(id);
+  expediente(@Param('id', ParseUUIDPipe) id: string, @Req() req: any) {
+    return this.service.expediente(id, getHiringAccess(req));
   }
 
   /**
@@ -257,10 +257,15 @@ export class EstudioPrevioController {
   @ApiOperation({ summary: 'Descargar todos los documentos vigentes del expediente en un .ZIP, por categoría' })
   async expedienteZip(
     @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: any,
     @Res() res: Response,
     @Query('numeral') numeral?: string,
   ) {
-    const { nombre, entradas } = await this.service.paqueteDelExpediente(id, numeral?.trim() || null);
+    const { nombre, entradas } = await this.service.paqueteDelExpediente(
+      id,
+      numeral?.trim() || null,
+      getHiringAccess(req),
+    );
     const base = resolve(STORAGE_PATH);
     const zip = archiver('zip', { zlib: { level: 6 } });
     res.setHeader('Content-Type', 'application/zip');

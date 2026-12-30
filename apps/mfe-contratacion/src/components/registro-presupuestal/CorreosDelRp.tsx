@@ -243,7 +243,7 @@ function SolicitudPorCorreo({
           <p className="text-xs text-gray-500 mt-1 mb-0">
             {correos.presupuesto
               ? 'El de Presupuesto que está en Configuración. Puedes cambiarlo o agregar otros, separados por coma.'
-              : 'Configuración › Correos institucionales todavía no tiene el de Presupuesto: escríbelo aquí. Varios, separados por coma.'}
+              : 'Alertas › Configuración › Buzones de la entidad todavía no tiene el de Presupuesto: escríbelo aquí. Varios, separados por coma.'}
           </p>
         </div>
 
@@ -406,7 +406,7 @@ function AvisoDeInicio({
           />
           {!correos.publicador && (
             <p className="text-xs text-gray-500 mt-1 mb-0">
-              Configuración › Correos institucionales todavía no tiene el del publicador: escríbelo aquí.
+              Alertas › Configuración › Buzones de la entidad todavía no tiene el del publicador: escríbelo aquí.
             </p>
           )}
         </div>

@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
+import { PessimisticLockTransactionRequiredError } from 'typeorm';
 
 import {
   fechaLarga,
@@ -71,22 +72,42 @@ describe('Correos de la 8.3 (lote QA #8, EFDS-1163)', () => {
   });
 
   describe('envíos del servicio', () => {
-    function armar(modalidad: string) {
+    function armar(modalidad: string, estadoContrato = 'PERFECCIONADO') {
       const correoConAdjuntos = jest.fn(async (para: string, ..._resto: unknown[]) => para !== 'falla@esap.edu.co');
       const save = jest.fn(async (x: unknown) => x);
-      const dataSource: any = {
-        manager: {},
-        getRepository: () => ({
-          findOne: async () => ({ id: 'p1', radicado: 'CTO-2026-0012', modalidad }),
-          save,
-          create: (x: unknown) => x,
-        }),
+      const contrato = {
+        numero: 'CTO-045-2026',
+        objeto: 'Servicios',
+        contratistaNombre: 'Ana',
+        valor: 10,
+        estado: estadoContrato,
       };
+      // Como TypeORM: fuera de una transacción, pedir el bloqueo revienta la consulta.
+      const createQueryBuilder = () => {
+        let bloqueada = false;
+        const consulta = {
+          where: () => consulta,
+          andWhere: () => consulta,
+          setLock: () => {
+            bloqueada = true;
+            return consulta;
+          },
+          getOne: async () => {
+            if (bloqueada) throw new PessimisticLockTransactionRequiredError();
+            return contrato;
+          },
+        };
+        return consulta;
+      };
+      const getRepository = () => ({
+        findOne: async () => ({ id: 'p1', radicado: 'CTO-2026-0012', modalidad }),
+        save,
+        create: (x: unknown) => x,
+        createQueryBuilder,
+      });
+      const dataSource: any = { manager: { getRepository }, getRepository };
       const servicio = new RegistroPresupuestalService(dataSource, {} as any, {} as any, {} as any);
       (servicio as any).campana = { correoConAdjuntos };
-      jest
-        .spyOn(servicio as any, 'exigirContratoSuscrito')
-        .mockResolvedValue({ numero: 'CTO-045-2026', objeto: 'Servicios', contratistaNombre: 'Ana', valor: 10 });
       jest.spyOn(servicio, 'estado').mockResolvedValue({} as any);
       return { servicio, correoConAdjuntos, save };
     }
@@ -122,6 +143,14 @@ describe('Correos de la 8.3 (lote QA #8, EFDS-1163)', () => {
       await expect(
         servicio.avisarInicio('p1', { publicador: 'hernan@esap.edu.co', fechaInicio: '2027-01-15' }, acceso),
       ).rejects.toThrow(ConflictException);
+      expect(correoConAdjuntos).not.toHaveBeenCalled();
+    });
+
+    it('sin las firmas del contrato no hay aviso al publicador', async () => {
+      const { servicio, correoConAdjuntos } = armar('CONTRATACION_DIRECTA_PN', 'GENERADO');
+      await expect(
+        servicio.avisarInicio('p1', { publicador: 'hernan@esap.edu.co', fechaInicio: '2027-01-15' }, acceso),
+      ).rejects.toThrow(/todavía no está suscrito/);
       expect(correoConAdjuntos).not.toHaveBeenCalled();
     });
 

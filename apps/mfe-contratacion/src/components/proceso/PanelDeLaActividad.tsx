@@ -31,6 +31,7 @@ import { PanelSeguimiento } from '../seguimiento/PanelSeguimiento';
 import { PanelRegistroActividad } from '../actividades/PanelRegistroActividad';
 import { CronogramaPorEtapas } from '../cronograma/CronogramaPorEtapas';
 import { CronogramaPorActividad } from '../cronograma/CronogramaPorActividad';
+import { Permitido } from '../shared/Permitido';
 import { PanelIncumplimiento } from '../incumplimiento/PanelIncumplimiento';
 import { PanelRadicacion } from '../participacion/PanelRadicacion';
 import { PanelCausal } from '../causal/PanelCausal';
@@ -198,7 +199,10 @@ export function PanelDeLaActividad({
          */
         <div className="space-y-3">
           <PanelSeguimiento procesoId={procesoId} onCambio={onCambio} />
-          <PanelIncumplimiento procesoId={procesoId} onCambio={onCambio} />
+          {/* Bajo reserva legal: a quien no tiene permiso ni se le menciona (EFDS-1182). */}
+          <Permitido accion="ver" punto="INC.1">
+            <PanelIncumplimiento procesoId={procesoId} onCambio={onCambio} />
+          </Permitido>
         </div>
       ) : numeral && NUMERALES_CON_REGISTRO.includes(numeral) ? (
         <div className="space-y-3">

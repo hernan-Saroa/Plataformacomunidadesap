@@ -43,6 +43,7 @@ import { Actividad } from '../../entities/actividad.entity';
 import { HiringAccess } from '../../auth/hiring-access';
 import { PERMISO_PROCESO_BORRAR, PERMISO_PROCESO_VER_TODOS, tienePermiso } from '../../auth/permisos';
 import { PermisosService } from '../../auth/permisos.service';
+import { sinLoReservado } from '../incumplimiento/reserva-legal';
 import { AlcanceService } from '../../auth/alcance.service';
 import { AprobacionService } from '../aprobacion/aprobacion.service';
 import { CadenaAprobacionService, NOMBRE_PAPEL } from '../cadena-aprobacion/cadena-aprobacion.service';
@@ -1652,15 +1653,22 @@ export class EstudioPrevioService implements OnModuleInit {
 
   // ----------------------------------------------------------- expediente ---
 
-  async expediente(procesoId: string) {
+  /** Sin permiso sobre el incumplimiento, sus documentos no aparecen (EFDS-1182). */
+  async expediente(procesoId: string, acceso?: HiringAccess) {
     const proceso = await this.obtenerProceso(procesoId);
     const expediente = proceso.expediente;
     if (!expediente) throw new NotFoundException('El proceso no tiene expediente, y debería tenerlo desde que se creó: avisa a quien administra la plataforma');
 
-    const documentos = await this.dataSource.getRepository(Documento).find({
-      where: { expedienteId: expediente.id },
-      order: { createdAt: 'DESC' },
-    });
+    const documentos = await sinLoReservado(
+      this.dataSource.manager,
+      this.alcance,
+      procesoId,
+      acceso,
+      await this.dataSource.getRepository(Documento).find({
+        where: { expedienteId: expediente.id },
+        order: { createdAt: 'DESC' },
+      }),
+    );
 
     /*
      * Qué requisito cubre cada archivo, cuando cubre alguno.
@@ -1755,16 +1763,17 @@ export class EstudioPrevioService implements OnModuleInit {
    * en la carpeta de la categoría de su requisito. Con `numeral`, solo los de
    * esa actividad —la descarga desde la revisión—.
    */
-  async paqueteDelExpediente(procesoId: string, numeral?: string | null) {
+  async paqueteDelExpediente(procesoId: string, numeral?: string | null, acceso?: HiringAccess) {
     const proceso = await this.obtenerProceso(procesoId);
     const expediente = proceso.expediente;
     if (!expediente) throw new NotFoundException('El proceso no tiene expediente, y debería tenerlo desde que se creó: avisa a quien administra la plataforma');
 
-    const [documentos, cargas, actividades] = await Promise.all([
+    const [todos, cargas, actividades] = await Promise.all([
       this.dataSource.getRepository(Documento).find({ where: { expedienteId: expediente.id }, order: { createdAt: 'ASC' } }),
       this.dataSource.getRepository(DocumentoProceso).find({ where: { procesoId } }),
       this.dataSource.getRepository(Actividad).find(),
     ]);
+    const documentos = await sinLoReservado(this.dataSource.manager, this.alcance, procesoId, acceso, todos);
 
     const porDocumento = new Map<string, CargaDelDocumento>(
       cargas.map((c) => [c.documentoId, { numeral: c.numeral, codigo: c.codigo, sustituido: !!c.anuladoAt }]),
